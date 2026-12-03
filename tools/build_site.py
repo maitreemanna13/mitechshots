@@ -913,6 +913,9 @@ from progress_assets import PROGRESS_JS, PROGRESS_CSS, SITE_PROGRESS_JS, GUIDE_P
 SITE_CSS += PROGRESS_CSS
 SITE_JS += SITE_PROGRESS_JS
 GUIDE_JS += GUIDE_PROGRESS_JS
+from build_practice import PRACTICE_JS, PRACTICE_CSS
+SITE_CSS += PRACTICE_CSS
+SITE_JS += PRACTICE_JS
 ASSET_V = hashlib.md5((SITE_CSS + SITE_JS + AUTH_JS + GUIDE_JS + PROGRESS_JS).encode('utf-8')).hexdigest()[:10]
 
 def my_link(current=False):
@@ -1026,7 +1029,7 @@ def footer():
         ('SQL Interview Questions Reference.html', 'SQL interview traps'),
         ('DE Interview Questions Reference.html', 'DE interview questions'),
         ('Data Modelling Reference.html', 'Data modelling'),
-        ('dbt Reference.html', 'dbt on Databricks'))) + '<li><a href="questions/sql/">SQL question bank</a></li>'
+        ('dbt Reference.html', 'dbt on Databricks'))) + '<li><a href="questions/sql/">SQL question bank</a></li><li><a href="practice/">Practice: quizzes and calculators</a></li>'
     return f"""<footer class="site-footer">
   <div class="container">
     <div class="grid">
@@ -1212,7 +1215,10 @@ QBANK_BANNER = '''<section class="section" style="padding-bottom: 0;">
     <div class="container"><a class="qa-rel" href="questions/sql/" style="padding: 22px 26px;">
       <span class="lvl lvl-2">New</span><span><strong style="font-size: 19px;">SQL question bank</strong><br>
       <span style="color: var(--muted);">One page per question: scenario, interview answer, explanation, tested SQL,
-      production notes and common mistakes.</span></span></a></div>
+      production notes and common mistakes.</span></span></a>
+      <a class="qa-rel" href="practice/" style="padding: 22px 26px; margin-top: 12px;">
+      <span class="lvl lvl-1">Practice</span><span><strong style="font-size: 19px;">Quizzes and calculators</strong><br>
+      <span style="color: var(--muted);">Test yourself with the SQL fundamentals quiz, or size a Spark cluster with the formulas shown.</span></span></a></div>
   </section>'''
 
 def build_track(t):
@@ -1540,6 +1546,11 @@ import build_questions
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'qbank_sql_out.json'), encoding='utf-8') as _fh:
     _sql_out = json.load(_fh)
 QPAGES, QSEARCH = build_questions.build(globals(), questions=SQL_QUESTIONS, outputs=_sql_out)
+from quiz_sql import QUIZ as SQL_QUIZ
+import build_practice
+PPAGES, _psearch = build_practice.build(globals(), quizzes=[SQL_QUIZ])
+QSEARCH += _psearch
+QPAGES += PPAGES
 write('index.html', build_home(q))
 write('assets/progress.js', PROGRESS_JS)
 
@@ -1550,6 +1561,8 @@ def build_dashboard():
                     'guides': [g[0] for g in guides_for(t['slug'])]} for t in TRACKS],
         'questions': [{'url': f'questions/sql/{x["slug"]}/', 'title': re.sub(r'<[^>]+>', '', html.unescape(x['q'])),
                        'level': x['level']} for x in SQL_QUESTIONS],
+        'quizzes': [{'slug': SQL_QUIZ['slug'], 'title': SQL_QUIZ['title'], 'url': build_practice.quiz_url(SQL_QUIZ),
+                     'total': len(SQL_QUIZ['questions'])}],
     }
     data = json.dumps(catalog, ensure_ascii=False, separators=(',', ':')).replace('</', '<\\/')
     return head(f'My learning · {SITE}', 'Your reading progress, bookmarks and streak on MiTechShots.',
@@ -1584,4 +1597,4 @@ write('sitemap.xml', '<?xml version="1.0" encoding="UTF-8"?>\n'
       + '</urlset>\n')
 write('robots.txt', f'User-agent: *\nAllow: /\n\nSitemap: {BASE_URL}sitemap.xml\n')
 print('wrote home, tracks, assets, sitemap (%d urls);' % (len(pages) + len(QPAGES)), q, 'interview questions;',
-      len(QPAGES) - 1, 'question pages')
+      len(QPAGES) - len(PPAGES) - 1, 'question pages;', len(PPAGES), 'practice pages')

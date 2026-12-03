@@ -3,13 +3,13 @@
   var KEY = 'mt_progress_v1';
   function pad(n) { return (n < 10 ? '0' : '') + n; }
   function day(d) { d = d || new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
-  function blank() { return { v: 1, visits: [], seen: {}, bm: [], done: {}, days: [] }; }
+  function blank() { return { v: 1, visits: [], seen: {}, bm: [], done: {}, days: [], quiz: {} }; }
   function load() {
     try {
       var d = JSON.parse(localStorage.getItem(KEY) || 'null');
       if (!d || d.v !== 1) return blank();
       ['visits', 'bm', 'days'].forEach(function (k) { if (!Array.isArray(d[k])) d[k] = []; });
-      ['seen', 'done'].forEach(function (k) { if (!d[k] || typeof d[k] !== 'object') d[k] = {}; });
+      ['seen', 'done', 'quiz'].forEach(function (k) { if (!d[k] || typeof d[k] !== 'object') d[k] = {}; });
       return d;
     } catch (e) { return blank(); }
   }
@@ -58,6 +58,14 @@
       if (on) { d.done[url] = Date.now(); markDay(d); } else { delete d.done[url]; }
       save(d);
       if (on) event('question-done');
+    },
+    quizResult: function (slug) { return load().quiz[slug] || null; },
+    quiz: function (slug, score, total) {
+      var d = load(), r = d.quiz[slug] || { best: 0, attempts: 0 };
+      d.quiz[slug] = { best: Math.max(r.best, score), last: score, total: total, attempts: r.attempts + 1, ts: Date.now() };
+      markDay(d);
+      save(d);
+      event('quiz-complete');
     },
     streak: function () {
       var set = {}, days = load().days;

@@ -16,13 +16,13 @@ PROGRESS_JS = r'''/* MiTechShots learner progress: saved in this browser only (g
   var KEY = 'mt_progress_v1';
   function pad(n) { return (n < 10 ? '0' : '') + n; }
   function day(d) { d = d || new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
-  function blank() { return { v: 1, visits: [], seen: {}, bm: [], done: {}, days: [] }; }
+  function blank() { return { v: 1, visits: [], seen: {}, bm: [], done: {}, days: [], quiz: {} }; }
   function load() {
     try {
       var d = JSON.parse(localStorage.getItem(KEY) || 'null');
       if (!d || d.v !== 1) return blank();
       ['visits', 'bm', 'days'].forEach(function (k) { if (!Array.isArray(d[k])) d[k] = []; });
-      ['seen', 'done'].forEach(function (k) { if (!d[k] || typeof d[k] !== 'object') d[k] = {}; });
+      ['seen', 'done', 'quiz'].forEach(function (k) { if (!d[k] || typeof d[k] !== 'object') d[k] = {}; });
       return d;
     } catch (e) { return blank(); }
   }
@@ -71,6 +71,14 @@ PROGRESS_JS = r'''/* MiTechShots learner progress: saved in this browser only (g
       if (on) { d.done[url] = Date.now(); markDay(d); } else { delete d.done[url]; }
       save(d);
       if (on) event('question-done');
+    },
+    quizResult: function (slug) { return load().quiz[slug] || null; },
+    quiz: function (slug, score, total) {
+      var d = load(), r = d.quiz[slug] || { best: 0, attempts: 0 };
+      d.quiz[slug] = { best: Math.max(r.best, score), last: score, total: total, attempts: r.attempts + 1, ts: Date.now() };
+      markDay(d);
+      save(d);
+      event('quiz-complete');
     },
     streak: function () {
       var set = {}, days = load().days;
@@ -199,10 +207,11 @@ SITE_PROGRESS_JS = r'''
       stat(doneCount, 'questions done', 'of ' + C.questions.length) +
       stat(d.bm.length, 'bookmarks', '') + '</div>';
 
-    if (!d.visits.length && !d.bm.length) {
+    var quizzes = C.quizzes || [], taken = quizzes.filter(function (q) { return d.quiz[q.slug]; });
+    if (!d.visits.length && !d.bm.length && !taken.length) {
       html += '<div class="dash-empty"><h2 class="display">Nothing here yet</h2><p>Open a guide or a question and your progress, ' +
         'bookmarks and streak will appear here.</p><p><a class="btn btn-rust" href="index.html#tracks">Explore tracks</a> ' +
-        '<a class="btn btn-line" href="questions/sql/">SQL questions</a></p></div>';
+        '<a class="btn btn-line" href="questions/sql/">SQL questions</a> <a class="btn btn-line" href="practice/">Practice</a></p></div>';
       root.innerHTML = html;
       return;
     }
@@ -228,6 +237,13 @@ SITE_PROGRESS_JS = r'''
       return '<li><a href="' + href(b.url) + '"><small>' + esc(kindLabel(b)) + '</small><strong>' + esc(b.title) + '</strong></a>' +
         '<button type="button" class="dash-x" data-unbm="' + esc(b.url) + '" aria-label="Remove bookmark: ' + esc(b.title) + '">Remove</button></li>';
     }).join('') + '</ul>' : '<p class="dash-muted">No bookmarks yet. Use the Bookmark button on any guide or question.</p>') + '</section>';
+
+    html += '<section class="dash-sec"><h2 class="display">Practice</h2><ul class="dash-list">' + quizzes.map(function (q) {
+      var r = d.quiz[q.slug];
+      return '<li><a href="' + href(q.url) + '"><small>Quiz</small><strong>' + esc(q.title) + '</strong><small>' +
+        (r ? 'Best ' + r.best + ' / ' + r.total + ' · last ' + r.last + ' / ' + r.total + ' · ' + r.attempts + (r.attempts === 1 ? ' attempt' : ' attempts')
+           : 'Not taken yet') + '</small></a></li>';
+    }).join('') + '<li><a href="practice/"><small>Practice</small><strong>All quizzes and calculators</strong></a></li></ul></section>';
 
     var qs = C.questions.map(function (q) {
       return '<li class="' + (d.done[q.url] ? 'is-done' : '') + '"><a href="' + href(q.url) + '"><span class="dash-tick" aria-hidden="true">' +
@@ -261,7 +277,7 @@ SITE_PROGRESS_JS = r'''
       render();
       return;
     }
-    if (e.target.closest('.dash-clear') && window.confirm('Clear your progress, bookmarks and streak on this device?')) { P.clear(); render(); }
+    if (e.target.closest('.dash-clear') && window.confirm('Clear your progress, bookmarks, quiz scores and streak on this device?')) { P.clear(); render(); }
   });
   render();
 })();

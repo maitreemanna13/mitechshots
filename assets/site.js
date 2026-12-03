@@ -192,10 +192,11 @@
       stat(doneCount, 'questions done', 'of ' + C.questions.length) +
       stat(d.bm.length, 'bookmarks', '') + '</div>';
 
-    if (!d.visits.length && !d.bm.length) {
+    var quizzes = C.quizzes || [], taken = quizzes.filter(function (q) { return d.quiz[q.slug]; });
+    if (!d.visits.length && !d.bm.length && !taken.length) {
       html += '<div class="dash-empty"><h2 class="display">Nothing here yet</h2><p>Open a guide or a question and your progress, ' +
         'bookmarks and streak will appear here.</p><p><a class="btn btn-rust" href="index.html#tracks">Explore tracks</a> ' +
-        '<a class="btn btn-line" href="questions/sql/">SQL questions</a></p></div>';
+        '<a class="btn btn-line" href="questions/sql/">SQL questions</a> <a class="btn btn-line" href="practice/">Practice</a></p></div>';
       root.innerHTML = html;
       return;
     }
@@ -221,6 +222,13 @@
       return '<li><a href="' + href(b.url) + '"><small>' + esc(kindLabel(b)) + '</small><strong>' + esc(b.title) + '</strong></a>' +
         '<button type="button" class="dash-x" data-unbm="' + esc(b.url) + '" aria-label="Remove bookmark: ' + esc(b.title) + '">Remove</button></li>';
     }).join('') + '</ul>' : '<p class="dash-muted">No bookmarks yet. Use the Bookmark button on any guide or question.</p>') + '</section>';
+
+    html += '<section class="dash-sec"><h2 class="display">Practice</h2><ul class="dash-list">' + quizzes.map(function (q) {
+      var r = d.quiz[q.slug];
+      return '<li><a href="' + href(q.url) + '"><small>Quiz</small><strong>' + esc(q.title) + '</strong><small>' +
+        (r ? 'Best ' + r.best + ' / ' + r.total + ' · last ' + r.last + ' / ' + r.total + ' · ' + r.attempts + (r.attempts === 1 ? ' attempt' : ' attempts')
+           : 'Not taken yet') + '</small></a></li>';
+    }).join('') + '<li><a href="practice/"><small>Practice</small><strong>All quizzes and calculators</strong></a></li></ul></section>';
 
     var qs = C.questions.map(function (q) {
       return '<li class="' + (d.done[q.url] ? 'is-done' : '') + '"><a href="' + href(q.url) + '"><span class="dash-tick" aria-hidden="true">' +
@@ -254,7 +262,157 @@
       render();
       return;
     }
-    if (e.target.closest('.dash-clear') && window.confirm('Clear your progress, bookmarks and streak on this device?')) { P.clear(); render(); }
+    if (e.target.closest('.dash-clear') && window.confirm('Clear your progress, bookmarks, quiz scores and streak on this device?')) { P.clear(); render(); }
   });
   render();
+})();
+
+/* practice: quizzes and the Spark sizing calculator */
+(function () {
+  var P = window.MT_P;
+
+  // ---------------------------------------------------------------- quiz
+  Array.prototype.forEach.call(document.querySelectorAll('form.qz'), function (form) {
+    var slug = form.getAttribute('data-quiz'), total = +form.getAttribute('data-total');
+    var items = form.querySelectorAll('.qz-q'), progress = form.querySelector('.qz-progress');
+    var result = form.querySelector('.qz-result'), bar = form.querySelector('.qz-bar');
+    function answered() { return form.querySelectorAll('input[type=radio]:checked').length; }
+    function update() { progress.textContent = answered() + ' of ' + total + ' answered'; }
+    form.addEventListener('change', update);
+    function reset() {
+      Array.prototype.forEach.call(items, function (li) {
+        li.classList.remove('is-right', 'is-wrong');
+        Array.prototype.forEach.call(li.querySelectorAll('input'), function (i) { i.checked = false; i.disabled = false; });
+        Array.prototype.forEach.call(li.querySelectorAll('.qz-opt'), function (l) { l.classList.remove('qz-correct', 'qz-picked'); });
+        li.querySelector('.qz-exp').hidden = true;
+      });
+      result.hidden = true; bar.style.display = ''; update();
+      form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var left = total - answered();
+      if (left && !window.confirm(left + (left === 1 ? ' question is' : ' questions are') + ' unanswered and will count as wrong. Check anyway?')) return;
+      var score = 0;
+      Array.prototype.forEach.call(items, function (li) {
+        var ans = li.getAttribute('data-answer'), picked = li.querySelector('input:checked'), opts = li.querySelectorAll('.qz-opt');
+        var ok = !!picked && picked.value === ans;
+        if (ok) score++;
+        li.classList.add(ok ? 'is-right' : 'is-wrong');
+        opts[+ans].classList.add('qz-correct');
+        if (picked && !ok) picked.closest('.qz-opt').classList.add('qz-picked');
+        Array.prototype.forEach.call(li.querySelectorAll('input'), function (i) { i.disabled = true; });
+        li.querySelector('.qz-verdict').textContent = ok ? '✓ Correct' : (picked ? '✗ Not quite. ' : '✗ Not answered. ') +
+          (ok ? '' : 'The answer is: ' + opts[+ans].textContent);
+        li.querySelector('.qz-exp').hidden = false;
+      });
+      var prev = P ? P.quizResult(slug) : null;
+      if (P) P.quiz(slug, score, total);
+      var pct = Math.round(100 * score / total);
+      var msg = pct >= 90 ? 'Excellent: interview ready on these topics.' : pct >= 70 ? 'Good. Read the explanations for the ones you missed.' :
+        pct >= 50 ? 'A fair start. The explanations below show where the traps are.' : 'These are tricky. Work through the explanations, then try again.';
+      result.innerHTML = '<p class="qz-score"><strong>' + score + ' / ' + total + '</strong> <span>' + pct + '%</span></p><p>' + msg + '</p>' +
+        (prev ? '<p class="qz-prev">Your best before this attempt: ' + prev.best + ' / ' + prev.total + '.</p>' : '') +
+        '<p class="qz-acts"><button type="button" class="btn btn-rust qz-again">Try again</button> <a class="btn btn-line" href="my-learning.html">My learning</a></p>';
+      result.hidden = false; bar.style.display = 'none';
+      result.querySelector('.qz-again').addEventListener('click', reset);
+      result.focus({ preventScroll: true });
+      result.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+    update();
+  });
+
+  // best scores on the practice hub
+  Array.prototype.forEach.call(document.querySelectorAll('[data-quiz-best]'), function (el) {
+    var r = P && P.quizResult(el.getAttribute('data-quiz-best'));
+    if (r) el.textContent = 'Your best: ' + r.best + ' / ' + r.total + ' · ' + r.attempts + (r.attempts === 1 ? ' attempt' : ' attempts');
+  });
+
+  // ---------------------------------------------------------------- Spark sizing calculator
+  var calc = document.getElementById('spark-calc'), out = document.getElementById('calc-out');
+  if (!calc || !out) return;
+  var GB_PER_VCPU = { m: 4, c: 2, r: 8 }, SIZE_NAME = { 4: 'xlarge', 8: '2xlarge', 16: '4xlarge' };
+  function num(name) { var v = parseFloat(calc.elements[name].value); return isFinite(v) && v > 0 ? v : null; }
+  function fmt(n) { return Math.round(n).toLocaleString('en-IN'); }
+  function dur(s) { return s < 90 ? '~' + Math.round(s) + ' s' : s < 5400 ? '~' + Math.round(s / 60) + ' min' : '~' + (s / 3600).toFixed(1) + ' h'; }
+  // executors on one YARN node: reserve 1 core and 10% memory, executors of 3-5 cores, ~10% of each executor as overhead
+  function layout(v, fam) {
+    var usable = v - 1, best = null;
+    [5, 4, 3].forEach(function (e) {
+      if (e > usable) return;
+      var k = Math.floor(usable / e);
+      if (!best || k * e > best.k * best.e) best = { e: e, k: k };
+    });
+    if (!best) best = { e: usable, k: 1 };
+    var mem = v * GB_PER_VCPU[fam], per = Math.floor(mem * 0.9 / best.k), heap = Math.floor(per / 1.1);
+    best.mem = mem; best.heap = heap; best.over = Math.max(1, per - heap); best.perCore = heap / best.e;
+    return best;
+  }
+  function run() {
+    var size = num('size'), secs = num('secs'), target = num('target');
+    if (!size || !secs || !target) { out.innerHTML = '<p class="calc-warn">Enter a data size, seconds per task and target runtime above zero.</p>'; return; }
+    var gb = size * +calc.elements.unit.value, gpc = +calc.querySelector('input[name=work]:checked').value;
+    var tasks = Math.max(1, Math.ceil(gb * 1024 / 128));
+    var cores = Math.min(tasks, Math.max(1, Math.ceil(tasks * secs / (target * 60))));
+    var waves = Math.ceil(tasks / cores), est = waves * secs;
+    var v = calc.elements.node.value === 'auto' ? (tasks <= 200 ? 8 : 16) : +calc.elements.node.value;
+    var fam = calc.elements.family.value, L;
+    if (fam === 'auto') {
+      fam = ['m', 'r'].filter(function (f) { return layout(v, f).perCore >= gpc * 0.8; })[0] || 'r';
+    }
+    L = layout(v, fam);
+    var disk = tasks > 2000 && fam !== 'c' ? 'd' : '';
+    var inst = fam + '5' + disk + '.' + SIZE_NAME[v];
+    var perNode = L.k * L.e;
+    var workers = Math.max(2, Math.ceil(cores / perNode));
+    var dbWorkers = Math.max(2, Math.ceil(cores / v));
+    var execs = workers * L.k;
+    var big = tasks > 2000;
+    var driver = big ? 'm5.2xlarge' : 'm5.xlarge', driverMem = big ? '16g' : '8g';
+    var memOk = L.perCore >= gpc * 0.8;
+    var idle = cores >= tasks && tasks * secs / (target * 60) > tasks;
+
+    var h = '';
+    h += '<div class="calc-stats">' +
+      st(fmt(tasks), 'tasks', 'one per 128 MB') + st(fmt(cores), 'cores', waves + (waves === 1 ? ' wave' : ' waves') + ' of tasks') +
+      st(fmt(cores * gpc) + ' GB', 'executor memory', gpc + ' GB per core') + st(dur(est), 'compute time', 'excluding startup and shuffles') + '</div>';
+    if (idle || est > target * 60 * 1.05) h += '<p class="calc-warn">Even with one core per task the job needs ' + dur(secs) +
+      ' per wave, so the target cannot be met by adding cores. Speed up each task (Parquet, fewer columns, filter early) or split the input finer.</p>';
+    if (!memOk) h += '<p class="calc-warn">' + inst + ' gives about ' + L.perCore.toFixed(1) + ' GB per core, below the ' + gpc +
+      ' GB this workload needs. Choose the r family, or expect spills to disk.</p>';
+    if (gb <= 20) h += '<p class="calc-tip">At ' + (+gb.toFixed(1)) + ' GB a single 16-core machine, or DuckDB/Polars on one node, is often simpler and cheaper than a cluster.</p>';
+
+    h += '<div class="calc-cols"><section class="calc-card"><h2>Databricks</h2><dl>' +
+      row('Worker type', inst + (disk ? ' (local NVMe for shuffle)' : '')) +
+      row('Workers', dbWorkers + ' (' + fmt(dbWorkers * v) + ' cores)' + (dbWorkers >= 4 ? ', or autoscale ' + Math.max(2, Math.ceil(dbWorkers / 2)) + '–' + dbWorkers : '')) +
+      row('Driver', driver) + row('Shuffle partitions', fmt(tasks) + ' (or leave AQE on to coalesce)') +
+      row('Executors', 'Sized for you: one executor per worker using all its cores') + '</dl>' +
+      '<p class="calc-small">Use spot workers with an on-demand driver to cut cost. Photon speeds up SQL and DataFrame work.</p></section>';
+
+    h += '<section class="calc-card"><h2>YARN / EMR (spark-submit)</h2><dl>' +
+      row('Nodes', workers + ' × ' + inst + ' (' + v + ' vCPU, ' + L.mem + ' GB each)') +
+      row('Per node', L.k + ' executor' + (L.k === 1 ? '' : 's') + ' × ' + L.e + ' cores, ' + L.heap + ' GB + ' + L.over + ' GB overhead') +
+      row('Executors', execs + ' × ' + L.e + ' cores = ' + fmt(execs * L.e) + ' cores') + row('Driver', driver + ', ' + driverMem + ' heap') + '</dl>' +
+      '<pre class="calc-cmd">spark-submit --master yarn --deploy-mode cluster \\\n  --driver-memory ' + driverMem + ' \\\n' +
+      '  --num-executors ' + execs + ' --executor-cores ' + L.e + ' \\\n  --executor-memory ' + L.heap + 'g \\\n' +
+      '  --conf spark.executor.memoryOverhead=' + L.over + 'g \\\n  --conf spark.sql.shuffle.partitions=' + tasks + ' \\\n' +
+      '  --conf spark.sql.adaptive.enabled=true \\\n  --conf spark.sql.adaptive.skewJoin.enabled=true \\\n  job.py</pre></section></div>';
+
+    h += '<section class="calc-how"><h2>How this was calculated</h2><ol>' +
+      '<li><strong>Tasks</strong> = input ÷ 128 MB = ' + (+gb.toFixed(2)) + ' GB × 1,024 ÷ 128 = <strong>' + fmt(tasks) + '</strong>. Spark reads splittable files in partitions of about 128 MB.</li>' +
+      '<li><strong>Cores</strong> = tasks × seconds per task ÷ target seconds = ' + fmt(tasks) + ' × ' + secs + ' ÷ ' + fmt(target * 60) +
+        ' = <strong>' + fmt(cores) + '</strong> (capped at one core per task; extra cores would sit idle).</li>' +
+      '<li><strong>Waves</strong> = tasks ÷ cores, rounded up = ' + waves + ', so compute time ≈ ' + waves + ' × ' + secs + ' s = ' + dur(est) + '.</li>' +
+      '<li><strong>Memory</strong> = cores × ' + gpc + ' GB = ' + fmt(cores * gpc) + ' GB of executor heap. You never need memory equal to the data size: Spark works in waves and spills to disk.</li>' +
+      '<li><strong>Executor layout</strong> (YARN): on each ' + v + '-vCPU node keep 1 core for the OS and daemons, split the other ' + (v - 1) +
+        ' into executors of 3–5 cores (' + L.k + ' × ' + L.e + '), and give each executor 90% of node memory ÷ ' + L.k + ', about 10% of it as overhead.</li>' +
+      '<li><strong>Workers</strong> = cores ÷ usable cores per node, rounded up, with a minimum of 2 so the job survives one node failing.</li></ol></section>';
+    out.innerHTML = h;
+  }
+  function st(n, label, sub) { return '<div class="dash-stat"><strong>' + n + '</strong><span>' + label + '</span><small>' + sub + '</small></div>'; }
+  function row(k, v) { return '<div><dt>' + k + '</dt><dd>' + v + '</dd></div>'; }
+  calc.addEventListener('input', run);
+  calc.addEventListener('change', run);
+  calc.addEventListener('submit', function (e) { e.preventDefault(); });
+  run();
 })();
