@@ -3,13 +3,20 @@
 Called from build_site.py with its globals. Pages use <base href="/"> like the question bank.
 PRACTICE_JS is appended to site.js and PRACTICE_CSS to site.css; quiz scores go through MT_P.quiz().
 """
-import html, json
+import html, json, random, zlib
 
 HUB = 'practice/'
 CALC = 'practice/spark-cluster-sizing/'
 
 def quiz_url(quiz):
-    return f'practice/{quiz["slug"]}-quiz/'
+    return quiz.get('path') or f'practice/{quiz["slug"]}-quiz/'
+
+def quiz_options(quiz, n, q):
+    """(options, answer index). Shuffled with a fixed seed when quiz['shuffle'], so builds stay repeatable."""
+    opts = list(enumerate(q['options']))
+    if quiz.get('shuffle'):
+        random.Random(zlib.crc32(f'{quiz["slug"]}:{n}'.encode())).shuffle(opts)
+    return [o for _, o in opts], [i for i, _ in opts].index(q['answer'])
 
 def esc(s):
     return html.escape(s, quote=True)
@@ -40,23 +47,34 @@ def build(ns, quizzes, exercises=()):
         qs = quiz['questions']
         items = []
         for n, q in enumerate(qs, 1):
+            options, answer = quiz_options(quiz, n, q)
+            assert len(set(options)) == len(options), (quiz['slug'], n)
             opts = ''.join(
                 f'<label class="qz-opt"><input type="radio" name="q{n}" value="{i}"><span>{esc(o)}</span></label>'
-                for i, o in enumerate(q['options']))
+                for i, o in enumerate(options))
             verified = ('<p class="qz-ver">Answer checked by running the query in '
                         f'{"SQLite" if q.get("check", {}).get("engine") == "sqlite" else "DuckDB"}.</p>') if q.get('check') else ''
+            dom = q.get('domain')
             items.append(
-                f'<li class="qz-q" data-answer="{q["answer"]}"><fieldset><legend><span class="qz-n">Question {n} of {len(qs)}</span>'
+                f'<li class="qz-q" data-answer="{answer}"' + (f' data-domain="{esc(dom)}"' if dom else '') + '>'
+                f'<fieldset><legend><span class="qz-n">Question {n} of {len(qs)}' + (f' · {esc(dom)}' if dom else '') + '</span>'
                 f'<span class="qz-text">{q["q"]}</span></legend><div class="qz-opts">{opts}</div></fieldset>'
                 f'<div class="qz-exp" hidden><p class="qz-verdict"></p><p>{q["explain"]}</p>{verified}</div></li>')
-        desc = f'{quiz["title"]}: {len(qs)} multiple-choice questions with explanations. Free, no sign-up, your score stays in your browser.'
+        cert = bool(quiz.get('disclaimer'))
+        desc = (f'{quiz["title"]}: {len(qs)} original multiple-choice questions with explanations'
+                f'{" and a score per topic" if cert else ""}. Free, no sign-up, your score stays in your browser.')
+        more = quiz.get('more') or [('SQL Interview Questions Reference.html', 'SQL Interview Questions guide')]
+        links = [f'<a href="{url(f)}">{t}</a>' for f, t in more]
+        more_html = links[0] if len(links) == 1 else ', '.join(links[:-1]) + ' and ' + links[-1]
+        disclaimer = f'<p class="qz-disclaimer" role="note">{quiz["disclaimer"]}</p>' if cert else ''
         body = f"""
 <main id="main" class="qa">
   <div class="container qa-wrap">
     {crumbs_html(base_crumbs)}
-    <span class="kicker">Quiz · {len(qs)} questions</span>
+    <span class="kicker">{quiz.get('kicker', 'Quiz')} · {len(qs)} questions</span>
     <h1 class="display qa-title">{quiz['title']}</h1>
     <p class="lead qz-intro">{quiz['intro']}</p>
+    {disclaimer}
     <form class="qz" data-quiz="{quiz['slug']}" data-total="{len(qs)}" novalidate>
       <ol class="qz-list">{''.join(items)}</ol>
       <div class="qz-bar"><span class="qz-progress" aria-live="polite">0 of {len(qs)} answered</span>
@@ -64,17 +82,16 @@ def build(ns, quizzes, exercises=()):
       <div class="qz-result" hidden tabindex="-1"></div>
     </form>
     <noscript><p>The quiz needs JavaScript to mark your answers.</p></noscript>
-    <p class="qa-guide">Want the full reasoning? Work through the <a href="questions/sql/">SQL question bank</a> or the
-      <a href="{url('SQL Interview Questions Reference.html')}">SQL Interview Questions guide</a>.</p>
+    <p class="qa-guide">Revise the topics in the {more_html}{'' if cert else ', or work through the <a href="questions/sql/">SQL question bank</a>'}.</p>
   </div>
 </main>"""
         ld_obj = {'@context': 'https://schema.org', '@type': 'Quiz', 'name': quiz['title'], 'description': desc,
-                  'url': BASE_URL + page, 'inLanguage': 'en', 'educationalLevel': 'Intermediate', 'about': 'SQL',
+                  'url': BASE_URL + page, 'inLanguage': 'en', 'educationalLevel': 'Intermediate', 'about': quiz.get('about', 'SQL'),
                   'author': ORG, 'publisher': ORG, 'isAccessibleForFree': True}
         page_doc(f'{quiz["title"]} · {SITE}', desc, page, body, ld_obj, base_crumbs)
-        pages.append((page, 'tools/quiz_sql.py'))
-        search.append(dict(title=quiz['title'], desc=f'Practice · {len(qs)} questions', topics=['SQL', 'Quiz', 'Practice'],
-                           url=page, track='Practice', key='interview', q=1))
+        pages.append((page, quiz.get('source', 'tools/quiz_sql.py')))
+        search.append(dict(title=quiz['title'], desc=f'Practice · {len(qs)} questions' + (' · unofficial' if cert else ''),
+                           topics=quiz.get('topics', ['SQL', 'Quiz', 'Practice']), url=page, track='Practice', key='interview', q=1))
 
     # ------------------------------------------------------------------------------------------- calculator
     page = CALC
@@ -143,15 +160,22 @@ def build(ns, quizzes, exercises=()):
     cards += ''.join(
         f'<a class="pr-card" href="{quiz_url(qz)}"><span class="lvl lvl-2">Quiz</span><strong>{qz["title"]}</strong>'
         f'<span>{len(qz["questions"])} questions with explanations. Answers to “what does this return” questions were checked by running them.</span>'
-        f'<small data-quiz-best="{qz["slug"]}" data-total="{len(qz["questions"])}">Not taken yet</small></a>' for qz in quizzes)
+        f'<small data-quiz-best="{qz["slug"]}" data-total="{len(qz["questions"])}">Not taken yet</small></a>' for qz in quizzes if not qz.get('disclaimer'))
     cards += (f'<a class="pr-card" href="{CALC}"><span class="lvl lvl-1">Calculator</span><strong>Spark cluster sizing</strong>'
               '<span>From data size and target runtime to cores, workers and executor settings for Databricks and YARN/EMR.</span>'
               '<small>Formulas shown</small></a>'
               '<a class="pr-card" href="questions/sql/"><span class="lvl lvl-3">Question bank</span><strong>SQL interview questions</strong>'
               '<span>Scenario, interview answer, explanation and tested SQL for each question. Mark them done as you go.</span>'
               '<small>Progress saved in My learning</small></a>')
+    certs = [qz for qz in quizzes if qz.get('disclaimer')]
+    cert_section = ('<h2 class="pr-h2">Certification practice <small>Unofficial</small></h2>'
+                    '<p class="qa-note">Original questions written by MiTechShots for revision. They are not real exam questions, and '
+                    'MiTechShots is not affiliated with the exam providers.</p><div class="pr-cards">' + ''.join(
+        f'<a class="pr-card" href="{quiz_url(qz)}"><span class="lvl lvl-2">Unofficial</span><strong>{qz["title"].split(":")[0]}</strong>'
+        f'<span>{len(qz["questions"])} scenario questions with explanations and a score per topic.</span>'
+        f'<small data-quiz-best="{qz["slug"]}" data-total="{len(qz["questions"])}">Not taken yet</small></a>' for qz in certs) + '</div>') if certs else ''
     desc = ('Free practice for data interviews: SQL exercises that run in your browser, quizzes with explanations, '
-            'a Spark cluster sizing calculator and an SQL question bank.')
+            'a Spark cluster sizing calculator, an SQL question bank and unofficial certification practice.')
     body = f"""
 <main id="main" class="qa">
   <div class="container qa-wrap pr-wrap">
@@ -161,6 +185,7 @@ def build(ns, quizzes, exercises=()):
     <p class="lead">Write real SQL, test yourself with short quizzes and work through sizing problems. Everything is free, needs no account
       and saves your scores in this browser; see them on <a href="my-learning.html">My learning</a>.</p>
     <div class="pr-cards">{cards}</div>
+    {cert_section}
   </div>
 </main>"""
     ld_obj = {'@context': 'https://schema.org', '@type': 'CollectionPage', 'name': 'Practice', 'description': desc,
@@ -198,6 +223,23 @@ PRACTICE_JS = r'''
       result.hidden = true; bar.style.display = ''; update();
       form.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
+    function domains() {
+      var order = [], by = {};
+      Array.prototype.forEach.call(items, function (li) {
+        var d = li.getAttribute('data-domain');
+        if (!d) return;
+        if (!by[d]) { by[d] = { ok: 0, n: 0 }; order.push(d); }
+        by[d].n++;
+        if (li.classList.contains('is-right')) by[d].ok++;
+      });
+      if (!order.length) return '';
+      return '<div class="qz-domains"><h2>Score by topic</h2>' + order.map(function (d) {
+        var pct = Math.round(100 * by[d].ok / by[d].n);
+        return '<div class="qz-dom"><span class="qz-dom-top"><strong>' + d + '</strong><small>' + by[d].ok + ' / ' + by[d].n +
+          (pct < 60 ? ' · revise this' : '') + '</small></span><span class="dash-track" role="progressbar" aria-label="' + d +
+          '" aria-valuemin="0" aria-valuemax="' + by[d].n + '" aria-valuenow="' + by[d].ok + '"><span style="width: ' + pct + '%"></span></span></div>';
+      }).join('') + '</div>';
+    }
     form.addEventListener('submit', function (e) {
       e.preventDefault();
       var left = total - answered();
@@ -219,9 +261,9 @@ PRACTICE_JS = r'''
       if (P) P.quiz(slug, score, total);
       var pct = Math.round(100 * score / total);
       var msg = pct >= 90 ? 'Excellent: interview ready on these topics.' : pct >= 70 ? 'Good. Read the explanations for the ones you missed.' :
-        pct >= 50 ? 'A fair start. The explanations below show where the traps are.' : 'These are tricky. Work through the explanations, then try again.';
+        pct >= 50 ? 'A fair start. The explanations above show where the traps are.' : 'These are tricky. Work through the explanations, then try again.';
       result.innerHTML = '<p class="qz-score"><strong>' + score + ' / ' + total + '</strong> <span>' + pct + '%</span></p><p>' + msg + '</p>' +
-        (prev ? '<p class="qz-prev">Your best before this attempt: ' + prev.best + ' / ' + prev.total + '.</p>' : '') +
+        (prev ? '<p class="qz-prev">Your best before this attempt: ' + prev.best + ' / ' + prev.total + '.</p>' : '') + domains() +
         '<p class="qz-acts"><button type="button" class="btn btn-rust qz-again">Try again</button> <a class="btn btn-line" href="my-learning.html">My learning</a></p>';
       result.hidden = false; bar.style.display = 'none';
       result.querySelector('.qz-again').addEventListener('click', reset);
@@ -352,8 +394,8 @@ PRACTICE_CSS = r'''
 .qz-opt input { margin: 3px 0 0; accent-color: var(--rust); flex-shrink: 0; }
 .qz-opt:has(input:checked) { border-color: var(--rust); background: var(--sand); }
 .qz-opt:has(input:disabled) { cursor: default; }
-.qz-opt.qz-correct { border-color: var(--olive); background: #e7ebd5; }
-.qz-opt.qz-picked { border-color: var(--rust); background: var(--tint, #f6e1d5); text-decoration: line-through; }
+.qz-opt.qz-correct, .qz-opt.qz-correct:has(input:checked) { border-color: var(--olive); background: #e7ebd5; }
+.qz-opt.qz-picked, .qz-opt.qz-picked:has(input:checked) { border-color: var(--rust); background: var(--tint, #f6e1d5); text-decoration: line-through; }
 .qz-exp { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--line); }
 .qz-exp p { margin: 0 0 8px; font-size: 16px !important; }
 .qz-verdict { font-weight: 700; }
@@ -372,6 +414,16 @@ PRACTICE_CSS = r'''
 .qz-acts { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0 0; }
 .qz-acts .btn { border: 0; cursor: pointer; font-family: var(--sans); }
 .qz-acts .btn-line { border: 2px solid currentColor; }
+
+.qz-disclaimer { background: var(--paper); border: 1px solid var(--line); border-left: 4px solid var(--mustard); border-radius: 12px; padding: 12px 16px; font-size: 14.5px !important; color: var(--muted); margin: 0 0 24px; }
+.qz-disclaimer strong { color: var(--ink); }
+.qz-domains { margin-top: 18px; display: grid; gap: 12px; }
+.qa .qz-domains h2 { margin: 6px 0 2px; font-size: 22px; }
+.qz-dom-top { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
+.qz-dom-top small { color: var(--muted); font-weight: 700; white-space: nowrap; }
+.qz-dom .dash-track span { background: var(--rust); }
+.pr-h2 { font-family: var(--serif); font-size: 28px; margin: 44px 0 6px; display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+.pr-h2 small { font-family: var(--sans); font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; padding: 4px 10px; border-radius: 999px; background: var(--mustard); color: var(--ink); }
 
 /* calculator */
 .calc-wrap { max-width: 1040px; }

@@ -1,0 +1,220 @@
+"""Unofficial certification practice sets (Practice). Original questions written for MiTechShots: not exam
+questions, not affiliated with the vendors. Each question carries a `domain` for the per-topic score breakdown.
+Keep to stable, well-documented behaviour; avoid exam logistics (question counts, weightings) that change."""
+
+def _disclaimer(vendor, exam, official):
+    return (f'<strong>Unofficial practice.</strong> These are original questions written by MiTechShots to help you revise. '
+            f'They are not real exam questions, and MiTechShots is not affiliated with, endorsed by or sponsored by {vendor}. '
+            f'{vendor} and {exam} are trademarks of their respective owners. Check the '
+            f'<a href="{official}" rel="noopener" target="_blank">official exam page</a> for the current outline before you book.')
+
+DATABRICKS = dict(
+    slug='databricks-data-engineer-associate',
+    path='practice/certification/databricks-data-engineer-associate/',
+    title='Databricks Data Engineer Associate: practice set',
+    kicker='Unofficial certification practice',
+    shuffle=True,
+    source='tools/cert_practice.py',
+    about='Databricks',
+    topics=['Databricks', 'Delta Lake', 'Certification'],
+    intro=('15 original scenario questions covering ingestion, Delta Lake, pipelines, Unity Catalog and production jobs. '
+           'At the end you get a score per topic, so you know what to revise.'),
+    disclaimer=_disclaimer('Databricks', 'Databricks Certified Data Engineer Associate',
+                           'https://www.databricks.com/learn/certification/data-engineer-associate'),
+    more=[('Spark Databricks Reference.html', 'Spark & Databricks guide'), ('Delta Lake Reference.html', 'Delta Lake guide'),
+          ('Databricks Advanced Reference.html', 'Databricks Advanced guide')],
+    questions=[
+        dict(domain='Ingestion',
+             q='New JSON files land in a cloud storage folder every few minutes. You want to ingest only the new files, '
+               'incrementally, without listing what you have already loaded yourself. Which code does that?',
+             options=['spark.readStream.format("cloudFiles").option("cloudFiles.format", "json").load(path)',
+                      'spark.read.format("cloudFiles").option("cloudFiles.format", "json").load(path)',
+                      'spark.readStream.format("json").option("autoLoader", "true").load(path)',
+                      'spark.read.json(path).dropDuplicates()'], answer=0,
+             explain=('Auto Loader is the <code>cloudFiles</code> source and it is a streaming source, so it needs '
+                      '<code>readStream</code>. It tracks processed files in the stream\'s checkpoint. A batch '
+                      '<code>spark.read</code> re-reads the whole folder every time.')),
+        dict(domain='Ingestion',
+             q='A COPY INTO command loaded 40 files into a Delta table. It is run again with the same source path and no new files. What happens?',
+             options=['All 40 files are loaded again, duplicating rows', 'The command fails because the files were already loaded',
+                      'No new rows are loaded: COPY INTO skips files it has already loaded', 'The table is truncated and reloaded'], answer=2,
+             explain=('COPY INTO is idempotent: it records which files it has loaded and skips them on later runs. '
+                      'That makes it safe to schedule repeatedly. Use <code>COPY_OPTIONS (\'force\' = \'true\')</code> only when you really want a reload.')),
+        dict(domain='Delta Lake',
+             q='Someone ran a bad UPDATE on the Delta table <code>sales</code>, creating version 12. Version 11 was correct. '
+               'Which statement puts the table back to how it was?',
+             options=['ROLLBACK TABLE sales TO 11', 'RESTORE TABLE sales TO VERSION AS OF 11',
+                      'SELECT * FROM sales VERSION AS OF 11', 'VACUUM sales RETAIN 11 VERSIONS'], answer=1,
+             explain=('RESTORE rewrites the current state of the table to an earlier version, as a new commit, so history is kept. '
+                      '<code>SELECT … VERSION AS OF</code> only reads the old version; it does not change the table.')),
+        dict(domain='Delta Lake',
+             q='You run <code>VACUUM events</code> with the default settings. What is the effect on time travel?',
+             options=['Nothing: VACUUM only compacts small files',
+                      'Time travel to versions whose data files were older than the retention period (7 days by default) stops working',
+                      'All history is deleted and only the current version remains readable',
+                      'The table history log is truncated to 30 entries'], answer=1,
+             explain=('VACUUM deletes data files no longer referenced by the table and older than the retention threshold, '
+                      '7 days (168 hours) by default. Versions that needed those files can no longer be read. The transaction log itself is not removed by VACUUM.')),
+        dict(domain='Delta Lake',
+             q='Analysts nearly always filter a large Delta table on <code>customer_id</code>, and queries read far more files than they need. '
+               'What is the most direct fix?',
+             options=['Increase the number of shuffle partitions', 'Cache the table on the cluster',
+                      'Cluster the data on customer_id (liquid clustering, or OPTIMIZE … ZORDER BY customer_id) so file skipping works',
+                      'Convert the table to Parquet'], answer=2,
+             explain=('Delta keeps min/max statistics per file. Clustering rows by the filter column keeps each file\'s range narrow, '
+                      'so most files are skipped. Liquid clustering is the newer option; Z-ordering with OPTIMIZE does the same job on older tables.')),
+        dict(domain='Delta Lake',
+             q='You need to apply a daily batch of changed customer rows: update customers that exist and insert new ones. Which statement fits?',
+             options=['INSERT OVERWRITE customers SELECT * FROM updates',
+                      'MERGE INTO customers c USING updates u ON c.id = u.id WHEN MATCHED THEN UPDATE SET * WHEN NOT MATCHED THEN INSERT *',
+                      'INSERT INTO customers SELECT * FROM updates',
+                      'UPDATE customers SET * FROM updates'], answer=1,
+             explain=('MERGE performs an upsert in one atomic transaction. INSERT INTO would duplicate existing customers, and '
+                      'INSERT OVERWRITE would replace the whole table with only the changed rows.')),
+        dict(domain='Delta Lake',
+             q='Which command shows who changed a Delta table, when, and with which operation?',
+             options=['SHOW TBLPROPERTIES orders', 'DESCRIBE DETAIL orders', 'DESCRIBE HISTORY orders', 'SHOW PARTITIONS orders'], answer=2,
+             explain=('DESCRIBE HISTORY reads the transaction log: version, timestamp, user, operation and its parameters. '
+                      'DESCRIBE DETAIL shows the current size, location and file count instead.')),
+        dict(domain='Pipelines',
+             q='In a Lakeflow Declarative Pipeline (formerly Delta Live Tables), a constraint is declared as '
+               '<code>CONSTRAINT valid_amount EXPECT (amount &gt; 0) ON VIOLATION DROP ROW</code>. What happens to a row with amount = -5?',
+             options=['The pipeline update fails', 'The row is written and only counted in the data quality metrics',
+                      'The row is not written to the target, and the drop is recorded in the metrics', 'The row is sent to a quarantine table automatically'], answer=2,
+             explain=('DROP ROW removes failing rows and records them in the expectation metrics. FAIL UPDATE stops the update instead, '
+                      'and with no ON VIOLATION clause the row is kept and only counted. Quarantine tables are something you build yourself.')),
+        dict(domain='Pipelines',
+             q='Which describes the medallion architecture correctly?',
+             options=['Bronze holds aggregated KPIs, gold holds raw files',
+                      'Bronze holds raw data as ingested, silver holds cleaned and conformed data, gold holds business-level aggregates',
+                      'Each layer is a separate workspace',
+                      'Silver is optional raw storage used only for streaming'], answer=1,
+             explain='Data gets more refined as it moves from bronze (raw, append-only) to silver (validated, deduplicated, joined) to gold (modelled for consumption).'),
+        dict(domain='Pipelines',
+             q='A streaming job should process every file that has arrived since its last run, then stop, so it can run on a schedule. Which trigger fits?',
+             options=['trigger(processingTime="0 seconds")', 'trigger(availableNow=True)', 'trigger(continuous="1 second")', 'No trigger: the default'], answer=1,
+             explain=('<code>availableNow</code> processes all data available at start, in one or more micro-batches, and then stops. '
+                      'The default and processingTime triggers keep the stream running.')),
+        dict(domain='Pipelines',
+             q='Two streaming queries write to different tables. What should their checkpoint locations be?',
+             options=['The same folder, so they share progress', 'No checkpoint is needed for Delta sinks',
+                      'A separate, dedicated checkpoint location for each query', 'The table folder of the sink'], answer=2,
+             explain=('The checkpoint stores a query\'s offsets and state, which is what gives restart and exactly-once guarantees. '
+                      'Sharing one between queries corrupts both. Keep it in its own location, not inside the table directory.')),
+        dict(domain='Governance',
+             q='In Unity Catalog, how do you reference the table <code>orders</code> in schema <code>sales</code> of catalog <code>prod</code>?',
+             options=['prod/sales/orders', 'sales.orders@prod', 'prod.sales.orders', 'prod:sales:orders'], answer=2,
+             explain='Unity Catalog uses a three-level namespace: catalog.schema.table.'),
+        dict(domain='Governance',
+             q='The group <code>analysts</code> was granted SELECT on <code>prod.sales.orders</code>, but their queries still fail with a permission error. What is most likely missing?',
+             options=['MODIFY on the table', 'USE CATALOG on prod and USE SCHEMA on prod.sales',
+                      'Workspace admin rights', 'OWNER on the schema'], answer=1,
+             explain=('To reach a table, a principal needs USE CATALOG on its catalog and USE SCHEMA on its schema, as well as SELECT on the table itself. '
+                      'Grant the minimum: no MODIFY, ownership or admin rights.')),
+        dict(domain='Production',
+             q='A notebook runs every night as part of a scheduled job. Which compute is usually the cheapest suitable choice?',
+             options=['An all-purpose cluster kept running', 'Job compute that starts for the run and terminates afterwards',
+                      'A SQL warehouse', 'The driver of a shared interactive cluster'], answer=1,
+             explain=('Job compute is billed at a lower rate than all-purpose compute and exists only for the run. '
+                      'All-purpose clusters are for interactive development; SQL warehouses run SQL, not notebook jobs.')),
+        dict(domain='Production',
+             q='A five-task job failed at task 4. Tasks 1–3 succeeded and took an hour. What is the fastest way to finish the run after fixing the bug?',
+             options=['Start a new run of the whole job', 'Repair the run, which reruns only the failed task and the tasks that depend on it',
+                      'Run task 4 manually in a notebook and mark the job successful', 'Clone the job and delete tasks 1–3'], answer=1,
+             explain='Repair run re-executes only unsuccessful tasks and their dependants, reusing the successful results of tasks 1–3.'),
+    ],
+)
+
+AWS = dict(
+    slug='aws-data-engineer-associate',
+    path='practice/certification/aws-data-engineer-associate/',
+    title='AWS Data Engineer Associate: practice set',
+    kicker='Unofficial certification practice',
+    shuffle=True,
+    source='tools/cert_practice.py',
+    about='AWS',
+    topics=['AWS', 'Glue', 'Certification'],
+    intro=('15 original scenario questions on ingestion, storage, transformation, orchestration and security on AWS. '
+           'At the end you get a score per topic, so you know what to revise.'),
+    disclaimer=_disclaimer('Amazon Web Services', 'AWS Certified Data Engineer – Associate',
+                           'https://aws.amazon.com/certification/certified-data-engineer-associate/'),
+    more=[('AWS Glue Reference.html', 'AWS Glue guide'), ('AWS Athena Reference.html', 'Athena guide'),
+          ('AWS Redshift Reference.html', 'Redshift guide'), ('AWS Kinesis Reference.html', 'Kinesis guide')],
+    questions=[
+        dict(domain='Ingestion',
+             q='Clickstream events must land in S3 within a few minutes, with as little code and operations as possible. Which service fits best?',
+             options=['Amazon Kinesis Data Streams with a custom consumer on EC2', 'Amazon Data Firehose (Kinesis Data Firehose) delivering to S3',
+                      'AWS DMS', 'Amazon SQS with a Lambda function writing each message to S3'], answer=1,
+             explain=('Firehose is fully managed delivery: it buffers by size or time, can convert to Parquet and compress, and writes to S3 '
+                      'without consumer code. Data Streams needs consumers you run; one object per message from Lambda creates millions of tiny files.')),
+        dict(domain='Ingestion',
+             q='You must replicate an on-premises PostgreSQL database to S3 and keep it updated with ongoing changes, with minimal custom code. What should you use?',
+             options=['A nightly pg_dump copied to S3', 'AWS DMS with a full load followed by change data capture (CDC)',
+                      'AWS Glue crawlers pointed at the database', 'Amazon AppFlow'], answer=1,
+             explain='DMS does an initial full load and then streams ongoing changes (CDC) from the source\'s transaction log. A crawler only catalogues schemas; it moves no data.'),
+        dict(domain='Ingestion',
+             q='A Kinesis Data Stream in provisioned mode must accept 5 MB/s of writes. What is the minimum number of shards?',
+             options=['1', '3', '5', '10'], answer=2,
+             explain='Each shard accepts up to 1 MB/s or 1,000 records per second of writes, so 5 MB/s needs at least 5 shards (more if the record rate is the limit).'),
+        dict(domain='Ingestion',
+             q='A Lambda function must run each time a new object is created in an S3 bucket. What is the simplest trigger?',
+             options=['A cron schedule that lists the bucket every minute', 'An S3 event notification (directly or via EventBridge) for object-created events',
+                      'A Glue crawler', 'CloudTrail log file analysis'], answer=1,
+             explain='S3 publishes object-created events that can invoke Lambda directly, or go through EventBridge for filtering and fan-out. Polling adds delay and cost.'),
+        dict(domain='Storage',
+             q='Athena queries on a CSV table in S3 are slow and expensive. Which change reduces both the most?',
+             options=['Store the data as compressed Parquet, partitioned by the columns you filter on (such as date)', 'Increase the Athena query timeout',
+                      'Split the data into many 1 KB files', 'Move the files to S3 Glacier'], answer=0,
+             explain=('Athena charges by data scanned. Columnar Parquet reads only the needed columns, compression shrinks bytes, and partitions '
+                      'let Athena skip whole folders. Tiny files make it slower; Glacier objects cannot be queried directly.')),
+        dict(domain='Storage',
+             q='A table has hourly partitions going back years, and running crawlers or MSCK REPAIR TABLE to register new partitions is slow. Which Athena feature avoids that?',
+             options=['Partition projection', 'Workgroups', 'Query result reuse', 'Federated queries'], answer=0,
+             explain='Partition projection computes partition locations from rules in the table properties, so Athena does not need partitions registered in the Glue Data Catalog.'),
+        dict(domain='Storage',
+             q='Compliance data must be kept for 7 years, is almost never read, and a retrieval time of up to 48 hours is acceptable. Which S3 storage class is cheapest?',
+             options=['S3 Standard-IA', 'S3 One Zone-IA', 'S3 Glacier Instant Retrieval', 'S3 Glacier Deep Archive'], answer=3,
+             explain='Deep Archive is the lowest-cost class, for data accessed rarely, with retrievals within 12 hours (standard) or 48 hours (bulk). Use a lifecycle rule to move objects there automatically.'),
+        dict(domain='Storage',
+             q='Two large Amazon Redshift tables are joined on <code>customer_id</code> in most queries, causing heavy data redistribution. What helps most?',
+             options=['Use DISTSTYLE KEY with customer_id as the distribution key on both tables', 'Use DISTSTYLE ALL on both large tables',
+                      'Add more sort keys', 'Run VACUUM after every query'], answer=0,
+             explain=('With the same distribution key, matching rows of both tables sit on the same slice, so the join needs no redistribution. '
+                      'ALL copies the whole table to every node, which suits small dimension tables, not two large ones.')),
+        dict(domain='Storage',
+             q='What is the most efficient way to load 200 GB of files from S3 into Amazon Redshift?',
+             options=['INSERT statements in batches of 1,000 rows', 'A single COPY command reading many evenly sized, compressed files in parallel',
+                      'Lambda functions inserting one row at a time', 'Unloading to Athena first'], answer=1,
+             explain='COPY loads in parallel across slices. Splitting the input into multiple similar-sized files (ideally a multiple of the slice count) uses every slice.'),
+        dict(domain='Transformation',
+             q='A daily AWS Glue job keeps reprocessing files it has already processed. Which feature lets it pick up only new data?',
+             options=['Glue job bookmarks', 'Glue DataBrew recipes', 'Glue crawlers', 'Increasing the number of DPUs'], answer=0,
+             explain='Job bookmarks persist state about what the job has processed, so the next run reads only new files or rows.'),
+        dict(domain='Transformation',
+             q='An ETL step takes about 40 minutes to run. Why is AWS Lambda a poor fit for it?',
+             options=['Lambda cannot read from S3', 'Lambda functions time out after at most 15 minutes',
+                      'Lambda only supports Node.js', 'Lambda cannot be triggered on a schedule'], answer=1,
+             explain='The maximum Lambda timeout is 15 minutes. Use Glue, EMR, ECS/Fargate or Batch for long-running jobs.'),
+        dict(domain='Transformation',
+             q='You want to query a raw CSV table and write the result as Parquet to a new location, using only SQL in Athena. What do you use?',
+             options=['CREATE TABLE AS SELECT (CTAS) with format = \'PARQUET\'', 'MSCK REPAIR TABLE', 'An Athena view', 'ALTER TABLE … SET LOCATION'], answer=0,
+             explain='CTAS runs the query and writes the result in the format and location you specify, creating a new table over it. A view stores no data.'),
+        dict(domain='Orchestration',
+             q='A pipeline runs three Glue jobs in order, needs retries with back-off and an alert on failure, and the team wants it serverless with a visual workflow. What fits best?',
+             options=['AWS Step Functions', 'A cron job on an EC2 instance', 'Amazon SQS', 'AWS CloudFormation'], answer=0,
+             explain=('Step Functions has native Glue integration that waits for each job, configurable Retry and Catch per step, and a visual console. '
+                      'Amazon MWAA (managed Airflow) is the alternative when the team already uses Airflow DAGs.')),
+        dict(domain='Security',
+             q='Analysts should see only some columns of a Data Catalog table, and only rows for their region. Which service manages that?',
+             options=['AWS Lake Formation', 'S3 bucket policies', 'AWS KMS key policies', 'Amazon Macie'], answer=0,
+             explain='Lake Formation grants permissions on catalog databases and tables down to column, row and cell level, enforced by Athena, Redshift Spectrum, Glue and EMR. Bucket policies work only on whole objects.'),
+        dict(domain='Security',
+             q='Data in S3 must be encrypted at rest with keys your team controls, and every use of the key must be auditable. What should you configure?',
+             options=['SSE-S3', 'SSE-KMS with a customer managed key, with usage logged by CloudTrail',
+                      'Client-side Base64 encoding', 'S3 Object Lock'], answer=1,
+             explain=('SSE-KMS with a customer managed key lets you control the key policy and rotation, and every encrypt and decrypt call appears in CloudTrail. '
+                      'SSE-S3 keys are managed entirely by AWS. Base64 is encoding, not encryption; Object Lock prevents deletion, not reading.')),
+    ],
+)
+
+CERT_SETS = [DATABRICKS, AWS]

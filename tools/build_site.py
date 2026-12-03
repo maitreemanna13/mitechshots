@@ -1548,8 +1548,9 @@ with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'qbank_sql_ou
 QPAGES, QSEARCH = build_questions.build(globals(), questions=SQL_QUESTIONS, outputs=_sql_out)
 from quiz_sql import QUIZ as SQL_QUIZ
 from exercises_sql import EXERCISES as SQL_EXERCISES
+from cert_practice import CERT_SETS
 import build_practice
-PPAGES, _psearch = build_practice.build(globals(), quizzes=[SQL_QUIZ], exercises=SQL_EXERCISES)
+PPAGES, _psearch = build_practice.build(globals(), quizzes=[SQL_QUIZ] + CERT_SETS, exercises=SQL_EXERCISES)
 QSEARCH += _psearch
 QPAGES += PPAGES
 write('index.html', build_home(q))
@@ -1562,8 +1563,8 @@ def build_dashboard():
                     'guides': [g[0] for g in guides_for(t['slug'])]} for t in TRACKS],
         'questions': [{'url': f'questions/sql/{x["slug"]}/', 'title': re.sub(r'<[^>]+>', '', html.unescape(x['q'])),
                        'level': x['level']} for x in SQL_QUESTIONS],
-        'quizzes': [{'slug': SQL_QUIZ['slug'], 'title': SQL_QUIZ['title'], 'url': build_practice.quiz_url(SQL_QUIZ),
-                     'total': len(SQL_QUIZ['questions'])}],
+        'quizzes': [{'slug': z['slug'], 'title': z['title'], 'url': build_practice.quiz_url(z),
+                     'total': len(z['questions'])} for z in [SQL_QUIZ] + CERT_SETS],
         'exercises': [{'slug': e['slug'], 'url': build_practice.ex_url(e), 'title': html.unescape(e['title'])} for e in SQL_EXERCISES],
     }
     data = json.dumps(catalog, ensure_ascii=False, separators=(',', ':')).replace('</', '<\\/')

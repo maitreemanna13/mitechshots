@@ -291,6 +291,23 @@
       result.hidden = true; bar.style.display = ''; update();
       form.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
+    function domains() {
+      var order = [], by = {};
+      Array.prototype.forEach.call(items, function (li) {
+        var d = li.getAttribute('data-domain');
+        if (!d) return;
+        if (!by[d]) { by[d] = { ok: 0, n: 0 }; order.push(d); }
+        by[d].n++;
+        if (li.classList.contains('is-right')) by[d].ok++;
+      });
+      if (!order.length) return '';
+      return '<div class="qz-domains"><h2>Score by topic</h2>' + order.map(function (d) {
+        var pct = Math.round(100 * by[d].ok / by[d].n);
+        return '<div class="qz-dom"><span class="qz-dom-top"><strong>' + d + '</strong><small>' + by[d].ok + ' / ' + by[d].n +
+          (pct < 60 ? ' · revise this' : '') + '</small></span><span class="dash-track" role="progressbar" aria-label="' + d +
+          '" aria-valuemin="0" aria-valuemax="' + by[d].n + '" aria-valuenow="' + by[d].ok + '"><span style="width: ' + pct + '%"></span></span></div>';
+      }).join('') + '</div>';
+    }
     form.addEventListener('submit', function (e) {
       e.preventDefault();
       var left = total - answered();
@@ -312,9 +329,9 @@
       if (P) P.quiz(slug, score, total);
       var pct = Math.round(100 * score / total);
       var msg = pct >= 90 ? 'Excellent: interview ready on these topics.' : pct >= 70 ? 'Good. Read the explanations for the ones you missed.' :
-        pct >= 50 ? 'A fair start. The explanations below show where the traps are.' : 'These are tricky. Work through the explanations, then try again.';
+        pct >= 50 ? 'A fair start. The explanations above show where the traps are.' : 'These are tricky. Work through the explanations, then try again.';
       result.innerHTML = '<p class="qz-score"><strong>' + score + ' / ' + total + '</strong> <span>' + pct + '%</span></p><p>' + msg + '</p>' +
-        (prev ? '<p class="qz-prev">Your best before this attempt: ' + prev.best + ' / ' + prev.total + '.</p>' : '') +
+        (prev ? '<p class="qz-prev">Your best before this attempt: ' + prev.best + ' / ' + prev.total + '.</p>' : '') + domains() +
         '<p class="qz-acts"><button type="button" class="btn btn-rust qz-again">Try again</button> <a class="btn btn-line" href="my-learning.html">My learning</a></p>';
       result.hidden = false; bar.style.display = 'none';
       result.querySelector('.qz-again').addEventListener('click', reset);
