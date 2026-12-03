@@ -9,6 +9,43 @@
     });
   }
 
+  // question pages: copy buttons on code blocks
+  Array.prototype.forEach.call(document.querySelectorAll('.qa-code'), function (box) {
+    var pre = box.querySelector('pre');
+    var b = document.createElement('button');
+    b.type = 'button'; b.className = 'qa-copy'; b.textContent = 'Copy';
+    b.setAttribute('aria-label', 'Copy code to clipboard');
+    b.addEventListener('click', function () {
+      var text = pre.innerText.replace(/\s+$/, '') + '\n';
+      function done(ok) { b.textContent = ok ? 'Copied' : 'Press Ctrl+C'; setTimeout(function () { b.textContent = 'Copy'; }, 1600); }
+      function fallback() {
+        var r = document.createRange(); r.selectNodeContents(pre);
+        var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+        var ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
+        if (ok) sel.removeAllRanges();
+        done(ok);
+      }
+      if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(function () { done(true); }, fallback);
+      else fallback();
+    });
+    box.appendChild(b);
+  });
+
+  // question hub: filter by level
+  var filters = document.querySelectorAll('.qa-filter');
+  Array.prototype.forEach.call(filters, function (btn) {
+    btn.addEventListener('click', function () {
+      var lv = btn.getAttribute('data-level');
+      Array.prototype.forEach.call(filters, function (b) { b.setAttribute('aria-pressed', String(b === btn)); });
+      Array.prototype.forEach.call(document.querySelectorAll('.qa-list li'), function (li) {
+        li.hidden = !!lv && li.getAttribute('data-level') !== lv;
+      });
+      Array.prototype.forEach.call(document.querySelectorAll('.qa-group'), function (g) {
+        g.hidden = !g.querySelector('.qa-list li:not([hidden])');
+      });
+    });
+  });
+
   var input = document.getElementById('guide-search');
   var list = document.getElementById('search-results');
   if (!input || !list || !window.MT_GUIDES) return;
@@ -47,9 +84,9 @@
     });
     function all(hay) { return words.every(function (w) { return w.re.test(hay); }); }
     var G = window.MT_GUIDES;
-    var hits = G.filter(function (g) {
-      return all(norm(g.title + ' ' + g.desc + ' ' + g.topics.join(' ') + ' ' + g.track));
-    }).slice(0, 5);
+    function hit(g) { return all(norm(g.title + ' ' + g.desc + ' ' + g.topics.join(' ') + ' ' + g.track)); }
+    var hits = G.filter(function (g) { return !g.q && hit(g); }).slice(0, 5);
+    var qhits = G.filter(function (g) { return g.q && hit(g); }).slice(0, 5);
     // sections: all words must match the heading or its guide's title, and at least one the heading itself
     var secs = [];
     (window.MT_SECTIONS || []).forEach(function (r) {
@@ -60,11 +97,13 @@
     });
     secs.sort(function (a, b) { return b.score - a.score; });
     secs = secs.slice(0, 8);
-    if (!hits.length && !secs.length) {
+    if (!hits.length && !qhits.length && !secs.length) {
       list.innerHTML = '<li class="empty">Nothing matches "' + esc(q) + '"</li>';
     } else {
       if (hits.length) heading('Guides');
       hits.forEach(function (g) { item(g.key, g.url, g.title, g.track + ' · ' + g.desc, words); });
+      if (qhits.length) heading('Questions');
+      qhits.forEach(function (g) { item(g.key, g.url, g.title, g.track + ' · ' + g.desc, words); });
       if (secs.length) heading('Sections');
       secs.forEach(function (x) { item(x.g.key, x.g.url + '#' + x.r[2], x.r[1], x.g.title + ' · ' + x.g.track, words); });
     }

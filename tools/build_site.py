@@ -263,6 +263,80 @@ img, svg { flex-shrink: 0; }
 .results strong { display: block; }
 .results small { color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .results .empty { padding: 12px; color: var(--muted); }
+/* question bank */
+.qa-wrap { max-width: 900px; padding-top: 28px; padding-bottom: 56px; }
+.qa .crumbs { display: flex; flex-wrap: wrap; gap: 8px; font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-bottom: 18px; }
+.qa .crumbs a { color: var(--rust); text-decoration: none; }
+.qa .crumbs a:hover { text-decoration: underline; }
+.qa-meta { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+.qa-topic { font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.lvl { display: inline-block; flex-shrink: 0; font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; padding: 4px 10px; border-radius: 999px; }
+.lvl-1 { background: #e7ebd5; color: var(--olive); }
+.lvl-2 { background: var(--mustard); color: var(--ink); }
+.lvl-3 { background: var(--rust); color: #fff; }
+.lvl-4 { background: var(--plum); color: #fff; }
+.qa-title { font-size: clamp(30px, 3.4vw, 44px); line-height: 1.1; margin: 0 0 26px; text-wrap: balance; }
+.qa h2 { font-family: var(--serif); font-size: 26px; margin: 40px 0 12px; }
+.qa h3 { font-size: 17px; margin: 26px 0 10px; }
+.qa p, .qa li { font-size: 17px; line-height: 1.7; }
+.qa ul { padding-left: 22px; }
+.qa li { margin-bottom: 8px; }
+.qa code { font: 500 .88em ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--sand); padding: 1px 6px; border-radius: 6px; }
+.qa-scenario { background: var(--paper); border: 1px solid var(--line); border-left: 4px solid var(--plum); border-radius: 16px; padding: 4px 24px 8px; }
+.qa-scenario h2 { font-size: 13px; font-family: var(--sans); font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--plum); margin: 16px 0 4px; }
+.qa-answer { margin-top: 22px; background: var(--lav-soft); border-radius: 16px; padding: 0 24px; }
+.qa-answer summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; padding: 16px 0; font-weight: 700; list-style: none; }
+.qa-answer summary::-webkit-details-marker { display: none; }
+.qa-answer summary span { font-size: 13px; letter-spacing: .12em; text-transform: uppercase; color: var(--plum); }
+.qa-answer summary span::before { content: "+ "; }
+.qa-answer[open] summary span::before { content: "− "; }
+.qa-answer summary small { font-weight: 500; color: var(--muted); font-size: 14px; }
+.qa-answer[open] summary small { display: none; }
+.qa-answer p { margin: 0 0 18px; }
+.qa-note { color: var(--muted); font-size: 15px !important; }
+.qa-code, .qa-out { position: relative; margin: 10px 0 14px; }
+.qa-code pre { margin: 0; background: var(--coffee); color: #fcf8f1; padding: 30px 22px 18px; border-radius: 16px; overflow-x: auto; font: 500 14px/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.qa-code code { background: none; padding: 0; font: inherit; }
+.qa-code .k { color: var(--mustard); } .qa-code .s { color: var(--clay); } .qa-code .c { color: #9a8a74; }
+.qa-lang { position: absolute; top: 9px; left: 22px; font-size: 10.5px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: #9a8a74; }
+.qa-out .qa-lang { position: static; display: block; margin-bottom: 6px; color: var(--muted); }
+.qa-out pre { margin: 0; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 12px 18px; overflow-x: auto; font: 500 14px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.qa-error pre { border-left: 4px solid var(--rust); }
+.qa-table { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }
+.qa-table table { border-collapse: collapse; width: 100%; font-size: 14.5px; }
+.qa-table th { background: var(--lav-soft); text-align: left; font-size: 12px; letter-spacing: .06em; padding: 8px 14px; white-space: nowrap; }
+.qa-table td { padding: 7px 14px; border-top: 1px solid var(--line); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: nowrap; }
+.qa-table tr:nth-child(even) td { background: var(--paper); }
+.qa-copy { position: absolute; top: 8px; right: 10px; font: 700 11px var(--sans); letter-spacing: .1em; text-transform: uppercase; color: #fcf8f1; background: var(--coffee); border: 1px solid rgba(252,248,241,.35); border-radius: 999px; padding: 5px 12px; cursor: pointer; }
+.qa-copy:hover, .qa-copy:focus-visible { border-color: #fcf8f1; }
+.qa-data { margin: 8px 0 4px; }
+.qa-data summary { cursor: pointer; font-weight: 700; color: var(--rust); }
+.qa-mistakes li::marker { color: var(--rust); }
+.qa-rels { display: grid; gap: 10px; }
+.qa-rel { display: flex; gap: 12px; align-items: baseline; padding: 14px 18px; background: var(--paper); border: 1px solid var(--line); border-radius: 14px; text-decoration: none; color: var(--ink); }
+.qa-rel:hover { border-color: var(--rust); }
+.qa-rel strong { font-weight: 600; }
+.qa-guide { margin-top: 36px; color: var(--muted); }
+.qa-guide a, .qa p a { color: var(--rust); }
+.qa-pns { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 24px; }
+.qa-pn { display: block; padding: 14px 18px; border: 1px solid var(--line); border-radius: 14px; text-decoration: none; color: var(--ink); font-weight: 600; line-height: 1.4; }
+.qa-pn small { display: block; font-size: 11px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
+.qa-pn:hover { border-color: var(--rust); }
+.qa-next { text-align: right; }
+.qa-filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 22px 0 8px; }
+.qa-filter { font: 700 12px var(--sans); letter-spacing: .1em; text-transform: uppercase; padding: 9px 16px; border-radius: 999px; border: 1.5px solid var(--line); background: var(--paper); color: var(--ink); cursor: pointer; }
+.qa-filter[aria-pressed="true"] { background: var(--rust); border-color: var(--rust); color: #fff; }
+.qa-group h2 { margin-top: 34px; }
+.qa-list { list-style: none; padding: 0 !important; margin: 0; display: grid; gap: 8px; }
+.qa-list li { margin: 0; }
+.qa-list a { display: flex; gap: 14px; align-items: baseline; padding: 14px 18px; background: var(--paper); border: 1px solid var(--line); border-radius: 14px; text-decoration: none; color: var(--ink); font-weight: 600; }
+.qa-list a:hover { border-color: var(--rust); }
+.qa-list .lvl { min-width: 104px; text-align: center; }
+@media (max-width: 700px) {
+  .qa-pns { grid-template-columns: 1fr; } .qa-next { text-align: left; }
+  .qa-list a, .qa-rel { flex-direction: column; gap: 8px; } .qa-list .lvl { min-width: 0; }
+  .qa p, .qa li { font-size: 16px; }
+}
 .results .group { padding: 10px 12px 4px; font-size: 11.5px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
 .results mark { background: #f3d98b; color: inherit; border-radius: 3px; padding: 0 1px; }
 
@@ -382,6 +456,43 @@ SITE_JS = '''// MiTechShots site script (generated by build_site.py)
     });
   }
 
+  // question pages: copy buttons on code blocks
+  Array.prototype.forEach.call(document.querySelectorAll('.qa-code'), function (box) {
+    var pre = box.querySelector('pre');
+    var b = document.createElement('button');
+    b.type = 'button'; b.className = 'qa-copy'; b.textContent = 'Copy';
+    b.setAttribute('aria-label', 'Copy code to clipboard');
+    b.addEventListener('click', function () {
+      var text = pre.innerText.replace(/\\s+$/, '') + '\\n';
+      function done(ok) { b.textContent = ok ? 'Copied' : 'Press Ctrl+C'; setTimeout(function () { b.textContent = 'Copy'; }, 1600); }
+      function fallback() {
+        var r = document.createRange(); r.selectNodeContents(pre);
+        var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+        var ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
+        if (ok) sel.removeAllRanges();
+        done(ok);
+      }
+      if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(function () { done(true); }, fallback);
+      else fallback();
+    });
+    box.appendChild(b);
+  });
+
+  // question hub: filter by level
+  var filters = document.querySelectorAll('.qa-filter');
+  Array.prototype.forEach.call(filters, function (btn) {
+    btn.addEventListener('click', function () {
+      var lv = btn.getAttribute('data-level');
+      Array.prototype.forEach.call(filters, function (b) { b.setAttribute('aria-pressed', String(b === btn)); });
+      Array.prototype.forEach.call(document.querySelectorAll('.qa-list li'), function (li) {
+        li.hidden = !!lv && li.getAttribute('data-level') !== lv;
+      });
+      Array.prototype.forEach.call(document.querySelectorAll('.qa-group'), function (g) {
+        g.hidden = !g.querySelector('.qa-list li:not([hidden])');
+      });
+    });
+  });
+
   var input = document.getElementById('guide-search');
   var list = document.getElementById('search-results');
   if (!input || !list || !window.MT_GUIDES) return;
@@ -420,9 +531,9 @@ SITE_JS = '''// MiTechShots site script (generated by build_site.py)
     });
     function all(hay) { return words.every(function (w) { return w.re.test(hay); }); }
     var G = window.MT_GUIDES;
-    var hits = G.filter(function (g) {
-      return all(norm(g.title + ' ' + g.desc + ' ' + g.topics.join(' ') + ' ' + g.track));
-    }).slice(0, 5);
+    function hit(g) { return all(norm(g.title + ' ' + g.desc + ' ' + g.topics.join(' ') + ' ' + g.track)); }
+    var hits = G.filter(function (g) { return !g.q && hit(g); }).slice(0, 5);
+    var qhits = G.filter(function (g) { return g.q && hit(g); }).slice(0, 5);
     // sections: all words must match the heading or its guide's title, and at least one the heading itself
     var secs = [];
     (window.MT_SECTIONS || []).forEach(function (r) {
@@ -433,11 +544,13 @@ SITE_JS = '''// MiTechShots site script (generated by build_site.py)
     });
     secs.sort(function (a, b) { return b.score - a.score; });
     secs = secs.slice(0, 8);
-    if (!hits.length && !secs.length) {
+    if (!hits.length && !qhits.length && !secs.length) {
       list.innerHTML = '<li class="empty">Nothing matches "' + esc(q) + '"</li>';
     } else {
       if (hits.length) heading('Guides');
       hits.forEach(function (g) { item(g.key, g.url, g.title, g.track + ' · ' + g.desc, words); });
+      if (qhits.length) heading('Questions');
+      qhits.forEach(function (g) { item(g.key, g.url, g.title, g.track + ' \u00b7 ' + g.desc, words); });
       if (secs.length) heading('Sections');
       secs.forEach(function (x) { item(x.g.key, x.g.url + '#' + x.r[2], x.r[1], x.g.title + ' · ' + x.g.track, words); });
     }
@@ -901,7 +1014,7 @@ def footer():
         ('SQL Interview Questions Reference.html', 'SQL interview traps'),
         ('DE Interview Questions Reference.html', 'DE interview questions'),
         ('Data Modelling Reference.html', 'Data modelling'),
-        ('dbt Reference.html', 'dbt on Databricks')))
+        ('dbt Reference.html', 'dbt on Databricks'))) + '<li><a href="questions/sql/">SQL question bank</a></li>'
     return f"""<footer class="site-footer">
   <div class="container">
     <div class="grid">
@@ -1055,13 +1168,15 @@ def build_home(qcount):
 <script src="assets/search-sections.js?v={SECTIONS_V}" defer></script>
 {footer()}"""
 
+QSEARCH = []   # question-bank entries, filled in before the home page is built
+
 def search_index():
     out = []
     for f, title, desc, topics, tracks in (g[:5] for g in GUIDES):
         t = TRACK[tracks[0]]
         out.append(dict(title=html.unescape(title), desc=html.unescape(desc), topics=topics, url=url(f),
                         track=html.unescape(t['name']), key=t['key']))
-    return out
+    return out + QSEARCH   # guides first: MT_SECTIONS refers to guides by position
 
 def strip_tags(x):
     return re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', '', x))).strip()
@@ -1080,6 +1195,13 @@ def section_index():
     return rows
 
 # ---------------------------------------------------------------- track pages
+QBANK_BANNER = '''<section class="section" style="padding-bottom: 0;">
+    <div class="container"><a class="qa-rel" href="questions/sql/" style="padding: 22px 26px;">
+      <span class="lvl lvl-2">New</span><span><strong style="font-size: 19px;">SQL question bank</strong><br>
+      <span style="color: var(--muted);">One page per question: scenario, interview answer, explanation, tested SQL,
+      production notes and common mistakes.</span></span></a></div>
+  </section>'''
+
 def build_track(t):
     gs = guides_for(t['slug'])
     groups = []
@@ -1118,6 +1240,7 @@ def build_track(t):
       </div>
     </div>
   </section>
+  {QBANK_BANNER if t['slug'] == 'interview-prep' else ''}
   <section class="section" id="guides">
     <div class="container">
       <div class="section-head"><div><span class="kicker">In this track</span><h2 class="display">{len(gs)} guide{"s" if len(gs) != 1 else ""}</h2></div>
@@ -1388,6 +1511,11 @@ write('assets/guide.js', GUIDE_JS)
 write('assets/site.css', SITE_CSS)
 write('assets/site.js', SITE_JS)
 write('assets/auth.js', AUTH_JS)
+from qbank_sql import QUESTIONS as SQL_QUESTIONS
+import build_questions
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'qbank_sql_out.json'), encoding='utf-8') as _fh:
+    _sql_out = json.load(_fh)
+QPAGES, QSEARCH = build_questions.build(globals(), questions=SQL_QUESTIONS, outputs=_sql_out)
 write('index.html', build_home(q))
 for t in TRACKS:
     write(t['slug'] + '.html', build_track(t))
@@ -1401,6 +1529,8 @@ write('sitemap.xml', '<?xml version="1.0" encoding="UTF-8"?>\n'
       '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
       + ''.join(f'  <url><loc>{BASE_URL}{pg}</loc><lastmod>{git_date(src)}</lastmod></url>\n' for pg, src in
                 zip(pages, ['index.html'] + [f"{t['slug']}.html" for t in TRACKS] + [g[0] for g in GUIDES]))
+      + ''.join(f'  <url><loc>{BASE_URL}{pg}</loc><lastmod>{git_date(src)}</lastmod></url>\n' for pg, src in QPAGES)
       + '</urlset>\n')
 write('robots.txt', f'User-agent: *\nAllow: /\n\nSitemap: {BASE_URL}sitemap.xml\n')
-print('wrote home, tracks, assets, sitemap (%d urls);' % len(pages), q, 'interview questions')
+print('wrote home, tracks, assets, sitemap (%d urls);' % (len(pages) + len(QPAGES)), q, 'interview questions;',
+      len(QPAGES) - 1, 'question pages')
