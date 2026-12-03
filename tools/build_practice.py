@@ -3,7 +3,7 @@
 Called from build_site.py with its globals. Pages use <base href="/"> like the question bank.
 PRACTICE_JS is appended to site.js and PRACTICE_CSS to site.css; quiz scores go through MT_P.quiz().
 """
-import html, json, random, zlib
+import html, json, random, re, zlib
 
 HUB = 'practice/'
 CALC = 'practice/spark-cluster-sizing/'
@@ -20,6 +20,22 @@ def quiz_options(quiz, n, q):
 
 def esc(s):
     return html.escape(s, quote=True)
+
+_PY_KW = ('False None True and as assert break class continue def del elif else except finally for from global if import in '
+          'is lambda nonlocal not or pass raise return try while with yield print len range sorted sum max min list dict set '
+          'tuple int str type super isinstance').split()
+_PY_TOKEN = re.compile(r"(#[^\n]*)|('(?:[^'\\\n]|\\.)*'|\"(?:[^\"\\\n]|\\.)*\")|(@\w+)|\b(" + '|'.join(_PY_KW) + r")\b")
+
+def highlight_py(code):
+    """Tiny build-time Python highlighter: comments, strings, decorators, keywords/builtins. Escapes the rest."""
+    out, pos = [], 0
+    for m in _PY_TOKEN.finditer(code):
+        out.append(html.escape(code[pos:m.start()]))
+        cls = 'c' if m.group(1) else 's' if m.group(2) else 'k'
+        out.append(f'<span class="{cls}">{html.escape(m.group(0))}</span>')
+        pos = m.end()
+    out.append(html.escape(code[pos:]))
+    return ''.join(out)
 
 def build(ns, quizzes, exercises=()):
     head, header, footer, ld, breadcrumb_ld = ns['head'], ns['header'], ns['footer'], ns['ld'], ns['breadcrumb_ld']
@@ -49,8 +65,9 @@ def build(ns, quizzes, exercises=()):
         for n, q in enumerate(qs, 1):
             options, answer = quiz_options(quiz, n, q)
             assert len(set(options)) == len(options), (quiz['slug'], n)
+            mono = ' qz-mono' if q.get('mono') else ''
             opts = ''.join(
-                f'<label class="qz-opt"><input type="radio" name="q{n}" value="{i}"><span>{esc(o)}</span></label>'
+                f'<label class="qz-opt{mono}"><input type="radio" name="q{n}" value="{i}"><span>{esc(o)}</span></label>'
                 for i, o in enumerate(options))
             verified = ('<p class="qz-ver">Answer checked by running the query in '
                         f'{"SQLite" if q.get("check", {}).get("engine") == "sqlite" else "DuckDB"}.</p>') if q.get('check') else ''
@@ -58,7 +75,9 @@ def build(ns, quizzes, exercises=()):
             items.append(
                 f'<li class="qz-q" data-answer="{answer}"' + (f' data-domain="{esc(dom)}"' if dom else '') + '>'
                 f'<fieldset><legend><span class="qz-n">Question {n} of {len(qs)}' + (f' · {esc(dom)}' if dom else '') + '</span>'
-                f'<span class="qz-text">{q["q"]}</span></legend><div class="qz-opts">{opts}</div></fieldset>'
+                f'<span class="qz-text">{q["q"]}</span></legend>' +
+                (f'<div class="qa-code qz-code"><span class="qa-lang">Python</span><pre><code>{highlight_py(q["code"])}</code></pre></div>' if q.get('code') else '') +
+                f'<div class="qz-opts">{opts}</div></fieldset>'
                 f'<div class="qz-exp" hidden><p class="qz-verdict"></p><p>{q["explain"]}</p>{verified}</div></li>')
         cert = bool(quiz.get('disclaimer'))
         desc = (f'{quiz["title"]}: {len(qs)} original multiple-choice questions with explanations'
@@ -82,7 +101,7 @@ def build(ns, quizzes, exercises=()):
       <div class="qz-result" hidden tabindex="-1"></div>
     </form>
     <noscript><p>The quiz needs JavaScript to mark your answers.</p></noscript>
-    <p class="qa-guide">Revise the topics in the {more_html}{'' if cert else ', or work through the <a href="questions/sql/">SQL question bank</a>'}.</p>
+    <p class="qa-guide">Revise the topics in the {more_html}{', or work through the <a href="questions/sql/">SQL question bank</a>' if quiz.get('about', 'SQL') == 'SQL' else ''}.</p>
   </div>
 </main>"""
         ld_obj = {'@context': 'https://schema.org', '@type': 'Quiz', 'name': quiz['title'], 'description': desc,
@@ -151,30 +170,47 @@ def build(ns, quizzes, exercises=()):
         search += ex_search
 
     # ------------------------------------------------------------------------------------------- hub
-    cards = ''
+    def group(qz):
+        return 'cert' if qz.get('disclaimer') else 'python' if qz.get('about') == 'Python' else 'sql'
+
+    def quiz_card(qz, badge, cls, blurb):
+        return (f'<a class="pr-card" href="{quiz_url(qz)}"><span class="lvl {cls}">{badge}</span><strong>{qz["title"].split(":")[0]}</strong>'
+                f'<span>{blurb}</span>'
+                f'<small data-quiz-best="{qz["slug"]}" data-total="{len(qz["questions"])}">Not taken yet</small></a>')
+
+    def section(title, note, cards, tag=''):
+        tag_html = f' <small>{tag}</small>' if tag else ''
+        return (f'<h2 class="pr-h2">{title}{tag_html}</h2>' + (f'<p class="qa-note">{note}</p>' if note else '') +
+                f'<div class="pr-cards">{cards}</div>')
+
+    sql_cards = ''
     if exercises:
-        cards += (f'<a class="pr-card" href="{EX_HUB}"><span class="lvl lvl-4">Run SQL</span><strong>SQL exercises</strong>'
-                  f'<span>{len(exercises)} problems you solve by writing a real query. It runs in your browser and is checked '
-                  'against the expected result.</span>'
-                  f'<small data-ex-solved data-total="{len(exercises)}">0 of {len(exercises)} solved</small></a>')
-    cards += ''.join(
-        f'<a class="pr-card" href="{quiz_url(qz)}"><span class="lvl lvl-2">Quiz</span><strong>{qz["title"]}</strong>'
-        f'<span>{len(qz["questions"])} questions with explanations. Answers to “what does this return” questions were checked by running them.</span>'
-        f'<small data-quiz-best="{qz["slug"]}" data-total="{len(qz["questions"])}">Not taken yet</small></a>' for qz in quizzes if not qz.get('disclaimer'))
-    cards += (f'<a class="pr-card" href="{CALC}"><span class="lvl lvl-1">Calculator</span><strong>Spark cluster sizing</strong>'
-              '<span>From data size and target runtime to cores, workers and executor settings for Databricks and YARN/EMR.</span>'
-              '<small>Formulas shown</small></a>'
-              '<a class="pr-card" href="questions/sql/"><span class="lvl lvl-3">Question bank</span><strong>SQL interview questions</strong>'
-              '<span>Scenario, interview answer, explanation and tested SQL for each question. Mark them done as you go.</span>'
-              '<small>Progress saved in My learning</small></a>')
-    certs = [qz for qz in quizzes if qz.get('disclaimer')]
-    cert_section = ('<h2 class="pr-h2">Certification practice <small>Unofficial</small></h2>'
-                    '<p class="qa-note">Original questions written by MiTechShots for revision. They are not real exam questions, and '
-                    'MiTechShots is not affiliated with the exam providers.</p><div class="pr-cards">' + ''.join(
-        f'<a class="pr-card" href="{quiz_url(qz)}"><span class="lvl lvl-2">Unofficial</span><strong>{qz["title"].split(":")[0]}</strong>'
-        f'<span>{len(qz["questions"])} scenario questions with explanations and a score per topic.</span>'
-        f'<small data-quiz-best="{qz["slug"]}" data-total="{len(qz["questions"])}">Not taken yet</small></a>' for qz in certs) + '</div>') if certs else ''
-    desc = ('Free practice for data interviews: SQL exercises that run in your browser, quizzes with explanations, '
+        sql_cards += (f'<a class="pr-card" href="{EX_HUB}"><span class="lvl lvl-4">Run SQL</span><strong>SQL exercises</strong>'
+                      f'<span>{len(exercises)} problems you solve by writing a real query. It runs in your browser and is checked '
+                      'against the expected result.</span>'
+                      f'<small data-ex-solved data-total="{len(exercises)}">0 of {len(exercises)} solved</small></a>')
+    sql_cards += ''.join(quiz_card(qz, 'Quiz', 'lvl-2', f'{len(qz["questions"])} questions with explanations. Answers to '
+                                   '“what does this return” questions were checked by running them.')
+                         for qz in quizzes if group(qz) == 'sql')
+    sql_cards += ('<a class="pr-card" href="questions/sql/"><span class="lvl lvl-3">Question bank</span><strong>SQL interview questions</strong>'
+                  '<span>Scenario, interview answer, explanation and tested SQL for each question. Mark them done as you go.</span>'
+                  '<small>Progress saved in My learning</small></a>')
+    py_cards = ''.join(quiz_card(qz, 'Practice set', 'lvl-2', f'{len(qz["questions"])} questions, mostly “what does this print”, '
+                                 'each checked by running the code. Score per topic.')
+                       for qz in quizzes if group(qz) == 'python')
+    spark_cards = (f'<a class="pr-card" href="{CALC}"><span class="lvl lvl-1">Calculator</span><strong>Spark cluster sizing</strong>'
+                   '<span>From data size and target runtime to cores, workers and executor settings for Databricks and YARN/EMR.</span>'
+                   '<small>Formulas shown</small></a>')
+    cert_cards = ''.join(quiz_card(qz, 'Unofficial', 'lvl-2', f'{len(qz["questions"])} scenario questions with explanations and a score per topic.')
+                         for qz in quizzes if group(qz) == 'cert')
+    sections = section('SQL', '', sql_cards)
+    if py_cards:
+        sections += section('Python', '', py_cards)
+    sections += section('Spark', '', spark_cards)
+    if cert_cards:
+        sections += section('Certification practice', 'Original questions written by MiTechShots for revision. They are not real exam '
+                            'questions, and MiTechShots is not affiliated with the exam providers.', cert_cards, 'Unofficial')
+    desc = ('Free practice for data interviews: SQL exercises that run in your browser, SQL and Python practice sets with explanations, '
             'a Spark cluster sizing calculator, an SQL question bank and unofficial certification practice.')
     body = f"""
 <main id="main" class="qa">
@@ -182,10 +218,9 @@ def build(ns, quizzes, exercises=()):
     {crumbs_html([('Home', '')])}
     <span class="kicker">Practice</span>
     <h1 class="display qa-title">Practise what you read</h1>
-    <p class="lead">Write real SQL, test yourself with short quizzes and work through sizing problems. Everything is free, needs no account
+    <p class="lead">Write real SQL, test your Python and work through sizing problems. Everything is free, needs no account
       and saves your scores in this browser; see them on <a href="my-learning.html">My learning</a>.</p>
-    <div class="pr-cards">{cards}</div>
-    {cert_section}
+    {sections}
   </div>
 </main>"""
     ld_obj = {'@context': 'https://schema.org', '@type': 'CollectionPage', 'name': 'Practice', 'description': desc,
@@ -415,6 +450,9 @@ PRACTICE_CSS = r'''
 .qz-acts .btn { border: 0; cursor: pointer; font-family: var(--sans); }
 .qz-acts .btn-line { border: 2px solid currentColor; }
 
+.qz-code { margin: 4px 0 14px; }
+.qz-code pre { font-size: 14px; padding: 28px 20px 16px; }
+.qz-mono span { font: 500 14.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; }
 .qz-disclaimer { background: var(--paper); border: 1px solid var(--line); border-left: 4px solid var(--mustard); border-radius: 12px; padding: 12px 16px; font-size: 14.5px !important; color: var(--muted); margin: 0 0 24px; }
 .qz-disclaimer strong { color: var(--ink); }
 .qz-domains { margin-top: 18px; display: grid; gap: 12px; }

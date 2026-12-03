@@ -1549,8 +1549,9 @@ QPAGES, QSEARCH = build_questions.build(globals(), questions=SQL_QUESTIONS, outp
 from quiz_sql import QUIZ as SQL_QUIZ
 from exercises_sql import EXERCISES as SQL_EXERCISES
 from cert_practice import CERT_SETS
+from quiz_python import PYTHON_SETS
 import build_practice
-PPAGES, _psearch = build_practice.build(globals(), quizzes=[SQL_QUIZ] + CERT_SETS, exercises=SQL_EXERCISES)
+PPAGES, _psearch = build_practice.build(globals(), quizzes=[SQL_QUIZ] + PYTHON_SETS + CERT_SETS, exercises=SQL_EXERCISES)
 QSEARCH += _psearch
 QPAGES += PPAGES
 write('index.html', build_home(q))
@@ -1564,7 +1565,7 @@ def build_dashboard():
         'questions': [{'url': f'questions/sql/{x["slug"]}/', 'title': re.sub(r'<[^>]+>', '', html.unescape(x['q'])),
                        'level': x['level']} for x in SQL_QUESTIONS],
         'quizzes': [{'slug': z['slug'], 'title': z['title'], 'url': build_practice.quiz_url(z),
-                     'total': len(z['questions'])} for z in [SQL_QUIZ] + CERT_SETS],
+                     'total': len(z['questions'])} for z in [SQL_QUIZ] + PYTHON_SETS + CERT_SETS],
         'exercises': [{'slug': e['slug'], 'url': build_practice.ex_url(e), 'title': html.unescape(e['title'])} for e in SQL_EXERCISES],
     }
     data = json.dumps(catalog, ensure_ascii=False, separators=(',', ':')).replace('</', '<\\/')

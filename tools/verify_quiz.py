@@ -44,3 +44,27 @@ assert con.execute("SELECT r FROM (SELECT salary, RANK() OVER (ORDER BY salary D
 con.execute("CREATE TABLE e (x INT);")
 assert con.execute("SELECT SUM(x) FROM e GROUP BY x").fetchall() == []
 print(f'{checked} of {len(QUIZ["questions"])} answers verified by running the query; explanation claims OK')
+
+# ---------------------------------------------------------------- Python practice sets
+import subprocess
+from quiz_python import PYTHON_SETS
+for qs in PYTHON_SETS:
+    ran = 0
+    for n, q in enumerate(qs['questions'], 1):
+        assert 0 <= q['answer'] < len(q['options']) and len(set(q['options'])) == len(q['options']), (qs['slug'], n)
+        if not q.get('run'):
+            continue
+        p = subprocess.run([sys.executable, '-c', q['code']], capture_output=True, text=True, timeout=60)
+        want = q['options'][q['answer']]
+        if q.get('error'):
+            last = p.stderr.strip().splitlines()[-1] if p.stderr.strip() else ''
+            assert p.returncode != 0 and last.startswith(q['error']), (qs['slug'], n, last)
+            assert want.startswith(q['error']), (qs['slug'], n, want)
+        else:
+            assert p.returncode == 0, (qs['slug'], n, p.stderr)
+            got = p.stdout.strip()
+            assert got == want, f'{qs["slug"]} question {n}: code prints {got!r}, key says {want!r}'
+            others = [o for i, o in enumerate(q['options']) if i != q['answer']]
+            assert got not in others, (qs['slug'], n)
+        ran += 1
+    print(f'{qs["slug"]}: {ran} of {len(qs["questions"])} answers verified by running the code')
