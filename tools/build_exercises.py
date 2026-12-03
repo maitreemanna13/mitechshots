@@ -165,7 +165,8 @@ EX_JS = r'''
     if (solved[li.getAttribute('data-ex')]) { li.classList.add('is-done'); li.querySelector('.dash-tick').textContent = '✓'; }
   });
   Array.prototype.forEach.call(document.querySelectorAll('[data-ex-solved]'), function (el) {
-    var n = Object.keys(solved).length, total = +el.getAttribute('data-total');
+    var prefix = el.getAttribute('data-prefix') || '', total = +el.getAttribute('data-total');
+    var n = Object.keys(solved).filter(function (k) { return prefix ? k.indexOf(prefix) === 0 : k.indexOf(':') < 0; }).length;
     el.textContent = Math.min(n, total) + ' of ' + total + ' solved';
   });
 
@@ -329,6 +330,7 @@ EX_CSS = r'''
 .sx-why { margin-top: 10px; padding: 4px 22px 10px; background: var(--paper); border: 1px solid var(--olive); border-radius: 16px; }
 .sx-why h2 { margin-top: 16px !important; font-size: 22px !important; }
 .sx-progress { font-weight: 700; color: var(--rust); letter-spacing: .06em; text-transform: uppercase; font-size: 13px !important; }
+.sx-list { padding-left: 0 !important; }
 .sx-list a { flex-wrap: wrap !important; }
 .sx-list a strong { flex: 1 1 220px; }
 @media (max-width: 560px) { .sx-editor { font-size: 14px; padding: 14px; } .sx-acts .btn { flex: 1 1 auto; justify-content: center; } }

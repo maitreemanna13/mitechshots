@@ -230,6 +230,8 @@
            : 'Not taken yet') + '</small></a></li>';
     }).join('') + (C.exercises && C.exercises.length ? '<li><a href="practice/sql-exercises/"><small>Exercises</small><strong>SQL exercises</strong><small>' +
       C.exercises.filter(function (x) { return d.ex[x.slug]; }).length + ' of ' + C.exercises.length + ' solved</small></a></li>' : '') +
+      (C.pyexercises && C.pyexercises.length ? '<li><a href="practice/python/exercises/"><small>Exercises</small><strong>Python exercises</strong><small>' +
+      C.pyexercises.filter(function (x) { return d.ex[x.slug]; }).length + ' of ' + C.pyexercises.length + ' solved</small></a></li>' : '') +
       '<li><a href="practice/"><small>Practice</small><strong>All quizzes and calculators</strong></a></li></ul></section>';
 
     var qs = C.questions.map(function (q) {
@@ -447,7 +449,8 @@
     if (solved[li.getAttribute('data-ex')]) { li.classList.add('is-done'); li.querySelector('.dash-tick').textContent = '✓'; }
   });
   Array.prototype.forEach.call(document.querySelectorAll('[data-ex-solved]'), function (el) {
-    var n = Object.keys(solved).length, total = +el.getAttribute('data-total');
+    var prefix = el.getAttribute('data-prefix') || '', total = +el.getAttribute('data-total');
+    var n = Object.keys(solved).filter(function (k) { return prefix ? k.indexOf(prefix) === 0 : k.indexOf(':') < 0; }).length;
     el.textContent = Math.min(n, total) + ' of ' + total + ' solved';
   });
 
@@ -573,6 +576,127 @@
   });
   box.querySelector('.sx-reset').addEventListener('click', function () {
     if (editor.value !== starter && !window.confirm('Replace your query with the starter text?')) return;
+    editor.value = starter; saveDraft(); out.innerHTML = ''; status.textContent = ''; editor.focus();
+  });
+})();
+
+/* Python exercises: run the learner's function in Pyodide (module worker, loaded on first Run) against the tests */
+(function () {
+  var P = window.MT_P;
+  var box = document.querySelector('.px[data-pyex]');
+  if (!box) return;
+  var ex = JSON.parse(box.getAttribute('data-pyex'));
+  var editor = box.querySelector('.sx-editor'), out = box.querySelector('.sx-out'), status = box.querySelector('.sx-status');
+  var runBtn = box.querySelector('.sx-run'), badge = document.querySelector('.sx-badge'), why = document.querySelector('.sx-why');
+  var starter = editor.value, DRAFTS = 'mt_sx_drafts_v1';
+  function solved() { var d = P ? P.data() : null; return (d && d.ex) || {}; }
+  function drafts() { try { return JSON.parse(localStorage.getItem(DRAFTS) || '{}') || {}; } catch (e) { return {}; } }
+  function saveDraft() { try { var d = drafts(); if (editor.value === starter) delete d[ex.slug]; else d[ex.slug] = editor.value; localStorage.setItem(DRAFTS, JSON.stringify(d)); } catch (e) {} }
+  if (drafts()[ex.slug]) editor.value = drafts()[ex.slug];
+  if (solved()[ex.slug]) badge.hidden = false;
+  var draftTimer = null;
+  editor.addEventListener('input', function () { clearTimeout(draftTimer); draftTimer = setTimeout(saveDraft, 400); });
+  editor.addEventListener('keydown', function (e) {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); run(); return; }
+    if (e.key === 'Escape') { editor.setAttribute('data-esc', '1'); return; }
+    if (e.key === 'Tab' && !e.shiftKey && !e.altKey) {
+      if (editor.getAttribute('data-esc') === '1') { editor.removeAttribute('data-esc'); return; }
+      e.preventDefault();
+      editor.setRangeText('    ', editor.selectionStart, editor.selectionEnd, 'end');
+    } else if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
+      // keep the current indentation, and indent one more level after a colon
+      var s = editor.selectionStart, v = editor.value, lineStart = v.lastIndexOf('\n', s - 1) + 1;
+      var line = v.slice(lineStart, s), indent = (line.match(/^\s*/) || [''])[0];
+      if (/:\s*$/.test(line)) indent += '    ';
+      e.preventDefault();
+      editor.setRangeText('\n' + indent, s, editor.selectionEnd, 'end');
+      editor.dispatchEvent(new Event('input'));
+    }
+  });
+
+  // ---- worker
+  var worker = null, workerReady = null, seq = 0, pending = {};
+  function getWorker() {
+    if (worker) return workerReady;
+    worker = new Worker('assets/py-worker.mjs', { type: 'module' });
+    workerReady = new Promise(function (resolve) {
+      worker.onmessage = function (e) {
+        if ('ready' in e.data) { resolve(e.data); return; }
+        var cb = pending[e.data.id]; if (cb) { delete pending[e.data.id]; cb(e.data); }
+      };
+      worker.onerror = function (err) {
+        resolve({ ready: false, error: 'The Python engine could not start in this browser.' });
+        Object.keys(pending).forEach(function (k) { var cb = pending[k]; delete pending[k]; cb({ error: 'The Python engine stopped.' }); });
+        worker = null;
+      };
+    });
+    return workerReady;
+  }
+  function kill() { if (worker) { worker.terminate(); worker = null; workerReady = null; } }
+  function call(msg, ms) {
+    return new Promise(function (resolve) {
+      var id = ++seq, w = worker;
+      var t = setTimeout(function () {
+        if (!pending[id]) return;
+        delete pending[id]; kill();
+        resolve({ error: 'Stopped after ' + Math.round(ms / 1000) + ' seconds. Is there an infinite loop or runaway recursion?' });
+      }, ms);
+      pending[id] = function (d) { clearTimeout(t); resolve(d); };
+      msg.id = id;
+      w.postMessage(msg);
+    });
+  }
+
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function verdict(ok, title, detail) {
+    return '<div class="sx-verdict ' + (ok ? 'is-ok' : 'is-bad') + '"><strong>' + title + '</strong>' + (detail ? '<span>' + detail + '</span>' : '') + '</div>';
+  }
+  var busy = false;
+  function run() {
+    if (busy) return;
+    var code = editor.value;
+    busy = true; runBtn.disabled = true;
+    status.textContent = worker ? 'Running…' : 'Loading Python (about 13 MB the first time, then cached)…';
+    var t0 = Date.now();
+    getWorker().then(function (st) {
+      if (!st.ready) return { error: st.error || 'The Python engine could not start.' };
+      status.textContent = 'Running…'; t0 = Date.now();
+      return call({ code: code, fn: ex.fn, tests: ex.tests, expected: ex.expected }, 10000);
+    }).then(function (r) {
+      busy = false; runBtn.disabled = false;
+      if (r.error) { status.textContent = ''; out.innerHTML = verdict(false, 'Error', esc(r.error)); return; }
+      var res = JSON.parse(r.result);
+      status.textContent = 'Ran in ' + (Date.now() - t0) + ' ms';
+      var stdout = res.stdout ? '<div class="qa-out"><span class="qa-lang">Printed output</span><pre>' + esc(res.stdout) + '</pre></div>' : '';
+      if (res.error) { out.innerHTML = verdict(false, 'Your code did not run', esc(res.error)) + stdout; return; }
+      var passed = res.tests.filter(function (t) { return t.ok; }).length, total = res.tests.length;
+      var rows = res.tests.map(function (t, i) {
+        var got = 'raises' in t ? esc(t.message || t.raises) : esc(t.repr);
+        return '<tr class="' + (t.ok ? 'px-pass' : 'px-fail') + '"><td>' + (t.ok ? '✓' : '✗') + '</td><td data-label="Call"><code>' + esc(ex.calls[i]) + '</code></td><td data-label="Expected"><code>' +
+          esc(ex.expectedRepr[i]) + '</code></td><td data-label="Your result"><code>' + got + '</code></td></tr>';
+      }).join('');
+      var table = '<div class="qa-table sx-table px-results"><table><thead><tr><th></th><th>Call</th><th>Expected</th><th>Your result</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+      if (passed === total) {
+        out.innerHTML = verdict(true, '✓ All ' + total + ' tests passed!', 'Nice work.') + table + stdout;
+        if (P && P.solve) P.solve(ex.slug);
+        badge.hidden = false; why.hidden = false;
+      } else {
+        out.innerHTML = verdict(false, passed + ' of ' + total + ' tests passed.', 'Check the failing rows below. A hint may help.') + table + stdout;
+      }
+    });
+  }
+  runBtn.addEventListener('click', run);
+  editor.addEventListener('focus', function () { if (!worker) getWorker(); }, { once: true });
+
+  var hints = box.querySelectorAll('.sx-hints li'), hintBtn = box.querySelector('.sx-hint'), shown = 0;
+  if (!hints.length) hintBtn.hidden = true;
+  hintBtn.addEventListener('click', function () {
+    if (shown < hints.length) hints[shown++].hidden = false;
+    hintBtn.textContent = shown < hints.length ? 'Another hint' : 'No more hints';
+    hintBtn.disabled = shown >= hints.length;
+  });
+  box.querySelector('.sx-reset').addEventListener('click', function () {
+    if (editor.value !== starter && !window.confirm('Replace your code with the starter code?')) return;
     editor.value = starter; saveDraft(); out.innerHTML = ''; status.textContent = ''; editor.focus();
   });
 })();

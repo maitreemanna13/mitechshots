@@ -37,7 +37,7 @@ def highlight_py(code):
     out.append(html.escape(code[pos:]))
     return ''.join(out)
 
-def build(ns, quizzes, exercises=()):
+def build(ns, quizzes, exercises=(), py_exercises=()):
     head, header, footer, ld, breadcrumb_ld = ns['head'], ns['header'], ns['footer'], ns['ld'], ns['breadcrumb_ld']
     SITE, BASE_URL, ORG, write, url = ns['SITE'], ns['BASE_URL'], ns['ORG'], ns['write'], ns['url']
     pages, search = [], []
@@ -169,6 +169,11 @@ def build(ns, quizzes, exercises=()):
         pages += ex_pages
         search += ex_search
 
+    if py_exercises:
+        px_pages, px_search = build_py_exercises(ns, py_exercises, crumbs_html, finish, base_crumbs, highlight_py)
+        pages += px_pages
+        search += px_search
+
     # ------------------------------------------------------------------------------------------- hub
     def group(qz):
         return 'cert' if qz.get('disclaimer') else 'python' if qz.get('about') == 'Python' else 'sql'
@@ -195,7 +200,13 @@ def build(ns, quizzes, exercises=()):
     sql_cards += ('<a class="pr-card" href="questions/sql/"><span class="lvl lvl-3">Question bank</span><strong>SQL interview questions</strong>'
                   '<span>Scenario, interview answer, explanation and tested SQL for each question. Mark them done as you go.</span>'
                   '<small>Progress saved in My learning</small></a>')
-    py_cards = ''.join(quiz_card(qz, 'Practice set', 'lvl-2', f'{len(qz["questions"])} questions, mostly “what does this print”, '
+    py_cards = ''
+    if py_exercises:
+        py_cards += (f'<a class="pr-card" href="{PYEX_HUB}"><span class="lvl lvl-4">Run Python</span><strong>Python exercises</strong>'
+                     f'<span>{len(py_exercises)} problems, including data engineering tasks, where you write a function. '
+                     'It runs in your browser and is checked against test cases.</span>'
+                     f'<small data-ex-solved data-prefix="py:" data-total="{len(py_exercises)}">0 of {len(py_exercises)} solved</small></a>')
+    py_cards += ''.join(quiz_card(qz, 'Practice set', 'lvl-2', f'{len(qz["questions"])} questions, mostly “what does this print”, '
                                  'each checked by running the code. Score per topic.')
                        for qz in quizzes if group(qz) == 'python')
     spark_cards = (f'<a class="pr-card" href="{CALC}"><span class="lvl lvl-1">Calculator</span><strong>Spark cluster sizing</strong>'
@@ -210,7 +221,7 @@ def build(ns, quizzes, exercises=()):
     if cert_cards:
         sections += section('Certification practice', 'Original questions written by MiTechShots for revision. They are not real exam '
                             'questions, and MiTechShots is not affiliated with the exam providers.', cert_cards, 'Unofficial')
-    desc = ('Free practice for data interviews: SQL exercises that run in your browser, SQL and Python practice sets with explanations, '
+    desc = ('Free practice for data interviews: SQL and Python exercises that run in your browser, SQL and Python practice sets with explanations, '
             'a Spark cluster sizing calculator, an SQL question bank and unofficial certification practice.')
     body = f"""
 <main id="main" class="qa">
@@ -226,7 +237,7 @@ def build(ns, quizzes, exercises=()):
     ld_obj = {'@context': 'https://schema.org', '@type': 'CollectionPage', 'name': 'Practice', 'description': desc,
               'url': BASE_URL + HUB, 'mainEntity': {'@type': 'ItemList', 'itemListElement': [
                   {'@type': 'ListItem', 'position': n + 1, 'url': BASE_URL + u} for n, u in
-                  enumerate(([EX_HUB] if exercises else []) + [quiz_url(q) for q in quizzes] + [CALC, 'questions/sql/'])]}}
+                  enumerate(([EX_HUB] if exercises else []) + ([PYEX_HUB] if py_exercises else []) + [quiz_url(q) for q in quizzes] + [CALC, 'questions/sql/'])]}}
     doc = head(f'Practice: quizzes and calculators · {SITE}', desc, page=HUB,
                ld_html=ld(ld_obj) + ld(breadcrumb_ld([('Home', ''), ('Practice', HUB)]))) + \
         f'\n<body data-track="interview">\n{header()}{body}\n{footer()}'
@@ -502,3 +513,7 @@ PRACTICE_CSS = r'''
 from build_exercises import build_exercises, ex_url, EX_HUB, EX_JS, EX_CSS  # noqa: E402
 PRACTICE_JS += EX_JS
 PRACTICE_CSS += EX_CSS
+
+from build_py_exercises import build_py_exercises, pyex_url, pyex_key, PYEX_HUB, PYEX_JS, PYEX_CSS  # noqa: E402
+PRACTICE_JS += PYEX_JS
+PRACTICE_CSS += PYEX_CSS

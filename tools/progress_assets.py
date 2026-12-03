@@ -253,6 +253,8 @@ SITE_PROGRESS_JS = r'''
            : 'Not taken yet') + '</small></a></li>';
     }).join('') + (C.exercises && C.exercises.length ? '<li><a href="practice/sql-exercises/"><small>Exercises</small><strong>SQL exercises</strong><small>' +
       C.exercises.filter(function (x) { return d.ex[x.slug]; }).length + ' of ' + C.exercises.length + ' solved</small></a></li>' : '') +
+      (C.pyexercises && C.pyexercises.length ? '<li><a href="practice/python/exercises/"><small>Exercises</small><strong>Python exercises</strong><small>' +
+      C.pyexercises.filter(function (x) { return d.ex[x.slug]; }).length + ' of ' + C.pyexercises.length + ' solved</small></a></li>' : '') +
       '<li><a href="practice/"><small>Practice</small><strong>All quizzes and calculators</strong></a></li></ul></section>';
 
     var qs = C.questions.map(function (q) {
