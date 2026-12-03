@@ -231,4 +231,253 @@ PY_DATA_ENGINEERING = dict(
     ],
 )
 
-PYTHON_SETS = [PY_FUNDAMENTALS, PY_DATA_ENGINEERING]
+PY_OOP = dict(
+    slug='python-oop-advanced',
+    path='practice/python/python-oop-advanced/',
+    title='Python OOP and advanced topics: practice set',
+    kicker='Python practice',
+    about='Python',
+    topics=['Python', 'OOP', 'Encapsulation', 'Practice'],
+    source='tools/quiz_python.py',
+    shuffle=True,
+    intro=('15 questions on object-oriented Python as interviews test it: encapsulation, overriding, dunder methods, class design, '
+           'context managers and generator pipelines. Every "what does this print" answer was checked by running the code. '
+           'At the end you get a score per topic.'),
+    more=[('Python Reference.html', 'Python guide'), ('Python for Data Engineers Reference.html', 'Python for Data Engineers guide')],
+    questions=[
+        dict(domain='Encapsulation', mono=True, run=True,
+             q='What does this print?',
+             code=('class Account:\n    def __init__(self):\n        self.__balance = 100\n\n'
+                   "a = Account()\nprint(hasattr(a, '__balance'), a._Account__balance)"),
+             options=['False 100', 'True 100', 'AttributeError', 'False None'], answer=0,
+             explain=('A double leading underscore triggers name mangling: inside the class, <code>__balance</code> is stored as '
+                      '<code>_Account__balance</code>. It avoids accidental clashes in subclasses; it is not real privacy, '
+                      'because the mangled name is still reachable.')),
+        dict(domain='Encapsulation', mono=True, run=True,
+             q='What does this print?',
+             code=('class Temperature:\n    def __init__(self, c):\n        self.celsius = c\n\n    @property\n    def celsius(self):\n'
+                   '        return self._c\n\n    @celsius.setter\n    def celsius(self, value):\n        if value < -273.15:\n'
+                   "            raise ValueError('below absolute zero')\n        self._c = value\n\n"
+                   "try:\n    t = Temperature(-300)\n    print('created')\nexcept ValueError as e:\n    print('rejected:', e)"),
+             options=['rejected: below absolute zero', 'created', 'AttributeError', 'rejected: -300'], answer=0,
+             explain=('<code>self.celsius = c</code> in <code>__init__</code> goes through the property setter, so validation applies '
+                      'from the moment the object is created. That is the point of encapsulating state behind a property: '
+                      'every write path is checked.')),
+        dict(domain='Encapsulation', mono=True, run=True,
+             q='What does this print?',
+             code='class Job:\n    def __init__(self):\n        self._retries = 3\n\njob = Job()\njob._retries = 10\nprint(job._retries)',
+             options=['10', '3', 'AttributeError', 'PermissionError'], answer=0,
+             explain=('A single leading underscore is only a convention meaning "internal, do not rely on this". Python does not '
+                      'enforce it. Use a property (or a method) when changes need to be controlled.')),
+        dict(domain='Inheritance & overriding', mono=True, run=True,
+             q='What does this print?',
+             code=("class Loader:\n    def run(self):\n        return f'{self.extract()} -> load'\n\n    def extract(self):\n"
+                   "        return 'base extract'\n\nclass S3Loader(Loader):\n    def extract(self):\n        return 's3 extract'\n\n"
+                   'print(S3Loader().run())'),
+             options=['s3 extract -> load', 'base extract -> load', 'AttributeError', 'base extract'], answer=0,
+             explain=('Methods are looked up on the actual object, so <code>run()</code>, defined in the base class, calls the '
+                      'overriding <code>extract()</code> of S3Loader. This is the template method pattern: the base class fixes the '
+                      'steps, and subclasses override individual steps.')),
+        dict(domain='Inheritance & overriding', mono=True, run=True,
+             q='What does this print?',
+             code=("class Base:\n    def __init__(self):\n        self.name = 'base'\n\nclass Child(Base):\n    def __init__(self):\n"
+                   "        self.size = 1\n\nc = Child()\nprint(hasattr(c, 'name'), c.size)"),
+             options=['False 1', 'True 1', "base 1", 'TypeError'], answer=0,
+             explain=('Overriding <code>__init__</code> replaces the parent\'s initialiser completely. Unless Child calls '
+                      '<code>super().__init__()</code>, the attributes Base sets up never exist.')),
+        dict(domain='Inheritance & overriding', mono=True, run=True,
+             q='What does this print?',
+             code=('class Calc:\n    def add(self, a, b):\n        return a + b\n\n    def add(self, a, b, c):\n        return a + b + c\n\n'
+                   "try:\n    print(Calc().add(1, 2))\nexcept TypeError:\n    print('TypeError')"),
+             options=['TypeError', '3', 'None', 'SyntaxError'], answer=0,
+             explain=('Python has no method overloading: the second <code>def add</code> simply replaces the first, so '
+                      '<code>add</code> now requires three arguments. Use default values, <code>*args</code> or '
+                      '<code>functools.singledispatchmethod</code> instead.')),
+        dict(domain='Inheritance & overriding', mono=True, run=True,
+             q='What does this print?',
+             code='print(isinstance(True, int), issubclass(bool, int), True + True)',
+             options=['True True 2', 'False False TypeError', 'True False 2', 'False True True'], answer=0,
+             explain=('<code>bool</code> is a subclass of <code>int</code>, so True behaves like 1 in arithmetic. It matters when '
+                      'validating input: <code>isinstance(x, int)</code> also accepts booleans.')),
+        dict(domain='Dunder methods', mono=True, run=True,
+             q='What does this print?',
+             code=('class Point:\n    def __init__(self, x):\n        self.x = x\n\n    def __eq__(self, other):\n        return self.x == other.x\n\n'
+                   "try:\n    print(len({Point(1), Point(1)}))\nexcept TypeError:\n    print('TypeError')"),
+             options=['TypeError', '1', '2', '0'], answer=0,
+             explain=('Defining <code>__eq__</code> without <code>__hash__</code> sets <code>__hash__</code> to None, so instances '
+                      'cannot go in sets or be dict keys. Define <code>__hash__</code> from the same fields, or use '
+                      '<code>@dataclass(frozen=True)</code>.')),
+        dict(domain='Dunder methods', mono=True, run=True,
+             q='What does this print?',
+             code="class Table:\n    def __repr__(self):\n        return 'Table(orders)'\n\nprint(str(Table()), [Table()])",
+             options=['Table(orders) [Table(orders)]', '<__main__.Table object> [Table(orders)]', 'Table(orders) [<Table>]', 'TypeError'], answer=0,
+             explain=('<code>str()</code> falls back to <code>__repr__</code> when there is no <code>__str__</code>, and containers '
+                      'always show their items\' repr. Defining a clear <code>__repr__</code> makes logs and debugging far easier.')),
+        dict(domain='Dunder methods', mono=True, run=True,
+             q='What does this print?',
+             code=('class Batch:\n    def __init__(self, rows):\n        self.rows = rows\n\n    def __len__(self):\n        return len(self.rows)\n\n'
+                   'print(bool(Batch([])), bool(Batch([1, 2])))'),
+             options=['False True', 'True True', 'False False', 'TypeError'], answer=0,
+             explain=('Without <code>__bool__</code>, Python uses <code>__len__</code> for truthiness, so an empty Batch is falsy. '
+                      'Handy, but surprising in <code>if batch:</code> checks if you expected "is not None".')),
+        dict(domain='Dunder methods', mono=True, run=True,
+             q='What does this print?',
+             code=('class Money:\n    def __init__(self, v):\n        self.v = v\n\n    def __add__(self, other):\n        return Money(self.v + other.v)\n\n'
+                   "try:\n    print(sum([Money(1), Money(2)]).v)\nexcept TypeError:\n    print('TypeError')"),
+             options=['TypeError', '3', '0', 'AttributeError'], answer=0,
+             explain=('<code>sum()</code> starts from 0, so the first step is <code>0 + Money(1)</code>. int cannot add a Money, and '
+                      'Money has no <code>__radd__</code>, so it fails. Add <code>__radd__</code> (treating 0 as the start value) or '
+                      'pass a start: <code>sum(items, Money(0))</code>.')),
+        dict(domain='Class design', mono=True, run=True,
+             q='What does this print?',
+             code=("class Config:\n    def __init__(self, env):\n        self.env = env\n\n    @classmethod\n    def from_dict(cls, d):\n"
+                   "        return cls(d['env'])\n\nclass ProdConfig(Config):\n    pass\n\n"
+                   "print(type(ProdConfig.from_dict({'env': 'prod'})).__name__)"),
+             options=['ProdConfig', 'Config', 'dict', 'TypeError'], answer=0,
+             explain=('A classmethod receives the class it was called on as <code>cls</code>, so alternative constructors return the '
+                      'right subclass. A staticmethod that hard-codes <code>Config(...)</code> would always return a Config.')),
+        dict(domain='Class design', mono=True, run=True,
+             q='What does this print?',
+             code=("class Row:\n    __slots__ = ('id', 'value')\n\n    def __init__(self, id, value):\n        self.id, self.value = id, value\n\n"
+                   "r = Row(1, 'a')\ntry:\n    r.extra = True\n    print('added')\nexcept AttributeError:\n    print('AttributeError')"),
+             options=['AttributeError', 'added', 'TypeError', 'None'], answer=0,
+             explain=('<code>__slots__</code> replaces the per-instance <code>__dict__</code> with fixed attributes. That saves memory '
+                      'when you create millions of small objects and catches typos in attribute names, at the cost of flexibility.')),
+        dict(domain='Context managers & generators', mono=True, run=True,
+             q='What does this print?',
+             code=("class Suppress:\n    def __enter__(self):\n        return self\n\n    def __exit__(self, exc_type, exc, tb):\n"
+                   "        print('exit', exc_type.__name__, end=' ')\n        return True\n\nwith Suppress():\n    1 / 0\nprint('after')"),
+             options=['exit ZeroDivisionError after', 'ZeroDivisionError', 'exit ZeroDivisionError', 'after'], answer=0,
+             explain=('<code>__exit__</code> always runs and receives the exception. Returning True tells Python the exception was '
+                      'handled, so execution continues after the block. Return False (or None) to let it propagate; '
+                      'swallowing errors silently is rarely what a pipeline wants.')),
+        dict(domain='Context managers & generators', mono=True, run=True,
+             q='What does this print?',
+             code=("def read():\n    for i in range(3):\n        print('read', i, end='; ')\n        yield i\n\n"
+                   "def double(rows):\n    for r in rows:\n        print('double', r, end='; ')\n        yield r * 2\n\n"
+                   'for x in double(read()):\n    pass'),
+             options=['read 0; double 0; read 1; double 1; read 2; double 2;',
+                      'read 0; read 1; read 2; double 0; double 1; double 2;',
+                      'double 0; double 1; double 2; read 0; read 1; read 2;',
+                      'read 0; double 0;'], answer=0,
+             explain=('Generators are lazy and pull one item at a time through the whole chain, so each row is read and then doubled '
+                      'before the next is read. That is how generator pipelines process files larger than memory.')),
+    ],
+)
+
+PY_NUMPY_PANDAS = dict(
+    slug='numpy-pandas',
+    path='practice/python/numpy-pandas/',
+    title='NumPy and pandas: practice set',
+    kicker='Python practice',
+    about='Python',
+    topics=['Python', 'NumPy', 'pandas', 'Practice'],
+    source='tools/quiz_python.py',
+    shuffle=True,
+    intro=('15 questions on the NumPy and pandas behaviour that causes real bugs: dtypes and overflow, axes, views and copies, '
+           'loc and iloc, missing data, groupby and joins. Every "what does this print" answer was checked by running the code '
+           'with NumPy 2 and pandas 2. At the end you get a score per topic.'),
+    more=[('Python for Data Engineers Reference.html', 'Python for Data Engineers guide'), ('Python Reference.html', 'Python guide')],
+    questions=[
+        dict(domain='NumPy arrays & dtypes', mono=True, run=True,
+             q='What does this print?',
+             code='import numpy as np\n\nprint(np.array([1, 2.5, 3]).dtype)',
+             options=['float64', 'int64', 'object', 'mixed'], answer=0,
+             explain=('An array has one dtype for all elements, so NumPy upcasts the integers to float. Mixing strings in would '
+                      'produce a string dtype; check <code>.dtype</code> after loading data.')),
+        dict(domain='NumPy arrays & dtypes', mono=True, run=True,
+             q='What does this print?',
+             code="import numpy as np\n\na = np.array([200], dtype=np.uint8)\nprint((a + a)[0])",
+             options=['144', '400', 'OverflowError', '255'], answer=0,
+             explain=('Array arithmetic keeps the dtype and wraps around silently: 400 does not fit in an unsigned 8-bit integer '
+                      '(0 to 255), so it becomes 400 − 256 = 144. Choose dtypes wide enough for your results, especially for sums.')),
+        dict(domain='NumPy indexing', mono=True, run=True,
+             q='What does this print?',
+             code='import numpy as np\n\na = np.array([5, -1, 3, -7])\na[a < 0] = 0\nprint(a.tolist())',
+             options=['[5, 0, 3, 0]', '[5, 3]', '[0, -1, 0, -7]', '[False, True, False, True]'], answer=0,
+             explain=('<code>a &lt; 0</code> is a boolean mask; assigning through it changes only the matching positions, in place '
+                      'and without a Python loop.')),
+        dict(domain='NumPy indexing', mono=True, run=True,
+             q='What does this print?',
+             code='import numpy as np\n\na = np.array([5, 6, 7])\nb = a[[0, 1]]\nb[0] = 99\nc = a[0:2]\nc[1] = 42\nprint(a.tolist())',
+             options=['[5, 42, 7]', '[99, 42, 7]', '[5, 6, 7]', '[99, 6, 7]'], answer=0,
+             explain=('Indexing with a list (fancy indexing) returns a copy, so changing <code>b</code> leaves <code>a</code> alone. '
+                      'A slice returns a view, so changing <code>c</code> changes <code>a</code>. Use <code>np.shares_memory</code> when unsure.')),
+        dict(domain='NumPy computation', mono=True, run=True,
+             q='What does this print?',
+             code='import numpy as np\n\na = np.arange(6).reshape(2, 3)\nprint(a.sum(axis=0).tolist(), a.sum(axis=1).tolist())',
+             options=['[3, 5, 7] [3, 12]', '[3, 12] [3, 5, 7]', '[15] [15]', '[0, 3] [1, 4, 2, 5]'], answer=0,
+             explain=('The array is [[0, 1, 2], [3, 4, 5]]. <code>axis=0</code> collapses the rows, giving one total per column; '
+                      '<code>axis=1</code> collapses the columns, giving one total per row.')),
+        dict(domain='NumPy computation', mono=True, run=True,
+             q='What does this print?',
+             code="import numpy as np\n\nx = np.array([1, 5, 10])\nprint(np.where(x > 4, 'big', 'small').tolist())",
+             options=["['small', 'big', 'big']", '[1, 2]', "['big', 'big']", "['small', 'small', 'big']"], answer=0,
+             explain=('With three arguments, <code>np.where</code> is a vectorised if/else that picks from the second or third argument '
+                      'element by element. With one argument it returns the indices where the condition is true instead.')),
+        dict(domain='pandas selection', mono=True, run=True,
+             q='What does this print?',
+             code='import pandas as pd\n\ns = pd.Series([10, 20, 30], index=[2, 0, 1])\nprint(s.loc[0], s.iloc[0])',
+             options=['20 10', '10 10', '10 20', '20 20'], answer=0,
+             explain=('<code>loc</code> selects by index label (label 0 is the second value), <code>iloc</code> by position. '
+                      'With an integer index that is not 0, 1, 2… the two differ, which is a common source of silent bugs.')),
+        dict(domain='pandas selection', mono=True, run=True,
+             q='What does this print?',
+             code="import pandas as pd\n\ndf = pd.DataFrame({'v': range(5)})\nprint(len(df.loc[1:3]), len(df.iloc[1:3]))",
+             options=['3 2', '2 2', '3 3', '2 3'], answer=0,
+             explain=('Label slices with <code>loc</code> include the end label; position slices with <code>iloc</code> exclude the '
+                      'end, like normal Python slicing.')),
+        dict(domain='Missing data', mono=True, run=True,
+             q='What does this print?',
+             code="import pandas as pd\n\nprint(pd.Series(['a', None, 'a', 'b']).value_counts().to_dict())",
+             options=["{'a': 2, 'b': 1}", "{'a': 2, None: 1, 'b': 1}", "{'a': 2, 'b': 1, 'NaN': 1}", "{'a': 3, 'b': 1}"], answer=0,
+             explain=('<code>value_counts()</code> drops missing values by default, which can hide data quality problems. '
+                      'Pass <code>dropna=False</code> to count them.')),
+        dict(domain='Missing data', mono=True, run=True,
+             q='What does this print?',
+             code=("import pandas as pd\n\ndf = pd.DataFrame({'a': [1, None, 3], 'b': [None, None, 6]})\n"
+                   "print(len(df.dropna()), df['b'].fillna(0).sum())"),
+             options=['1 6.0', '2 6.0', '0 6', '1 NaN'], answer=0,
+             explain=('<code>dropna()</code> removes any row with at least one missing value, so only the last row survives; use '
+                      '<code>subset=</code> or <code>how="all"</code> to be less aggressive. The column is float because it holds NaN.')),
+        dict(domain='Missing data', mono=True, run=True,
+             q='What does this print?',
+             code='import pandas as pd\n\nprint(pd.Series([1, 2, None]).dtype, pd.Series([1, 2, None], dtype="Int64").dtype)',
+             options=['float64 Int64', 'int64 Int64', 'object Int64', 'float64 float64'], answer=0,
+             explain=('NaN is a float, so a missing value turns an integer column into float64 and IDs like 1001 become 1001.0. '
+                      'The nullable <code>Int64</code> dtype (capital I) keeps integers and stores missing values as <code>&lt;NA&gt;</code>.')),
+        dict(domain='Groupby & joins', mono=True, run=True,
+             q='What does this print?',
+             code=("import pandas as pd\n\ndf = pd.DataFrame({'k': ['a', 'a', 'b'], 'v': [1, 3, 5]})\n"
+                   "df['share'] = df['v'] / df.groupby('k')['v'].transform('sum')\nprint(df['share'].tolist())"),
+             options=['[0.25, 0.75, 1.0]', '[0.1111, 0.3333, 0.5556]', '[4, 4, 5]', 'ValueError: length mismatch'], answer=0,
+             explain=('<code>transform</code> returns a result the same length as the input, aligned to each row, so it can be used '
+                      'directly in a calculation. <code>agg</code> would return one row per group instead.')),
+        dict(domain='Groupby & joins', mono=True, run=True,
+             q='What does this print?',
+             code=("import pandas as pd\n\nleft = pd.DataFrame({'id': [1, 2, 3]})\nright = pd.DataFrame({'id': [1, 3], 'name': ['x', 'z']})\n"
+                   "m = left.merge(right, on='id', how='left')\nprint(len(m), m['name'].isna().sum())"),
+             options=['3 1', '2 0', '3 0', '2 1'], answer=0,
+             explain=('A left merge keeps every row of the left table and fills NaN where there is no match. Count the unmatched rows '
+                      '(or use <code>indicator=True</code>) after every join, so silent mismatches show up.')),
+        dict(domain='Time series & best practice', mono=True, run=True,
+             q='What does this print?',
+             code=("import pandas as pd\n\nidx = pd.to_datetime(['2026-01-01 09:00', '2026-01-01 18:00', '2026-01-03 10:00'])\n"
+                   "s = pd.Series([1, 2, 3], index=idx)\nprint(s.resample('D').sum().tolist())"),
+             options=['[3, 0, 3]', '[3, 3]', '[1, 2, 3]', '[3, NaN, 3]'], answer=0,
+             explain=('<code>resample</code> creates every period in the range, including 2 January with no data, which gets 0 from '
+                      '<code>sum()</code>. <code>groupby(s.index.date)</code> would skip the empty day; know which one your report needs.')),
+        dict(domain='Time series & best practice',
+             q='You need to set <code>status</code> to <code>"refund"</code> for rows where <code>amount &lt; 0</code>. Which line '
+               'works reliably in every pandas version?',
+             options=["df.loc[df['amount'] < 0, 'status'] = 'refund'",
+                      "df[df['amount'] < 0]['status'] = 'refund'",
+                      "df['status'][df['amount'] < 0] = 'refund'",
+                      "for row in df.itertuples(): row.status = 'refund'"], answer=0,
+             explain=('<code>.loc[row_mask, column]</code> assigns in a single step on the original DataFrame. The chained forms '
+                      'assign to a temporary object: older pandas warns (SettingWithCopyWarning), and with Copy-on-Write they never '
+                      'change <code>df</code>. itertuples yields read-only tuples.')),
+    ],
+)
+
+PYTHON_SETS = [PY_FUNDAMENTALS, PY_OOP, PY_DATA_ENGINEERING, PY_NUMPY_PANDAS]
