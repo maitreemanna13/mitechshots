@@ -15,30 +15,58 @@
   var active = -1;
 
   function norm(s) { return s.toLowerCase(); }
+  function esc(s) { return s.replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function mark(text, words) {
+    var re = new RegExp('(^|[^a-z0-9])(' + words.map(function (w) { return w.src; }).join('|') + ')', 'gi');
+    var out = '', last = 0, m;
+    while ((m = re.exec(text))) {
+      var st = m.index + m[1].length;
+      out += esc(text.slice(last, st)) + '<mark>' + esc(m[2]) + '</mark>';
+      last = st + m[2].length;
+      if (!m[0].length) re.lastIndex++;
+    }
+    return out + esc(text.slice(last));
+  }
+  function heading(t) { var li = document.createElement('li'); li.className = 'group'; li.textContent = t; list.appendChild(li); }
+  function item(key, href, title, sub, words) {
+    var li = document.createElement('li');
+    li.setAttribute('data-track', key);
+    li.innerHTML = '<a href="' + href + '"><span class="dot"></span><span><strong>' + mark(title, words) +
+                   '</strong><small>' + mark(sub, words) + '</small></span></a>';
+    list.appendChild(li);
+  }
   function render(q) {
     q = norm(q.trim());
     list.innerHTML = '';
     active = -1;
     if (!q) { list.hidden = true; input.setAttribute('aria-expanded', 'false'); return; }
-    // every query word must match the start of a word in the guide (so "rag" finds RAG, not "storage")
+    // every query word must match the start of a word (so "rag" finds RAG, not "storage")
     var words = q.split(/\s+/).map(function (w) {
-      return new RegExp('(^|[^a-z0-9])' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+      var src = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return { src: src, re: new RegExp('(^|[^a-z0-9])' + src) };
     });
-    var hits = window.MT_GUIDES.filter(function (g) {
-      var hay = norm(g.title + ' ' + g.desc + ' ' + g.topics.join(' ') + ' ' + g.track);
-      return words.every(function (re) { return re.test(hay); });
-    }).slice(0, 8);
-    if (!hits.length) {
-      list.innerHTML = '<li class="empty">No guides match "' + q.replace(/[<>&"]/g, '') + '"</li>';
+    function all(hay) { return words.every(function (w) { return w.re.test(hay); }); }
+    var G = window.MT_GUIDES;
+    var hits = G.filter(function (g) {
+      return all(norm(g.title + ' ' + g.desc + ' ' + g.topics.join(' ') + ' ' + g.track));
+    }).slice(0, 5);
+    // sections: all words must match the heading or its guide's title, and at least one the heading itself
+    var secs = [];
+    (window.MT_SECTIONS || []).forEach(function (r) {
+      var g = G[r[0]], h = norm(r[1]).replace(/scd type (\d)/g, 'scd$1 scd type $1');
+      if (!all(h + ' ' + norm(g.title + ' ' + g.track))) return;
+      var own = words.filter(function (w) { return w.re.test(h); }).length;
+      if (own) secs.push({ r: r, g: g, score: own * 10 - (r[2].indexOf('--') > 0 ? 1 : 0) });
+    });
+    secs.sort(function (a, b) { return b.score - a.score; });
+    secs = secs.slice(0, 8);
+    if (!hits.length && !secs.length) {
+      list.innerHTML = '<li class="empty">Nothing matches "' + esc(q) + '"</li>';
     } else {
-      hits.forEach(function (g) {
-        var li = document.createElement('li');
-        li.setAttribute('data-track', g.key);
-        li.innerHTML = '<a href="' + g.url + '"><span class="dot"></span><span><strong></strong><small></small></span></a>';
-        li.querySelector('strong').textContent = g.title;
-        li.querySelector('small').textContent = g.track + ' \u00b7 ' + g.desc;
-        list.appendChild(li);
-      });
+      if (hits.length) heading('Guides');
+      hits.forEach(function (g) { item(g.key, g.url, g.title, g.track + ' · ' + g.desc, words); });
+      if (secs.length) heading('Sections');
+      secs.forEach(function (x) { item(x.g.key, x.g.url + '#' + x.r[2], x.r[1], x.g.title + ' · ' + x.g.track, words); });
     }
     list.hidden = false;
     input.setAttribute('aria-expanded', 'true');
