@@ -16,13 +16,13 @@ PROGRESS_JS = r'''/* MiTechShots learner progress: saved in this browser only (g
   var KEY = 'mt_progress_v1';
   function pad(n) { return (n < 10 ? '0' : '') + n; }
   function day(d) { d = d || new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
-  function blank() { return { v: 1, visits: [], seen: {}, bm: [], done: {}, days: [], quiz: {} }; }
+  function blank() { return { v: 1, visits: [], seen: {}, bm: [], done: {}, days: [], quiz: {}, ex: {} }; }
   function load() {
     try {
       var d = JSON.parse(localStorage.getItem(KEY) || 'null');
       if (!d || d.v !== 1) return blank();
       ['visits', 'bm', 'days'].forEach(function (k) { if (!Array.isArray(d[k])) d[k] = []; });
-      ['seen', 'done', 'quiz'].forEach(function (k) { if (!d[k] || typeof d[k] !== 'object') d[k] = {}; });
+      ['seen', 'done', 'quiz', 'ex'].forEach(function (k) { if (!d[k] || typeof d[k] !== 'object') d[k] = {}; });
       return d;
     } catch (e) { return blank(); }
   }
@@ -71,6 +71,14 @@ PROGRESS_JS = r'''/* MiTechShots learner progress: saved in this browser only (g
       if (on) { d.done[url] = Date.now(); markDay(d); } else { delete d.done[url]; }
       save(d);
       if (on) event('question-done');
+    },
+    solve: function (slug) {
+      var d = load();
+      if (d.ex[slug]) return;
+      d.ex[slug] = Date.now();
+      markDay(d);
+      save(d);
+      event('exercise-solved');
     },
     quizResult: function (slug) { return load().quiz[slug] || null; },
     quiz: function (slug, score, total) {
@@ -207,7 +215,7 @@ SITE_PROGRESS_JS = r'''
       stat(doneCount, 'questions done', 'of ' + C.questions.length) +
       stat(d.bm.length, 'bookmarks', '') + '</div>';
 
-    var quizzes = C.quizzes || [], taken = quizzes.filter(function (q) { return d.quiz[q.slug]; });
+    var quizzes = C.quizzes || [], taken = quizzes.filter(function (q) { return d.quiz[q.slug]; }).concat(Object.keys(d.ex));
     if (!d.visits.length && !d.bm.length && !taken.length) {
       html += '<div class="dash-empty"><h2 class="display">Nothing here yet</h2><p>Open a guide or a question and your progress, ' +
         'bookmarks and streak will appear here.</p><p><a class="btn btn-rust" href="index.html#tracks">Explore tracks</a> ' +
@@ -243,7 +251,9 @@ SITE_PROGRESS_JS = r'''
       return '<li><a href="' + href(q.url) + '"><small>Quiz</small><strong>' + esc(q.title) + '</strong><small>' +
         (r ? 'Best ' + r.best + ' / ' + r.total + ' · last ' + r.last + ' / ' + r.total + ' · ' + r.attempts + (r.attempts === 1 ? ' attempt' : ' attempts')
            : 'Not taken yet') + '</small></a></li>';
-    }).join('') + '<li><a href="practice/"><small>Practice</small><strong>All quizzes and calculators</strong></a></li></ul></section>';
+    }).join('') + (C.exercises && C.exercises.length ? '<li><a href="practice/sql-exercises/"><small>Exercises</small><strong>SQL exercises</strong><small>' +
+      C.exercises.filter(function (x) { return d.ex[x.slug]; }).length + ' of ' + C.exercises.length + ' solved</small></a></li>' : '') +
+      '<li><a href="practice/"><small>Practice</small><strong>All quizzes and calculators</strong></a></li></ul></section>';
 
     var qs = C.questions.map(function (q) {
       return '<li class="' + (d.done[q.url] ? 'is-done' : '') + '"><a href="' + href(q.url) + '"><span class="dash-tick" aria-hidden="true">' +
@@ -277,7 +287,7 @@ SITE_PROGRESS_JS = r'''
       render();
       return;
     }
-    if (e.target.closest('.dash-clear') && window.confirm('Clear your progress, bookmarks, quiz scores and streak on this device?')) { P.clear(); render(); }
+    if (e.target.closest('.dash-clear') && window.confirm('Clear your progress, bookmarks, quiz scores, solved exercises and streak on this device?')) { P.clear(); render(); }
   });
   render();
 })();

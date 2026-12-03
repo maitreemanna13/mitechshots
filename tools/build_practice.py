@@ -14,7 +14,7 @@ def quiz_url(quiz):
 def esc(s):
     return html.escape(s, quote=True)
 
-def build(ns, quizzes):
+def build(ns, quizzes, exercises=()):
     head, header, footer, ld, breadcrumb_ld = ns['head'], ns['header'], ns['footer'], ns['ld'], ns['breadcrumb_ld']
     SITE, BASE_URL, ORG, write, url = ns['SITE'], ns['BASE_URL'], ns['ORG'], ns['write'], ns['url']
     pages, search = [], []
@@ -127,8 +127,20 @@ def build(ns, quizzes):
     search.append(dict(title='Spark cluster sizing calculator', desc='Practice · tasks, cores, workers and executor settings',
                        topics=['Spark', 'Databricks', 'Sizing'], url=page, track='Practice', key='de'))
 
+    # ------------------------------------------------------------------------------------------- SQL exercises
+    if exercises:
+        ex_pages, ex_search = build_exercises(ns, exercises, crumbs_html, finish, base_crumbs)
+        pages += ex_pages
+        search += ex_search
+
     # ------------------------------------------------------------------------------------------- hub
-    cards = ''.join(
+    cards = ''
+    if exercises:
+        cards += (f'<a class="pr-card" href="{EX_HUB}"><span class="lvl lvl-4">Run SQL</span><strong>SQL exercises</strong>'
+                  f'<span>{len(exercises)} problems you solve by writing a real query. It runs in your browser and is checked '
+                  'against the expected result.</span>'
+                  f'<small data-ex-solved data-total="{len(exercises)}">0 of {len(exercises)} solved</small></a>')
+    cards += ''.join(
         f'<a class="pr-card" href="{quiz_url(qz)}"><span class="lvl lvl-2">Quiz</span><strong>{qz["title"]}</strong>'
         f'<span>{len(qz["questions"])} questions with explanations. Answers to “what does this return” questions were checked by running them.</span>'
         f'<small data-quiz-best="{qz["slug"]}" data-total="{len(qz["questions"])}">Not taken yet</small></a>' for qz in quizzes)
@@ -138,14 +150,15 @@ def build(ns, quizzes):
               '<a class="pr-card" href="questions/sql/"><span class="lvl lvl-3">Question bank</span><strong>SQL interview questions</strong>'
               '<span>Scenario, interview answer, explanation and tested SQL for each question. Mark them done as you go.</span>'
               '<small>Progress saved in My learning</small></a>')
-    desc = 'Free practice for data interviews: quizzes with explanations, a Spark cluster sizing calculator and an SQL question bank.'
+    desc = ('Free practice for data interviews: SQL exercises that run in your browser, quizzes with explanations, '
+            'a Spark cluster sizing calculator and an SQL question bank.')
     body = f"""
 <main id="main" class="qa">
   <div class="container qa-wrap pr-wrap">
     {crumbs_html([('Home', '')])}
     <span class="kicker">Practice</span>
     <h1 class="display qa-title">Practise what you read</h1>
-    <p class="lead">Test yourself with short quizzes and work through real sizing problems. Everything is free, needs no account
+    <p class="lead">Write real SQL, test yourself with short quizzes and work through sizing problems. Everything is free, needs no account
       and saves your scores in this browser; see them on <a href="my-learning.html">My learning</a>.</p>
     <div class="pr-cards">{cards}</div>
   </div>
@@ -153,7 +166,7 @@ def build(ns, quizzes):
     ld_obj = {'@context': 'https://schema.org', '@type': 'CollectionPage', 'name': 'Practice', 'description': desc,
               'url': BASE_URL + HUB, 'mainEntity': {'@type': 'ItemList', 'itemListElement': [
                   {'@type': 'ListItem', 'position': n + 1, 'url': BASE_URL + u} for n, u in
-                  enumerate([quiz_url(q) for q in quizzes] + [CALC, 'questions/sql/'])]}}
+                  enumerate(([EX_HUB] if exercises else []) + [quiz_url(q) for q in quizzes] + [CALC, 'questions/sql/'])]}}
     doc = head(f'Practice: quizzes and calculators · {SITE}', desc, page=HUB,
                ld_html=ld(ld_obj) + ld(breadcrumb_ld([('Home', ''), ('Practice', HUB)]))) + \
         f'\n<body data-track="interview">\n{header()}{body}\n{footer()}'
@@ -395,3 +408,7 @@ PRACTICE_CSS = r'''
 @media (max-width: 560px) { .calc-grid { grid-template-columns: 1fr; } .calc { padding: 18px; } .calc-card dl div { grid-template-columns: 1fr; gap: 2px; }
   .qz-q { padding: 16px; } .qz-bar { border-radius: 18px; } .qz-bar .btn { width: 100%; justify-content: center; } }
 '''
+
+from build_exercises import build_exercises, ex_url, EX_HUB, EX_JS, EX_CSS  # noqa: E402
+PRACTICE_JS += EX_JS
+PRACTICE_CSS += EX_CSS

@@ -192,7 +192,7 @@
       stat(doneCount, 'questions done', 'of ' + C.questions.length) +
       stat(d.bm.length, 'bookmarks', '') + '</div>';
 
-    var quizzes = C.quizzes || [], taken = quizzes.filter(function (q) { return d.quiz[q.slug]; });
+    var quizzes = C.quizzes || [], taken = quizzes.filter(function (q) { return d.quiz[q.slug]; }).concat(Object.keys(d.ex));
     if (!d.visits.length && !d.bm.length && !taken.length) {
       html += '<div class="dash-empty"><h2 class="display">Nothing here yet</h2><p>Open a guide or a question and your progress, ' +
         'bookmarks and streak will appear here.</p><p><a class="btn btn-rust" href="index.html#tracks">Explore tracks</a> ' +
@@ -228,7 +228,9 @@
       return '<li><a href="' + href(q.url) + '"><small>Quiz</small><strong>' + esc(q.title) + '</strong><small>' +
         (r ? 'Best ' + r.best + ' / ' + r.total + ' · last ' + r.last + ' / ' + r.total + ' · ' + r.attempts + (r.attempts === 1 ? ' attempt' : ' attempts')
            : 'Not taken yet') + '</small></a></li>';
-    }).join('') + '<li><a href="practice/"><small>Practice</small><strong>All quizzes and calculators</strong></a></li></ul></section>';
+    }).join('') + (C.exercises && C.exercises.length ? '<li><a href="practice/sql-exercises/"><small>Exercises</small><strong>SQL exercises</strong><small>' +
+      C.exercises.filter(function (x) { return d.ex[x.slug]; }).length + ' of ' + C.exercises.length + ' solved</small></a></li>' : '') +
+      '<li><a href="practice/"><small>Practice</small><strong>All quizzes and calculators</strong></a></li></ul></section>';
 
     var qs = C.questions.map(function (q) {
       return '<li class="' + (d.done[q.url] ? 'is-done' : '') + '"><a href="' + href(q.url) + '"><span class="dash-tick" aria-hidden="true">' +
@@ -262,7 +264,7 @@
       render();
       return;
     }
-    if (e.target.closest('.dash-clear') && window.confirm('Clear your progress, bookmarks, quiz scores and streak on this device?')) { P.clear(); render(); }
+    if (e.target.closest('.dash-clear') && window.confirm('Clear your progress, bookmarks, quiz scores, solved exercises and streak on this device?')) { P.clear(); render(); }
   });
   render();
 })();
@@ -415,4 +417,145 @@
   calc.addEventListener('change', run);
   calc.addEventListener('submit', function (e) { e.preventDefault(); });
   run();
+})();
+
+/* SQL exercises: run the learner's query on SQLite (sql.js in a worker, loaded on first Run) and check it */
+(function () {
+  var P = window.MT_P;
+  function solvedMap() { var d = P ? P.data() : null; return (d && d.ex) || {}; }
+
+  // solved ticks and counts on hubs
+  var solved = solvedMap();
+  Array.prototype.forEach.call(document.querySelectorAll('li[data-ex]'), function (li) {
+    if (solved[li.getAttribute('data-ex')]) { li.classList.add('is-done'); li.querySelector('.dash-tick').textContent = '✓'; }
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-ex-solved]'), function (el) {
+    var n = Object.keys(solved).length, total = +el.getAttribute('data-total');
+    el.textContent = Math.min(n, total) + ' of ' + total + ' solved';
+  });
+
+  var box = document.querySelector('.sx[data-ex]');
+  if (!box) return;
+  var ex = JSON.parse(box.getAttribute('data-ex'));
+  var editor = box.querySelector('.sx-editor'), out = box.querySelector('.sx-out'), status = box.querySelector('.sx-status');
+  var runBtn = box.querySelector('.sx-run'), badge = document.querySelector('.sx-badge'), why = document.querySelector('.sx-why');
+  var starter = editor.value, DRAFTS = 'mt_sx_drafts_v1';
+
+  function drafts() { try { return JSON.parse(localStorage.getItem(DRAFTS) || '{}') || {}; } catch (e) { return {}; } }
+  function saveDraft() { try { var d = drafts(); if (editor.value === starter) delete d[ex.slug]; else d[ex.slug] = editor.value; localStorage.setItem(DRAFTS, JSON.stringify(d)); } catch (e) {} }
+  var saved = drafts()[ex.slug];
+  if (saved) editor.value = saved;
+  if (solvedMap()[ex.slug]) { badge.hidden = false; }
+  var draftTimer = null;
+  editor.addEventListener('input', function () { clearTimeout(draftTimer); draftTimer = setTimeout(saveDraft, 400); });
+  editor.addEventListener('keydown', function (e) {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); run(); }
+    else if (e.key === 'Tab' && !e.shiftKey && !e.altKey) {
+      // indent; Esc then Tab still leaves the editor for keyboard users
+      if (editor.getAttribute('data-esc') === '1') { editor.removeAttribute('data-esc'); return; }
+      e.preventDefault();
+      var s = editor.selectionStart;
+      editor.setRangeText('  ', s, editor.selectionEnd, 'end');
+    } else if (e.key === 'Escape') { editor.setAttribute('data-esc', '1'); }
+  });
+
+  // ---- worker plumbing
+  var worker = null, seq = 0, pending = {};
+  function getWorker() {
+    if (worker) return worker;
+    worker = new Worker('assets/vendor/sql.js/worker.sql-wasm.js');
+    worker.onmessage = function (e) { var cb = pending[e.data.id]; if (cb) { delete pending[e.data.id]; cb(e.data); } };
+    worker.onerror = function () { failAll('The SQL engine could not load. Check your connection and try again.'); };
+    return worker;
+  }
+  function failAll(msg) {
+    Object.keys(pending).forEach(function (k) { var cb = pending[k]; delete pending[k]; cb({ error: msg }); });
+    if (worker) { worker.terminate(); worker = null; }
+  }
+  function call(msg, ms) {
+    return new Promise(function (resolve) {
+      var id = ++seq, w = getWorker();
+      var t = setTimeout(function () {
+        if (!pending[id]) return;
+        delete pending[id]; w.terminate(); if (worker === w) worker = null;
+        resolve({ error: 'Stopped after ' + Math.round(ms / 1000) + ' seconds. Is there a runaway recursive CTE or a huge cross join?' });
+      }, ms);
+      pending[id] = function (d) { clearTimeout(t); resolve(d); };
+      msg.id = id;
+      w.postMessage(msg);
+    });
+  }
+
+  // ---- checking
+  function norm(v) { return typeof v === 'number' ? Math.round(v * 100) / 100 : v; }
+  function key(r) { return JSON.stringify(r); }
+  function canon(rows, ordered) {
+    var r = rows.map(function (row) { return row.map(norm); });
+    return ordered ? r : r.slice().sort(function (a, b) { var x = key(a), y = key(b); return x < y ? -1 : x > y ? 1 : 0; });
+  }
+  function same(a, b) { return key(a) === key(b); }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function cell(v) { return v === null ? '<span class="sx-null">NULL</span>' : esc(v instanceof Uint8Array ? '(blob)' : v); }
+  function table(cols, rows) {
+    var shown = rows.slice(0, 200);
+    return '<div class="qa-table sx-table"><table><thead><tr>' + cols.map(function (c) { return '<th>' + esc(c) + '</th>'; }).join('') +
+      '</tr></thead><tbody>' + shown.map(function (r) { return '<tr>' + r.map(function (v) { return '<td>' + cell(v) + '</td>'; }).join('') + '</tr>'; }).join('') +
+      '</tbody></table></div>' + (rows.length > 200 ? '<p class="qa-note">Showing the first 200 of ' + rows.length + ' rows.</p>' : '');
+  }
+  function verdict(ok, title, detail) {
+    return '<div class="sx-verdict ' + (ok ? 'is-ok' : 'is-bad') + '"><strong>' + title + '</strong>' + (detail ? '<span>' + detail + '</span>' : '') + '</div>';
+  }
+  function check(cols, rows) {
+    if (cols.length !== ex.cols) return verdict(false, 'Not yet: wrong number of columns.', 'Expected ' + ex.cols + (ex.cols === 1 ? ' column' : ' columns') + ', your query returned ' + cols.length + '.');
+    var mine = canon(rows, ex.ordered), want = canon(ex.rows, ex.ordered);
+    if (same(mine, want)) return null;
+    if (ex.ordered && same(canon(rows, false), canon(ex.rows, false))) return verdict(false, 'Right rows, wrong order.', 'Add or fix the ORDER BY.');
+    if (rows.length !== ex.rows.length) return verdict(false, 'Not yet: ' + rows.length + (rows.length === 1 ? ' row' : ' rows') + ' returned, ' + ex.rows.length + ' expected.', 'Compare your output with the tables above. A hint may help.');
+    var wantKeys = {}; canon(ex.rows, false).forEach(function (r) { wantKeys[key(r)] = (wantKeys[key(r)] || 0) + 1; });
+    var off = 0; canon(rows, false).forEach(function (r) { if (wantKeys[key(r)]) wantKeys[key(r)]--; else off++; });
+    return verdict(false, 'Not yet: the row count is right, but ' + off + (off === 1 ? ' row differs' : ' rows differ') + '.', 'Check the values, NULL handling and rounding.');
+  }
+
+  var busy = false;
+  function run() {
+    if (busy) return;
+    var sql = editor.value.trim();
+    if (!sql || /^(--[^\n]*\s*)*(select)?\s*$/i.test(sql)) { out.innerHTML = verdict(false, 'Write a query first.', ''); return; }
+    busy = true; runBtn.disabled = true;
+    status.textContent = worker ? 'Running…' : 'Loading the SQL engine (about 700 KB, first run only)…';
+    var t0 = Date.now();
+    call({ action: 'open' }, 30000).then(function (r) {
+      if (r.error) return r;
+      return call({ action: 'exec', sql: ex.setup }, 5000).then(function (s) { return s.error ? s : call({ action: 'exec', sql: sql }, 5000); });
+    }).then(function (r) {
+      busy = false; runBtn.disabled = false;
+      if (r.error) { status.textContent = ''; out.innerHTML = verdict(false, 'Error', esc(r.error)); return; }
+      var res = (r.results || []).filter(function (x) { return x.columns; }).pop();
+      status.textContent = 'Ran in ' + (Date.now() - t0) + ' ms';
+      if (!res) { out.innerHTML = verdict(false, 'Your query returned no rows.', ex.rows.length + ' rows expected.'); return; }
+      var bad = check(res.columns, res.values);
+      if (!bad) {
+        out.innerHTML = verdict(true, '✓ Correct!', 'Your result matches the expected output.') + table(res.columns, res.values);
+        if (P && P.solve) P.solve(ex.slug);
+        badge.hidden = false; why.hidden = false;
+      } else {
+        out.innerHTML = bad + table(res.columns, res.values);
+      }
+    });
+  }
+  runBtn.addEventListener('click', run);
+  // warm the engine when the learner starts typing, so the first Run is quick
+  editor.addEventListener('focus', function () { if (!worker) getWorker(); }, { once: true });
+
+  var hints = box.querySelectorAll('.sx-hints li'), hintBtn = box.querySelector('.sx-hint'), shown = 0;
+  if (!hints.length) hintBtn.hidden = true;
+  hintBtn.addEventListener('click', function () {
+    if (shown < hints.length) hints[shown++].hidden = false;
+    hintBtn.textContent = shown < hints.length ? 'Another hint' : 'No more hints';
+    hintBtn.disabled = shown >= hints.length;
+  });
+  box.querySelector('.sx-reset').addEventListener('click', function () {
+    if (editor.value !== starter && !window.confirm('Replace your query with the starter text?')) return;
+    editor.value = starter; saveDraft(); out.innerHTML = ''; status.textContent = ''; editor.focus();
+  });
 })();
