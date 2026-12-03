@@ -136,3 +136,125 @@
     }
   });
 })();
+
+/* learner progress: question-page buttons and the My learning dashboard */
+(function () {
+  var P = window.MT_P;
+  if (!P) return;
+  var page = window.MT_PAGE;
+  if (page) {
+    P.visit(page);
+    Array.prototype.forEach.call(document.querySelectorAll('.qa-act'), function (b) {
+      var act = b.getAttribute('data-act');
+      function paint() {
+        var on = act === 'done' ? P.isDone(page.url) : P.isBookmarked(page.url);
+        b.setAttribute('aria-pressed', String(on));
+        b.textContent = act === 'done' ? (on ? '✓ Done' : 'Mark as done') : (on ? '★ Bookmarked' : '☆ Bookmark');
+      }
+      b.addEventListener('click', function () {
+        if (act === 'done') P.setDone(page.url, !P.isDone(page.url)); else P.toggleBookmark(page);
+        paint();
+      });
+      paint();
+      b.hidden = false;
+    });
+  }
+
+  var root = document.getElementById('mt-dashboard');
+  if (!root || !window.MT_CATALOG) return;
+  var C = window.MT_CATALOG;
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function href(url) { return encodeURI(url); }
+  function ago(ts) {
+    var m = Math.round((Date.now() - ts) / 60000);
+    if (m < 1) return 'just now';
+    if (m < 60) return m + ' min ago';
+    var h = Math.round(m / 60);
+    if (h < 24) return h + ' h ago';
+    var d = Math.round(h / 24);
+    return d === 1 ? 'yesterday' : d + ' days ago';
+  }
+  var trackName = {};
+  C.tracks.forEach(function (t) { trackName[t.key] = t.name; });
+  function kindLabel(v) { return v.kind === 'question' ? 'Question' : (trackName[v.track] || 'Guide'); }
+
+  function render() {
+    var d = P.data(), s = P.streak();
+    var doneCount = C.questions.filter(function (q) { return d.done[q.url]; }).length;
+    var guideUrls = {};
+    C.tracks.forEach(function (t) { t.guides.forEach(function (g) { guideUrls[g] = 1; }); });
+    var opened = Object.keys(d.seen).filter(function (u) { return guideUrls[u]; }).length;
+
+    var html = '';
+    html += '<div class="dash-stats">' +
+      stat(s.current, s.current === 1 ? 'day streak' : 'day streak', 'Best: ' + s.best + (s.best === 1 ? ' day' : ' days')) +
+      stat(opened, 'guides opened', 'of ' + Object.keys(guideUrls).length) +
+      stat(doneCount, 'questions done', 'of ' + C.questions.length) +
+      stat(d.bm.length, 'bookmarks', '') + '</div>';
+
+    if (!d.visits.length && !d.bm.length) {
+      html += '<div class="dash-empty"><h2 class="display">Nothing here yet</h2><p>Open a guide or a question and your progress, ' +
+        'bookmarks and streak will appear here.</p><p><a class="btn btn-rust" href="index.html#tracks">Explore tracks</a> ' +
+        '<a class="btn btn-line" href="questions/sql/">SQL questions</a></p></div>';
+      root.innerHTML = html;
+      return;
+    }
+
+    var cont = d.visits.slice(0, 3);
+    if (cont.length) {
+      html += '<section class="dash-sec"><h2 class="display">Continue learning</h2><div class="dash-cards">' + cont.map(function (v) {
+        var to = href(v.url) + (v.section ? '#' + encodeURIComponent(v.section) : '');
+        return '<a class="dash-card" href="' + to + '"><small>' + esc(kindLabel(v)) + ' · ' + ago(v.ts) + '</small><strong>' +
+          esc(v.title) + '</strong>' + (v.sectionTitle ? '<span>Resume at ' + esc(v.sectionTitle) + '</span>' : '') + '</a>';
+      }).join('') + '</div></section>';
+    }
+
+    html += '<section class="dash-sec"><h2 class="display">Progress by track</h2><div class="dash-bars">';
+    C.tracks.forEach(function (t) {
+      var n = t.guides.filter(function (g) { return d.seen[g]; }).length;
+      html += bar(t.name, n, t.guides.length, 'guides opened', t.slug + '.html', t.key);
+    });
+    html += bar('SQL question bank', doneCount, C.questions.length, 'questions done', 'questions/sql/', 'interview');
+    html += '</div></section>';
+
+    html += '<section class="dash-sec"><h2 class="display">Bookmarks</h2>' + (d.bm.length ? '<ul class="dash-list">' + d.bm.map(function (b) {
+      return '<li><a href="' + href(b.url) + '"><small>' + esc(kindLabel(b)) + '</small><strong>' + esc(b.title) + '</strong></a>' +
+        '<button type="button" class="dash-x" data-unbm="' + esc(b.url) + '" aria-label="Remove bookmark: ' + esc(b.title) + '">Remove</button></li>';
+    }).join('') + '</ul>' : '<p class="dash-muted">No bookmarks yet. Use the Bookmark button on any guide or question.</p>') + '</section>';
+
+    var qs = C.questions.map(function (q) {
+      return '<li class="' + (d.done[q.url] ? 'is-done' : '') + '"><a href="' + href(q.url) + '"><span class="dash-tick" aria-hidden="true">' +
+        (d.done[q.url] ? '✓' : '') + '</span><strong>' + esc(q.title) + '</strong><small>' + esc(q.level) + '</small></a></li>';
+    }).join('');
+    html += '<section class="dash-sec"><h2 class="display">SQL questions</h2><p class="dash-muted">' + doneCount + ' of ' +
+      C.questions.length + ' marked as done.</p><ul class="dash-list dash-qs">' + qs + '</ul></section>';
+
+    html += '<section class="dash-sec"><h2 class="display">Recently viewed</h2><ul class="dash-list">' + d.visits.slice(0, 10).map(function (v) {
+      return '<li><a href="' + href(v.url) + '"><small>' + esc(kindLabel(v)) + ' · ' + ago(v.ts) + '</small><strong>' + esc(v.title) + '</strong></a></li>';
+    }).join('') + '</ul></section>';
+
+    html += '<p class="dash-note">Your progress is saved in this browser only, so it does not follow you to another device yet. ' +
+      '<button type="button" class="dash-clear">Clear my progress</button></p>';
+    root.innerHTML = html;
+  }
+  function stat(n, label, sub) {
+    return '<div class="dash-stat"><strong>' + n + '</strong><span>' + esc(label) + '</span>' + (sub ? '<small>' + esc(sub) + '</small>' : '') + '</div>';
+  }
+  function bar(name, n, total, what, link, key) {
+    var pct = total ? Math.round(100 * n / total) : 0;
+    return '<a class="dash-bar" data-track="' + key + '" href="' + link + '"><span class="dash-bar-top"><strong>' + esc(name) + '</strong><small>' +
+      n + ' of ' + total + ' ' + (total === 1 ? what.replace('guides', 'guide') : what) + '</small></span><span class="dash-track" role="progressbar" aria-valuemin="0" aria-valuemax="' + total +
+      '" aria-valuenow="' + n + '" aria-label="' + esc(name) + '"><span style="width: ' + pct + '%"></span></span></a>';
+  }
+  root.addEventListener('click', function (e) {
+    var x = e.target.closest('[data-unbm]');
+    if (x) {
+      var url = x.getAttribute('data-unbm'), d = P.data(), b = d.bm.filter(function (b) { return b.url === url; })[0];
+      if (b) P.toggleBookmark(b);
+      render();
+      return;
+    }
+    if (e.target.closest('.dash-clear') && window.confirm('Clear your progress, bookmarks and streak on this device?')) { P.clear(); render(); }
+  });
+  render();
+})();

@@ -201,6 +201,8 @@ img, svg { flex-shrink: 0; }
 .nav { margin-left: auto; display: flex; gap: 2px; }
 .nav a { text-decoration: none; color: var(--ink); font-weight: 700; font-size: 12.5px; letter-spacing: .12em; text-transform: uppercase; padding: 10px 14px; border-radius: 999px; }
 .nav a:hover { background: var(--sand); }
+@media (min-width: 1021px) { .nav a { white-space: nowrap; } }
+@media (min-width: 1021px) and (max-width: 1439px) { .nav a { padding: 10px 10px; letter-spacing: .1em; } }
 .nav .nl-f, .nav .nl-s { display: none; }
 @media (min-width: 1021px) and (max-width: 1179px) { .nav .nl-m { display: none; } .nav .nl-s { display: inline; } }
 .nav a[aria-current="page"] { color: #fff; background: var(--rust); }
@@ -907,7 +909,16 @@ def auth_tags(guide_file=None):
 def user_slot():
     return '<div id="mt-user"></div>' if CLERK_PUBLISHABLE_KEY else ''
 
-ASSET_V = hashlib.md5((SITE_CSS + SITE_JS + AUTH_JS + GUIDE_JS).encode('utf-8')).hexdigest()[:10]
+from progress_assets import PROGRESS_JS, PROGRESS_CSS, SITE_PROGRESS_JS, GUIDE_PROGRESS_JS
+SITE_CSS += PROGRESS_CSS
+SITE_JS += SITE_PROGRESS_JS
+GUIDE_JS += GUIDE_PROGRESS_JS
+ASSET_V = hashlib.md5((SITE_CSS + SITE_JS + AUTH_JS + GUIDE_JS + PROGRESS_JS).encode('utf-8')).hexdigest()[:10]
+
+def my_link(current=False):
+    cur = ' aria-current="page"' if current else ''
+    return (f'<a class="my-link" href="my-learning.html" title="My learning" aria-label="My learning"{cur}>'
+            f'{icon("book", 20)}<span>My learning</span></a>')
 SECTIONS_V = ASSET_V   # replaced with a content hash once the guides are themed
 
 # ---------------------------------------------------------------- page chrome
@@ -1000,7 +1011,8 @@ def header(current=None):
   <div class="container">
     <a class="brand" href="index.html" aria-label="{SITE} home">{brand()}</a>
     <button class="menu-btn" aria-expanded="false" aria-controls="site-nav" aria-label="Menu">{icon("menu")}</button>
-    <nav class="nav" id="site-nav" aria-label="Tracks">{links}</nav>
+    <nav class="nav" id="site-nav" aria-label="Tracks">{links}<a class="nav-my" href="my-learning.html">My learning</a></nav>
+    {my_link(current == 'my-learning')}
     {user_slot()}
   </div>
 </header>"""
@@ -1029,6 +1041,7 @@ def footer():
     <small><span>© 2026 {SITE}</span><span>Built for learners preparing for data and AI roles</span></small>
   </div>
 </footer>
+<script src="assets/progress.js?v={ASSET_V}" defer></script>
 <script src="assets/site.js?v={ASSET_V}" defer></script>
 </body>
 </html>
@@ -1279,6 +1292,12 @@ def guide_css(t):
     .mt-nav .mt-links {{ display: flex; gap: 2px; margin-left: auto; overflow-x: auto; scrollbar-width: none; }}
     .mt-nav .mt-links a {{ padding: 9px 13px; border-radius: 999px; font-weight: 700; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; white-space: nowrap; }}
     .mt-nav .mt-links a:hover {{ background: #efe3d2; }}
+    .mt-nav .my-link {{ display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; padding: 8px 10px; border-radius: 999px; font-weight: 700; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; }}
+    .mt-nav .my-link:hover {{ background: #efe3d2; }}
+    @media (max-width: 1439px) {{ .mt-nav .mt-links a {{ padding: 9px 9px; letter-spacing: .1em; }} .mt-nav {{ gap: 12px; }} }}
+    @media (max-width: 600px) {{ .mt-nav .my-link {{ display: none; }} }}
+    .mt-nav .my-link span {{ display: none; }}
+    @media (min-width: 1500px) {{ .mt-nav .my-link span {{ display: inline; }} }}
     .mt-nav .nl-f, .mt-nav .nl-s {{ display: none; }}
     @media (max-width: 1179px) {{ .mt-nav .nl-m {{ display: none; }} .mt-nav .nl-s {{ display: inline; }} }}
     .mt-nav .mt-links a[aria-current="page"] {{ background: #a9471f; color: #fff; }}
@@ -1350,11 +1369,16 @@ def guide_nav(t, f=''):
     # The page runtime re-renders the document while it awaits the first external script, and any script tag
     # it reaches after that is orphaned and never runs. So guide.js is added to <head> by an inline loader
     # that runs before auth.js (the first external script).
-    loader = (f"<script>(function () {{ var s = document.createElement('script'); s.src = 'assets/guide.js?v={ASSET_V}'; "
-              f"document.head.appendChild(s); }})();</script>")
+    # progress.js before guide.js: async = false keeps dynamically added scripts in insertion order
+    g = next((x for x in GUIDES if x[0] == f), None)
+    page = json.dumps({'kind': 'guide', 'url': f, 'title': html.unescape(g[1]) if g else '', 'track': t['key']},
+                      ensure_ascii=False).replace('</', '<\\/')
+    loader = (f"<script>window.MT_PAGE = {page}; (function () {{ ['assets/progress.js?v={ASSET_V}', 'assets/guide.js?v={ASSET_V}']"
+              f".forEach(function (src) {{ var s = document.createElement('script'); s.src = src; s.async = false; "
+              f"document.head.appendChild(s); }}); }})();</script>")
     return (f'<header id="mt-nav" class="mt-nav"><a class="mt-brand" href="index.html"><span class="mt-name">MiTech<b>Shots</b></span>'
             f'<span class="mt-sub">Study guides</span></a><nav class="mt-links" aria-label="Tracks">{links}</nav>'
-            f'{user_slot()}{loader}{auth_tags(f)}</header>\n')
+            f'{my_link()}{user_slot()}{loader}{auth_tags(f)}</header>\n')
 
 ALL_PALETTES = [PINK] + [t['pal'] for t in TRACKS] + [GUIDE_PAL]
 RUNTIME_CAMEL_RE = re.compile(r'(\s)([a-z]+[A-Z][A-Za-z0-9]*)(\s*=)')   # same pattern the page runtime uses
@@ -1517,6 +1541,33 @@ with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'qbank_sql_ou
     _sql_out = json.load(_fh)
 QPAGES, QSEARCH = build_questions.build(globals(), questions=SQL_QUESTIONS, outputs=_sql_out)
 write('index.html', build_home(q))
+write('assets/progress.js', PROGRESS_JS)
+
+def build_dashboard():
+    """My learning: a static shell; site.js renders it from the browser's saved progress and this catalogue."""
+    catalog = {
+        'tracks': [{'key': t['key'], 'name': html.unescape(t['name']), 'slug': t['slug'],
+                    'guides': [g[0] for g in guides_for(t['slug'])]} for t in TRACKS],
+        'questions': [{'url': f'questions/sql/{x["slug"]}/', 'title': re.sub(r'<[^>]+>', '', html.unescape(x['q'])),
+                       'level': x['level']} for x in SQL_QUESTIONS],
+    }
+    data = json.dumps(catalog, ensure_ascii=False, separators=(',', ':')).replace('</', '<\\/')
+    return head(f'My learning · {SITE}', 'Your reading progress, bookmarks and streak on MiTechShots.',
+                '<meta name="robots" content="noindex">\n', page='my-learning.html') + f"""
+<body>
+{header('my-learning')}
+<main id="main" class="dash">
+  <div class="container">
+    <span class="kicker">Your progress</span>
+    <h1 class="display">My learning</h1>
+    <div id="mt-dashboard"><p class="dash-muted">Loading your progress…</p></div>
+    <noscript><p>Your progress is saved in your browser and needs JavaScript to display.</p></noscript>
+  </div>
+</main>
+<script>window.MT_CATALOG = {data};</script>
+{footer()}"""
+
+write('my-learning.html', build_dashboard())
 for t in TRACKS:
     write(t['slug'] + '.html', build_track(t))
 write('Reference Docs Index.html', head(f'{SITE}', 'Moved to the new home page.',

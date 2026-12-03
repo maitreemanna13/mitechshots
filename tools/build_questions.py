@@ -89,12 +89,16 @@ def build(ns, bank='sql', bank_title='SQL', questions=None, outputs=None, track_
             f'<a class="qa-pn" href="{page_url(prev_q)}"><small>Previous</small>{prev_q["q"]}</a>' if prev_q else '<span></span>',
             f'<a class="qa-pn qa-next" href="{page_url(next_q)}"><small>Next</small>{next_q["q"]}</a>' if next_q else '<span></span>'])
         gfile, ganchor = q['guide']
+        page_json = json.dumps({'kind': 'question', 'url': page, 'title': title_plain, 'track': track['key']},
+                               ensure_ascii=False).replace('</', '<\\/')
         body = f"""
 <main id="main" class="qa">
   <div class="container qa-wrap">
     <nav class="crumbs" aria-label="Breadcrumb"><a href="index.html">Home</a><span aria-hidden="true">/</span><a href="{track_slug}.html">{track['name']}</a><span aria-hidden="true">/</span><a href="{hub}">{hub_name}</a></nav>
     <div class="qa-meta"><span class="lvl {LEVEL_CLASS[q['level']]}">{q['level']}</span><span class="qa-topic">{q['topic']}</span></div>
     <h1 class="display qa-title">{q['q']}</h1>
+    <div class="qa-acts"><button type="button" class="qa-act" data-act="done" aria-pressed="false" hidden>Mark as done</button><button type="button" class="qa-act" data-act="bm" aria-pressed="false" hidden>Bookmark</button></div>
+    <script>window.MT_PAGE = {page_json};</script>
 
     <section class="qa-scenario" aria-labelledby="h-scenario"><h2 id="h-scenario">Scenario</h2><p>{q['scenario']}</p></section>
 

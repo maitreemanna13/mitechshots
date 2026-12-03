@@ -135,3 +135,41 @@
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready); else ready();
 })();
+
+/* learner progress on guide pages */
+(function () {
+  var P = window.MT_P, page = window.MT_PAGE;
+  if (!P || !page) return;
+  P.visit(page);
+  var st = document.createElement('style');
+  st.textContent = ".mt-bm { margin-left: 14px; font: 700 12px 'DM Sans', sans-serif; letter-spacing: .08em; text-transform: uppercase;\n  color: #a9471f; background: transparent; border: 1.5px solid #e3d3bd; border-radius: 999px; padding: 5px 12px; cursor: pointer; vertical-align: middle; }\n.mt-bm:hover, .mt-bm:focus-visible { border-color: #a9471f; }\n.mt-bm[aria-pressed=\"true\"] { background: #a9471f; border-color: #a9471f; color: #fff; }\n@media print { .mt-bm { display: none; } }";
+  document.head.appendChild(st);
+
+  function label(btn, on) {
+    btn.setAttribute('aria-pressed', String(on));
+    btn.textContent = on ? '★ Bookmarked' : '☆ Bookmark';
+  }
+  function addButton() {
+    var meta = document.getElementById('mt-meta');
+    if (!meta || meta.querySelector('.mt-bm')) return;
+    var b = document.createElement('button');
+    b.type = 'button'; b.className = 'mt-bm';
+    label(b, P.isBookmarked(page.url));
+    b.addEventListener('click', function () { label(b, P.toggleBookmark(page)); });
+    meta.appendChild(b);
+  }
+  addButton(); setTimeout(addButton, 1200); setTimeout(addButton, 3000);
+
+  // remember the section being read, for "continue where you left off"
+  var last = '', timer = null;
+  function track() {
+    timer = null;
+    var heads = document.querySelectorAll('doc-page h2[id]'), pick = null;
+    for (var i = 0; i < heads.length; i++) {
+      if (heads[i].getBoundingClientRect().top <= 160) pick = heads[i]; else break;
+    }
+    var id = pick ? pick.id : '';
+    if (id && id !== last) { last = id; P.section(page.url, id, pick.textContent.replace(/\s+/g, ' ').trim()); }
+  }
+  window.addEventListener('scroll', function () { if (!timer) timer = setTimeout(track, 700); }, { passive: true });
+})();
