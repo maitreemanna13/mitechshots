@@ -7,6 +7,72 @@
   function init() {
     deepLink();
     spy();
+    copyButtons(); fixFrame(); wideTables();
+    // the page runtime may re-render once more after load; repeat for any new elements
+    setTimeout(function () { copyButtons(); fixFrame(); wideTables(); }, 1200);
+    setTimeout(function () { copyButtons(); fixFrame(); wideTables(); }, 3000);
+  }
+
+  // a table wider than the column (many columns of sample data) scrolls sideways on its own
+  function wideTables() {
+    Array.prototype.forEach.call(document.querySelectorAll('doc-page table'), function (t) {
+      var parent = t.parentNode;
+      if (!parent || (parent.classList && parent.classList.contains('mt-scroll-x'))) return;
+      // the visible column is the sheet's .fit box inside doc-page's shadow root, not doc-page itself
+      var dp = document.querySelector('doc-page');
+      var fit = dp && dp.shadowRoot && dp.shadowRoot.querySelector('.fit');
+      var col = parent === dp && fit ? fit : parent;
+      if (t.getBoundingClientRect().width <= col.getBoundingClientRect().width + 1) return;
+      var wrap = document.createElement('div');
+      wrap.className = 'mt-scroll-x';
+      wrap.style.overflowX = 'auto';
+      wrap.style.maxWidth = '100%';
+      parent.insertBefore(wrap, t);
+      wrap.appendChild(t);
+    });
+  }
+
+  // The page runtime lays the sheet out with a table inside doc-page's shadow root. With automatic table
+  // layout one long code line widens the whole sheet and the page scrolls sideways; fixed layout keeps the
+  // sheet at the page width and lets the code block scroll on its own.
+  function fixFrame() {
+    var dp = document.querySelector('doc-page');
+    var sr = dp && dp.shadowRoot;
+    if (!sr || sr.getElementById('mt-frame-fix')) return;
+    var st = document.createElement('style');
+    st.id = 'mt-frame-fix';
+    st.textContent = 'table.frame { table-layout: fixed; width: 100%; }';
+    sr.appendChild(st);
+  }
+
+  // a Copy button on every code block
+  function copyButtons() {
+    Array.prototype.forEach.call(document.querySelectorAll('doc-page pre'), function (pre) {
+      var parent = pre.parentNode;
+      if (!parent || (parent.classList && parent.classList.contains('mt-code'))) return;
+      var wrap = document.createElement('div');
+      wrap.className = 'mt-code';
+      parent.insertBefore(wrap, pre);
+      wrap.appendChild(pre);
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'mt-copy'; b.textContent = 'Copy';
+      b.setAttribute('aria-label', 'Copy code to clipboard');
+      b.style.top = (pre.offsetTop + 10) + 'px';
+      b.addEventListener('click', function () {
+        var text = pre.innerText.replace(/\s+$/, '') + '\n';
+        function done(ok) { b.textContent = ok ? 'Copied' : 'Press Ctrl+C'; setTimeout(function () { b.textContent = 'Copy'; }, 1600); }
+        function fallback() {
+          var r = document.createRange(); r.selectNodeContents(pre);
+          var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+          var ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
+          if (ok) sel.removeAllRanges();
+          done(ok);
+        }
+        if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(function () { done(true); }, fallback);
+        else fallback();
+      });
+      wrap.appendChild(b);
+    });
   }
 
   // deep link (e.g. from site search): scroll to the heading, re-check while late fonts/images shift the layout

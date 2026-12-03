@@ -481,6 +481,72 @@ GUIDE_JS = r'''(function () {
   function init() {
     deepLink();
     spy();
+    copyButtons(); fixFrame(); wideTables();
+    // the page runtime may re-render once more after load; repeat for any new elements
+    setTimeout(function () { copyButtons(); fixFrame(); wideTables(); }, 1200);
+    setTimeout(function () { copyButtons(); fixFrame(); wideTables(); }, 3000);
+  }
+
+  // a table wider than the column (many columns of sample data) scrolls sideways on its own
+  function wideTables() {
+    Array.prototype.forEach.call(document.querySelectorAll('doc-page table'), function (t) {
+      var parent = t.parentNode;
+      if (!parent || (parent.classList && parent.classList.contains('mt-scroll-x'))) return;
+      // the visible column is the sheet's .fit box inside doc-page's shadow root, not doc-page itself
+      var dp = document.querySelector('doc-page');
+      var fit = dp && dp.shadowRoot && dp.shadowRoot.querySelector('.fit');
+      var col = parent === dp && fit ? fit : parent;
+      if (t.getBoundingClientRect().width <= col.getBoundingClientRect().width + 1) return;
+      var wrap = document.createElement('div');
+      wrap.className = 'mt-scroll-x';
+      wrap.style.overflowX = 'auto';
+      wrap.style.maxWidth = '100%';
+      parent.insertBefore(wrap, t);
+      wrap.appendChild(t);
+    });
+  }
+
+  // The page runtime lays the sheet out with a table inside doc-page's shadow root. With automatic table
+  // layout one long code line widens the whole sheet and the page scrolls sideways; fixed layout keeps the
+  // sheet at the page width and lets the code block scroll on its own.
+  function fixFrame() {
+    var dp = document.querySelector('doc-page');
+    var sr = dp && dp.shadowRoot;
+    if (!sr || sr.getElementById('mt-frame-fix')) return;
+    var st = document.createElement('style');
+    st.id = 'mt-frame-fix';
+    st.textContent = 'table.frame { table-layout: fixed; width: 100%; }';
+    sr.appendChild(st);
+  }
+
+  // a Copy button on every code block
+  function copyButtons() {
+    Array.prototype.forEach.call(document.querySelectorAll('doc-page pre'), function (pre) {
+      var parent = pre.parentNode;
+      if (!parent || (parent.classList && parent.classList.contains('mt-code'))) return;
+      var wrap = document.createElement('div');
+      wrap.className = 'mt-code';
+      parent.insertBefore(wrap, pre);
+      wrap.appendChild(pre);
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'mt-copy'; b.textContent = 'Copy';
+      b.setAttribute('aria-label', 'Copy code to clipboard');
+      b.style.top = (pre.offsetTop + 10) + 'px';
+      b.addEventListener('click', function () {
+        var text = pre.innerText.replace(/\s+$/, '') + '\n';
+        function done(ok) { b.textContent = ok ? 'Copied' : 'Press Ctrl+C'; setTimeout(function () { b.textContent = 'Copy'; }, 1600); }
+        function fallback() {
+          var r = document.createRange(); r.selectNodeContents(pre);
+          var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+          var ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
+          if (ok) sel.removeAllRanges();
+          done(ok);
+        }
+        if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(function () { done(true); }, fallback);
+        else fallback();
+      });
+      wrap.appendChild(b);
+    });
   }
 
   // deep link (e.g. from site search): scroll to the heading, re-check while late fonts/images shift the layout
@@ -734,8 +800,56 @@ SECTIONS_V = ASSET_V   # replaced with a content hash once the guides are themed
 # ---------------------------------------------------------------- page chrome
 BASE_URL = 'https://mitechshots.com/'
 
-def head(title, desc, extra='', page=''):
-    canonical = f'<link rel="canonical" href="{BASE_URL}{page}">\n'
+import subprocess, datetime
+_GIT_DATES = {}
+def git_date(f):
+    """Last commit date of a file (YYYY-MM-DD); today for files not committed yet."""
+    if f not in _GIT_DATES:
+        try:
+            d = subprocess.run(['git', 'log', '-1', '--format=%cs', '--', f], cwd=ROOT,
+                               capture_output=True, text=True, timeout=30).stdout.strip()
+        except Exception:
+            d = ''
+        _GIT_DATES[f] = d or datetime.date.today().isoformat()
+    return _GIT_DATES[f]
+
+def social_meta(title, desc, page, kind='website'):
+    """Open Graph + Twitter card tags (text only: the site has no share image yet)."""
+    t, d = esc_attr(title), esc_attr(desc)
+    return (f'<meta property="og:type" content="{kind}">\n<meta property="og:site_name" content="{SITE}">\n'
+            f'<meta property="og:title" content="{t}">\n<meta property="og:description" content="{d}">\n'
+            f'<meta property="og:url" content="{BASE_URL}{page}">\n<meta property="og:locale" content="en_GB">\n'
+            f'<meta name="twitter:card" content="summary">\n')
+
+def ld(obj):
+    return ('<script type="application/ld+json">' + json.dumps(obj, ensure_ascii=False).replace('</', '<\\/')
+            + '</script>\n')
+
+ORG = {'@type': 'Organization', 'name': SITE, 'url': BASE_URL}
+
+def breadcrumb_ld(items):
+    """items: [(name, page)] from Home down to the current page."""
+    return {'@context': 'https://schema.org', '@type': 'BreadcrumbList',
+            'itemListElement': [{'@type': 'ListItem', 'position': i + 1, 'name': html.unescape(n), 'item': BASE_URL + p}
+                                for i, (n, p) in enumerate(items)]}
+
+def guide_ld(g):
+    f, title, desc, topics, tracks = g[:5]
+    t = TRACK[tracks[0]]
+    page = url(f)
+    art = {'@context': 'https://schema.org', '@type': 'TechArticle', 'headline': html.unescape(title),
+           'description': html.unescape(desc), 'url': BASE_URL + page, 'mainEntityOfPage': BASE_URL + page,
+           'inLanguage': 'en', 'keywords': ', '.join(html.unescape(x) for x in topics),
+           'author': ORG, 'publisher': ORG, 'isPartOf': {'@type': 'WebSite', 'name': SITE, 'url': BASE_URL}}
+    if CLERK_PUBLISHABLE_KEY:
+        # metered access (free guides, then a free account): tell search engines which part is gated
+        art['isAccessibleForFree'] = False
+        art['hasPart'] = {'@type': 'WebPageElement', 'isAccessibleForFree': False, 'cssSelector': '.mt-paywall'}
+    crumbs = breadcrumb_ld([('Home', ''), (t['name'], f'{t["slug"]}.html'), (title, page)])
+    return ld(art) + ld(crumbs)
+
+def head(title, desc, extra='', page='', ld_html=''):
+    canonical = f'<link rel="canonical" href="{BASE_URL}{page}">\n' + social_meta(title, desc, page) + ld_html
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -859,7 +973,9 @@ def build_home(qcount):
     feat = ''.join(guide_card(g) for f in featured for g in GUIDES if g[0] == f)
     tiles = ''.join(track_tile(t) for t in TRACKS)
     return head(f'{SITE} · Data Engineering, Cloud &amp; AI Study Guides',
-                'Practical study guides and interview prep for data engineering, cloud, data science, generative AI and DevOps.') + f"""
+                'Practical study guides and interview prep for data engineering, cloud, data science, generative AI and DevOps.',
+                ld_html=ld({'@context': 'https://schema.org', '@type': 'WebSite', 'name': SITE, 'url': BASE_URL,
+                            'publisher': ORG})) + f"""
 <body>
 {header()}
 <main id="main">
@@ -981,7 +1097,8 @@ def build_track(t):
         cards = '<div class="guides">' + ''.join(guide_card(g, show_track=False) for g in gs) + '</div>'
     others = ''.join(f'<a data-track="{o["key"]}" href="{o["slug"]}.html"><span></span>{o["name"]}</a>'
                      for o in TRACKS if o is not t)
-    return head(f'{t["name"]} · {SITE}', html.unescape(t['desc']), page=f'{t["slug"]}.html') + f"""
+    return head(f'{t["name"]} · {SITE}', html.unescape(t['desc']), page=f'{t["slug"]}.html',
+                ld_html=ld(breadcrumb_ld([('Home', ''), (t['name'], f'{t["slug"]}.html')]))) + f"""
 <body data-track="{t["key"]}">
 {header(t["slug"])}
 <main id="main">
@@ -1062,6 +1179,11 @@ def guide_css(t):
     #mt-toc a {{ color: #2f2619; }}
     #mt-toc a:hover {{ color: #a9471f; }}
     #mt-toc a.mt-active {{ color: #a9471f; font-weight: 700; }}
+    .mt-code {{ position: relative; }}
+    .mt-copy {{ position: absolute; right: 12px; z-index: 2; font: 700 11px 'DM Sans', sans-serif; letter-spacing: .1em; text-transform: uppercase; color: #fcf8f1; background: #2b2117; box-shadow: 0 0 0 6px #2b2117; border: 1px solid rgba(252,248,241,.35); border-radius: 999px; padding: 5px 12px; cursor: pointer; transition: opacity .15s; }}
+    .mt-copy:hover, .mt-copy:focus-visible {{ border-color: #fcf8f1; }}
+    @media (hover: hover) {{ .mt-copy {{ opacity: 0; }} .mt-code:hover .mt-copy, .mt-copy:focus-visible {{ opacity: 1; }} }}
+    @media print {{ .mt-copy {{ display: none; }} }}
     doc-page h2[id], doc-page h3[id] {{ scroll-margin-top: 96px; }}
     .mt-flash {{ animation: mtflash 2.2s ease-out; border-radius: 8px; }}
     @keyframes mtflash {{ 0%, 40% {{ background: #f3d98b; box-shadow: 0 0 0 8px #f3d98b; }} 100% {{ background: transparent; box-shadow: 0 0 0 8px transparent; }} }}
@@ -1183,12 +1305,34 @@ def theme_guide(g):
     tpl, n = re.subn(r'(<a href=")[^"]*(" style="display: inline-block; text-decoration: none;[^"]*">)← [^<]*(</a>)',
                      lambda mm: f'{mm.group(1)}{t["slug"]}.html{mm.group(2)}← {t["name"]}{mm.group(3)}', tpl, count=1)
     assert n == 1, f
-    tpl = re.sub(r'(margin-bottom: 8px;">)[^<]*(</div>\s*<h1)', lambda mm: f'{mm.group(1)}{t["name"]}{mm.group(2)}', tpl, count=1)
+    # kicker above the title becomes the breadcrumb: Home / Track / Guide
+    crumb_a = 'color: inherit; text-decoration: none;'
+    crumbs = (f'<nav aria-label="Breadcrumb"><a href="index.html" style="{crumb_a}">Home</a>'
+              f'<span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span>'
+              f'<a href="{t["slug"]}.html" style="{crumb_a}">{t["name"]}</a>'
+              f'<span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span>'
+              f'<span aria-current="page" style="color: #66594a;">{title}</span></nav>')
+    tpl = re.sub(r'(margin-bottom: 8px;">)(?:(?!</div>).)*?(</div>\s*<h1)', lambda mm: f'{mm.group(1)}{crumbs}{mm.group(2)}',
+                 tpl, count=1, flags=re.S)
+    # reading time and last update under the subtitle
+    tpl = re.sub(r'\s*<div id="mt-meta"[^>]*>.*?</div>', '', tpl, count=1, flags=re.S)
+    body_text = strip_tags(re.sub(r'<(style|script)[^>]*>.*?</\1>', ' ', tpl[tpl.index('<doc-page'):], flags=re.S))
+    minutes = max(1, round(len(body_text.split()) / 200))
+    # (no "updated" date: it would come from git, and writing it into the page would change the page on every build)
+    meta = (f'\n  <div id="mt-meta" style="font-size: 14px; font-weight: 500; color: #66594a; margin: -24px 0 36px;">'
+            f'{minutes} min read</div>')
+    tpl = re.sub(r'(<h1[^>]*>.*?</h1>\s*<p[^>]*>.*?</p>)', lambda mm: mm.group(1) + meta, tpl, count=1, flags=re.S)
+    # the gated part, for the paywall structured data
+    tpl = re.sub(r'<doc-page(?: class="mt-paywall")? ', '<doc-page class="mt-paywall" ', tpl, count=1)
     # the page script swaps in this template as the whole document, so it needs its own title and description
     tpl = re.sub(r'\n<title>[^<]*</title>\n<meta name="description" content="[^"]*">', '', tpl)
+    # each tag is inserted as "\n<tag>" and removed the same way, so rebuilding leaves the file unchanged
+    tpl = re.sub(r'\n<meta (?:property="og:|name="twitter:)[^>]*>', '', tpl)
+    tpl = re.sub(r'\n<script type="application/ld\+json">.*?</script>', '', tpl, flags=re.S)
+    tags = ''.join('\n' + line for line in (social_meta(title, desc, url(f), 'article') + guide_ld(g)).strip().split('\n'))
     tpl = tpl.replace('<meta charset="utf-8">',
                       f'<meta charset="utf-8">\n<title>{html.escape(html.unescape(title) + " · " + SITE)}</title>\n'
-                      f'<meta name="description" content="{esc_attr(desc)}">', 1)
+                      f'<meta name="description" content="{esc_attr(desc)}">' + tags, 1)
     save(path, s, m, tpl)
     # outside the template: loader colours and the document title
     s2 = open(path, encoding='utf-8').read()
@@ -1203,6 +1347,11 @@ def theme_guide(g):
     # canonical URL
     outer_a = re.sub(r'\n  <link rel="canonical" href="[^"]*">', '', outer_a)
     outer_a = outer_a.replace('</title>', f'</title>\n  <link rel="canonical" href="{BASE_URL}{url(f)}">', 1)
+    outer_a = re.sub(r'(?:\n  <meta (?:property="og:|name="twitter:)[^>]*>)+', '', outer_a)
+    outer_a = re.sub(r'\n  <script type="application/ld\+json">.*?</script>', '', outer_a, flags=re.S)
+    head_tags = ''.join('\n  ' + line for line in (social_meta(title, desc, url(f), 'article') + guide_ld(g)).strip().split('\n'))
+    outer_a = outer_a.replace(f'<link rel="canonical" href="{BASE_URL}{url(f)}">',
+                              f'<link rel="canonical" href="{BASE_URL}{url(f)}">' + head_tags, 1)
     # a plain-HTML copy of the article for crawlers; the page script replaces the whole document on load
     outer_a = re.sub(r'\n<article id="mt-static".*?</article>', '', outer_a, flags=re.S)
     outer_a = re.sub(r'(<div id="__bundler_loading">.*?</div>)',
@@ -1218,7 +1367,7 @@ def static_article(tpl, t, title):
     body = re.sub(r'\s(style|data-[a-z-]+)="[^"]*"', '', body)
     body = body.replace('<span></span>', '')
     nav = (f'<nav><a href="index.html">{SITE} home</a> · <a href="{t["slug"]}.html">{t["name"]}</a></nav>')
-    return f'<article id="mt-static">\n{nav}\n{body}\n</article>'
+    return f'<article id="mt-static" class="mt-paywall">\n{nav}\n{body}\n</article>'
 
 # ---------------------------------------------------------------- write everything
 def write(name, text):
@@ -1250,7 +1399,8 @@ today = datetime.date.today().isoformat()
 pages = [''] + [f"{t['slug']}.html" for t in TRACKS] + [url(g[0]) for g in GUIDES]
 write('sitemap.xml', '<?xml version="1.0" encoding="UTF-8"?>\n'
       '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-      + ''.join(f'  <url><loc>{BASE_URL}{pg}</loc><lastmod>{today}</lastmod></url>\n' for pg in pages)
+      + ''.join(f'  <url><loc>{BASE_URL}{pg}</loc><lastmod>{git_date(src)}</lastmod></url>\n' for pg, src in
+                zip(pages, ['index.html'] + [f"{t['slug']}.html" for t in TRACKS] + [g[0] for g in GUIDES]))
       + '</urlset>\n')
 write('robots.txt', f'User-agent: *\nAllow: /\n\nSitemap: {BASE_URL}sitemap.xml\n')
 print('wrote home, tracks, assets, sitemap (%d urls);' % len(pages), q, 'interview questions')
