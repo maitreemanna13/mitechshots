@@ -199,7 +199,7 @@ def build(ns, roadmaps, topics, sections, titles, quiz_keys, ex_keys):
                                        'url': f'{BASE_URL}{page}#t-{x}'} for i, x in enumerate(ids)]}
         doc = head(f'{r["title"]}: free study plan · {SITE}', r['desc'], page=page,
                    ld_html=ld(ld_obj) + ld(breadcrumb_ld([('Home', ''), ('Roadmaps', HUB), (r['title'], page)]))) + \
-            f'\n<body data-track="{COLOR[r["slug"]]}">\n{header()}{body}\n{footer()}'
+            f'\n<body data-track="{COLOR[r["slug"]]}">\n{header("roadmaps")}{body}\n{footer()}'
         write(page + 'index.html', finish(doc, page))
         pages.append((page, 'tools/roadmaps.py'))
 
@@ -245,7 +245,7 @@ def build(ns, roadmaps, topics, sections, titles, quiz_keys, ex_keys):
                                   for i, r in enumerate(roadmaps)]}
     doc = head(f'Data engineering learning roadmaps, free · {SITE}', desc, page=HUB,
                ld_html=ld(ld_obj) + ld(breadcrumb_ld([('Home', ''), ('Roadmaps', HUB)]))) + \
-        f'\n<body data-track="de">\n{header()}{body}\n{footer()}'
+        f'\n<body data-track="de">\n{header("roadmaps")}{body}\n{footer()}'
     write(HUB + 'index.html', finish(doc, HUB))
     pages.insert(0, (HUB, 'tools/roadmaps.py'))
 
@@ -398,18 +398,17 @@ ROADMAP_CSS = r'''
 .slide-row::-webkit-scrollbar { display: none; }
 .slide-row > * { flex: 0 0 290px; scroll-snap-align: start; }
 .slide-row:focus-visible { outline: 2px solid var(--rust); outline-offset: 4px; border-radius: 12px; }
-.rm-path { list-style: none; margin: 0; padding: 6px 0 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px 18px; align-items: start; }
-.rm-step { position: relative; scroll-margin-top: 96px; padding-top: 26px; }
-.rm-step::before { content: ""; position: absolute; top: 19px; left: 0; right: -18px; height: 4px; background: var(--line); }
-.rm-step:last-child::before { right: 0; }
-.rm-step[data-state="done"]::before { background: var(--olive); }
-.rm-node { position: absolute; top: 0; left: 0; z-index: 1; width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center;
+.rm-path { list-style: none; margin: 0; padding: 0; position: relative; }
+.rm-path::before { content: ""; position: absolute; left: 19px; top: 20px; bottom: 20px; width: 4px; border-radius: 4px; background: var(--tile);
+  background-image: repeating-linear-gradient(180deg, rgba(255,255,255,.35) 0 6px, transparent 6px 14px); }
+.rm-step { position: relative; display: flex; gap: 18px; padding: 0 0 18px; scroll-margin-top: 96px; }
+.rm-node { position: relative; z-index: 1; flex-shrink: 0; width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center;
   font: 700 15px var(--sans); background: var(--cream); border: 3px solid var(--tile); color: var(--accent); }
 .rm-step[data-state="done"] .rm-node { background: var(--olive); border-color: var(--olive); color: #fff; font-size: 0; }
 .rm-step[data-state="done"] .rm-node::after { content: "✓"; font-size: 18px; }
 .rm-step.is-next .rm-node { background: var(--tile); color: #fff; box-shadow: 0 0 0 5px var(--tint); }
-.rm-body { position: relative; margin-top: 30px; background: var(--paper); border-radius: 20px; padding: 0 20px 18px; box-shadow: var(--shadow); overflow: hidden; }
-.rm-strip { display: block; height: 10px; margin: 0 -20px 14px; background: var(--tile);
+.rm-body { position: relative; flex: 1; min-width: 0; background: var(--paper); border-radius: 20px; padding: 0 22px 18px; box-shadow: var(--shadow); overflow: hidden; }
+.rm-strip { display: block; height: 10px; margin: 0 -22px 14px; background: var(--tile);
   background-image: radial-gradient(circle at 6px 5px, rgba(255,255,255,.35) 2px, transparent 2.5px); background-size: 14px 10px; }
 .rm-step.is-next .rm-body { box-shadow: 0 0 0 2px var(--tile), var(--shadow); }
 .rm-top { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; justify-content: space-between; }
@@ -422,7 +421,7 @@ ROADMAP_CSS = r'''
 .rm-body > p { margin: 6px 0; font-size: 15.5px; }
 .rm-details { margin: 10px 0 4px; }
 .rm-details summary { cursor: pointer; font-weight: 700; color: var(--rust); }
-.rm-groups { display: grid; gap: 4px; margin-top: 6px; }
+.rm-groups { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 22px; margin-top: 6px; }
 .rm-group h4 { margin: 10px 0 4px; font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
 .rm-group ul { list-style: none; margin: 0; padding: 0; }
 .rm-group li { margin: 6px 0; line-height: 1.35; font-size: 15px; }
@@ -459,7 +458,8 @@ ROADMAP_CSS = r'''
   color: var(--ink); text-decoration: none; font-weight: 600; }
 .rm-chips a:hover { border-color: var(--rust); }
 .rm-chips .rm-chip-all { background: var(--rust); border-color: var(--rust); color: #fff; }
-@media (max-width: 900px) { .rm-cards, .rm-hubgrid { grid-template-columns: 1fr 1fr; } .rm-intro-grid { grid-template-columns: 1fr; } }
+@media (max-width: 900px) { .rm-cards, .rm-hubgrid { grid-template-columns: 1fr 1fr; } .rm-intro-grid, .rm-groups { grid-template-columns: 1fr; } }
 @media (max-width: 600px) { .rm-cards, .rm-hubgrid { grid-template-columns: 1fr; } .slide-row > * { flex-basis: 82vw; }
-  .rm-lede { font-size: 17px; } .rm-pill { font-size: 22px; } }
+  .rm-lede { font-size: 17px; } .rm-pill { font-size: 22px; }
+  .rm-step { gap: 10px; } .rm-node { width: 34px; height: 34px; font-size: 13px; } .rm-path::before { left: 15px; } .rm-body { padding: 0 16px 14px; } .rm-strip { margin: 0 -16px 12px; } }
 '''

@@ -22,7 +22,9 @@ Nothing on this branch is live until the owner approves a deploy.
 - **A "Today's challenge" card** on the dashboard.
 
 ### Changed: design
-- **Roadmaps** have each roadmap's colour band (dotted pattern) and coloured levels (olive, gold and rust from the track palette), with stationary topic cards joined by a path.
+- **Roadmaps** have each roadmap's colour band (dotted pattern) and coloured levels (olive, gold and rust from the track palette).
+  Topics are back on the original vertical timeline, now with a coloured dashed line, coloured numbered nodes and a colour strip on each topic card.
+- **Top navigation** has a "Roadmaps" link first (highlighted on roadmap pages). Nav spacing is tightened between 1021 and 1599 px wide so nothing overflows.
 - **Roadmap cards** on the home page and the roadmaps page are coloured cards in the guide-card style.
 - **Popular guides** on the home page slide sideways, with arrows, and now show 12 guides.
 - **Challenge cards** use the same colour bands, with one colour per subject.

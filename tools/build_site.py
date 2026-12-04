@@ -202,7 +202,9 @@ img, svg { flex-shrink: 0; }
 .nav a { text-decoration: none; color: var(--ink); font-weight: 700; font-size: 12.5px; letter-spacing: .12em; text-transform: uppercase; padding: 10px 14px; border-radius: 999px; }
 .nav a:hover { background: var(--sand); }
 @media (min-width: 1021px) { .nav a { white-space: nowrap; } }
-@media (min-width: 1021px) and (max-width: 1439px) { .nav a { padding: 10px 10px; letter-spacing: .1em; } }
+@media (min-width: 1021px) and (max-width: 1599px) { .nav a { padding: 10px 10px; letter-spacing: .1em; } }
+@media (min-width: 1021px) and (max-width: 1319px) { .nav a { padding: 10px 7px; letter-spacing: .05em; font-size: 12px; } }
+@media (min-width: 1021px) and (max-width: 1099px) { .nav a { padding: 10px 5px; letter-spacing: .02em; font-size: 11.5px; } }
 .nav .nl-f, .nav .nl-s { display: none; }
 @media (min-width: 1021px) and (max-width: 1179px) { .nav .nl-m { display: none; } .nav .nl-s { display: inline; } }
 .nav a[aria-current="page"] { color: #fff; background: var(--rust); }
@@ -1022,12 +1024,13 @@ def header(current=None):
     links = ''.join(
         f'<a href="{t["slug"]}.html" data-track="{t["key"]}"{cur if t["slug"] == current else ""}>{nav_label(t)}</a>'
         for t in TRACKS)
+    rm_cur = cur if current == 'roadmaps' else ''
     return f"""<a class="skip" href="#main">Skip to content</a>
 <header class="site-header">
   <div class="container">
     <a class="brand" href="index.html" aria-label="{SITE} home">{brand()}</a>
     <button class="menu-btn" aria-expanded="false" aria-controls="site-nav" aria-label="Menu">{icon("menu")}</button>
-    <nav class="nav" id="site-nav" aria-label="Tracks">{links}<a class="nav-my" href="my-learning.html">My learning</a></nav>
+    <nav class="nav" id="site-nav" aria-label="Tracks"><a class="nav-rm" href="roadmaps/"{rm_cur}>Roadmaps</a>{links}<a class="nav-my" href="my-learning.html">My learning</a></nav>
     {my_link(current == 'my-learning')}
     {user_slot()}
   </div>
