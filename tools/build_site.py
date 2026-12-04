@@ -1174,8 +1174,7 @@ def build_home(qcount):
     <div class="container">
       <div class="section-head"><div><span class="kicker">Learning roadmaps</span><h2 class="display">Not sure where to start? Pick your role.</h2></div>
         <p>Step-by-step paths from beginner to advanced, built from the guides, questions and exercises on this site, with progress tracking.</p></div>
-      {RM_HOME}
-      <p class="rm-home-all"><a class="btn btn-rust" href="roadmaps/">All roadmaps {icon("arrow", 18)}</a> <a class="btn btn-line" href="challenges/">Today's tech challenge</a></p>
+      <div class="rm-chips">{''.join(f'<a href="roadmaps/{r["slug"]}/">{r["role"]}</a>' for r in ROADMAPS)}<a class="rm-chip-all" href="roadmaps/">All roadmaps {icon("arrow", 16)}</a></div>
     </div>
   </section>
 
