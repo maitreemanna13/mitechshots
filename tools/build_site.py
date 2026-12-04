@@ -920,6 +920,9 @@ SITE_JS += PRACTICE_JS
 from build_roadmaps import ROADMAP_JS, ROADMAP_CSS
 SITE_CSS += ROADMAP_CSS
 SITE_JS += ROADMAP_JS
+from build_challenges import CHALLENGE_JS, CHALLENGE_CSS
+SITE_CSS += CHALLENGE_CSS
+SITE_JS += CHALLENGE_JS
 ASSET_V = hashlib.md5((SITE_CSS + SITE_JS + AUTH_JS + GUIDE_JS + PROGRESS_JS).encode('utf-8')).hexdigest()[:10]
 
 def my_link(current=False):
@@ -1039,7 +1042,7 @@ def footer():
         ('SQL Interview Questions Reference.html', 'SQL interview traps'),
         ('DE Interview Questions Reference.html', 'DE interview questions'),
         ('Data Modelling Reference.html', 'Data modelling'),
-        ('dbt Reference.html', 'dbt on Databricks'))) + '<li><a href="roadmaps/">Learning roadmaps</a></li><li><a href="questions/sql/">SQL question bank</a></li><li><a href="practice/">Practice: quizzes and calculators</a></li>'
+        ('dbt Reference.html', 'dbt on Databricks'))) + '<li><a href="roadmaps/">Learning roadmaps</a></li><li><a href="challenges/">Daily tech challenge</a></li><li><a href="questions/sql/">SQL question bank</a></li><li><a href="practice/">Practice: quizzes and calculators</a></li>'
     return f"""<footer class="site-footer">
   <div class="container">
     <div class="grid">
@@ -1108,7 +1111,8 @@ HERO_CODE = ('<span class="c"># the whole pipeline, tested</span>\n'
 def build_home(qcount):
     featured = ['SQL Interview Questions Reference.html', 'Spark Databricks Reference.html', 'Data Architect Reference.html',
                 'Delta Lake Reference.html', 'dbt Reference.html', 'Data Modelling Reference.html',
-                'Generative AI Reference.html', 'Kubernetes Reference.html']
+                'Generative AI Reference.html', 'Kubernetes Reference.html', 'Apache Airflow Reference.html',
+                'Data Engineering System Design Reference.html', 'AWS Glue Reference.html', 'Python for Data Engineers Reference.html']
     feat = ''.join(guide_card(g) for f in featured for g in GUIDES if g[0] == f)
     tiles = ''.join(track_tile(t) for t in TRACKS)
     return head(f'{SITE} · Data Engineering, Cloud &amp; AI Study Guides',
@@ -1167,7 +1171,8 @@ def build_home(qcount):
     <div class="container">
       <div class="section-head"><div><span class="kicker">Learning roadmaps</span><h2 class="display">Not sure where to start? Pick your role.</h2></div>
         <p>Step-by-step paths from beginner to advanced, built from the guides, questions and exercises on this site, with progress tracking.</p></div>
-      <div class="rm-chips">{''.join(f'<a href="roadmaps/{r["slug"]}/">{r["role"]}</a>' for r in ROADMAPS)}<a class="rm-chip-all" href="roadmaps/">All roadmaps {icon("arrow", 16)}</a></div>
+      {RM_HOME}
+      <p class="rm-home-all"><a class="btn btn-rust" href="roadmaps/">All roadmaps {icon("arrow", 18)}</a> <a class="btn btn-line" href="challenges/">Today's tech challenge</a></p>
     </div>
   </section>
 
@@ -1175,7 +1180,10 @@ def build_home(qcount):
     <div class="container">
       <div class="section-head"><div><span class="kicker">Start here</span><h2 class="display">Popular guides</h2></div>
         <p>Good places to start, whichever role you are preparing for.</p></div>
-      <div class="guides">{feat}</div>
+      <div class="slider">
+        <div class="slider-head"><div class="rm-arrows"><button type="button" class="rm-prev" aria-label="Previous guides" disabled>←</button><button type="button" class="rm-next" aria-label="Next guides">→</button></div></div>
+        <div class="guides slide-row" tabindex="0" aria-label="Popular guides, scroll sideways">{feat}</div>
+      </div>
     </div>
   </section>
 
@@ -1589,8 +1597,12 @@ for _e in PY_EXERCISES:
     _titles[build_practice.pyex_url(_e)] = html.unescape(_e['title']); _ex_keys[build_practice.pyex_url(_e)] = build_practice.pyex_key(_e)
 _titles['practice/spark-cluster-sizing/'] = 'Spark cluster sizing calculator'
 _sections = {(GUIDES[gi][0], a): html.unescape(t) for gi, t, a in section_index()}
-RPAGES, RM_CATALOG, RM_TOPICS = build_roadmaps.build(globals(), ROADMAPS, TOPICS, _sections, _titles, _quiz_keys, _ex_keys)
+RPAGES, RM_CATALOG, RM_TOPICS, RM_HOME = build_roadmaps.build(globals(), ROADMAPS, TOPICS, _sections, _titles, _quiz_keys, _ex_keys)
 QPAGES = RPAGES + QPAGES
+from challenges import CHALLENGES
+import build_challenges
+CPAGES, CH_CATALOG = build_challenges.build(globals(), CHALLENGES, _sections, _titles)
+QPAGES = QPAGES + CPAGES
 write('index.html', build_home(q))
 write('assets/progress.js', PROGRESS_JS)
 
@@ -1605,6 +1617,7 @@ def build_dashboard():
                      'total': len(z['questions']), 'cert': z in CERT_SETS} for z in [SQL_QUIZ] + PYTHON_SETS + CERT_SETS],
         'exercises': [{'slug': e['slug'], 'url': build_practice.ex_url(e), 'title': html.unescape(e['title'])} for e in SQL_EXERCISES],
         'roadmaps': RM_CATALOG,
+        'challenges': CH_CATALOG,
         'topics': RM_TOPICS,
         'pyexercises': [{'slug': build_practice.pyex_key(e), 'url': build_practice.pyex_url(e), 'title': e['title']} for e in PY_EXERCISES],
     }
@@ -1668,4 +1681,4 @@ write('sitemap.xml', '<?xml version="1.0" encoding="UTF-8"?>\n'
       + '</urlset>\n')
 write('robots.txt', f'User-agent: *\nAllow: /\n\nSitemap: {BASE_URL}sitemap.xml\n')
 print('wrote home, tracks, assets, sitemap (%d urls);' % (len(pages) + len(QPAGES)), q, 'interview questions;',
-      len(QPAGES) - len(PPAGES) - len(RPAGES) - 1, 'question pages;', len(PPAGES), 'practice pages;', len(RPAGES), 'roadmap pages')
+      len(QPAGES) - len(PPAGES) - len(RPAGES) - len(CPAGES) - 1, 'question pages;', len(PPAGES), 'practice pages;', len(RPAGES), 'roadmap pages;', len(CPAGES), 'challenge pages')

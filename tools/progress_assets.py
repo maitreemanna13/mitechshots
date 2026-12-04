@@ -16,13 +16,13 @@ PROGRESS_JS = r'''/* MiTechShots learner progress: saved in this browser only (g
   var KEY = 'mt_progress_v1';
   function pad(n) { return (n < 10 ? '0' : '') + n; }
   function day(d) { d = d || new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
-  function blank() { return { v: 1, visits: [], seen: {}, bm: [], done: {}, days: [], quiz: {}, ex: {}, topics: {}, rm: {}, act: {}, time: {}, goals: {}, notes: [] }; }
+  function blank() { return { v: 1, visits: [], seen: {}, bm: [], done: {}, days: [], quiz: {}, ex: {}, topics: {}, rm: {}, act: {}, time: {}, goals: {}, notes: [], ch: {}, rev: {}, revn: 0 }; }
   function load() {
     try {
       var d = JSON.parse(localStorage.getItem(KEY) || 'null');
       if (!d || d.v !== 1) return blank();
       ['visits', 'bm', 'days', 'notes'].forEach(function (k) { if (!Array.isArray(d[k])) d[k] = []; });
-      ['seen', 'done', 'quiz', 'ex', 'topics', 'rm', 'act', 'time', 'goals'].forEach(function (k) { if (!d[k] || typeof d[k] !== 'object') d[k] = {}; });
+      ['seen', 'done', 'quiz', 'ex', 'topics', 'rm', 'act', 'time', 'goals', 'ch', 'rev'].forEach(function (k) { if (!d[k] || typeof d[k] !== 'object') d[k] = {}; });
       return d;
     } catch (e) { return blank(); }
   }
@@ -56,6 +56,15 @@ PROGRESS_JS = r'''/* MiTechShots learner progress: saved in this browser only (g
     save(d);
   }, 15000);
 
+  // spaced revision: an item comes back after 1, 3, 7, 14, 30 and 60 days
+  var STEPS = [1, 3, 7, 14, 30, 60], DAYMS = 86400000;
+  function sched(d, key, meta, first) {
+    if (d.rev[key]) return;
+    var st = Math.max(0, STEPS.indexOf(first || STEPS[0]));
+    d.rev[key] = { s: st, due: Date.now() + STEPS[st] * DAYMS, t: meta && meta.t || '', u: meta && meta.u || '' };
+  }
+  function dayNum(dt) { dt = dt || new Date(); return Math.floor(Date.UTC(dt.getFullYear(), dt.getMonth(), dt.getDate()) / DAYMS); }
+
   window.MT_P = {
     data: load,
     day: day,
@@ -86,9 +95,9 @@ PROGRESS_JS = r'''/* MiTechShots learner progress: saved in this browser only (g
       return !had;
     },
     isDone: function (url) { return !!load().done[url]; },
-    setDone: function (url, on) {
+    setDone: function (url, on, title) {
       var d = load();
-      if (on) { d.done[url] = Date.now(); markDay(d); } else { delete d.done[url]; }
+      if (on) { d.done[url] = Date.now(); markDay(d); sched(d, 'q:' + url, { t: title, u: url }); } else { delete d.done[url]; delete d.rev['q:' + url]; }
       save(d);
       if (on) event('question-done');
     },
@@ -100,9 +109,9 @@ PROGRESS_JS = r'''/* MiTechShots learner progress: saved in this browser only (g
       save(d);
       event('exercise-solved');
     },
-    setTopic: function (id, on) {
+    setTopic: function (id, on, meta) {
       var d = load();
-      if (on) { d.topics[id] = Date.now(); markDay(d); } else { delete d.topics[id]; }
+      if (on) { d.topics[id] = Date.now(); markDay(d); sched(d, 't:' + id, meta); } else { delete d.topics[id]; delete d.rev['t:' + id]; }
       save(d);
       if (on) event('roadmap-topic-done');
     },
@@ -137,6 +146,50 @@ PROGRESS_JS = r'''/* MiTechShots learner progress: saved in this browser only (g
         last = t;
       });
       return { current: cur, best: Math.max(best, cur), active: days.length };
+    },
+    // daily challenge: the same pick for everyone on a local date; the weekly one rotates through the Hard ones from Monday
+    pick: function (list, hard, dt) {
+      var n = dayNum(dt), wk = Math.floor((n + 3) / 7);
+      return { today: list[((n % list.length) + list.length) % list.length], week: list[hard[wk % hard.length]] };
+    },
+    challenge: function (slug, ok, meta) {
+      var d = load(), first = !d.ch[slug];
+      d.ch[slug] = { ts: Date.now(), ok: !!ok, l: meta && meta.l || '' };
+      markDay(d);
+      delete d.rev['c:' + slug];
+      sched(d, 'c:' + slug, meta, ok ? 3 : 1);
+      save(d);
+      if (first) event('challenge-done');
+    },
+    challengeStats: function () {
+      var d = load(), set = {}, now = new Date(), wkStart, n = 0, week = 0;
+      Object.keys(d.ch).forEach(function (k) { set[day(new Date(d.ch[k].ts))] = 1; n++; });
+      var t = new Date(now); t.setHours(0, 0, 0, 0); wkStart = t.getTime() - ((t.getDay() + 6) % 7) * DAYMS;
+      Object.keys(d.ch).forEach(function (k) { if (d.ch[k].ts >= wkStart) week++; });
+      var cur = 0, dt = new Date();
+      if (!set[day(dt)]) dt = new Date(dt.getTime() - DAYMS);
+      while (set[day(dt)]) { cur++; dt = new Date(dt.getTime() - DAYMS); }
+      return { solved: n, streak: cur, week: week };
+    },
+    due: function () {
+      var d = load(), now = Date.now();
+      return Object.keys(d.rev).filter(function (k) { return d.rev[k].due <= now; })
+        .map(function (k) { var r = d.rev[k]; return { key: k, t: r.t, u: r.u, s: r.s, due: r.due }; })
+        .sort(function (a, b) { return a.due - b.due; });
+    },
+    upcoming: function (days) {
+      var d = load(), now = Date.now(), lim = now + days * DAYMS;
+      return Object.keys(d.rev).filter(function (k) { return d.rev[k].due > now && d.rev[k].due <= lim; }).length;
+    },
+    reviewed: function (key) {
+      var d = load(), r = d.rev[key];
+      if (!r) return;
+      r.s = Math.min(r.s + 1, STEPS.length - 1);
+      r.due = Date.now() + STEPS[r.s] * DAYMS;
+      d.revn = (d.revn || 0) + 1;
+      markDay(d);
+      save(d);
+      event('revision-done');
     },
     setGoals: function (g) { var d = load(); d.goals = g; save(d); event('goal-set'); },
     addNote: function (text, page) {
@@ -217,13 +270,21 @@ SITE_PROGRESS_JS = r'''
         b.textContent = act === 'done' ? (on ? '✓ Done' : 'Mark as done') : (on ? '★ Bookmarked' : '☆ Bookmark');
       }
       b.addEventListener('click', function () {
-        if (act === 'done') P.setDone(page.url, !P.isDone(page.url)); else P.toggleBookmark(page);
+        if (act === 'done') P.setDone(page.url, !P.isDone(page.url), page.title); else P.toggleBookmark(page);
         paint();
       });
       paint();
       b.hidden = false;
     });
   }
+
+  // revision reminder: number of items due, on the My learning link
+  var nDue = P.due().length;
+  if (nDue) Array.prototype.forEach.call(document.querySelectorAll('.my-link'), function (a) {
+    var b = document.createElement('span'); b.className = 'my-due'; b.textContent = nDue > 9 ? '9+' : String(nDue);
+    b.setAttribute('aria-label', nDue + ' items due for revision'); b.title = nDue + ' items due for revision';
+    a.appendChild(b);
+  });
 
   var root = document.getElementById('mt-dashboard');
   if (!root || !window.MT_CATALOG) return;
@@ -334,7 +395,24 @@ SITE_PROGRESS_JS = r'''
         '<button type="submit" class="btn btn-rust">Save goals</button></form><p class="dash-muted dash-small">Items are topics, exercises, questions and quizzes you complete.</p>';
     }
     goalsHtml += '</div>';
-    html += '<section class="dash-sec"><h2 class="display">Today</h2><div class="dash-cards dash-cards-2">' + nextHtml + goalsHtml + '</div></section>';
+    var chHtml = '';
+    if (C.challenges && C.challenges.list.length) {
+      var pk = P.pick(C.challenges.list, C.challenges.hard), cd = d.ch[pk.today.s];
+      chHtml = '<a class="dash-card" href="' + href(pk.today.u) + '"><small>Today\'s challenge · ' + esc(pk.today.t) + ' · ' + esc(pk.today.l) + '</small><strong>' +
+        esc(pk.today.ti) + '</strong><span>' + (cd ? '✓ Done today' : 'Try it: about 10 minutes') + '</span></a>';
+    }
+    html += '<section class="dash-sec"><h2 class="display">Today</h2><div class="dash-cards">' + nextHtml + chHtml + goalsHtml + '</div></section>';
+
+    // ---- spaced revision
+    var due = P.due(), soon = P.upcoming(7);
+    if (due.length || soon) {
+      html += '<section class="dash-sec"><h2 class="display">Revise today</h2><p class="dash-muted">Topics, questions and challenges you finished come back after 1, 3, 7, 14, 30 and 60 days. ' +
+        (soon ? soon + ' more due in the next 7 days.' : '') + '</p>' + (due.length ? '<ul class="dash-list">' + due.slice(0, 12).map(function (r) {
+          var kind = r.key[0] === 't' ? 'Roadmap topic' : r.key[0] === 'q' ? 'Interview question' : 'Challenge';
+          return '<li><a href="' + href(r.u) + '"><small>' + kind + ' · review ' + (r.s + 1) + '</small><strong>' + esc(r.t || r.u) + '</strong></a>' +
+            '<button type="button" class="dash-x" data-rev="' + esc(r.key) + '">Reviewed</button></li>';
+        }).join('') + '</ul>' : '<p class="dash-muted">Nothing due today.</p>') + '</section>';
+    }
 
     // ---- continue learning
     var cont = d.visits.slice(0, 3);
@@ -386,6 +464,14 @@ SITE_PROGRESS_JS = r'''
           (r ? 'Best ' + pct + '% · ' + r.attempts + (r.attempts === 1 ? ' attempt' : ' attempts') + ' · ' : '') + state + '</small></a></li>';
       }).join('') + '</ul></section>';
     }
+
+    // ---- achievements
+    var bs = badges(d, s);
+    html += '<section class="dash-sec"><h2 class="display">Achievements</h2><p class="dash-muted">' + bs.filter(function (b) { return b.got; }).length + ' of ' + bs.length +
+      ' earned.</p><ul class="dash-badges">' + bs.map(function (b) {
+        return '<li class="' + (b.got ? 'is-got' : '') + '"><span class="dash-medal" aria-hidden="true">' + b.icon + '</span><strong>' + esc(b.name) + '</strong><small>' +
+          esc(b.desc) + '</small><em>' + (b.got ? 'Earned' : Math.min(b.n, b.goal) + ' / ' + b.goal) + '</em></li>';
+      }).join('') + '</ul></section>';
 
     // ---- by track
     html += '<section class="dash-sec"><h2 class="display">Progress by track</h2><div class="dash-bars">';
@@ -447,6 +533,36 @@ SITE_PROGRESS_JS = r'''
       '<button type="button" class="dash-clear">Clear my progress</button></p>';
     root.innerHTML = html;
   }
+  function badges(d, s) {
+    var sqlx = Object.keys(d.ex).filter(function (k) { return k.indexOf(':') < 0; }).length;
+    var pyx = Object.keys(d.ex).filter(function (k) { return k.indexOf('py:') === 0; }).length;
+    var chs = Object.keys(d.ch), hardCh = chs.filter(function (k) { return d.ch[k].l === 'Hard'; }).length;
+    var qs = Object.keys(d.quiz).map(function (k) { return d.quiz[k]; });
+    var ace = qs.filter(function (r) { return r.best / r.total >= 0.9; }).length;
+    var cert = (C.quizzes || []).filter(function (q) { var r = d.quiz[q.slug]; return q.cert && r && r.best / r.total >= 0.8; }).length;
+    var rmDone = (C.roadmaps || []).filter(function (r) { return r.topics.every(function (t) { return d.topics[t]; }); }).length;
+    function B(icon, name, desc, n, goal) { return { icon: icon, name: name, desc: desc, n: n, goal: goal, got: n >= goal }; }
+    return [
+      B('◎', 'First steps', 'Open your first guide or question', d.visits.length, 1),
+      B('▲', '3-day streak', 'Learn on 3 days in a row', s.best, 3),
+      B('▲', '7-day streak', 'Learn on 7 days in a row', s.best, 7),
+      B('▲', '30-day streak', 'Learn on 30 days in a row', s.best, 30),
+      B('✦', 'Challenger', 'Complete a daily challenge', chs.length, 1),
+      B('✦', 'Week of challenges', 'Complete 7 daily challenges', chs.length, 7),
+      B('✦', 'Challenge veteran', 'Complete 30 daily challenges', chs.length, 30),
+      B('◆', 'Hard hitter', 'Complete 3 Hard challenges', hardCh, 3),
+      B('✓', 'Quiz taker', 'Finish your first quiz', qs.length, 1),
+      B('★', 'Quiz ace', 'Score 90% or more on a quiz', ace, 1),
+      B('⌘', 'SQL hands-on', 'Solve 5 SQL exercises', sqlx, 5),
+      B('⌘', 'Python hands-on', 'Solve 5 Python exercises', pyx, 5),
+      B('➜', 'On the path', 'Complete a roadmap topic', Object.keys(d.topics).length, 1),
+      B('⚑', 'Roadmap finisher', 'Complete a whole roadmap', rmDone, 1),
+      B('↻', 'Reviser', 'Finish 10 revisions', d.revn || 0, 10),
+      B('✎', 'Note taker', 'Save 5 notes', d.notes.length, 5),
+      B('✪', 'Exam ready', 'Score 80% or more on a certification practice set', cert, 1),
+      B('❖', 'Explorer', 'Open 10 different guides', Object.keys(d.seen).filter(function (u) { return /\.html$/.test(u); }).length, 10)
+    ];
+  }
   function opts(list, cur, none) {
     return list.map(function (v) { return '<option value="' + v + '"' + ((cur || 0) === v ? ' selected' : '') + '>' + (v ? v : none) + '</option>'; }).join('');
   }
@@ -473,6 +589,8 @@ SITE_PROGRESS_JS = r'''
       render();
       return;
     }
+    var rv = e.target.closest('[data-rev]');
+    if (rv) { P.reviewed(rv.getAttribute('data-rev')); render(); return; }
     var dn = e.target.closest('[data-delnote]');
     if (dn) { if (window.confirm('Delete this note?')) { P.delNote(dn.getAttribute('data-delnote')); render(); } return; }
     if (e.target.closest('.dash-goal-edit')) { goalForm = !goalForm; render(); var f = root.querySelector('.dash-goal-form select'); if (f) f.focus(); return; }
@@ -546,6 +664,18 @@ PROGRESS_CSS = r'''
 .dash-empty { margin-top: 34px; background: var(--paper); border: 1px solid var(--line); border-radius: 22px; padding: 28px 30px; }
 .dash-empty h2 { margin: 0 0 8px; font-size: 30px; }
 .dash-cards-2 { grid-template-columns: 1fr 1fr; }
+.my-link { position: relative; }
+.my-due { position: absolute; top: 0; right: -2px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--rust); color: #fff;
+  font: 700 11px/18px var(--sans); letter-spacing: 0; text-align: center; display: inline-block !important; }
+.dash-badges { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
+.dash-badges li { display: grid; gap: 3px; padding: 14px 16px; background: var(--paper); border: 1px dashed var(--line); border-radius: 16px; color: var(--muted); }
+.dash-badges li.is-got { border: 1px solid var(--line); border-top: 6px solid var(--rust); color: var(--ink); box-shadow: var(--shadow); }
+.dash-medal { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; font-size: 18px; background: var(--sand); color: var(--muted); }
+.is-got .dash-medal { background: var(--rust); color: #fff; }
+.dash-badges strong { font-size: 15.5px; margin-top: 4px; }
+.dash-badges small { font-size: 13.5px; line-height: 1.35; }
+.dash-badges em { font-style: normal; font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.is-got em { color: var(--olive); }
 .dash-next { border-color: var(--rust); }
 .dash-goals { gap: 10px; }
 .dash-goals .dash-x { align-self: flex-start; }

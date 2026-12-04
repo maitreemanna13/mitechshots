@@ -5,6 +5,28 @@ Nothing on this branch is live until the owner approves a deploy.
 
 ## Unreleased (feature/free-learning-platform)
 
+### Added: engagement (phase 4, part 1)
+- **Daily tech challenge** (`/challenges/`).
+  - 35 original production-style challenges across SQL, Python, PySpark, Databricks, AWS, Kafka,
+    data architecture, generative AI and system design.
+  - Each has a difficulty, a hint, a worked solution, example code, common mistakes and links into the guides.
+  - The SQL and Python solutions were run to check them.
+  - Today's challenge is picked from the learner's local date in a fixed rotation, so it is the same for everyone, with no server and no AI API.
+  - A Hard **weekly challenge** rotates each Monday.
+  - Every challenge has its own indexable page.
+- **Self-assessment** on each challenge ("I solved it" / "I needed the solution"), with challenge stats (done, streak, this week).
+- **Spaced revision reminders**:
+  - Completed roadmap topics, questions marked done and challenges come back after 1, 3, 7, 14, 30 and 60 days.
+  - "Revise today" appears on My learning, and a due count shows on the My learning link.
+- **18 achievement badges and milestones**: streaks, challenges, quizzes, exercises, roadmaps, revisions, notes and exam readiness.
+- **A "Today's challenge" card** on the dashboard.
+
+### Changed: design
+- **Roadmaps** have each roadmap's colour band (dotted pattern) and coloured levels (olive, gold and rust from the track palette), with stationary topic cards joined by a path.
+- **Roadmap cards** on the home page and the roadmaps page are coloured cards in the guide-card style.
+- **Popular guides** on the home page slide sideways, with arrows, and now show 12 guides.
+- **Challenge cards** use the same colour bands, with one colour per subject.
+
 ### Added
 - **Learning roadmaps** (`/roadmaps/`), with 12 role-based paths: Junior Data Engineer, Data Engineer,
   Senior Data Engineer, Lead Data Engineer, Data Architect, Data Engineering Manager, AWS Solutions Architect,
@@ -62,7 +84,8 @@ Nothing on this branch is live until the owner approves a deploy.
 ## Plan (in priority order)
 
 1. **Roadmaps and dashboard.** Done on this branch and awaiting review.
-2. **Engagement**:
+2. **Engagement**: daily and weekly challenges, revision reminders and badges are done on this branch. Still to do in this phase: certification preparation (item 4).
+   Original plan:
    - A daily tech challenge: a deterministic pick from a bank of original questions, the same for everyone each day, with no AI API.
    - Weekly challenges, milestones and badges.
    - Revision reminders shown inside the site.

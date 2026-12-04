@@ -14,6 +14,15 @@ KINDS = [('learn', 'Learn'), ('ask', 'Interview questions'), ('do', 'Practise'),
          ('prod', 'Production scenarios'), ('check', 'Check yourself')]
 
 
+# each roadmap and level borrows an existing track colour (see DESIGN in build_site.py): no new colours
+COLOR = {'junior-data-engineer': 'de', 'data-engineer': 'de', 'senior-data-engineer': 'de',
+         'lead-data-engineer': 'interview', 'data-engineering-manager': 'interview',
+         'data-architect': 'adv', 'cloud-architect': 'adv', 'databricks-architect': 'devops',
+         'aws-solutions-architect': 'cloud', 'cloud-data-engineer': 'cloud',
+         'databricks-data-engineer': 'devops', 'generative-ai-engineer': 'genai'}
+LEVEL_COLOR = {'Beginner': 'cloud', 'Intermediate': 'ds', 'Advanced': 'de'}
+
+
 def rm_url(r):
     return f'{HUB}{r["slug"]}/'
 
@@ -129,24 +138,25 @@ def build(ns, roadmaps, topics, sections, titles, quiz_keys, ex_keys):
                 steps += (
                     f'\n<li class="rm-step" id="t-{tid}" data-topic="{tid}" data-keys="{" ".join(esc(k) for k in touch_keys(t))}">'
                     f'<span class="rm-node" aria-hidden="true">{n}</span>'
-                    f'<div class="rm-body"><div class="rm-top"><h3>{esc(t["title"])}</h3>'
-                    f'<span class="rm-status" data-status hidden></span></div>'
-                    f'<p class="rm-meta">About {t["hours"]} hours · {nlinks} resources</p>'
+                    f'<div class="rm-body"><span class="rm-strip" aria-hidden="true"></span><div class="rm-top">'
+                    f'<span class="rm-status" data-status hidden></span><span class="rm-meta">About {t["hours"]} h · {nlinks} resources</span></div>'
+                    f'<h3>{esc(t["title"])}</h3>'
                     f'<p>{esc(t["summary"])}</p>'
                     f'<details class="rm-details"><summary>What to study</summary><div class="rm-groups">{groups}</div></details>'
                     f'<button type="button" class="rm-done" data-topic="{tid}" aria-pressed="false" hidden>Mark as done</button>'
                     f'</div></li>')
-            levels_html += (f'\n<section class="rm-level"><h2 class="display">{lvl}</h2>'
-                            f'<p class="rm-level-meta">{len(lst)} topics · about {hours(lst)} hours</p>'
+            levels_html += (f'\n<section class="rm-level" data-track="{LEVEL_COLOR[lvl]}"><div class="rm-level-head">'
+                            f'<div><span class="rm-pill">{lvl}</span><p class="rm-level-meta">{len(lst)} topics · about {hours(lst)} hours</p></div></div>'
                             f'<ol class="rm-path">{steps}</ol></section>')
 
         prereq = ''.join(f'<li>{esc(p)}</li>' for p in r['prereqs'])
         related = ''.join(
-            f'<a class="rm-card" href="{rm_url(by_slug[s])}"><strong>{esc(by_slug[s]["title"])}</strong>'
+            f'<a class="rm-card" data-track="{COLOR[s]}" href="{rm_url(by_slug[s])}"><span class="rm-strip" aria-hidden="true"></span><strong>{esc(by_slug[s]["title"])}</strong>'
             f'<span>{len([x for _, l in by_slug[s]["levels"] for x in l])} topics · about '
             f'{hours([x for _, l in by_slug[s]["levels"] for x in l])} hours</span></a>' for s in r['related'])
         body = f"""
 <main id="main" class="rm">
+  <div class="rm-hero-band" aria-hidden="true"></div>
   <div class="container">
     {crumbs_html([('Home', ''), ('Roadmaps', HUB)])}
     <span class="kicker">Learning roadmap</span>
@@ -189,7 +199,7 @@ def build(ns, roadmaps, topics, sections, titles, quiz_keys, ex_keys):
                                        'url': f'{BASE_URL}{page}#t-{x}'} for i, x in enumerate(ids)]}
         doc = head(f'{r["title"]}: free study plan · {SITE}', r['desc'], page=page,
                    ld_html=ld(ld_obj) + ld(breadcrumb_ld([('Home', ''), ('Roadmaps', HUB), (r['title'], page)]))) + \
-            f'\n<body data-track="de">\n{header()}{body}\n{footer()}'
+            f'\n<body data-track="{COLOR[r["slug"]]}">\n{header()}{body}\n{footer()}'
         write(page + 'index.html', finish(doc, page))
         pages.append((page, 'tools/roadmaps.py'))
 
@@ -197,7 +207,9 @@ def build(ns, roadmaps, topics, sections, titles, quiz_keys, ex_keys):
     def card(r):
         ids = [x for _, lst in r['levels'] for x in lst]
         h = hours(ids)
-        return (f'<a class="rm-hubcard" href="{rm_url(r)}" data-roadmap="{r["slug"]}" data-topics="{" ".join(ids)}">'
+        return (f'<a class="rm-hubcard" data-track="{COLOR[r["slug"]]}" href="{rm_url(r)}" data-roadmap="{r["slug"]}" data-topics="{" ".join(ids)}">'
+                f'<span class="rm-strip" aria-hidden="true"></span>'
+                f'<span class="rm-levels" aria-hidden="true">' + ''.join(f'<i data-track="{LEVEL_COLOR[l]}"></i>' for l, _ in r['levels']) + '</span>'
                 f'<small>{len(ids)} topics · about {h} hours · ~{weeks(h)} weeks</small>'
                 f'<strong>{esc(r["role"])}</strong><span>{esc(r["intro"].split(". ")[0].rstrip("."))}.</span>'
                 f'<span class="dash-track" aria-hidden="true"><span style="width: 0%"></span></span>'
@@ -237,10 +249,11 @@ def build(ns, roadmaps, topics, sections, titles, quiz_keys, ex_keys):
     write(HUB + 'index.html', finish(doc, HUB))
     pages.insert(0, (HUB, 'tools/roadmaps.py'))
 
+    home = '<div class="rm-hubgrid rm-home">' + ''.join(card(r) for r in roadmaps) + '</div>'
     catalog = [{'slug': r['slug'], 'title': r['title'], 'url': rm_url(r),
                 'topics': [x for _, lst in r['levels'] for x in lst]} for r in roadmaps]
     topic_cat = {tid: {'title': t['title'], 'hours': t['hours']} for tid, t in topics.items()}
-    return pages, catalog, topic_cat
+    return pages, catalog, topic_cat, home
 
 
 ROADMAP_JS = r'''
@@ -306,7 +319,7 @@ ROADMAP_JS = r'''
       var b = e.target.closest('.rm-done');
       if (!b) return;
       var id = b.getAttribute('data-topic'), on = !P.data().topics[id];
-      P.setTopic(id, on);
+      P.setTopic(id, on, { t: b.closest('.rm-step').querySelector('h3').textContent, u: location.pathname.replace(/^\//, '') + '#t-' + id });
       if (on && !P.data().rm[slug]) P.follow(slug, true);
       var all = ids.every(function (x) { return P.data().topics[x]; });
       if (on && all) P.event('roadmap-complete');
@@ -323,6 +336,22 @@ ROADMAP_JS = r'''
     var nx = document.querySelector('.rm-step.is-next details');
     if (nx && !location.hash) nx.open = true;
   }
+  // --- sliding rows (popular guides on the home page): arrows scroll by one card and switch off at the ends
+  Array.prototype.forEach.call(document.querySelectorAll('.slider'), function (sec) {
+    var row = sec.querySelector('.slide-row'), prev = sec.querySelector('.rm-prev'), next = sec.querySelector('.rm-next');
+    if (!row || !prev) return;
+    function step() { var c = row.firstElementChild; return c ? c.getBoundingClientRect().width + 18 : 300; }
+    function ends() {
+      prev.disabled = row.scrollLeft < 4;
+      next.disabled = row.scrollLeft + row.clientWidth >= row.scrollWidth - 4;
+      sec.classList.toggle('no-scroll', prev.disabled && next.disabled);
+    }
+    prev.addEventListener('click', function () { row.scrollBy({ left: -step(), behavior: 'smooth' }); });
+    next.addEventListener('click', function () { row.scrollBy({ left: step(), behavior: 'smooth' }); });
+    row.addEventListener('scroll', function () { window.requestAnimationFrame(ends); }, { passive: true });
+    window.addEventListener('resize', ends);
+    ends();
+  });
   // --- hub: progress on each card
   Array.prototype.forEach.call(document.querySelectorAll('.rm-hubcard'), function (a) {
     var d = P.data(), ids = a.getAttribute('data-topics').split(' ');
@@ -353,46 +382,69 @@ ROADMAP_CSS = r'''
 .rm-box h2 { font-size: 18px; margin: 0 0 8px; }
 .rm-box ul { margin: 0; padding-left: 20px; }
 .rm-box li { margin: 4px 0; }
-.rm-level h2 { font-size: 32px; margin: 44px 0 2px; }
-.rm-level-meta { color: var(--muted); margin: 0 0 16px; }
-.rm-path { list-style: none; margin: 0; padding: 0; position: relative; }
-.rm-path::before { content: ""; position: absolute; left: 19px; top: 20px; bottom: 20px; width: 3px; background: var(--line); border-radius: 3px; }
-.rm-step { position: relative; display: flex; gap: 18px; padding: 0 0 18px; scroll-margin-top: 96px; }
-.rm-node { position: relative; z-index: 1; flex-shrink: 0; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center;
-  font: 700 15px var(--sans); background: var(--cream); border: 3px solid var(--line); color: var(--muted); }
-.rm-step[data-state="progress"] .rm-node, .rm-step.is-next .rm-node { border-color: var(--rust); color: var(--rust); }
-.rm-step[data-state="done"] .rm-node { background: var(--olive); border-color: var(--olive); color: #fff; }
-.rm-step[data-state="done"] .rm-node { font-size: 0; }
+.rm-level { margin-top: 40px; }
+.rm-level-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; margin-bottom: 14px; }
+.rm-pill { display: inline-block; font-family: var(--serif); font-weight: 800; font-size: 26px; color: #fff; background: var(--tile);
+  padding: 6px 18px 8px; border-radius: 14px; letter-spacing: -.01em; }
+.rm-level-meta { color: var(--muted); margin: 8px 0 0; }
+.slider-head { display: flex; justify-content: flex-end; margin: -6px 0 10px; }
+.rm-arrows { display: flex; gap: 8px; }
+.rm-arrows button { width: 42px; height: 42px; border-radius: 50%; border: 1.5px solid var(--line); background: var(--paper); color: var(--ink);
+  font-size: 18px; cursor: pointer; }
+.rm-arrows button:hover:not(:disabled) { border-color: var(--rust); color: var(--rust); }
+.rm-arrows button:disabled { opacity: .35; cursor: default; }
+.no-scroll .rm-arrows { visibility: hidden; }
+.slide-row { display: flex !important; gap: 18px; overflow-x: auto; scroll-snap-type: x mandatory; padding: 6px 4px 22px; scrollbar-width: none; }
+.slide-row::-webkit-scrollbar { display: none; }
+.slide-row > * { flex: 0 0 290px; scroll-snap-align: start; }
+.slide-row:focus-visible { outline: 2px solid var(--rust); outline-offset: 4px; border-radius: 12px; }
+.rm-path { list-style: none; margin: 0; padding: 6px 0 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px 18px; align-items: start; }
+.rm-step { position: relative; scroll-margin-top: 96px; padding-top: 26px; }
+.rm-step::before { content: ""; position: absolute; top: 19px; left: 0; right: -18px; height: 4px; background: var(--line); }
+.rm-step:last-child::before { right: 0; }
+.rm-step[data-state="done"]::before { background: var(--olive); }
+.rm-node { position: absolute; top: 0; left: 0; z-index: 1; width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center;
+  font: 700 15px var(--sans); background: var(--cream); border: 3px solid var(--tile); color: var(--accent); }
+.rm-step[data-state="done"] .rm-node { background: var(--olive); border-color: var(--olive); color: #fff; font-size: 0; }
 .rm-step[data-state="done"] .rm-node::after { content: "✓"; font-size: 18px; }
-.rm-body { flex: 1; min-width: 0; background: var(--paper); border: 1px solid var(--line); border-radius: 18px; padding: 16px 20px; }
-.rm-step.is-next .rm-body { border-color: var(--rust); box-shadow: 0 0 0 1px var(--rust); }
-.rm-top { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; justify-content: space-between; }
-.rm-top h3 { margin: 0; font-size: 20px; line-height: 1.3; }
-.rm-status { font-size: 11.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; padding: 4px 10px; border-radius: 999px;
+.rm-step.is-next .rm-node { background: var(--tile); color: #fff; box-shadow: 0 0 0 5px var(--tint); }
+.rm-body { position: relative; margin-top: 30px; background: var(--paper); border-radius: 20px; padding: 0 20px 18px; box-shadow: var(--shadow); overflow: hidden; }
+.rm-strip { display: block; height: 10px; margin: 0 -20px 14px; background: var(--tile);
+  background-image: radial-gradient(circle at 6px 5px, rgba(255,255,255,.35) 2px, transparent 2.5px); background-size: 14px 10px; }
+.rm-step.is-next .rm-body { box-shadow: 0 0 0 2px var(--tile), var(--shadow); }
+.rm-top { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; justify-content: space-between; }
+.rm-body h3 { margin: 10px 0 6px; font-size: 20px; line-height: 1.25; }
+.rm-status { font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; padding: 4px 10px; border-radius: 999px;
   background: var(--sand); color: var(--muted); }
 .rm-step[data-state="progress"] .rm-status { background: var(--tint); color: var(--accent); }
 .rm-step[data-state="done"] .rm-status { background: var(--olive); color: #fff; }
-.rm-meta { margin: 4px 0 6px; font-size: 14px; color: var(--muted); }
-.rm-body > p { margin: 6px 0; }
+.rm-meta { font-size: 13.5px; color: var(--muted); }
+.rm-body > p { margin: 6px 0; font-size: 15.5px; }
 .rm-details { margin: 10px 0 4px; }
 .rm-details summary { cursor: pointer; font-weight: 700; color: var(--rust); }
-.rm-groups { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 22px; margin-top: 10px; }
+.rm-groups { display: grid; gap: 4px; margin-top: 6px; }
 .rm-group h4 { margin: 10px 0 4px; font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
 .rm-group ul { list-style: none; margin: 0; padding: 0; }
-.rm-group li { margin: 6px 0; line-height: 1.35; }
-.rm-group li small { display: block; color: var(--muted); font-size: 13px; }
+.rm-group li { margin: 6px 0; line-height: 1.35; font-size: 15px; }
+.rm-group li small { display: block; color: var(--muted); font-size: 12.5px; }
 .rm-done { margin-top: 10px; font: 700 12px var(--sans); letter-spacing: .08em; text-transform: uppercase; padding: 9px 16px; border-radius: 999px;
   border: 1.5px solid var(--line); background: var(--cream); color: var(--ink); cursor: pointer; }
 .rm-done:hover, .rm-done:focus-visible { border-color: var(--rust); }
 .rm-done[aria-pressed="true"] { background: var(--olive); border-color: var(--olive); color: #fff; }
+.rm-hero-band { height: 14px; background: var(--tile); background-image: radial-gradient(circle at 7px 7px, rgba(255,255,255,.3) 2.5px, transparent 3px);
+  background-size: 18px 14px; margin: -22px 0 22px; }
 .rm-resume { margin: 40px 0 0; display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; justify-content: space-between;
   background: var(--sand); border-radius: 20px; padding: 18px 24px; }
 .rm-resume p { margin: 0; max-width: 620px; }
 .rm-related h2 { font-size: 28px; margin: 40px 0 14px; }
 .rm-cards, .rm-hubgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
-.rm-card, .rm-hubcard { display: flex; flex-direction: column; gap: 6px; padding: 18px 20px; background: var(--paper); border: 1px solid var(--line);
-  border-radius: 18px; text-decoration: none; color: var(--ink); }
-.rm-card:hover, .rm-hubcard:hover { border-color: var(--rust); }
+.rm-card, .rm-hubcard { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 0 20px 18px; background: var(--paper);
+  border-radius: 20px; text-decoration: none; color: var(--ink); box-shadow: var(--shadow); overflow: hidden; transition: transform .16s ease, box-shadow .16s ease; }
+.rm-card:hover, .rm-hubcard:hover { transform: translateY(-3px); box-shadow: 0 18px 36px rgba(47,38,25,.14); }
+.rm-card .rm-strip, .rm-hubcard .rm-strip { margin-bottom: 8px; }
+.rm-levels { display: flex; gap: 4px; margin-bottom: 4px; }
+.rm-levels i { flex: 1; height: 5px; border-radius: 3px; background: var(--tile); }
+
 .rm-card span, .rm-hubcard span { color: var(--muted); font-size: 15px; }
 .rm-hubcard strong, .rm-card strong { font-size: 19px; line-height: 1.25; }
 .rm-hubcard small { font-size: 11.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
@@ -401,12 +453,13 @@ ROADMAP_CSS = r'''
 .rm-hubcard.is-started em { color: var(--rust); }
 .rm-hub-h { font-size: 28px; margin: 36px 0 14px; }
 .rm-how { margin-top: 36px; }
+.rm-home-all { margin: 8px 0 0; display: flex; flex-wrap: wrap; gap: 10px; }
 .rm-chips { display: flex; flex-wrap: wrap; gap: 10px; }
 .rm-chips a { display: inline-flex; align-items: center; gap: 6px; padding: 11px 18px; border-radius: 999px; background: var(--paper); border: 1px solid var(--line);
   color: var(--ink); text-decoration: none; font-weight: 600; }
 .rm-chips a:hover { border-color: var(--rust); }
 .rm-chips .rm-chip-all { background: var(--rust); border-color: var(--rust); color: #fff; }
-@media (max-width: 900px) { .rm-cards, .rm-hubgrid { grid-template-columns: 1fr 1fr; } .rm-intro-grid, .rm-groups { grid-template-columns: 1fr; } }
-@media (max-width: 600px) { .rm-cards, .rm-hubgrid { grid-template-columns: 1fr; } .rm-step { gap: 10px; } .rm-node { width: 32px; height: 32px; font-size: 13px; }
-  .rm-path::before { left: 15px; } .rm-body { padding: 14px 16px; } .rm-lede { font-size: 17px; } }
+@media (max-width: 900px) { .rm-cards, .rm-hubgrid { grid-template-columns: 1fr 1fr; } .rm-intro-grid { grid-template-columns: 1fr; } }
+@media (max-width: 600px) { .rm-cards, .rm-hubgrid { grid-template-columns: 1fr; } .slide-row > * { flex-basis: 82vw; }
+  .rm-lede { font-size: 17px; } .rm-pill { font-size: 22px; } }
 '''

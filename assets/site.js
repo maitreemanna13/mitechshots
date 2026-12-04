@@ -152,13 +152,21 @@
         b.textContent = act === 'done' ? (on ? '✓ Done' : 'Mark as done') : (on ? '★ Bookmarked' : '☆ Bookmark');
       }
       b.addEventListener('click', function () {
-        if (act === 'done') P.setDone(page.url, !P.isDone(page.url)); else P.toggleBookmark(page);
+        if (act === 'done') P.setDone(page.url, !P.isDone(page.url), page.title); else P.toggleBookmark(page);
         paint();
       });
       paint();
       b.hidden = false;
     });
   }
+
+  // revision reminder: number of items due, on the My learning link
+  var nDue = P.due().length;
+  if (nDue) Array.prototype.forEach.call(document.querySelectorAll('.my-link'), function (a) {
+    var b = document.createElement('span'); b.className = 'my-due'; b.textContent = nDue > 9 ? '9+' : String(nDue);
+    b.setAttribute('aria-label', nDue + ' items due for revision'); b.title = nDue + ' items due for revision';
+    a.appendChild(b);
+  });
 
   var root = document.getElementById('mt-dashboard');
   if (!root || !window.MT_CATALOG) return;
@@ -269,7 +277,24 @@
         '<button type="submit" class="btn btn-rust">Save goals</button></form><p class="dash-muted dash-small">Items are topics, exercises, questions and quizzes you complete.</p>';
     }
     goalsHtml += '</div>';
-    html += '<section class="dash-sec"><h2 class="display">Today</h2><div class="dash-cards dash-cards-2">' + nextHtml + goalsHtml + '</div></section>';
+    var chHtml = '';
+    if (C.challenges && C.challenges.list.length) {
+      var pk = P.pick(C.challenges.list, C.challenges.hard), cd = d.ch[pk.today.s];
+      chHtml = '<a class="dash-card" href="' + href(pk.today.u) + '"><small>Today\'s challenge · ' + esc(pk.today.t) + ' · ' + esc(pk.today.l) + '</small><strong>' +
+        esc(pk.today.ti) + '</strong><span>' + (cd ? '✓ Done today' : 'Try it: about 10 minutes') + '</span></a>';
+    }
+    html += '<section class="dash-sec"><h2 class="display">Today</h2><div class="dash-cards">' + nextHtml + chHtml + goalsHtml + '</div></section>';
+
+    // ---- spaced revision
+    var due = P.due(), soon = P.upcoming(7);
+    if (due.length || soon) {
+      html += '<section class="dash-sec"><h2 class="display">Revise today</h2><p class="dash-muted">Topics, questions and challenges you finished come back after 1, 3, 7, 14, 30 and 60 days. ' +
+        (soon ? soon + ' more due in the next 7 days.' : '') + '</p>' + (due.length ? '<ul class="dash-list">' + due.slice(0, 12).map(function (r) {
+          var kind = r.key[0] === 't' ? 'Roadmap topic' : r.key[0] === 'q' ? 'Interview question' : 'Challenge';
+          return '<li><a href="' + href(r.u) + '"><small>' + kind + ' · review ' + (r.s + 1) + '</small><strong>' + esc(r.t || r.u) + '</strong></a>' +
+            '<button type="button" class="dash-x" data-rev="' + esc(r.key) + '">Reviewed</button></li>';
+        }).join('') + '</ul>' : '<p class="dash-muted">Nothing due today.</p>') + '</section>';
+    }
 
     // ---- continue learning
     var cont = d.visits.slice(0, 3);
@@ -321,6 +346,14 @@
           (r ? 'Best ' + pct + '% · ' + r.attempts + (r.attempts === 1 ? ' attempt' : ' attempts') + ' · ' : '') + state + '</small></a></li>';
       }).join('') + '</ul></section>';
     }
+
+    // ---- achievements
+    var bs = badges(d, s);
+    html += '<section class="dash-sec"><h2 class="display">Achievements</h2><p class="dash-muted">' + bs.filter(function (b) { return b.got; }).length + ' of ' + bs.length +
+      ' earned.</p><ul class="dash-badges">' + bs.map(function (b) {
+        return '<li class="' + (b.got ? 'is-got' : '') + '"><span class="dash-medal" aria-hidden="true">' + b.icon + '</span><strong>' + esc(b.name) + '</strong><small>' +
+          esc(b.desc) + '</small><em>' + (b.got ? 'Earned' : Math.min(b.n, b.goal) + ' / ' + b.goal) + '</em></li>';
+      }).join('') + '</ul></section>';
 
     // ---- by track
     html += '<section class="dash-sec"><h2 class="display">Progress by track</h2><div class="dash-bars">';
@@ -382,6 +415,36 @@
       '<button type="button" class="dash-clear">Clear my progress</button></p>';
     root.innerHTML = html;
   }
+  function badges(d, s) {
+    var sqlx = Object.keys(d.ex).filter(function (k) { return k.indexOf(':') < 0; }).length;
+    var pyx = Object.keys(d.ex).filter(function (k) { return k.indexOf('py:') === 0; }).length;
+    var chs = Object.keys(d.ch), hardCh = chs.filter(function (k) { return d.ch[k].l === 'Hard'; }).length;
+    var qs = Object.keys(d.quiz).map(function (k) { return d.quiz[k]; });
+    var ace = qs.filter(function (r) { return r.best / r.total >= 0.9; }).length;
+    var cert = (C.quizzes || []).filter(function (q) { var r = d.quiz[q.slug]; return q.cert && r && r.best / r.total >= 0.8; }).length;
+    var rmDone = (C.roadmaps || []).filter(function (r) { return r.topics.every(function (t) { return d.topics[t]; }); }).length;
+    function B(icon, name, desc, n, goal) { return { icon: icon, name: name, desc: desc, n: n, goal: goal, got: n >= goal }; }
+    return [
+      B('◎', 'First steps', 'Open your first guide or question', d.visits.length, 1),
+      B('▲', '3-day streak', 'Learn on 3 days in a row', s.best, 3),
+      B('▲', '7-day streak', 'Learn on 7 days in a row', s.best, 7),
+      B('▲', '30-day streak', 'Learn on 30 days in a row', s.best, 30),
+      B('✦', 'Challenger', 'Complete a daily challenge', chs.length, 1),
+      B('✦', 'Week of challenges', 'Complete 7 daily challenges', chs.length, 7),
+      B('✦', 'Challenge veteran', 'Complete 30 daily challenges', chs.length, 30),
+      B('◆', 'Hard hitter', 'Complete 3 Hard challenges', hardCh, 3),
+      B('✓', 'Quiz taker', 'Finish your first quiz', qs.length, 1),
+      B('★', 'Quiz ace', 'Score 90% or more on a quiz', ace, 1),
+      B('⌘', 'SQL hands-on', 'Solve 5 SQL exercises', sqlx, 5),
+      B('⌘', 'Python hands-on', 'Solve 5 Python exercises', pyx, 5),
+      B('➜', 'On the path', 'Complete a roadmap topic', Object.keys(d.topics).length, 1),
+      B('⚑', 'Roadmap finisher', 'Complete a whole roadmap', rmDone, 1),
+      B('↻', 'Reviser', 'Finish 10 revisions', d.revn || 0, 10),
+      B('✎', 'Note taker', 'Save 5 notes', d.notes.length, 5),
+      B('✪', 'Exam ready', 'Score 80% or more on a certification practice set', cert, 1),
+      B('❖', 'Explorer', 'Open 10 different guides', Object.keys(d.seen).filter(function (u) { return /\.html$/.test(u); }).length, 10)
+    ];
+  }
   function opts(list, cur, none) {
     return list.map(function (v) { return '<option value="' + v + '"' + ((cur || 0) === v ? ' selected' : '') + '>' + (v ? v : none) + '</option>'; }).join('');
   }
@@ -408,6 +471,8 @@
       render();
       return;
     }
+    var rv = e.target.closest('[data-rev]');
+    if (rv) { P.reviewed(rv.getAttribute('data-rev')); render(); return; }
     var dn = e.target.closest('[data-delnote]');
     if (dn) { if (window.confirm('Delete this note?')) { P.delNote(dn.getAttribute('data-delnote')); render(); } return; }
     if (e.target.closest('.dash-goal-edit')) { goalForm = !goalForm; render(); var f = root.querySelector('.dash-goal-form select'); if (f) f.focus(); return; }
@@ -954,7 +1019,7 @@
       var b = e.target.closest('.rm-done');
       if (!b) return;
       var id = b.getAttribute('data-topic'), on = !P.data().topics[id];
-      P.setTopic(id, on);
+      P.setTopic(id, on, { t: b.closest('.rm-step').querySelector('h3').textContent, u: location.pathname.replace(/^\//, '') + '#t-' + id });
       if (on && !P.data().rm[slug]) P.follow(slug, true);
       var all = ids.every(function (x) { return P.data().topics[x]; });
       if (on && all) P.event('roadmap-complete');
@@ -971,6 +1036,22 @@
     var nx = document.querySelector('.rm-step.is-next details');
     if (nx && !location.hash) nx.open = true;
   }
+  // --- sliding rows (popular guides on the home page): arrows scroll by one card and switch off at the ends
+  Array.prototype.forEach.call(document.querySelectorAll('.slider'), function (sec) {
+    var row = sec.querySelector('.slide-row'), prev = sec.querySelector('.rm-prev'), next = sec.querySelector('.rm-next');
+    if (!row || !prev) return;
+    function step() { var c = row.firstElementChild; return c ? c.getBoundingClientRect().width + 18 : 300; }
+    function ends() {
+      prev.disabled = row.scrollLeft < 4;
+      next.disabled = row.scrollLeft + row.clientWidth >= row.scrollWidth - 4;
+      sec.classList.toggle('no-scroll', prev.disabled && next.disabled);
+    }
+    prev.addEventListener('click', function () { row.scrollBy({ left: -step(), behavior: 'smooth' }); });
+    next.addEventListener('click', function () { row.scrollBy({ left: step(), behavior: 'smooth' }); });
+    row.addEventListener('scroll', function () { window.requestAnimationFrame(ends); }, { passive: true });
+    window.addEventListener('resize', ends);
+    ends();
+  });
   // --- hub: progress on each card
   Array.prototype.forEach.call(document.querySelectorAll('.rm-hubcard'), function (a) {
     var d = P.data(), ids = a.getAttribute('data-topics').split(' ');
@@ -979,4 +1060,60 @@
     a.querySelector('[data-hub-status]').textContent = n === ids.length ? 'Complete' : (n || on) ? n + ' of ' + ids.length + ' topics done' : 'Not started';
     if (n || on) a.classList.add('is-started');
   });
+})();
+
+/* daily tech challenge: today's and this week's pick, self-assessment, stats */
+(function () {
+  var P = window.MT_P, CH = window.MT_CH;
+  if (!P || !CH) return;
+  // hub
+  var today = document.getElementById('ch-today');
+  if (today && CH.list) {
+    var t = P.pick(CH.list, CH.hard), d = P.data();
+    [[today, t.today], [document.getElementById('ch-week'), t.week]].forEach(function (p) {
+      var a = p[0], c = p[1];
+      a.href = c.u;
+      if (c.c) a.setAttribute('data-track', c.c);
+      a.querySelector('[data-f="t"]').textContent = c.t;
+      if (a === today) a.querySelector('[data-f="l"]').textContent = c.l;
+      a.querySelector('[data-f="ti"]').textContent = c.ti;
+      if (d.ch[c.s]) { a.classList.add('is-done'); a.querySelector('[data-f="st"]').textContent = '✓ Done ' + (d.ch[c.s].ok ? '(solved)' : '(with the solution)'); }
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('.ch-archive li[data-ch]'), function (li) {
+      if (d.ch[li.getAttribute('data-ch')]) li.classList.add('is-done');
+    });
+    var s = P.challengeStats();
+    var box = document.querySelector('.ch-stats');
+    if (s.solved) {
+      box.hidden = false;
+      box.querySelector('[data-s="solved"]').textContent = s.solved;
+      box.querySelector('[data-s="streak"]').textContent = s.streak;
+      box.querySelector('[data-s="week"]').textContent = s.week;
+    }
+  }
+  // challenge page
+  var self = document.querySelector('.ch-self');
+  if (self) {
+    var slug = self.getAttribute('data-ch'), msg = self.querySelector('.ch-msg');
+    if (CH.order) {
+      var list = CH.order.map(function (x) { return { s: x }; }), pk = P.pick(list, CH.hard);
+      if (pk.today.s === slug) document.querySelector('.ch-today').hidden = false;
+    }
+    function paint() {
+      var r = P.data().ch[slug];
+      self.querySelectorAll('[data-ok]').forEach(function (b) { b.setAttribute('aria-pressed', String(!!r && String(+r.ok) === b.getAttribute('data-ok'))); });
+      msg.textContent = r ? (r.ok ? '✓ Marked as solved. ' : '✓ Saved. ') + 'It will come back for revision on your My learning page.' : '';
+    }
+    function show() { self.hidden = false; }
+    document.querySelectorAll('.ch-hint, .ch-sol').forEach(function (dt) { dt.addEventListener('toggle', function () { if (dt.open) show(); }); });
+    if (P.data().ch[slug]) show();
+    self.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-ok]');
+      if (!b) return;
+      P.challenge(slug, b.getAttribute('data-ok') === '1', { t: self.getAttribute('data-title'), u: location.pathname.replace(/^\//, ''), l: self.getAttribute('data-level') });
+      paint();
+    });
+    if (location.hash === '#solution') { var so = document.getElementById('solution'); so.open = true; }
+    paint();
+  }
 })();

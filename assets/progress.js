@@ -3,13 +3,13 @@
   var KEY = 'mt_progress_v1';
   function pad(n) { return (n < 10 ? '0' : '') + n; }
   function day(d) { d = d || new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
-  function blank() { return { v: 1, visits: [], seen: {}, bm: [], done: {}, days: [], quiz: {}, ex: {}, topics: {}, rm: {}, act: {}, time: {}, goals: {}, notes: [] }; }
+  function blank() { return { v: 1, visits: [], seen: {}, bm: [], done: {}, days: [], quiz: {}, ex: {}, topics: {}, rm: {}, act: {}, time: {}, goals: {}, notes: [], ch: {}, rev: {}, revn: 0 }; }
   function load() {
     try {
       var d = JSON.parse(localStorage.getItem(KEY) || 'null');
       if (!d || d.v !== 1) return blank();
       ['visits', 'bm', 'days', 'notes'].forEach(function (k) { if (!Array.isArray(d[k])) d[k] = []; });
-      ['seen', 'done', 'quiz', 'ex', 'topics', 'rm', 'act', 'time', 'goals'].forEach(function (k) { if (!d[k] || typeof d[k] !== 'object') d[k] = {}; });
+      ['seen', 'done', 'quiz', 'ex', 'topics', 'rm', 'act', 'time', 'goals', 'ch', 'rev'].forEach(function (k) { if (!d[k] || typeof d[k] !== 'object') d[k] = {}; });
       return d;
     } catch (e) { return blank(); }
   }
@@ -43,6 +43,15 @@
     save(d);
   }, 15000);
 
+  // spaced revision: an item comes back after 1, 3, 7, 14, 30 and 60 days
+  var STEPS = [1, 3, 7, 14, 30, 60], DAYMS = 86400000;
+  function sched(d, key, meta, first) {
+    if (d.rev[key]) return;
+    var st = Math.max(0, STEPS.indexOf(first || STEPS[0]));
+    d.rev[key] = { s: st, due: Date.now() + STEPS[st] * DAYMS, t: meta && meta.t || '', u: meta && meta.u || '' };
+  }
+  function dayNum(dt) { dt = dt || new Date(); return Math.floor(Date.UTC(dt.getFullYear(), dt.getMonth(), dt.getDate()) / DAYMS); }
+
   window.MT_P = {
     data: load,
     day: day,
@@ -73,9 +82,9 @@
       return !had;
     },
     isDone: function (url) { return !!load().done[url]; },
-    setDone: function (url, on) {
+    setDone: function (url, on, title) {
       var d = load();
-      if (on) { d.done[url] = Date.now(); markDay(d); } else { delete d.done[url]; }
+      if (on) { d.done[url] = Date.now(); markDay(d); sched(d, 'q:' + url, { t: title, u: url }); } else { delete d.done[url]; delete d.rev['q:' + url]; }
       save(d);
       if (on) event('question-done');
     },
@@ -87,9 +96,9 @@
       save(d);
       event('exercise-solved');
     },
-    setTopic: function (id, on) {
+    setTopic: function (id, on, meta) {
       var d = load();
-      if (on) { d.topics[id] = Date.now(); markDay(d); } else { delete d.topics[id]; }
+      if (on) { d.topics[id] = Date.now(); markDay(d); sched(d, 't:' + id, meta); } else { delete d.topics[id]; delete d.rev['t:' + id]; }
       save(d);
       if (on) event('roadmap-topic-done');
     },
@@ -124,6 +133,50 @@
         last = t;
       });
       return { current: cur, best: Math.max(best, cur), active: days.length };
+    },
+    // daily challenge: the same pick for everyone on a local date; the weekly one rotates through the Hard ones from Monday
+    pick: function (list, hard, dt) {
+      var n = dayNum(dt), wk = Math.floor((n + 3) / 7);
+      return { today: list[((n % list.length) + list.length) % list.length], week: list[hard[wk % hard.length]] };
+    },
+    challenge: function (slug, ok, meta) {
+      var d = load(), first = !d.ch[slug];
+      d.ch[slug] = { ts: Date.now(), ok: !!ok, l: meta && meta.l || '' };
+      markDay(d);
+      delete d.rev['c:' + slug];
+      sched(d, 'c:' + slug, meta, ok ? 3 : 1);
+      save(d);
+      if (first) event('challenge-done');
+    },
+    challengeStats: function () {
+      var d = load(), set = {}, now = new Date(), wkStart, n = 0, week = 0;
+      Object.keys(d.ch).forEach(function (k) { set[day(new Date(d.ch[k].ts))] = 1; n++; });
+      var t = new Date(now); t.setHours(0, 0, 0, 0); wkStart = t.getTime() - ((t.getDay() + 6) % 7) * DAYMS;
+      Object.keys(d.ch).forEach(function (k) { if (d.ch[k].ts >= wkStart) week++; });
+      var cur = 0, dt = new Date();
+      if (!set[day(dt)]) dt = new Date(dt.getTime() - DAYMS);
+      while (set[day(dt)]) { cur++; dt = new Date(dt.getTime() - DAYMS); }
+      return { solved: n, streak: cur, week: week };
+    },
+    due: function () {
+      var d = load(), now = Date.now();
+      return Object.keys(d.rev).filter(function (k) { return d.rev[k].due <= now; })
+        .map(function (k) { var r = d.rev[k]; return { key: k, t: r.t, u: r.u, s: r.s, due: r.due }; })
+        .sort(function (a, b) { return a.due - b.due; });
+    },
+    upcoming: function (days) {
+      var d = load(), now = Date.now(), lim = now + days * DAYMS;
+      return Object.keys(d.rev).filter(function (k) { return d.rev[k].due > now && d.rev[k].due <= lim; }).length;
+    },
+    reviewed: function (key) {
+      var d = load(), r = d.rev[key];
+      if (!r) return;
+      r.s = Math.min(r.s + 1, STEPS.length - 1);
+      r.due = Date.now() + STEPS[r.s] * DAYMS;
+      d.revn = (d.revn || 0) + 1;
+      markDay(d);
+      save(d);
+      event('revision-done');
     },
     setGoals: function (g) { var d = load(); d.goals = g; save(d); event('goal-set'); },
     addNote: function (text, page) {
