@@ -286,14 +286,24 @@ PRACTICE_JS = r'''
           '" aria-valuemin="0" aria-valuemax="' + by[d].n + '" aria-valuenow="' + by[d].ok + '"><span style="width: ' + pct + '%"></span></span></div>';
       }).join('') + '</div>';
     }
-    form.addEventListener('submit', function (e) {
-      e.preventDefault();
-      var left = total - answered();
-      if (left && !window.confirm(left + (left === 1 ? ' question is' : ' questions are') + ' unanswered and will count as wrong. Check anyway?')) return;
-      var score = 0;
+    function byDomain() {
+      var by = {};
+      Array.prototype.forEach.call(items, function (li) {
+        var d = li.getAttribute('data-domain');
+        if (!d) return;
+        if (!by[d]) by[d] = [0, 0];
+        by[d][1]++;
+        if (li.classList.contains('is-right')) by[d][0]++;
+      });
+      return by;
+    }
+    // mark the answers on the page; record=false replays a saved attempt without counting a new one
+    function mark(record) {
+      var score = 0, picks = [];
       Array.prototype.forEach.call(items, function (li) {
         var ans = li.getAttribute('data-answer'), picked = li.querySelector('input:checked'), opts = li.querySelectorAll('.qz-opt');
         var ok = !!picked && picked.value === ans;
+        picks.push(picked ? +picked.value : -1);
         if (ok) score++;
         li.classList.add(ok ? 'is-right' : 'is-wrong');
         opts[+ans].classList.add('qz-correct');
@@ -304,18 +314,43 @@ PRACTICE_JS = r'''
         li.querySelector('.qz-exp').hidden = false;
       });
       var prev = P ? P.quizResult(slug) : null;
-      if (P) P.quiz(slug, score, total);
+      if (P && record) P.quiz(slug, score, total, { domains: byDomain(), picks: picks });
       var pct = Math.round(100 * score / total);
-      var msg = pct >= 90 ? 'Excellent: interview ready on these topics.' : pct >= 70 ? 'Good. Read the explanations for the ones you missed.' :
+      var msg = !record ? 'This is your last attempt, marked. Try again when you are ready.' :
+        pct >= 90 ? 'Excellent: interview ready on these topics.' : pct >= 70 ? 'Good. Read the explanations for the ones you missed.' :
         pct >= 50 ? 'A fair start. The explanations above show where the traps are.' : 'These are tricky. Work through the explanations, then try again.';
       result.innerHTML = '<p class="qz-score"><strong>' + score + ' / ' + total + '</strong> <span>' + pct + '%</span></p><p>' + msg + '</p>' +
-        (prev ? '<p class="qz-prev">Your best before this attempt: ' + prev.best + ' / ' + prev.total + '.</p>' : '') + domains() +
+        (prev && record ? '<p class="qz-prev">Your best before this attempt: ' + prev.best + ' / ' + prev.total + '.</p>' : '') + domains() +
         '<p class="qz-acts"><button type="button" class="btn btn-rust qz-again">Try again</button> <a class="btn btn-line" href="my-learning.html">My learning</a></p>';
       result.hidden = false; bar.style.display = 'none';
       result.querySelector('.qz-again').addEventListener('click', reset);
       result.focus({ preventScroll: true });
       result.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var left = total - answered();
+      if (left && !window.confirm(left + (left === 1 ? ' question is' : ' questions are') + ' unanswered and will count as wrong. Check anyway?')) return;
+      mark(true);
     });
+    // review the last attempt (answers saved in this browser)
+    var last = P && P.quizResult(slug);
+    if (last && last.picks && last.picks.length === items.length) {
+      var rv = document.createElement('button');
+      rv.type = 'button'; rv.className = 'btn btn-line qz-review';
+      rv.textContent = 'Review my last attempt (' + last.last + ' / ' + last.total + ')';
+      rv.addEventListener('click', function () {
+        reset();
+        Array.prototype.forEach.call(items, function (li, i) {
+          var inp = last.picks[i] >= 0 && li.querySelector('input[value="' + last.picks[i] + '"]');
+          if (inp) inp.checked = true;
+        });
+        mark(false);
+      });
+      var rp = document.createElement('p'); rp.className = 'qz-reviewbox'; rp.appendChild(rv);
+      form.parentNode.insertBefore(rp, form);
+      if (location.hash === '#review') rv.click();
+    }
     update();
   });
 
@@ -467,6 +502,7 @@ PRACTICE_CSS = r'''
 .qz-disclaimer { background: var(--paper); border: 1px solid var(--line); border-left: 4px solid var(--mustard); border-radius: 12px; padding: 12px 16px; font-size: 14.5px !important; color: var(--muted); margin: 0 0 24px; }
 .qz-disclaimer strong { color: var(--ink); }
 .qz-domains { margin-top: 18px; display: grid; gap: 12px; }
+.qz-reviewbox { margin: 0 0 18px; }
 .qa .qz-domains h2 { margin: 6px 0 2px; font-size: 22px; }
 .qz-dom-top { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
 .qz-dom-top small { color: var(--muted); font-weight: 700; white-space: nowrap; }

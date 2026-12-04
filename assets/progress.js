@@ -3,13 +3,13 @@
   var KEY = 'mt_progress_v1';
   function pad(n) { return (n < 10 ? '0' : '') + n; }
   function day(d) { d = d || new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
-  function blank() { return { v: 1, visits: [], seen: {}, bm: [], done: {}, days: [], quiz: {}, ex: {} }; }
+  function blank() { return { v: 1, visits: [], seen: {}, bm: [], done: {}, days: [], quiz: {}, ex: {}, topics: {}, rm: {}, act: {}, time: {}, goals: {}, notes: [] }; }
   function load() {
     try {
       var d = JSON.parse(localStorage.getItem(KEY) || 'null');
       if (!d || d.v !== 1) return blank();
-      ['visits', 'bm', 'days'].forEach(function (k) { if (!Array.isArray(d[k])) d[k] = []; });
-      ['seen', 'done', 'quiz', 'ex'].forEach(function (k) { if (!d[k] || typeof d[k] !== 'object') d[k] = {}; });
+      ['visits', 'bm', 'days', 'notes'].forEach(function (k) { if (!Array.isArray(d[k])) d[k] = []; });
+      ['seen', 'done', 'quiz', 'ex', 'topics', 'rm', 'act', 'time', 'goals'].forEach(function (k) { if (!d[k] || typeof d[k] !== 'object') d[k] = {}; });
       return d;
     } catch (e) { return blank(); }
   }
@@ -18,10 +18,30 @@
     // event name only: no titles, URLs of personal lists or identifiers
     try { if (window.goatcounter && window.goatcounter.count) window.goatcounter.count({ path: 'event/' + name, title: name, event: true }); } catch (e) {}
   }
+  function trim(m, n) {   // keep the newest n days of a {day: value} map
+    var k = Object.keys(m).sort();
+    k.slice(0, Math.max(0, k.length - n)).forEach(function (x) { delete m[x]; });
+  }
   function markDay(d) {
     var t = day();
     if (d.days[d.days.length - 1] !== t) { d.days.push(t); if (d.days.length > 400) d.days = d.days.slice(-400); }
+    d.act[t] = (d.act[t] || 0) + 1;
+    trim(d.act, 120);
   }
+
+  // study time: counted in 15-second steps while a study page is visible and the reader was active in the last 2 minutes
+  var lastInput = Date.now();
+  ['scroll', 'keydown', 'pointerdown', 'pointermove', 'touchstart'].forEach(function (e) {
+    window.addEventListener(e, function () { lastInput = Date.now(); }, { passive: true });
+  });
+  setInterval(function () {
+    if (document.visibilityState !== 'visible' || Date.now() - lastInput > 120000) return;
+    if (!window.MT_PAGE && !document.querySelector('form.qz, .rm-progress, .sx-editor, .px-editor, #spark-calc')) return;
+    var d = load(), t = day();
+    d.time[t] = (d.time[t] || 0) + 15;
+    trim(d.time, 120);
+    save(d);
+  }, 15000);
 
   window.MT_P = {
     data: load,
@@ -67,10 +87,24 @@
       save(d);
       event('exercise-solved');
     },
+    setTopic: function (id, on) {
+      var d = load();
+      if (on) { d.topics[id] = Date.now(); markDay(d); } else { delete d.topics[id]; }
+      save(d);
+      if (on) event('roadmap-topic-done');
+    },
+    follow: function (slug, on) {
+      var d = load();
+      if (on) { if (d.rm[slug]) return; d.rm[slug] = { start: Date.now() }; } else { delete d.rm[slug]; }
+      save(d);
+      if (on) event('roadmap-start');
+    },
     quizResult: function (slug) { return load().quiz[slug] || null; },
-    quiz: function (slug, score, total) {
+    quiz: function (slug, score, total, extra) {
       var d = load(), r = d.quiz[slug] || { best: 0, attempts: 0 };
       d.quiz[slug] = { best: Math.max(r.best, score), last: score, total: total, attempts: r.attempts + 1, ts: Date.now() };
+      if (extra && extra.domains) d.quiz[slug].domains = extra.domains;
+      if (extra && extra.picks) d.quiz[slug].picks = extra.picks;
       markDay(d);
       save(d);
       event('quiz-complete');
@@ -91,6 +125,14 @@
       });
       return { current: cur, best: Math.max(best, cur), active: days.length };
     },
+    setGoals: function (g) { var d = load(); d.goals = g; save(d); event('goal-set'); },
+    addNote: function (text, page) {
+      var d = load();
+      d.notes.unshift({ id: Date.now().toString(36), text: String(text).slice(0, 4000), url: page ? page.url : '', title: page ? page.title : '', ts: Date.now() });
+      if (d.notes.length > 200) d.notes.length = 200;
+      save(d); event('note-add');
+    },
+    delNote: function (id) { var d = load(); d.notes = d.notes.filter(function (n) { return n.id !== id; }); save(d); },
     clear: function () { try { localStorage.removeItem(KEY); } catch (e) {} }
   };
 })();

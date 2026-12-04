@@ -1,9 +1,9 @@
-/* MiTechShots sign-in: Clerk session in the header; after the free guides, reading requires an account. */
+/* MiTechShots sign-in: optional Clerk session in the header. If C.free is set, reading needs an account after that many guides. */
 (function () {
   var C = window.MT_AUTH || {};
   if (!C.key || window.__mtAuth) return;
   window.__mtAuth = true;
-  var FREE = C.free || 2, LS = 'mt_guides_read';
+  var FREE = C.free || 0, LS = 'mt_guides_read';
 
   // 1. count distinct guides read on this device; the first FREE stay free forever
   var seen = [];
@@ -14,7 +14,7 @@
       seen.push(C.guide);
       try { localStorage.setItem(LS, JSON.stringify(seen)); } catch (e) {}
     }
-    over = seen.indexOf(C.guide) >= FREE;
+    over = FREE > 0 && seen.indexOf(C.guide) >= FREE;
   }
 
   // 2. styles

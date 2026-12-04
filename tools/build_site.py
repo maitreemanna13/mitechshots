@@ -732,14 +732,15 @@ import hashlib
 # Paste the publishable key from the Clerk dashboard (API keys page). It is public and safe in HTML.
 # Leave it empty to switch sign-in off everywhere: pages then behave exactly as before.
 CLERK_PUBLISHABLE_KEY = 'pk_test_aHVtb3JvdXMtamVubmV0LTI5MTEuY2xlcmsuYWNjb3VudHMuZGV2JA'
-FREE_GUIDES = 2
+# 0 = every guide is open to everyone (sign-in is optional). A number N brings back the old wall after N guides.
+FREE_GUIDES = 0
 
-AUTH_JS = r"""/* MiTechShots sign-in: Clerk session in the header; after the free guides, reading requires an account. */
+AUTH_JS = r"""/* MiTechShots sign-in: optional Clerk session in the header. If C.free is set, reading needs an account after that many guides. */
 (function () {
   var C = window.MT_AUTH || {};
   if (!C.key || window.__mtAuth) return;
   window.__mtAuth = true;
-  var FREE = C.free || 2, LS = 'mt_guides_read';
+  var FREE = C.free || 0, LS = 'mt_guides_read';
 
   // 1. count distinct guides read on this device; the first FREE stay free forever
   var seen = [];
@@ -750,7 +751,7 @@ AUTH_JS = r"""/* MiTechShots sign-in: Clerk session in the header; after the fre
       seen.push(C.guide);
       try { localStorage.setItem(LS, JSON.stringify(seen)); } catch (e) {}
     }
-    over = seen.indexOf(C.guide) >= FREE;
+    over = FREE > 0 && seen.indexOf(C.guide) >= FREE;
   }
 
   // 2. styles
@@ -916,6 +917,9 @@ GUIDE_JS += GUIDE_PROGRESS_JS
 from build_practice import PRACTICE_JS, PRACTICE_CSS
 SITE_CSS += PRACTICE_CSS
 SITE_JS += PRACTICE_JS
+from build_roadmaps import ROADMAP_JS, ROADMAP_CSS
+SITE_CSS += ROADMAP_CSS
+SITE_JS += ROADMAP_JS
 ASSET_V = hashlib.md5((SITE_CSS + SITE_JS + AUTH_JS + GUIDE_JS + PROGRESS_JS).encode('utf-8')).hexdigest()[:10]
 
 def my_link(current=False):
@@ -974,7 +978,7 @@ def guide_ld(g):
            'description': html.unescape(desc), 'url': BASE_URL + page, 'mainEntityOfPage': BASE_URL + page,
            'inLanguage': 'en', 'keywords': ', '.join(html.unescape(x) for x in topics),
            'author': ORG, 'publisher': ORG, 'isPartOf': {'@type': 'WebSite', 'name': SITE, 'url': BASE_URL}}
-    if CLERK_PUBLISHABLE_KEY:
+    if CLERK_PUBLISHABLE_KEY and FREE_GUIDES:
         # metered access (free guides, then a free account): tell search engines which part is gated
         art['isAccessibleForFree'] = False
         art['hasPart'] = {'@type': 'WebPageElement', 'isAccessibleForFree': False, 'cssSelector': '.mt-paywall'}
@@ -1035,7 +1039,7 @@ def footer():
         ('SQL Interview Questions Reference.html', 'SQL interview traps'),
         ('DE Interview Questions Reference.html', 'DE interview questions'),
         ('Data Modelling Reference.html', 'Data modelling'),
-        ('dbt Reference.html', 'dbt on Databricks'))) + '<li><a href="questions/sql/">SQL question bank</a></li><li><a href="practice/">Practice: quizzes and calculators</a></li>'
+        ('dbt Reference.html', 'dbt on Databricks'))) + '<li><a href="roadmaps/">Learning roadmaps</a></li><li><a href="questions/sql/">SQL question bank</a></li><li><a href="practice/">Practice: quizzes and calculators</a></li>'
     return f"""<footer class="site-footer">
   <div class="container">
     <div class="grid">
@@ -1128,7 +1132,7 @@ def build_home(qcount):
         </div>
         <div class="hero-actions">
           <a class="btn btn-rust" href="#tracks">Explore tracks {icon("arrow", 18)}</a>
-          <a class="btn btn-line" href="interview-prep.html">Interview prep</a>
+          <a class="btn btn-line" href="roadmaps/">Learning roadmaps</a>
         </div>
         <div class="stats">
           <div class="stat"><strong>{len(GUIDES)}</strong><span>Guides</span></div>
@@ -1156,6 +1160,14 @@ def build_home(qcount):
         <a class="text-link" href="#popular">See popular guides</a>
       </div>
       <div class="tracks">{tiles}</div>
+    </div>
+  </section>
+
+  <section class="section" id="roadmaps" style="padding-top: 0;">
+    <div class="container">
+      <div class="section-head"><div><span class="kicker">Learning roadmaps</span><h2 class="display">Not sure where to start? Pick your role.</h2></div>
+        <p>Step-by-step paths from beginner to advanced, built from the guides, questions and exercises on this site, with progress tracking.</p></div>
+      <div class="rm-chips">{''.join(f'<a href="roadmaps/{r["slug"]}/">{r["role"]}</a>' for r in ROADMAPS)}<a class="rm-chip-all" href="roadmaps/">All roadmaps {icon("arrow", 16)}</a></div>
     </div>
   </section>
 
@@ -1482,7 +1494,7 @@ def theme_guide(g):
             f'{minutes} min read</div>')
     tpl = re.sub(r'(<h1[^>]*>.*?</h1>\s*<p[^>]*>.*?</p>)', lambda mm: mm.group(1) + meta, tpl, count=1, flags=re.S)
     # the gated part, for the paywall structured data
-    tpl = re.sub(r'<doc-page(?: class="mt-paywall")? ', '<doc-page class="mt-paywall" ', tpl, count=1)
+    tpl = re.sub(r'<doc-page(?: class="mt-paywall")? ', '<doc-page class="mt-paywall" ' if FREE_GUIDES else '<doc-page ', tpl, count=1)
     # the page script swaps in this template as the whole document, so it needs its own title and description
     tpl = re.sub(r'\n<title>[^<]*</title>\n<meta name="description" content="[^"]*">', '', tpl)
     # each tag is inserted as "\n<tag>" and removed the same way, so rebuilding leaves the file unchanged
@@ -1528,7 +1540,8 @@ def static_article(tpl, t, title):
     body = re.sub(r'\s(style|data-[a-z-]+)="[^"]*"', '', body)
     body = body.replace('<span></span>', '')
     nav = (f'<nav><a href="index.html">{SITE} home</a> · <a href="{t["slug"]}.html">{t["name"]}</a></nav>')
-    return f'<article id="mt-static" class="mt-paywall">\n{nav}\n{body}\n</article>'
+    cls = ' class="mt-paywall"' if FREE_GUIDES else ''
+    return f'<article id="mt-static"{cls}>\n{nav}\n{body}\n</article>'
 
 # ---------------------------------------------------------------- write everything
 def write(name, text):
@@ -1563,6 +1576,21 @@ import build_practice
 PPAGES, _psearch = build_practice.build(globals(), quizzes=[SQL_QUIZ] + PYTHON_SETS + CERT_SETS, exercises=SQL_EXERCISES, py_exercises=PY_EXERCISES)
 QSEARCH += _psearch
 QPAGES += PPAGES
+# learning roadmaps: link titles for every page a topic can point at
+from roadmaps import ROADMAPS, TOPICS
+import build_roadmaps
+_titles = {f'questions/sql/{x["slug"]}/': re.sub(r'<[^>]+>', '', html.unescape(x['q'])) for x in SQL_QUESTIONS}
+_quiz_keys, _ex_keys = {}, {}
+for _z in [SQL_QUIZ] + PYTHON_SETS + CERT_SETS:
+    _titles[build_practice.quiz_url(_z)] = html.unescape(_z['title']); _quiz_keys[build_practice.quiz_url(_z)] = _z['slug']
+for _e in SQL_EXERCISES:
+    _titles[build_practice.ex_url(_e)] = html.unescape(_e['title']); _ex_keys[build_practice.ex_url(_e)] = _e['slug']
+for _e in PY_EXERCISES:
+    _titles[build_practice.pyex_url(_e)] = html.unescape(_e['title']); _ex_keys[build_practice.pyex_url(_e)] = build_practice.pyex_key(_e)
+_titles['practice/spark-cluster-sizing/'] = 'Spark cluster sizing calculator'
+_sections = {(GUIDES[gi][0], a): html.unescape(t) for gi, t, a in section_index()}
+RPAGES, RM_CATALOG, RM_TOPICS = build_roadmaps.build(globals(), ROADMAPS, TOPICS, _sections, _titles, _quiz_keys, _ex_keys)
+QPAGES = RPAGES + QPAGES
 write('index.html', build_home(q))
 write('assets/progress.js', PROGRESS_JS)
 
@@ -1574,12 +1602,14 @@ def build_dashboard():
         'questions': [{'url': f'questions/sql/{x["slug"]}/', 'title': re.sub(r'<[^>]+>', '', html.unescape(x['q'])),
                        'level': x['level']} for x in SQL_QUESTIONS],
         'quizzes': [{'slug': z['slug'], 'title': z['title'], 'url': build_practice.quiz_url(z),
-                     'total': len(z['questions'])} for z in [SQL_QUIZ] + PYTHON_SETS + CERT_SETS],
+                     'total': len(z['questions']), 'cert': z in CERT_SETS} for z in [SQL_QUIZ] + PYTHON_SETS + CERT_SETS],
         'exercises': [{'slug': e['slug'], 'url': build_practice.ex_url(e), 'title': html.unescape(e['title'])} for e in SQL_EXERCISES],
+        'roadmaps': RM_CATALOG,
+        'topics': RM_TOPICS,
         'pyexercises': [{'slug': build_practice.pyex_key(e), 'url': build_practice.pyex_url(e), 'title': e['title']} for e in PY_EXERCISES],
     }
     data = json.dumps(catalog, ensure_ascii=False, separators=(',', ':')).replace('</', '<\\/')
-    return head(f'My learning · {SITE}', 'Your reading progress, bookmarks and streak on MiTechShots.',
+    return head(f'My learning · {SITE}', 'Your learning progress, roadmaps, goals, notes, bookmarks and streak on MiTechShots.',
                 '<meta name="robots" content="noindex">\n', page='my-learning.html') + f"""
 <body>
 {header('my-learning')}
@@ -1638,4 +1668,4 @@ write('sitemap.xml', '<?xml version="1.0" encoding="UTF-8"?>\n'
       + '</urlset>\n')
 write('robots.txt', f'User-agent: *\nAllow: /\n\nSitemap: {BASE_URL}sitemap.xml\n')
 print('wrote home, tracks, assets, sitemap (%d urls);' % (len(pages) + len(QPAGES)), q, 'interview questions;',
-      len(QPAGES) - len(PPAGES) - 1, 'question pages;', len(PPAGES), 'practice pages')
+      len(QPAGES) - len(PPAGES) - len(RPAGES) - 1, 'question pages;', len(PPAGES), 'practice pages;', len(RPAGES), 'roadmap pages')

@@ -1,0 +1,104 @@
+# MiTechShots changelog
+
+Work for the "completely free learning platform" brief happens on the branch `feature/free-learning-platform`.
+Nothing on this branch is live until the owner approves a deploy.
+
+## Unreleased (feature/free-learning-platform)
+
+### Added
+- **Learning roadmaps** (`/roadmaps/`), with 12 role-based paths: Junior Data Engineer, Data Engineer,
+  Senior Data Engineer, Lead Data Engineer, Data Architect, Data Engineering Manager, AWS Solutions Architect,
+  Cloud Architect, Databricks Data Engineer, Databricks Architect, Cloud Data Engineer and Generative AI Engineer.
+  - Each roadmap has prerequisites, beginner, intermediate and advanced levels, and study-hour and week estimates.
+  - Each topic links to existing guide sections, interview questions, exercises, production scenarios and knowledge checks.
+    No content is duplicated.
+  - Every link is checked at build time; a broken guide section or page fails the build.
+  - The path is interactive: topics show as done, in progress or upcoming, and a learner can start a roadmap,
+    mark topics as done and continue from the next topic. Topics are shared between roadmaps, so finishing one counts everywhere.
+  - The pages are public, need no login and are fully crawlable. They have unique titles and descriptions,
+    breadcrumbs, `ItemList` and `BreadcrumbList` structured data, and are listed in the sitemap.
+  - A contextual MiResumeBuilder link appears on the roadmap pages.
+  - The roadmaps are linked from the home page (hero button and a "Pick your role" section) and from the footer.
+- **My learning dashboard**:
+  - Study time: this week and today, with a last-7-days chart.
+  - Recommended next topic, taken from the roadmap the learner started.
+  - Daily (minutes) and weekly (items) study goals.
+  - Roadmap progress.
+  - Topics to revise: quiz topics scored under 60% on the last attempt.
+  - Certification preparation readiness.
+  - Personal study notes.
+  - A list of completed topics.
+  - It keeps the existing streak, continue learning, track progress, bookmarks, quizzes, exercises, SQL questions and recently viewed sections.
+- **Quiz review**: quizzes save each topic's score and the answers chosen on the last attempt.
+  "Review my last attempt" replays them without counting a new attempt.
+- **Analytics events** (names only, nothing personal): `roadmap-start`, `roadmap-topic-done`, `roadmap-complete`,
+  `goal-set` and `note-add`.
+
+### Changed
+- **The sign-in wall is removed.** Every guide is readable without an account, and sign-in stays optional.
+  The guide structured data no longer marks content as paywalled.
+  (`FREE_GUIDES = 0` in `tools/build_site.py`; the wall code is kept but switched off.)
+
+### Earlier on main
+- SEO fixes: a share image, `lang` set on the guide pages, unique topic page titles, a single canonical on the old index
+  redirect, and a custom 404 page.
+
+## Audit of the existing site (4 December 2026)
+
+| Area | Status before this branch |
+|---|---|
+| Google indexing, sitemap, crawlable guides, SEO-friendly URLs | Done. The sitemap is regenerated on every build. Search Console is set up by the owner. |
+| Structured data, breadcrumbs, canonical URLs, share previews | Done. |
+| Quizzes, calculators, SQL and Python exercises in the browser | Done: 7 quizzes and practice sets, 10 SQL and 10 Python exercises, and a Spark sizing calculator. |
+| Unofficial certification practice | Done for Databricks DE Associate and AWS Data Engineer Associate. |
+| Traffic analytics | GoatCounter. It counts page views and event names only. |
+| Progress tracking | Browser only (localStorage): visits, bookmarks, streak, quiz scores and solved exercises. |
+| Sign-in | Clerk, in development mode (test keys). It was used only for the reading wall. |
+| MiResumeBuilder integration | **Missing.** The brief lists it as done, but there was no link to miresumebuilder.com anywhere. It is now on the roadmap pages. |
+| maitreemanna.com link | **Missing.** Not linked anywhere yet. |
+| Dark theme, navy/blue colours | Not present. The owner chose to keep the cream and rust design. |
+| Feedback, sharing buttons, daily challenge, interview centre filters | Not present. |
+
+## Plan (in priority order)
+
+1. **Roadmaps and dashboard.** Done on this branch and awaiting review.
+2. **Engagement**:
+   - A daily tech challenge: a deterministic pick from a bank of original questions, the same for everyone each day, with no AI API.
+   - Weekly challenges, milestones and badges.
+   - Revision reminders shown inside the site.
+3. **Interview preparation centre.** The guides already hold 294 interview questions. Build:
+   - filters by technology, level, role and round
+   - random practice and mock assessments
+   - confidence ratings and readiness tracking
+4. **Certification preparation.** Add AWS Solutions Architect Associate and Professional, and Databricks DE Professional
+   (checked against the official exam guides; unofficial and original questions only), with daily study plans and readiness indicators.
+5. **Traffic growth**:
+   - Landing pages for the target searches (PySpark, Databricks, AWS and data architect interview questions,
+     Spark optimisation and executor sizing).
+   - Share buttons: LinkedIn, WhatsApp, copy link and native share.
+   - Downloadable revision notes.
+6. **Feedback.** Needs a decision: a free form service or GitHub issues. A static site cannot rate-limit on its own.
+7. **QA pass** across all phases.
+
+## Blockers and limitations
+- **Cross-device sync** is deferred by the owner's decision. Progress lives in one browser. Syncing later through Clerk
+  needs a Clerk production instance (DNS records on mitechshots.com).
+- **Feedback with spam protection** needs a backend or a third-party form. GitHub Pages cannot accept submissions.
+- **Admin growth dashboard**: GoatCounter's own dashboard already shows visitors, top pages, referrers and the named events.
+  DAU and MAU, retention and session length can only be approximated without identifying users, which the brief rules out.
+- **Data Engineering Manager content**: the site has little material on people management. That roadmap leans on architecture,
+  delivery and behavioural content.
+
+## Running-cost estimate
+
+Assumptions per monthly active user: about 8 pages a month at roughly 0.3 MB each. 5% run a Python exercise
+(the Pyodide engine is a 13 MB download, cached after the first run).
+
+| Monthly active users | Bandwidth per month | Cost with the current stack |
+|---|---|---|
+| 5,000 | about 15 GB | Rs 0: GitHub Pages, GoatCounter and the Clerk free tier |
+| 10,000 | about 30 GB | Rs 0 |
+| 50,000 | about 150 GB | Rs 0 in fees, but above GitHub Pages' documented soft limit of 100 GB a month. Options then: put Cloudflare's free CDN in front (no fee, needs approval), or slim pages further. |
+
+GoatCounter's free plan is meant for non-commercial use. Check its current limits before 50,000 users.
+No paid service has been added.

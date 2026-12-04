@@ -178,29 +178,100 @@
   C.tracks.forEach(function (t) { trackName[t.key] = t.name; });
   function kindLabel(v) { return v.kind === 'question' ? 'Question' : (trackName[v.track] || 'Guide'); }
 
+  var DAY = 86400000;
+  function dkey(dt) { return P.day(dt); }
+  function lastDays(n) { var out = [], t = new Date(); for (var i = n - 1; i >= 0; i--) out.push(new Date(t.getTime() - i * DAY)); return out; }
+  function mins(sec) { var m = Math.round((sec || 0) / 60); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + (m % 60) + ' min'; }
+  function weekStart() { var t = new Date(); t.setHours(0, 0, 0, 0); var wd = (t.getDay() + 6) % 7; return t.getTime() - wd * DAY; }   // Monday
+  function weekItems(d) {
+    var from = weekStart(), n = 0;
+    Object.keys(d.topics).forEach(function (k) { if (d.topics[k] >= from) n++; });
+    Object.keys(d.ex).forEach(function (k) { if (d.ex[k] >= from) n++; });
+    Object.keys(d.done).forEach(function (k) { if (d.done[k] >= from) n++; });
+    Object.keys(d.quiz).forEach(function (k) { if (d.quiz[k].ts >= from) n++; });
+    return n;
+  }
+  function weekTime(d) {
+    var from = weekStart(), s = 0;
+    Object.keys(d.time).forEach(function (k) { if (new Date(k + 'T00:00:00').getTime() >= from) s += d.time[k]; });
+    return s;
+  }
+  function roadmapState(d) {
+    // roadmaps the learner started (Start this roadmap, or marking a topic done on its page), most recent first
+    return (C.roadmaps || []).map(function (r) {
+      var n = r.topics.filter(function (t) { return d.topics[t]; }).length;
+      var next = r.topics.filter(function (t) { return !d.topics[t]; })[0];
+      return { r: r, n: n, next: next, start: d.rm[r.slug] ? d.rm[r.slug].start : 0 };
+    }).filter(function (x) { return x.start; }).sort(function (a, b) { return b.start - a.start; });
+  }
+  function weak(d) {
+    var out = [];
+    (C.quizzes || []).forEach(function (q) {
+      var r = d.quiz[q.slug];
+      if (!r || !r.domains) return;
+      Object.keys(r.domains).forEach(function (k) {
+        var v = r.domains[k];
+        if (v[1] && v[0] / v[1] < 0.6) out.push({ quiz: q, domain: k, ok: v[0], n: v[1] });
+      });
+    });
+    return out.sort(function (a, b) { return a.ok / a.n - b.ok / b.n; });
+  }
+  var goalForm = false;
+
   function render() {
     var d = P.data(), s = P.streak();
     var doneCount = C.questions.filter(function (q) { return d.done[q.url]; }).length;
     var guideUrls = {};
     C.tracks.forEach(function (t) { t.guides.forEach(function (g) { guideUrls[g] = 1; }); });
-    var opened = Object.keys(d.seen).filter(function (u) { return guideUrls[u]; }).length;
+    var topicsDone = Object.keys(d.topics).filter(function (t) { return C.topics && C.topics[t]; });
+    var quizzes = C.quizzes || [], tried = quizzes.filter(function (q) { return d.quiz[q.slug]; });
+    var avg = tried.length ? Math.round(tried.reduce(function (a, q) { var r = d.quiz[q.slug]; return a + r.best / r.total; }, 0) * 100 / tried.length) : null;
+    var today = d.time[dkey()] || 0, wk = weekTime(d), rms = roadmapState(d);
 
-    var html = '';
-    html += '<div class="dash-stats">' +
-      stat(s.current, s.current === 1 ? 'day streak' : 'day streak', 'Best: ' + s.best + (s.best === 1 ? ' day' : ' days')) +
-      stat(opened, 'guides opened', 'of ' + Object.keys(guideUrls).length) +
-      stat(doneCount, 'questions done', 'of ' + C.questions.length) +
-      stat(d.bm.length, 'bookmarks', '') + '</div>';
+    var html = '<div class="dash-stats">' +
+      stat(s.current, 'day streak', 'Best: ' + s.best + (s.best === 1 ? ' day' : ' days')) +
+      stat(mins(wk), 'studied this week', 'Today: ' + mins(today)) +
+      stat(topicsDone.length, 'topics completed', rms.length ? rms.length + (rms.length === 1 ? ' roadmap' : ' roadmaps') + ' in progress' : 'Pick a roadmap to start') +
+      stat(avg === null ? '–' : avg + '%', 'quiz average', tried.length + ' of ' + quizzes.length + ' quizzes taken') + '</div>';
 
-    var quizzes = C.quizzes || [], taken = quizzes.filter(function (q) { return d.quiz[q.slug]; }).concat(Object.keys(d.ex));
-    if (!d.visits.length && !d.bm.length && !taken.length) {
-      html += '<div class="dash-empty"><h2 class="display">Nothing here yet</h2><p>Open a guide or a question and your progress, ' +
-        'bookmarks and streak will appear here.</p><p><a class="btn btn-rust" href="index.html#tracks">Explore tracks</a> ' +
-        '<a class="btn btn-line" href="questions/sql/">SQL questions</a> <a class="btn btn-line" href="practice/">Practice</a></p></div>';
+    var empty = !d.visits.length && !d.bm.length && !tried.length && !Object.keys(d.ex).length && !rms.length && !d.notes.length;
+    if (empty) {
+      html += '<div class="dash-empty"><h2 class="display">Nothing here yet</h2><p>Pick a roadmap, or open a guide or a question, and your progress, ' +
+        'bookmarks, study time and streak will appear here.</p><p><a class="btn btn-rust" href="roadmaps/">Choose a roadmap</a> ' +
+        '<a class="btn btn-line" href="index.html#tracks">Explore tracks</a> <a class="btn btn-line" href="questions/sql/">SQL questions</a> <a class="btn btn-line" href="practice/">Practice</a></p></div>';
       root.innerHTML = html;
       return;
     }
 
+    // ---- today: next step and goals
+    var g = d.goals || {}, nextHtml;
+    var lead = rms.filter(function (x) { return x.next; })[0];
+    if (lead) {
+      var tt = C.topics[lead.next];
+      nextHtml = '<a class="dash-card dash-next" href="' + href(lead.r.url) + '#t-' + lead.next + '"><small>Recommended next · ' + esc(lead.r.title) + '</small><strong>' +
+        esc(tt.title) + '</strong><span>About ' + tt.hours + ' hours · ' + lead.n + ' of ' + lead.r.topics.length + ' topics done</span></a>';
+    } else if (rms.length) {
+      nextHtml = '<a class="dash-card dash-next" href="roadmaps/"><small>Recommended next</small><strong>You finished your roadmap. Pick the next one.</strong><span>See all roadmaps</span></a>';
+    } else {
+      nextHtml = '<a class="dash-card dash-next" href="roadmaps/"><small>Recommended next</small><strong>Choose a learning roadmap for your role</strong><span>Step-by-step paths from beginner to advanced</span></a>';
+    }
+    var goalsHtml = '<div class="dash-card dash-goals"><small>Study goals</small>';
+    if (g.daily || g.weekly) {
+      if (g.daily) goalsHtml += meter('Today', Math.round(today / 60), g.daily, 'min');
+      if (g.weekly) goalsHtml += meter('This week', weekItems(d), g.weekly, 'items completed');
+    } else {
+      goalsHtml += '<strong>Set a daily or weekly goal</strong><span class="dash-muted">Small, regular goals keep a streak going.</span>';
+    }
+    goalsHtml += '<button type="button" class="dash-x dash-goal-edit">' + (g.daily || g.weekly ? 'Change goals' : 'Set goals') + '</button>';
+    if (goalForm) {
+      goalsHtml += '<form class="dash-goal-form"><label>Minutes a day <select name="daily">' + opts([0, 15, 30, 45, 60, 90, 120], g.daily, 'No goal') + '</select></label>' +
+        '<label>Items a week <select name="weekly">' + opts([0, 3, 5, 7, 10, 15, 20], g.weekly, 'No goal') + '</select></label>' +
+        '<button type="submit" class="btn btn-rust">Save goals</button></form><p class="dash-muted dash-small">Items are topics, exercises, questions and quizzes you complete.</p>';
+    }
+    goalsHtml += '</div>';
+    html += '<section class="dash-sec"><h2 class="display">Today</h2><div class="dash-cards dash-cards-2">' + nextHtml + goalsHtml + '</div></section>';
+
+    // ---- continue learning
     var cont = d.visits.slice(0, 3);
     if (cont.length) {
       html += '<section class="dash-sec"><h2 class="display">Continue learning</h2><div class="dash-cards">' + cont.map(function (v) {
@@ -210,6 +281,48 @@
       }).join('') + '</div></section>';
     }
 
+    // ---- weekly activity
+    var days = lastDays(7), max = 1;
+    days.forEach(function (x) { max = Math.max(max, d.time[dkey(x)] || 0); });
+    html += '<section class="dash-sec"><h2 class="display">Last 7 days</h2><div class="dash-week" role="list">' + days.map(function (x) {
+      var k = dkey(x), sec = d.time[k] || 0, acts = d.act[k] || 0, h = Math.round(100 * sec / max);
+      var lbl = x.toLocaleDateString('en-GB', { weekday: 'short' });
+      return '<div class="dash-day' + (k === dkey() ? ' is-today' : '') + '" role="listitem" aria-label="' + esc(lbl + ': ' + mins(sec) + ', ' + acts + ' activities') + '">' +
+        '<span class="dash-col"><span style="height: ' + Math.max(sec ? 6 : 0, h) + '%"></span></span><small>' + esc(lbl) + '</small><em>' + (sec ? Math.round(sec / 60) + 'm' : (acts ? '·' : '')) + '</em></div>';
+    }).join('') + '</div><p class="dash-muted dash-small">Study time is counted while a guide, question, quiz, exercise or roadmap is open and you are active on it.</p></section>';
+
+    // ---- roadmaps
+    html += '<section class="dash-sec"><h2 class="display">Your roadmaps</h2>';
+    if (rms.length) {
+      html += '<div class="dash-bars">' + rms.map(function (x) {
+        return bar(x.r.title, x.n, x.r.topics.length, 'topics done', x.r.url + (x.next ? '#t-' + x.next : ''), 'de') ;
+      }).join('') + '</div>';
+    } else {
+      html += '<p class="dash-muted">You have not started a roadmap yet. <a href="roadmaps/">Choose one for your role</a>.</p>';
+    }
+    html += '</section>';
+
+    // ---- weak topics
+    var wk2 = weak(d);
+    if (wk2.length) {
+      html += '<section class="dash-sec"><h2 class="display">Topics to revise</h2><p class="dash-muted">From your last attempt at each quiz: topics where you scored under 60%.</p><ul class="dash-list">' +
+        wk2.slice(0, 8).map(function (w) {
+          return '<li><a href="' + href(w.quiz.url) + '#review"><small>' + esc(w.quiz.title) + '</small><strong>' + esc(w.domain) + '</strong><small>' + w.ok + ' of ' + w.n + ' right</small></a></li>';
+        }).join('') + '</ul></section>';
+    }
+
+    // ---- certification preparation
+    var certs = quizzes.filter(function (q) { return q.cert; });
+    if (certs.length) {
+      html += '<section class="dash-sec"><h2 class="display">Certification preparation</h2><ul class="dash-list">' + certs.map(function (q) {
+        var r = d.quiz[q.slug], pct = r ? Math.round(100 * r.best / r.total) : null;
+        var state = pct === null ? 'Not started' : pct >= 80 ? 'Looking ready' : pct >= 60 ? 'Nearly there' : 'Keep practising';
+        return '<li><a href="' + href(q.url) + '"><small>Unofficial practice</small><strong>' + esc(q.title) + '</strong><small>' +
+          (r ? 'Best ' + pct + '% · ' + r.attempts + (r.attempts === 1 ? ' attempt' : ' attempts') + ' · ' : '') + state + '</small></a></li>';
+      }).join('') + '</ul></section>';
+    }
+
+    // ---- by track
     html += '<section class="dash-sec"><h2 class="display">Progress by track</h2><div class="dash-bars">';
     C.tracks.forEach(function (t) {
       var n = t.guides.filter(function (g) { return d.seen[g]; }).length;
@@ -218,21 +331,39 @@
     html += bar('SQL question bank', doneCount, C.questions.length, 'questions done', 'questions/sql/', 'interview');
     html += '</div></section>';
 
+    // ---- bookmarks
     html += '<section class="dash-sec"><h2 class="display">Bookmarks</h2>' + (d.bm.length ? '<ul class="dash-list">' + d.bm.map(function (b) {
       return '<li><a href="' + href(b.url) + '"><small>' + esc(kindLabel(b)) + '</small><strong>' + esc(b.title) + '</strong></a>' +
         '<button type="button" class="dash-x" data-unbm="' + esc(b.url) + '" aria-label="Remove bookmark: ' + esc(b.title) + '">Remove</button></li>';
     }).join('') + '</ul>' : '<p class="dash-muted">No bookmarks yet. Use the Bookmark button on any guide or question.</p>') + '</section>';
 
-    html += '<section class="dash-sec"><h2 class="display">Practice</h2><ul class="dash-list">' + quizzes.map(function (q) {
+    // ---- notes
+    html += '<section class="dash-sec"><h2 class="display">My notes</h2><form class="dash-note-form"><label for="dash-note-text" class="dash-muted">Write a note for revision. It stays in this browser.</label>' +
+      '<textarea id="dash-note-text" name="text" rows="3" maxlength="4000" placeholder="e.g. Broadcast joins: only when the small side fits in executor memory"></textarea>' +
+      '<button type="submit" class="btn btn-rust">Save note</button></form>' +
+      (d.notes.length ? '<ul class="dash-list dash-notes">' + d.notes.map(function (n) {
+        return '<li><div class="dash-notebody"><small>' + ago(n.ts) + (n.url ? ' · <a href="' + href(n.url) + '">' + esc(n.title) + '</a>' : '') + '</small><p>' +
+          esc(n.text).replace(/\n/g, '<br>') + '</p></div><button type="button" class="dash-x" data-delnote="' + esc(n.id) + '">Delete</button></li>';
+      }).join('') + '</ul>' : '') + '</section>';
+
+    // ---- practice
+    html += '<section class="dash-sec"><h2 class="display">Quizzes and exercises</h2><ul class="dash-list">' + quizzes.map(function (q) {
       var r = d.quiz[q.slug];
-      return '<li><a href="' + href(q.url) + '"><small>Quiz</small><strong>' + esc(q.title) + '</strong><small>' +
+      return '<li><a href="' + href(q.url) + '"><small>' + (q.cert ? 'Certification practice' : 'Quiz') + '</small><strong>' + esc(q.title) + '</strong><small>' +
         (r ? 'Best ' + r.best + ' / ' + r.total + ' · last ' + r.last + ' / ' + r.total + ' · ' + r.attempts + (r.attempts === 1 ? ' attempt' : ' attempts')
-           : 'Not taken yet') + '</small></a></li>';
+           : 'Not taken yet') + '</small></a>' + (r && r.picks ? '<a class="dash-review" href="' + href(q.url) + '#review">Review</a>' : '') + '</li>';
     }).join('') + (C.exercises && C.exercises.length ? '<li><a href="practice/sql-exercises/"><small>Exercises</small><strong>SQL exercises</strong><small>' +
       C.exercises.filter(function (x) { return d.ex[x.slug]; }).length + ' of ' + C.exercises.length + ' solved</small></a></li>' : '') +
       (C.pyexercises && C.pyexercises.length ? '<li><a href="practice/python/exercises/"><small>Exercises</small><strong>Python exercises</strong><small>' +
       C.pyexercises.filter(function (x) { return d.ex[x.slug]; }).length + ' of ' + C.pyexercises.length + ' solved</small></a></li>' : '') +
       '<li><a href="practice/"><small>Practice</small><strong>All quizzes and calculators</strong></a></li></ul></section>';
+
+    // ---- completed topics
+    if (topicsDone.length) {
+      html += '<section class="dash-sec"><h2 class="display">Completed topics</h2><ul class="dash-list dash-qs">' + topicsDone.sort(function (a, b) { return d.topics[b] - d.topics[a]; }).map(function (t) {
+        return '<li class="is-done"><a href="roadmaps/"><span class="dash-tick" aria-hidden="true">✓</span><strong>' + esc(C.topics[t].title) + '</strong><small>' + ago(d.topics[t]) + '</small></a></li>';
+      }).join('') + '</ul></section>';
+    }
 
     var qs = C.questions.map(function (q) {
       return '<li class="' + (d.done[q.url] ? 'is-done' : '') + '"><a href="' + href(q.url) + '"><span class="dash-tick" aria-hidden="true">' +
@@ -241,13 +372,24 @@
     html += '<section class="dash-sec"><h2 class="display">SQL questions</h2><p class="dash-muted">' + doneCount + ' of ' +
       C.questions.length + ' marked as done.</p><ul class="dash-list dash-qs">' + qs + '</ul></section>';
 
-    html += '<section class="dash-sec"><h2 class="display">Recently viewed</h2><ul class="dash-list">' + d.visits.slice(0, 10).map(function (v) {
-      return '<li><a href="' + href(v.url) + '"><small>' + esc(kindLabel(v)) + ' · ' + ago(v.ts) + '</small><strong>' + esc(v.title) + '</strong></a></li>';
-    }).join('') + '</ul></section>';
+    if (d.visits.length) {
+      html += '<section class="dash-sec"><h2 class="display">Recently viewed</h2><ul class="dash-list">' + d.visits.slice(0, 10).map(function (v) {
+        return '<li><a href="' + href(v.url) + '"><small>' + esc(kindLabel(v)) + ' · ' + ago(v.ts) + '</small><strong>' + esc(v.title) + '</strong></a></li>';
+      }).join('') + '</ul></section>';
+    }
 
-    html += '<p class="dash-note">Your progress is saved in this browser only, so it does not follow you to another device yet. ' +
+    html += '<p class="dash-note">Your progress, notes and goals are saved in this browser only, so they do not follow you to another device yet. ' +
       '<button type="button" class="dash-clear">Clear my progress</button></p>';
     root.innerHTML = html;
+  }
+  function opts(list, cur, none) {
+    return list.map(function (v) { return '<option value="' + v + '"' + ((cur || 0) === v ? ' selected' : '') + '>' + (v ? v : none) + '</option>'; }).join('');
+  }
+  function meter(name, n, goal, what) {
+    var pct = Math.min(100, Math.round(100 * n / goal));
+    return '<span class="dash-meter"><span class="dash-bar-top"><strong>' + esc(name) + '</strong><small>' + n + ' of ' + goal + ' ' + esc(what) +
+      (n >= goal ? ' · done' : '') + '</small></span><span class="dash-track" role="progressbar" aria-label="' + esc(name) + ' goal" aria-valuemin="0" aria-valuemax="' + goal +
+      '" aria-valuenow="' + Math.min(n, goal) + '"><span style="width: ' + pct + '%"></span></span></span>';
   }
   function stat(n, label, sub) {
     return '<div class="dash-stat"><strong>' + n + '</strong><span>' + esc(label) + '</span>' + (sub ? '<small>' + esc(sub) + '</small>' : '') + '</div>';
@@ -266,7 +408,21 @@
       render();
       return;
     }
-    if (e.target.closest('.dash-clear') && window.confirm('Clear your progress, bookmarks, quiz scores, solved exercises and streak on this device?')) { P.clear(); render(); }
+    var dn = e.target.closest('[data-delnote]');
+    if (dn) { if (window.confirm('Delete this note?')) { P.delNote(dn.getAttribute('data-delnote')); render(); } return; }
+    if (e.target.closest('.dash-goal-edit')) { goalForm = !goalForm; render(); var f = root.querySelector('.dash-goal-form select'); if (f) f.focus(); return; }
+    if (e.target.closest('.dash-clear') && window.confirm('Clear your progress, bookmarks, notes, goals, quiz scores, solved exercises and streak on this device?')) { P.clear(); render(); }
+  });
+  root.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var f = e.target;
+    if (f.classList.contains('dash-note-form')) {
+      var t = f.elements.text.value.trim();
+      if (t) { P.addNote(t); render(); var ta = root.querySelector('#dash-note-text'); if (ta) ta.focus(); }
+    } else if (f.classList.contains('dash-goal-form')) {
+      P.setGoals({ daily: +f.elements.daily.value, weekly: +f.elements.weekly.value });
+      goalForm = false; render();
+    }
   });
   render();
 })();
@@ -310,14 +466,24 @@
           '" aria-valuemin="0" aria-valuemax="' + by[d].n + '" aria-valuenow="' + by[d].ok + '"><span style="width: ' + pct + '%"></span></span></div>';
       }).join('') + '</div>';
     }
-    form.addEventListener('submit', function (e) {
-      e.preventDefault();
-      var left = total - answered();
-      if (left && !window.confirm(left + (left === 1 ? ' question is' : ' questions are') + ' unanswered and will count as wrong. Check anyway?')) return;
-      var score = 0;
+    function byDomain() {
+      var by = {};
+      Array.prototype.forEach.call(items, function (li) {
+        var d = li.getAttribute('data-domain');
+        if (!d) return;
+        if (!by[d]) by[d] = [0, 0];
+        by[d][1]++;
+        if (li.classList.contains('is-right')) by[d][0]++;
+      });
+      return by;
+    }
+    // mark the answers on the page; record=false replays a saved attempt without counting a new one
+    function mark(record) {
+      var score = 0, picks = [];
       Array.prototype.forEach.call(items, function (li) {
         var ans = li.getAttribute('data-answer'), picked = li.querySelector('input:checked'), opts = li.querySelectorAll('.qz-opt');
         var ok = !!picked && picked.value === ans;
+        picks.push(picked ? +picked.value : -1);
         if (ok) score++;
         li.classList.add(ok ? 'is-right' : 'is-wrong');
         opts[+ans].classList.add('qz-correct');
@@ -328,18 +494,43 @@
         li.querySelector('.qz-exp').hidden = false;
       });
       var prev = P ? P.quizResult(slug) : null;
-      if (P) P.quiz(slug, score, total);
+      if (P && record) P.quiz(slug, score, total, { domains: byDomain(), picks: picks });
       var pct = Math.round(100 * score / total);
-      var msg = pct >= 90 ? 'Excellent: interview ready on these topics.' : pct >= 70 ? 'Good. Read the explanations for the ones you missed.' :
+      var msg = !record ? 'This is your last attempt, marked. Try again when you are ready.' :
+        pct >= 90 ? 'Excellent: interview ready on these topics.' : pct >= 70 ? 'Good. Read the explanations for the ones you missed.' :
         pct >= 50 ? 'A fair start. The explanations above show where the traps are.' : 'These are tricky. Work through the explanations, then try again.';
       result.innerHTML = '<p class="qz-score"><strong>' + score + ' / ' + total + '</strong> <span>' + pct + '%</span></p><p>' + msg + '</p>' +
-        (prev ? '<p class="qz-prev">Your best before this attempt: ' + prev.best + ' / ' + prev.total + '.</p>' : '') + domains() +
+        (prev && record ? '<p class="qz-prev">Your best before this attempt: ' + prev.best + ' / ' + prev.total + '.</p>' : '') + domains() +
         '<p class="qz-acts"><button type="button" class="btn btn-rust qz-again">Try again</button> <a class="btn btn-line" href="my-learning.html">My learning</a></p>';
       result.hidden = false; bar.style.display = 'none';
       result.querySelector('.qz-again').addEventListener('click', reset);
       result.focus({ preventScroll: true });
       result.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var left = total - answered();
+      if (left && !window.confirm(left + (left === 1 ? ' question is' : ' questions are') + ' unanswered and will count as wrong. Check anyway?')) return;
+      mark(true);
     });
+    // review the last attempt (answers saved in this browser)
+    var last = P && P.quizResult(slug);
+    if (last && last.picks && last.picks.length === items.length) {
+      var rv = document.createElement('button');
+      rv.type = 'button'; rv.className = 'btn btn-line qz-review';
+      rv.textContent = 'Review my last attempt (' + last.last + ' / ' + last.total + ')';
+      rv.addEventListener('click', function () {
+        reset();
+        Array.prototype.forEach.call(items, function (li, i) {
+          var inp = last.picks[i] >= 0 && li.querySelector('input[value="' + last.picks[i] + '"]');
+          if (inp) inp.checked = true;
+        });
+        mark(false);
+      });
+      var rp = document.createElement('p'); rp.className = 'qz-reviewbox'; rp.appendChild(rv);
+      form.parentNode.insertBefore(rp, form);
+      if (location.hash === '#review') rv.click();
+    }
     update();
   });
 
@@ -698,5 +889,94 @@
   box.querySelector('.sx-reset').addEventListener('click', function () {
     if (editor.value !== starter && !window.confirm('Replace your code with the starter code?')) return;
     editor.value = starter; saveDraft(); out.innerHTML = ''; status.textContent = ''; editor.focus();
+  });
+})();
+
+/* learning roadmaps: progress on roadmap pages and the roadmap hub */
+(function () {
+  var P = window.MT_P;
+  if (!P) return;
+  function started(keys, d) {
+    return keys.some(function (k) {
+      var v = k.slice(2);
+      return k[0] === 'v' ? !!d.seen[v] : k[0] === 'q' ? !!d.quiz[v] : k[0] === 'x' ? !!d.ex[v] : false;
+    });
+  }
+  // --- roadmap page
+  var box = document.querySelector('.rm-progress');
+  if (box) {
+    var slug = box.getAttribute('data-roadmap'), ids = box.getAttribute('data-topics').split(' ');
+    var steps = Array.prototype.slice.call(document.querySelectorAll('.rm-step'));
+    var follow = box.querySelector('[data-follow]'), cont = box.querySelector('[data-continue]');
+    function paint() {
+      var d = P.data(), done = 0, next = null;
+      steps.forEach(function (li) {
+        var id = li.getAttribute('data-topic'), isDone = !!d.topics[id];
+        var keys = (li.getAttribute('data-keys') || '').split(' ').filter(Boolean);
+        var st = isDone ? 'done' : started(keys, d) ? 'progress' : 'upcoming';
+        if (isDone) done++; else if (!next) next = li;
+        li.setAttribute('data-state', st);
+        var s = li.querySelector('[data-status]');
+        s.textContent = st === 'done' ? 'Done' : st === 'progress' ? 'In progress' : 'Upcoming';
+        s.hidden = false;
+        var b = li.querySelector('.rm-done');
+        b.hidden = false;
+        b.setAttribute('aria-pressed', String(isDone));
+        b.textContent = isDone ? '✓ Done (undo)' : 'Mark as done';
+      });
+      steps.forEach(function (li) { li.classList.toggle('is-next', li === next); });
+      var pct = Math.round(100 * done / ids.length);
+      box.querySelector('[data-count]').textContent = done + ' of ' + ids.length + ' topics done';
+      box.querySelector('[data-pct]').textContent = pct + '%';
+      var tr = box.querySelector('.dash-track');
+      tr.setAttribute('aria-valuenow', String(done));
+      tr.firstChild.style.width = pct + '%';
+      var on = !!d.rm[slug];
+      follow.hidden = on;
+      if (next) {
+        cont.hidden = false;
+        cont.href = location.pathname + '#' + next.id;
+        cont.textContent = (done || on ? 'Continue: ' : 'Start with: ') + next.querySelector('h3').textContent;
+      } else {
+        cont.hidden = true;
+      }
+      box.classList.toggle('is-complete', !next);
+      if (!next && !box.querySelector('.rm-complete')) {
+        var p = document.createElement('p'); p.className = 'rm-complete';
+        p.textContent = 'Roadmap complete. Well done!';
+        box.insertBefore(p, box.querySelector('.rm-actions'));
+      } else if (next) {
+        var old = box.querySelector('.rm-complete'); if (old) old.remove();
+      }
+    }
+    follow.addEventListener('click', function () { P.follow(slug, true); paint(); if (cont && !cont.hidden) cont.focus(); });
+    document.addEventListener('click', function (e) {
+      var b = e.target.closest('.rm-done');
+      if (!b) return;
+      var id = b.getAttribute('data-topic'), on = !P.data().topics[id];
+      P.setTopic(id, on);
+      if (on && !P.data().rm[slug]) P.follow(slug, true);
+      var all = ids.every(function (x) { return P.data().topics[x]; });
+      if (on && all) P.event('roadmap-complete');
+      paint();
+    });
+    // open the topic being linked to, or the next one to study
+    function openTarget() {
+      var t = location.hash && document.getElementById(location.hash.slice(1));
+      if (t && t.classList.contains('rm-step')) { var dt = t.querySelector('details'); if (dt) dt.open = true; }
+    }
+    window.addEventListener('hashchange', openTarget);
+    paint();
+    openTarget();
+    var nx = document.querySelector('.rm-step.is-next details');
+    if (nx && !location.hash) nx.open = true;
+  }
+  // --- hub: progress on each card
+  Array.prototype.forEach.call(document.querySelectorAll('.rm-hubcard'), function (a) {
+    var d = P.data(), ids = a.getAttribute('data-topics').split(' ');
+    var n = ids.filter(function (x) { return d.topics[x]; }).length, on = !!d.rm[a.getAttribute('data-roadmap')];
+    a.querySelector('.dash-track span').style.width = Math.round(100 * n / ids.length) + '%';
+    a.querySelector('[data-hub-status]').textContent = n === ids.length ? 'Complete' : (n || on) ? n + ' of ' + ids.length + ' topics done' : 'Not started';
+    if (n || on) a.classList.add('is-started');
   });
 })();
