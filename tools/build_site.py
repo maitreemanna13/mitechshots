@@ -941,12 +941,18 @@ def git_date(f):
     return _GIT_DATES[f]
 
 def social_meta(title, desc, page, kind='website'):
-    """Open Graph + Twitter card tags (text only: the site has no share image yet)."""
+    """Open Graph + Twitter card tags, with the site-wide share image (assets/og-image.png, 1200x630)."""
     t, d = esc_attr(title), esc_attr(desc)
+    img = f'{BASE_URL}{OG_IMAGE}'
     return (f'<meta property="og:type" content="{kind}">\n<meta property="og:site_name" content="{SITE}">\n'
             f'<meta property="og:title" content="{t}">\n<meta property="og:description" content="{d}">\n'
             f'<meta property="og:url" content="{BASE_URL}{page}">\n<meta property="og:locale" content="en_GB">\n'
-            f'<meta name="twitter:card" content="summary">\n')
+            f'<meta property="og:image" content="{img}">\n<meta property="og:image:width" content="1200">\n'
+            f'<meta property="og:image:height" content="630">\n<meta property="og:image:alt" content="{OG_IMAGE_ALT}">\n'
+            f'<meta name="twitter:card" content="summary_large_image">\n<meta name="twitter:image" content="{img}">\n')
+
+OG_IMAGE = 'assets/og-image.png'
+OG_IMAGE_ALT = 'MiTechShots: data engineering, cloud and AI study guides and interview practice'
 
 def ld(obj):
     return ('<script type="application/ld+json">' + json.dumps(obj, ensure_ascii=False).replace('</', '<\\/')
@@ -1238,7 +1244,7 @@ def build_track(t):
         cards = '<div class="guides">' + ''.join(guide_card(g, show_track=False) for g in gs) + '</div>'
     others = ''.join(f'<a data-track="{o["key"]}" href="{o["slug"]}.html"><span></span>{o["name"]}</a>'
                      for o in TRACKS if o is not t)
-    return head(f'{t["name"]} · {SITE}', html.unescape(t['desc']), page=f'{t["slug"]}.html',
+    return head(f'{t["name"]} study guides · {SITE}', html.unescape(t['desc']), page=f'{t["slug"]}.html',
                 ld_html=ld(breadcrumb_ld([('Home', ''), (t['name'], f'{t["slug"]}.html')]))) + f"""
 <body data-track="{t["key"]}">
 {header(t["slug"])}
@@ -1482,7 +1488,8 @@ def theme_guide(g):
     # each tag is inserted as "\n<tag>" and removed the same way, so rebuilding leaves the file unchanged
     tpl = re.sub(r'\n<meta (?:property="og:|name="twitter:)[^>]*>', '', tpl)
     tpl = re.sub(r'\n<script type="application/ld\+json">.*?</script>', '', tpl, flags=re.S)
-    tags = ''.join('\n' + line for line in (social_meta(title, desc, url(f), 'article') + guide_ld(g)).strip().split('\n'))
+    tpl = tpl.replace('<html>', '<html lang="en">', 1)
+    tags =''.join('\n' + line for line in (social_meta(title, desc, url(f), 'article') + guide_ld(g)).strip().split('\n'))
     tpl = tpl.replace('<meta charset="utf-8">',
                       f'<meta charset="utf-8">\n<title>{html.escape(html.unescape(title) + " · " + SITE)}</title>\n'
                       f'<meta name="description" content="{esc_attr(desc)}">' + tags, 1)
@@ -1491,6 +1498,7 @@ def theme_guide(g):
     s2 = open(path, encoding='utf-8').read()
     m2 = re.search(r'<script type="__bundler/template">.*?</script>', s2, re.S)
     outer_a, outer_b = recolor(s2[:m2.start()], src, GUIDE_PAL), recolor(s2[m2.end():], src, GUIDE_PAL)
+    outer_a = outer_a.replace('<html>', '<html lang="en">', 1)
     page_title = f'{html.unescape(title)} · {SITE}'
     outer_a = re.sub(r'<title>.*?</title>', f'<title>{html.escape(page_title)}</title>', outer_a, count=1)
     if '<meta name="description"' not in outer_a:
@@ -1590,8 +1598,35 @@ write('my-learning.html', build_dashboard())
 for t in TRACKS:
     write(t['slug'] + '.html', build_track(t))
 write('Reference Docs Index.html', head(f'{SITE}', 'Moved to the new home page.',
-      '<meta http-equiv="refresh" content="0; url=index.html">\n<link rel="canonical" href="index.html">\n') +
+      '<meta http-equiv="refresh" content="0; url=index.html">\n') +
       '\n<body><p>This page has moved. <a href="index.html">Go to the MiTechShots home page</a>.</p></body>\n</html>\n')
+
+def build_404():
+    """GitHub Pages serves this for any missing URL, at that URL, so every link and asset path is made absolute."""
+    links = ''.join(f'<li><a href="{t["slug"]}.html">{t["name"]}</a></li>' for t in TRACKS)
+    doc = head(f'Page not found · {SITE}', 'This page does not exist. Find study guides, interview questions and practice on MiTechShots.',
+               '<meta name="robots" content="noindex">\n', page='404.html') + f"""
+<body>
+{header()}
+<main id="main" class="dash">
+  <div class="container">
+    <span class="kicker">Error 404</span>
+    <h1 class="display">Page not found</h1>
+    <p>The page you followed doesn't exist. It may have been moved, or the link may have a typo.</p>
+    <div class="hero-actions">
+      <a class="btn btn-rust" href="index.html">Go to the home page {icon("arrow", 18)}</a>
+      <a class="btn btn-line" href="practice/">Practice</a>
+      <a class="btn btn-line" href="interview-prep.html">Interview prep</a>
+    </div>
+    <h2>Browse by topic</h2>
+    <ul>{links}</ul>
+  </div>
+</main>
+{footer()}"""
+    doc = re.sub(r'<link rel="canonical"[^>]*>\n', '', doc)
+    return re.sub(r'(\s(?:href|src)=")(?!https?:|/|#|mailto:|data:|javascript:)', r'\1/', doc)
+
+write('404.html', build_404())
 import datetime
 today = datetime.date.today().isoformat()
 pages = [''] + [f"{t['slug']}.html" for t in TRACKS] + [url(g[0]) for g in GUIDES]
