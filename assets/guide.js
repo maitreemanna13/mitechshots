@@ -173,3 +173,71 @@
   }
   window.addEventListener('scroll', function () { if (!timer) timer = setTimeout(track, 700); }, { passive: true });
 })();
+
+/* main navigation: disclosure menus, keyboard, phone menu, current section */
+(function () {
+  var nav = document.getElementById('site-nav');
+  if (!nav || nav.getAttribute('data-ready')) return;
+  nav.setAttribute('data-ready', '1');
+  var tops = Array.prototype.slice.call(document.querySelectorAll('.mn-top'));
+  function close(except) {
+    tops.forEach(function (b) { if (b !== except) b.setAttribute('aria-expanded', 'false'); });
+  }
+  tops.forEach(function (b) {
+    b.addEventListener('click', function (e) {
+      e.stopPropagation();
+      var open = b.getAttribute('aria-expanded') !== 'true';
+      close(b); b.setAttribute('aria-expanded', String(open));
+    });
+    b.addEventListener('keydown', function (e) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault(); close(b); b.setAttribute('aria-expanded', 'true');
+        var f = b.nextElementSibling && b.nextElementSibling.querySelector('a'); if (f) f.focus();
+      }
+    });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('.mn-panel'), function (p) {
+    p.addEventListener('keydown', function (e) {
+      var links = Array.prototype.slice.call(p.querySelectorAll('a')), i = links.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault(); var n = links[(i + (e.key === 'ArrowDown' ? 1 : links.length - 1)) % links.length]; if (n) n.focus();
+      }
+    });
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') return;
+    var open = tops.filter(function (b) { return b.getAttribute('aria-expanded') === 'true'; })[0];
+    close(); if (open) open.focus();
+  });
+  document.addEventListener('click', function (e) { if (!e.target.closest('.mn-item')) close(); });
+  var burger = document.querySelector('.mn-burger');
+  if (burger) burger.addEventListener('click', function (e) {
+    e.stopPropagation();
+    var open = nav.classList.toggle('open');
+    burger.setAttribute('aria-expanded', String(open));
+  });
+  document.addEventListener('click', function (e) {
+    if (nav.classList.contains('open') && !e.target.closest('#site-nav')) { nav.classList.remove('open'); if (burger) burger.setAttribute('aria-expanded', 'false'); }
+  });
+  // the header search icon opens the home page search (index.html#search)
+  function focusSearch() {
+    if (location.hash !== '#search') return;
+    var i = document.getElementById('guide-search');
+    if (i) { i.scrollIntoView({ block: 'center' }); i.focus(); }
+  }
+  focusSearch(); window.addEventListener('hashchange', focusSearch);
+  // current section: the longest nav link that is a prefix of this page; guide pages fall back to their track
+  var here = decodeURI(location.pathname.replace(/^\//, '').replace(/index\.html$/, '')), best = null, bestLen = 0;
+  Array.prototype.forEach.call(nav.querySelectorAll('.mn-panel a'), function (a) {
+    var u = a.getAttribute('href').split('#')[0].replace(/index\.html$/, '');
+    if (u && here.indexOf(u) === 0 && u.length > bestLen) { best = a; bestLen = u.length; }
+  });
+  var sec = best ? best.closest('.mn-item') : null;
+  if (!sec && window.MT_PAGE && window.MT_PAGE.kind === 'guide') sec = nav.querySelector('.mn-item[data-sec="' + (window.MT_PAGE.track === 'interview' ? 'interview' : 'learn') + '"]');
+  if (!sec && here === 'my-learning.html') sec = document.querySelector('.mn-prof');
+  if (sec) sec.classList.add('is-current');
+  Array.prototype.forEach.call(document.querySelectorAll('.mn-panel a'), function (a) {
+    var h = a.getAttribute('href');
+    if (h.indexOf('#') < 0 && h.replace(/index\.html$/, '') === here) a.setAttribute('aria-current', 'page');
+  });
+})();

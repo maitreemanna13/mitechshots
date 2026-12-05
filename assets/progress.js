@@ -3,13 +3,17 @@
   var KEY = 'mt_progress_v1';
   function pad(n) { return (n < 10 ? '0' : '') + n; }
   function day(d) { d = d || new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
-  function blank() { return { v: 1, visits: [], seen: {}, bm: [], done: {}, days: [], quiz: {}, ex: {}, topics: {}, rm: {}, act: {}, time: {}, goals: {}, notes: [], ch: {}, rev: {}, revn: 0, cert: {} }; }
+  function blank() { return { v: 1, visits: [], seen: {}, bm: [], done: {}, days: [], quiz: {}, ex: {}, topics: {}, rm: {}, act: {}, time: {}, goals: {}, notes: [], ch: {}, rev: {}, revn: 0, cert: {}, qc: qcBlank() }; }
+  function qcBlank() { return { h: [], cur: {}, wrong: {}, bm: {}, daily: {}, week: {} }; }
   function load() {
     try {
       var d = JSON.parse(localStorage.getItem(KEY) || 'null');
       if (!d || d.v !== 1) return blank();
       ['visits', 'bm', 'days', 'notes'].forEach(function (k) { if (!Array.isArray(d[k])) d[k] = []; });
       ['seen', 'done', 'quiz', 'ex', 'topics', 'rm', 'act', 'time', 'goals', 'ch', 'rev', 'cert'].forEach(function (k) { if (!d[k] || typeof d[k] !== 'object') d[k] = {}; });
+      if (!d.qc || typeof d.qc !== 'object') d.qc = qcBlank();
+      if (!Array.isArray(d.qc.h)) d.qc.h = [];
+      ['cur', 'wrong', 'bm', 'daily', 'week'].forEach(function (k) { if (!d.qc[k] || typeof d.qc[k] !== 'object') d.qc[k] = {}; });
       return d;
     } catch (e) { return blank(); }
   }
@@ -181,7 +185,23 @@
     // certification preparation: {slug: {start: 'YYYY-MM-DD', chk: {itemId: ts}, plan: {dayNumber: ts}}}
     cert: function (slug) {
       var c = load().cert[slug] || {};
-      return { start: c.start || null, chk: c.chk || {}, plan: c.plan || {} };
+      return { start: c.start || null, chk: c.chk || {}, plan: c.plan || {}, len: c.len || null, goal: c.goal || 0, fc: c.fc || {} };
+    },
+    certSet: function (slug, key, val) {   // len (plan length), goal (minutes a day)
+      var d = load(), c = d.cert[slug] = d.cert[slug] || {};
+      c[key] = val; save(d);
+    },
+    certCard: function (slug, id, known) {   // flashcards: remember which ones the learner knows
+      var d = load(), c = d.cert[slug] = d.cert[slug] || {};
+      c.fc = c.fc || {};
+      if (known) c.fc[id] = Date.now(); else delete c.fc[id];
+      markDay(d); save(d);
+    },
+    certDomains: function (slug, top) {   // latest quiz-centre score per exam domain: {name: [ok, n]}
+      var d = load(), c = d.cert[slug] = d.cert[slug] || {};
+      c.dom = c.dom || {};
+      Object.keys(top).forEach(function (k) { c.dom[k] = [top[k][0], top[k][1], Date.now()]; });
+      save(d);
     },
     certStart: function (slug, start) {
       var d = load(), c = d.cert[slug] = d.cert[slug] || {};
@@ -197,7 +217,11 @@
     },
     // readiness: per domain 40% checklist + 60% last practice score in that domain, weighted by the exam's domain weights
     certReady: function (spec) {
-      var d = load(), c = d.cert[spec.slug] || {}, chk = c.chk || {}, q = d.quiz[spec.quiz], doms = (q && q.domains) || {};
+      var d = load(), c = d.cert[spec.slug] || {}, chk = c.chk || {}, q = d.quiz[spec.quiz], doms = {};
+      // per domain, the newer of the fixed practice set's last attempt and the latest mock or domain practice
+      var qd0 = (q && q.domains) || {}, cd = c.dom || {};
+      Object.keys(qd0).forEach(function (k) { doms[k] = qd0[k]; });
+      Object.keys(cd).forEach(function (k) { if (!doms[k] || !q || cd[k][2] > (q.ts || 0)) doms[k] = cd[k]; });
       var total = 0, rows = spec.domains.map(function (m) {
         var ticked = m.items.filter(function (x) { return chk[x]; }).length, cp = m.items.length ? ticked / m.items.length : 0;
         var qd = doms[m.name], qp = qd && qd[1] ? qd[0] / qd[1] : null;
@@ -206,8 +230,12 @@
         return { name: m.name, w: m.w, ticked: ticked, n: m.items.length, quiz: qp, score: score };
       });
       var w = spec.domains.reduce(function (a, m) { return a + m.w; }, 0) || 1;
-      return { pct: Math.round(100 * total / w), domains: rows, taken: !!q, started: !!(c.start || Object.keys(chk).length || q) };
+      var taken = !!q || Object.keys(cd).length > 0;
+      return { pct: Math.round(100 * total / w), domains: rows, taken: taken, started: !!(c.start || Object.keys(chk).length || taken) };
     },
+    // quiz centre: h (attempt history), cur (unfinished quizzes), wrong and bm ({question id: time}), daily and week scores
+    qc: function () { return load().qc; },
+    qcUpdate: function (fn) { var d = load(); fn(d.qc); markDay(d); save(d); },
     setGoals: function (g) { var d = load(); d.goals = g; save(d); event('goal-set'); },
     addNote: function (text, page) {
       var d = load();

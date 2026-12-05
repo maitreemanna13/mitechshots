@@ -3,6 +3,74 @@
 Work for the "completely free learning platform" brief happens on the branch `feature/free-learning-platform`.
 Nothing on this branch is live until the owner approves a deploy.
 
+## Unreleased (feature/nav-quiz-cert-centres)
+
+### Changed: navigation
+- **Six menus in the header**: Learn, Roadmaps, Practice, Quizzes, Certifications, Interview Prep. Each has a dropdown.
+  - Keyboard: Enter or Arrow Down opens a menu, arrow keys move through it, Escape closes it and returns focus.
+  - The current section is highlighted, and the exact current page gets `aria-current`.
+  - At 1199px and below the menus fold into a burger menu. On phones the profile links move inside the burger menu.
+- **Search and a profile menu** in the header. The profile menu has My dashboard, Progress, Bookmarks, Quiz results and Certifications.
+  Account settings and sign-out stay in the sign-in widget.
+- The same header is used on guide pages.
+- No URLs moved, so no redirects are needed.
+
+### Added: Quiz Centre (`/quizzes/`)
+- **331 original questions** across SQL, Python, PySpark, Databricks, AWS, Kafka, Airflow, data architecture and generative AI.
+  - Each question has an id, technology, topic, difficulty, type, explanation, related article, roles, certifications and an updated date.
+  - Question types: single choice, multiple choice, true/false, code output, SQL, scenario and architecture decision.
+  - The existing practice sets are reused under stable ids, so earlier scores are kept.
+- **Answers checked by running them.** `tools/verify_quizbank.py` runs 14 PySpark answers on a local Spark session and 15 SQL answers in SQLite.
+  All 29 pass.
+- **Building a quiz**: choose technology, difficulty, topic and 10, 20, 30 or 50 questions.
+  - Practice mode shows the answer after each question. Timed mode counts down and submits when time runs out.
+  - Questions and options are shuffled.
+- **Daily quiz** (10 questions, the same for everyone on a given day) and **weekly challenge** (20 harder questions, timed, new every Monday).
+- **Resume** an unfinished quiz; **retry missed questions**; **bookmark questions**; attempt history.
+- **Results page**: score, accuracy, time, explanations, a score per topic, weak areas, what to read next,
+  and a comparison with your previous attempt.
+- One indexable page per technology, with Quiz structured data and breadcrumbs.
+
+### Added: Certification Centre
+- **Databricks Data Engineer Associate** added as the fourth exam.
+  - Seven sections from the May 2026 exam guide (updated 6 August 2026).
+  - 26-question practice mock; 11 of the questions are new.
+- **15, 30 or 60-day study plans**, plus a daily goal (30, 60 or 90 minutes).
+  Anyone already following the original week-based plan keeps it and their ticks.
+- **On each exam page**:
+  - Topic practice and a timed mock built from the question bank.
+  - Retry missed questions.
+  - Flashcards.
+  - A printable revision sheet.
+  - Personal notes.
+- Readiness now combines practice-set scores and Quiz Centre results for each domain.
+- Exams are defined in `tools/certs.py`. To add an exam, add an entry there and give it a question set.
+- No real exam questions are used, and no affiliation with AWS or Databricks is claimed.
+
+### Added: dashboard (My learning)
+- **"Continue your preparation"**: unfinished quizzes and study plans you have started.
+- **Quiz results** (`#quizzes`):
+  - Totals and an accuracy trend over your last 10 attempts.
+  - Accuracy by technology.
+  - Recent mock exams.
+  - Weak topics.
+  - Bookmarked questions.
+- Direct links to `#progress`, `#bookmarks`, `#quizzes` and `#certifications`.
+- My learning stays `noindex` and is not in the sitemap.
+
+### Added: interview prep by category
+- The Interview Prep page has a hub with six categories, each linking to existing content:
+  by technology, by role, scenario-based, production troubleshooting, architecture and system design, and mock interviews.
+  The build fails if any of those links is broken.
+- The Practice hub has a Quiz Centre card. The footer links to the Quiz Centre and to Interview Prep.
+
+### Known limits
+- No dark theme. The cream and rust colours stay as they are.
+- Answer keys are in the downloaded question files. A static site cannot hide them.
+- PySpark code cannot run in the browser. PySpark is covered by output questions whose answers were checked on real Spark.
+- Live mock interviews with a person are not available. Timed quizzes and mock exams are the closest thing.
+- Progress is saved in the browser only.
+
 ## Unreleased (feature/free-learning-platform)
 
 ### Added: engagement (phase 4, part 1)

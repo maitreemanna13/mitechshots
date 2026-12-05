@@ -221,7 +221,10 @@ def build(ns, quizzes, exercises=(), py_exercises=()):
                    '<small>Formulas shown</small></a>')
     cert_cards = ''.join(quiz_card(qz, 'Unofficial', 'lvl-2', f'{len(qz["questions"])} scenario questions with explanations and a score per topic.')
                          for qz in quizzes if group(qz) == 'cert')
-    sections = section('SQL', '', sql_cards)
+    qc_card = ('<a class="pr-card" href="quizzes/"><span class="lvl lvl-3">Quiz centre</span><strong>Build your own quiz</strong>'
+               '<span>Pick a technology, topic, level and 10 to 50 questions. Practice or timed mode, a daily quiz and a weekly challenge.</span>'
+               '<small>Results saved in My learning</small></a>')
+    sections = section('Quizzes', '', qc_card) + section('SQL', '', sql_cards)
     if py_cards:
         sections += section('Python', '', py_cards)
     sections += section('Spark', '', spark_cards)

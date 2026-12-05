@@ -164,7 +164,7 @@ def build(ns, challenges, sections, titles):
       <li><strong>Revision.</strong> Challenges you complete come back on your <a href="my-learning.html">My learning</a> page after 1, 3, 7, 14, 30 and 60 days.</li>
       <li><strong>Private.</strong> Your answers stay in this browser. No account is needed.</li>
     </ul></section>
-    <h2 class="display rm-hub-h">All challenges</h2>
+    <h2 class="display rm-hub-h" id="archive">All challenges</h2>
     <div class="ch-archive">{archive}</div>
   </div>
 </main>"""

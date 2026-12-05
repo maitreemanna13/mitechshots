@@ -16,13 +16,17 @@ PROGRESS_JS = r'''/* MiTechShots learner progress: saved in this browser only (g
   var KEY = 'mt_progress_v1';
   function pad(n) { return (n < 10 ? '0' : '') + n; }
   function day(d) { d = d || new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
-  function blank() { return { v: 1, visits: [], seen: {}, bm: [], done: {}, days: [], quiz: {}, ex: {}, topics: {}, rm: {}, act: {}, time: {}, goals: {}, notes: [], ch: {}, rev: {}, revn: 0, cert: {} }; }
+  function blank() { return { v: 1, visits: [], seen: {}, bm: [], done: {}, days: [], quiz: {}, ex: {}, topics: {}, rm: {}, act: {}, time: {}, goals: {}, notes: [], ch: {}, rev: {}, revn: 0, cert: {}, qc: qcBlank() }; }
+  function qcBlank() { return { h: [], cur: {}, wrong: {}, bm: {}, daily: {}, week: {} }; }
   function load() {
     try {
       var d = JSON.parse(localStorage.getItem(KEY) || 'null');
       if (!d || d.v !== 1) return blank();
       ['visits', 'bm', 'days', 'notes'].forEach(function (k) { if (!Array.isArray(d[k])) d[k] = []; });
       ['seen', 'done', 'quiz', 'ex', 'topics', 'rm', 'act', 'time', 'goals', 'ch', 'rev', 'cert'].forEach(function (k) { if (!d[k] || typeof d[k] !== 'object') d[k] = {}; });
+      if (!d.qc || typeof d.qc !== 'object') d.qc = qcBlank();
+      if (!Array.isArray(d.qc.h)) d.qc.h = [];
+      ['cur', 'wrong', 'bm', 'daily', 'week'].forEach(function (k) { if (!d.qc[k] || typeof d.qc[k] !== 'object') d.qc[k] = {}; });
       return d;
     } catch (e) { return blank(); }
   }
@@ -194,7 +198,23 @@ PROGRESS_JS = r'''/* MiTechShots learner progress: saved in this browser only (g
     // certification preparation: {slug: {start: 'YYYY-MM-DD', chk: {itemId: ts}, plan: {dayNumber: ts}}}
     cert: function (slug) {
       var c = load().cert[slug] || {};
-      return { start: c.start || null, chk: c.chk || {}, plan: c.plan || {} };
+      return { start: c.start || null, chk: c.chk || {}, plan: c.plan || {}, len: c.len || null, goal: c.goal || 0, fc: c.fc || {} };
+    },
+    certSet: function (slug, key, val) {   // len (plan length), goal (minutes a day)
+      var d = load(), c = d.cert[slug] = d.cert[slug] || {};
+      c[key] = val; save(d);
+    },
+    certCard: function (slug, id, known) {   // flashcards: remember which ones the learner knows
+      var d = load(), c = d.cert[slug] = d.cert[slug] || {};
+      c.fc = c.fc || {};
+      if (known) c.fc[id] = Date.now(); else delete c.fc[id];
+      markDay(d); save(d);
+    },
+    certDomains: function (slug, top) {   // latest quiz-centre score per exam domain: {name: [ok, n]}
+      var d = load(), c = d.cert[slug] = d.cert[slug] || {};
+      c.dom = c.dom || {};
+      Object.keys(top).forEach(function (k) { c.dom[k] = [top[k][0], top[k][1], Date.now()]; });
+      save(d);
     },
     certStart: function (slug, start) {
       var d = load(), c = d.cert[slug] = d.cert[slug] || {};
@@ -210,7 +230,11 @@ PROGRESS_JS = r'''/* MiTechShots learner progress: saved in this browser only (g
     },
     // readiness: per domain 40% checklist + 60% last practice score in that domain, weighted by the exam's domain weights
     certReady: function (spec) {
-      var d = load(), c = d.cert[spec.slug] || {}, chk = c.chk || {}, q = d.quiz[spec.quiz], doms = (q && q.domains) || {};
+      var d = load(), c = d.cert[spec.slug] || {}, chk = c.chk || {}, q = d.quiz[spec.quiz], doms = {};
+      // per domain, the newer of the fixed practice set's last attempt and the latest mock or domain practice
+      var qd0 = (q && q.domains) || {}, cd = c.dom || {};
+      Object.keys(qd0).forEach(function (k) { doms[k] = qd0[k]; });
+      Object.keys(cd).forEach(function (k) { if (!doms[k] || !q || cd[k][2] > (q.ts || 0)) doms[k] = cd[k]; });
       var total = 0, rows = spec.domains.map(function (m) {
         var ticked = m.items.filter(function (x) { return chk[x]; }).length, cp = m.items.length ? ticked / m.items.length : 0;
         var qd = doms[m.name], qp = qd && qd[1] ? qd[0] / qd[1] : null;
@@ -219,8 +243,12 @@ PROGRESS_JS = r'''/* MiTechShots learner progress: saved in this browser only (g
         return { name: m.name, w: m.w, ticked: ticked, n: m.items.length, quiz: qp, score: score };
       });
       var w = spec.domains.reduce(function (a, m) { return a + m.w; }, 0) || 1;
-      return { pct: Math.round(100 * total / w), domains: rows, taken: !!q, started: !!(c.start || Object.keys(chk).length || q) };
+      var taken = !!q || Object.keys(cd).length > 0;
+      return { pct: Math.round(100 * total / w), domains: rows, taken: taken, started: !!(c.start || Object.keys(chk).length || taken) };
     },
+    // quiz centre: h (attempt history), cur (unfinished quizzes), wrong and bm ({question id: time}), daily and week scores
+    qc: function () { return load().qc; },
+    qcUpdate: function (fn) { var d = load(); fn(d.qc); markDay(d); save(d); },
     setGoals: function (g) { var d = load(); d.goals = g; save(d); event('goal-set'); },
     addNote: function (text, page) {
       var d = load();
@@ -390,7 +418,9 @@ SITE_PROGRESS_JS = r'''
       stat(topicsDone.length, 'topics completed', rms.length ? rms.length + (rms.length === 1 ? ' roadmap' : ' roadmaps') + ' in progress' : 'Pick a roadmap to start') +
       stat(avg === null ? '–' : avg + '%', 'quiz average', tried.length + ' of ' + quizzes.length + ' quizzes taken') + '</div>';
 
-    var empty = !d.visits.length && !d.bm.length && !tried.length && !Object.keys(d.ex).length && !rms.length && !d.notes.length && !Object.keys(d.cert || {}).length;
+    var qc = d.qc || { h: [], cur: {}, wrong: {}, bm: {} };
+    var empty = !d.visits.length && !d.bm.length && !tried.length && !Object.keys(d.ex).length && !rms.length && !d.notes.length && !Object.keys(d.cert || {}).length &&
+      !qc.h.length && !Object.keys(qc.cur).length && !Object.keys(qc.bm).length;
     if (empty) {
       html += '<div class="dash-empty"><h2 class="display">Nothing here yet</h2><p>Pick a roadmap, or open a guide or a question, and your progress, ' +
         'bookmarks, study time and streak will appear here.</p><p><a class="btn btn-rust" href="roadmaps/">Choose a roadmap</a> ' +
@@ -444,6 +474,21 @@ SITE_PROGRESS_JS = r'''
         }).join('') + '</ul>' : '<p class="dash-muted">Nothing due today.</p>') + '</section>';
     }
 
+    // ---- continue quizzes and certification preparation
+    var goOn = [];
+    Object.keys(qc.cur).forEach(function (c) {
+      var x = qc.cur[c], link = c.indexOf('cert-') === 0 ? 'certifications/' + c.slice(5) + '/' : 'quizzes/' + (c === 'daily' || c === 'weekly' ? 'mixed' : c) + '/';
+      goOn.push('<a class="dash-card" href="' + link + '#resume-' + esc(c) + '"><small>Unfinished quiz · ' + ago(x.ts) + '</small><strong>' + esc(x.name) + '</strong><span>' +
+        Object.keys(x.ans).length + ' of ' + x.ids.length + ' answered · ' + (x.mode === 'timed' ? 'timed' : 'practice') + '</span></a>');
+    });
+    (C.certs || []).forEach(function (x) {
+      var c = window.MT_P.cert(x.slug); if (!c.start) return;
+      var r = window.MT_P.certReady(x), dayN = Math.floor((new Date().setHours(0, 0, 0, 0) - new Date(c.start + 'T00:00:00')) / 86400000) + 1;
+      goOn.push('<a class="dash-card" href="' + href(x.url) + '#plan-today"><small>Certification preparation</small><strong>' + esc(x.title) + '</strong><span>' +
+        (dayN >= 1 ? 'Day ' + dayN + ' of your plan · ' : 'Plan starts ' + c.start + ' · ') + 'readiness ' + r.pct + '%</span></a>');
+    });
+    if (goOn.length) html += '<section class="dash-sec"><h2 class="display">Continue your preparation</h2><div class="dash-cards">' + goOn.slice(0, 6).join('') + '</div></section>';
+
     // ---- continue learning
     var cont = d.visits.slice(0, 3);
     if (cont.length) {
@@ -489,7 +534,7 @@ SITE_PROGRESS_JS = r'''
     plans.forEach(function (x) { planQuiz[x.quiz] = 1; });
     var certs = quizzes.filter(function (q) { return q.cert && !planQuiz[q.slug]; });
     if (plans.length || certs.length) {
-      html += '<section class="dash-sec"><h2 class="display">Certification preparation</h2><p class="dash-muted"><a href="certifications/">All study plans</a></p><ul class="dash-list">' + plans.map(function (x) {
+      html += '<section class="dash-sec" id="certifications"><h2 class="display">Certification preparation</h2><p class="dash-muted"><a href="certifications/">All study plans</a></p><ul class="dash-list">' + plans.map(function (x) {
         var r = window.MT_P.certReady(x), c = window.MT_P.cert(x.slug), days = Object.keys(c.plan).length;
         var state = !r.started ? 'Not started' : r.pct >= 80 ? 'Looking ready' : r.pct >= 65 ? 'Nearly ready' : r.pct >= 40 ? 'Building up' : 'Early days';
         return '<li><a href="' + href(x.url) + (c.start ? '#plan-today' : '') + '"><small>Study plan</small><strong>' + esc(x.title) + '</strong><small>' +
@@ -511,7 +556,7 @@ SITE_PROGRESS_JS = r'''
       }).join('') + '</ul></section>';
 
     // ---- by track
-    html += '<section class="dash-sec"><h2 class="display">Progress by track</h2><div class="dash-bars">';
+    html += '<section class="dash-sec" id="progress"><h2 class="display">Progress by track</h2><div class="dash-bars">';
     C.tracks.forEach(function (t) {
       var n = t.guides.filter(function (g) { return d.seen[g]; }).length;
       html += bar(t.name, n, t.guides.length, 'guides opened', t.slug + '.html', t.key);
@@ -520,7 +565,7 @@ SITE_PROGRESS_JS = r'''
     html += '</div></section>';
 
     // ---- bookmarks
-    html += '<section class="dash-sec"><h2 class="display">Bookmarks</h2>' + (d.bm.length ? '<ul class="dash-list">' + d.bm.map(function (b) {
+    html += '<section class="dash-sec" id="bookmarks"><h2 class="display">Bookmarks</h2>' + (d.bm.length ? '<ul class="dash-list">' + d.bm.map(function (b) {
       return '<li><a href="' + href(b.url) + '"><small>' + esc(kindLabel(b)) + '</small><strong>' + esc(b.title) + '</strong></a>' +
         '<button type="button" class="dash-x" data-unbm="' + esc(b.url) + '" aria-label="Remove bookmark: ' + esc(b.title) + '">Remove</button></li>';
     }).join('') + '</ul>' : '<p class="dash-muted">No bookmarks yet. Use the Bookmark button on any guide or question.</p>') + '</section>';
@@ -534,8 +579,48 @@ SITE_PROGRESS_JS = r'''
           esc(n.text).replace(/\n/g, '<br>') + '</p></div><button type="button" class="dash-x" data-delnote="' + esc(n.id) + '">Delete</button></li>';
       }).join('') + '</ul>' : '') + '</section>';
 
+    // ---- quiz centre results
+    if (qc.h.length || Object.keys(qc.bm).length) {
+      var hs = qc.h, okAll = 0, nAll = 0, techs = {}, tops = {}, techName = {};
+      (C.qz || []).forEach(function (t) { techName[t.slug] = t.name; });
+      hs.forEach(function (h) {
+        okAll += h.ok; nAll += h.n;
+        Object.keys(h.techs || {}).forEach(function (k) { techs[k] = techs[k] || [0, 0]; techs[k][0] += h.techs[k][0]; techs[k][1] += h.techs[k][1]; });
+      });
+      hs.slice(-20).forEach(function (h) {
+        Object.keys(h.top || {}).forEach(function (k) { var t = tops[k] = tops[k] || [0, 0, h.ctx]; t[0] += h.top[k][0]; t[1] += h.top[k][1]; });
+      });
+      var last = hs.slice(-10), weakT = Object.keys(tops).filter(function (k) { return tops[k][1] >= 2 && tops[k][0] / tops[k][1] < 0.6; })
+        .sort(function (a, b) { return tops[a][0] / tops[a][1] - tops[b][0] / tops[b][1]; });
+      var mocks = hs.filter(function (h) { return h.ctx.indexOf('cert-') === 0 && h.mode === 'timed'; }).slice(-5).reverse();
+      var ctxLink = function (c) { return c.indexOf('cert-') === 0 ? 'certifications/' + c.slice(5) + '/#practice' : 'quizzes/' + (c === 'daily' || c === 'weekly' ? 'mixed' : c) + '/'; };
+      html += '<section class="dash-sec" id="quizzes"><h2 class="display">Quiz results</h2>' +
+        '<div class="dash-stats dash-stats-3">' + stat(hs.length, hs.length === 1 ? 'quiz attempt' : 'quiz attempts', nAll + ' questions answered') +
+        stat(nAll ? Math.round(100 * okAll / nAll) + '%' : '–', 'accuracy', 'Across every attempt') +
+        stat(Object.keys(qc.wrong).length, 'to retry', 'Questions you got wrong last time') + '</div>' +
+        (last.length > 1 ? '<h3 class="dash-h3">Accuracy, last ' + last.length + ' attempts</h3><div class="dash-week dash-trend" role="list">' + last.map(function (h) {
+          var p = Math.round(100 * h.ok / h.n);
+          return '<div class="dash-day" role="listitem" aria-label="' + esc(h.name + ': ' + p + '%') + '"><span class="dash-col"><span style="height: ' + Math.max(4, p) + '%"></span></span><em>' + p + '%</em></div>';
+        }).join('') + '</div>' : '') +
+        (Object.keys(techs).length ? '<h3 class="dash-h3">By technology</h3><div class="dash-bars">' + Object.keys(techs).sort().map(function (k) {
+          return bar(techName[k] || k, techs[k][0], techs[k][1], 'right', 'quizzes/' + k + '/', 'de');
+        }).join('') + '</div>' : '') +
+        (mocks.length ? '<h3 class="dash-h3">Recent mock exams</h3><ul class="dash-list">' + mocks.map(function (h) {
+          return '<li><a href="' + ctxLink(h.ctx) + '"><small>' + ago(h.ts) + ' · ' + Math.round(h.sec / 60) + ' min</small><strong>' + esc(h.name) + '</strong><small>' +
+            Math.round(100 * h.ok / h.n) + '% (' + h.ok + ' of ' + h.n + ')</small></a></li>';
+        }).join('') + '</ul>' : '') +
+        (weakT.length ? '<h3 class="dash-h3">Weak topics: practise these next</h3><ul class="dash-list">' + weakT.slice(0, 6).map(function (k) {
+          return '<li><a href="' + ctxLink(tops[k][2]) + '"><small>From your last 20 attempts</small><strong>' + esc(k) + '</strong><small>' + tops[k][0] + ' of ' + tops[k][1] + ' right</small></a></li>';
+        }).join('') + '</ul>' : '') +
+        (Object.keys(qc.bm).length ? '<h3 class="dash-h3">Bookmarked questions</h3><ul class="dash-list" data-qbm>' + Object.keys(qc.bm).slice(0, 20).map(function (id) {
+          return '<li><a href="quizzes/mixed/#bookmarks"><small>' + esc(techName[id.split('-')[0]] || 'Question') + '</small><strong data-qid="' + esc(id) + '">Question ' + esc(id) + '</strong></a></li>';
+        }).join('') + '</ul><p class="dash-muted"><a href="quizzes/mixed/#bookmarks">Quiz yourself on your bookmarks</a></p>' : '') +
+        (Object.keys(qc.wrong).length ? '<p class="dash-muted"><a href="quizzes/mixed/#wrong">Retry the questions you got wrong</a></p>' : '') +
+        '</section>';
+    }
+
     // ---- practice
-    html += '<section class="dash-sec"><h2 class="display">Quizzes and exercises</h2><ul class="dash-list">' + quizzes.map(function (q) {
+    html += '<section class="dash-sec" id="practice-sets"><h2 class="display">Quizzes and exercises</h2><ul class="dash-list">' + quizzes.map(function (q) {
       var r = d.quiz[q.slug];
       return '<li><a href="' + href(q.url) + '"><small>' + (q.cert ? 'Certification practice' : 'Quiz') + '</small><strong>' + esc(q.title) + '</strong><small>' +
         (r ? 'Best ' + r.best + ' / ' + r.total + ' · last ' + r.last + ' / ' + r.total + ' · ' + r.attempts + (r.attempts === 1 ? ' attempt' : ' attempts')
@@ -569,6 +654,27 @@ SITE_PROGRESS_JS = r'''
     html += '<p class="dash-note">Your progress, notes and goals are saved in this browser only, so they do not follow you to another device yet. ' +
       '<button type="button" class="dash-clear">Clear my progress</button></p>';
     root.innerHTML = html;
+    // bookmarked quiz questions: fetch their text from the question bank files
+    var qbm = root.querySelectorAll('[data-qid]');
+    if (qbm.length && C.qz) {
+      var need = {};
+      Array.prototype.forEach.call(qbm, function (el) { need[el.getAttribute('data-qid')] = el; });
+      C.qz.forEach(function (t) {
+        fetch(t.file).then(function (r) { return r.json(); }).then(function (list) {
+          list.forEach(function (q) {
+            var el = need[q.id]; if (!el) return;
+            el.textContent = q.q.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+            el.previousSibling.textContent = t.name + ' · ' + q.topic;
+          });
+        }).catch(function () {});
+      });
+    }
+    // the sections are drawn here, so the browser cannot jump to #bookmarks etc. on its own
+    if (location.hash && !root.getAttribute('data-jumped')) {
+      root.setAttribute('data-jumped', '1');
+      if (location.hash === '#quizzes' && !document.getElementById('quizzes')) location.hash = '#practice-sets';
+      var jt = document.getElementById(location.hash.slice(1)); if (jt) jt.scrollIntoView();
+    }
   }
   function badges(d, s) {
     var sqlx = Object.keys(d.ex).filter(function (k) { return k.indexOf(':') < 0; }).length;
@@ -674,6 +780,11 @@ PROGRESS_CSS = r'''
 .dash-stat strong { display: block; font-family: var(--serif); font-size: 40px; line-height: 1; }
 .dash-stat span { display: block; margin-top: 6px; font-size: 12.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
 .dash-stat small { display: block; margin-top: 4px; color: var(--muted); }
+.dash-sec { scroll-margin-top: 80px; }
+.dash-h3 { font-family: var(--serif); font-size: 21px; margin: 24px 0 10px; }
+.dash-stats-3 { grid-template-columns: repeat(3, 1fr); }
+@media (max-width: 600px) { .dash-stats-3 { grid-template-columns: 1fr; } }
+.dash-trend { grid-template-columns: repeat(10, 1fr); }
 .dash-sec h2 { font-size: 28px; margin: 40px 0 14px; }
 .dash-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
 .dash-card { display: flex; flex-direction: column; gap: 6px; padding: 18px 20px; background: var(--paper); border: 1px solid var(--line); border-radius: 18px; text-decoration: none; color: var(--ink); }

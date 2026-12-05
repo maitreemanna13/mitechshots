@@ -21,6 +21,93 @@ def D(id, name, weight, items):
     return dict(id=id, name=name, weight=weight, items=[dict(id=f'{id}.{i[0]}', title=i[1], know=i[2], links=i[3]) for i in items])
 
 
+# ---------------------------------------------------------------------------------------------- Databricks DE Associate
+DEA = dict(
+    slug='databricks-data-engineer-associate',
+    code='Data Engineer Associate',
+    name='Databricks Certified Data Engineer Associate',
+    short='Databricks Data Engineer Associate',
+    vendor='Databricks',
+    track='devops',
+    level='Associate',
+    weeks=4,
+    official='https://www.databricks.com/learn/certification/data-engineer-associate',
+    guide='https://www.databricks.com/sites/default/files/2026-10/Databricks-Certified-Data-Engineer-Associate-Exam-Guide-August-2026.pdf',
+    guide_note='Official exam guide: exam published 4 May 2026, guide updated 6 August 2026',
+    facts=[('Questions', '45 scored multiple-choice, plus up to 10 unscored'), ('Time limit', '90 minutes'),
+           ('Passing score', 'Not published'), ('Fee', 'USD 200 plus tax'), ('Delivery', 'Online proctored or test centre'),
+           ('Languages', 'English, Japanese, Brazilian Portuguese, Korean'), ('Test aids', 'None allowed'),
+           ('Prerequisites', 'None; related training highly recommended'),
+           ('Recommended experience', 'Six months of hands-on Databricks work'), ('Validity', '2 years')],
+    intro=('For data engineers starting out on Databricks. The May 2026 outline has seven sections: ingestion with Auto Loader, COPY INTO and '
+           'Lakeflow Connect; PySpark and SQL transformations; Lakeflow Jobs; CI/CD with Git folders and bundles; troubleshooting; and Unity Catalog governance.'),
+    roadmap='roadmaps/databricks-data-engineer/',
+    domains=[
+        D('d1', 'Databricks Intelligence Platform', 6, [
+            ('1', 'Platform components', 'Lakehouse architecture; Delta Lake (ACID, time travel); Unity Catalog as the governance layer; workspaces and the control and compute planes.',
+             [f'{DA}#platform', f'{DL}#what']),
+            ('2', 'Choosing compute', 'All-purpose versus job compute, serverless, SQL warehouses and single-node; how each is billed and which workload it suits.',
+             [f'{SD}#databricks', f'{SD}#cluster-sizing']),
+        ]),
+        D('d2', 'Data Ingestion and Loading', 21, [
+            ('1', 'Ingestion patterns', 'Batch, streaming and incremental loads; local file upload; Lakeflow Connect standard and managed connectors.',
+             [f'{SD}#ingestion', f'{DA}#ingestion-streaming']),
+            ('2', 'COPY INTO', 'Idempotent, incremental file loads from cloud storage into Unity Catalog tables; what happens on a rerun.',
+             [f'{SD}#ingestion']),
+            ('3', 'Auto Loader', 'cloudFiles, schema inference, enforcement and evolution, directory listing versus file notification, checkpoints and availableNow.',
+             [f'{SD}#autoloader', f'{SD}#streaming']),
+            ('4', 'Lakeflow Connect, JDBC and REST', 'Managed connectors for SaaS and databases; JDBC/ODBC or REST reads in notebooks, scheduled with Lakeflow Jobs; choosing between methods.',
+             [f'{DA}#ingestion-streaming', f'{SD}#io']),
+            ('5', 'Semi-structured data', 'JSON and nested data into Delta tables: schemas, explode, structs and variant-style handling.',
+             [f'{SD}#io', f'{SD}#sql-fn']),
+        ]),
+        D('d3', 'Data Transformation and Modeling', 22, [
+            ('1', 'Cleaning bronze into silver', 'Reading bronze with PySpark or SQL, handling NULLs, casting types and writing silver tables.',
+             [f'{SD}#columns', f'{SD}#filter-drop']),
+            ('2', 'Joins and unions', 'Inner, left, cross and broadcast joins, multiple keys, union versus unionByName and union all.',
+             [f'{SD}#agg-join']),
+            ('3', 'Columns, dedup and aggregates', 'Adding, renaming, splitting and dropping columns; explode; dropDuplicates and window dedup; count, approx_count_distinct, mean, summary.',
+             [f'{SD}#sql-fn', f'{SD}#agg-join']),
+            ('4', 'Basic tuning parameters', 'spark.sql.shuffle.partitions, spark.default.parallelism, executor and driver memory, autoBroadcastJoinThreshold, then re-measure.',
+             [f'{SD}#tuning', f'{SD}#memory']),
+            ('5', 'Gold objects and data quality', 'Views, materialized views, streaming tables and tables for BI; expectations and validation rules for silver and gold.',
+             [f'{DA}#lakeflow', f'{SD}#lakeflow']),
+        ]),
+        D('d4', 'Working with Lakeflow Jobs', 16, [
+            ('1', 'Tasks and dependencies', 'Notebook, SQL, dashboard and pipeline tasks in a DAG; task values; repair runs.',
+             [f'{SD}#prod-setup']),
+            ('2', 'Control flow', 'Retries, If/else condition tasks and For each loops.',
+             [f'{SD}#prod-setup', f'{DA}#ops']),
+            ('3', 'Triggers and schedules', 'Scheduled, file arrival and table update triggers; when to use time-based versus data-driven triggers.',
+             [f'{SD}#prod-setup']),
+        ]),
+        D('d5', 'Implementing CI/CD', 10, [
+            ('1', 'Git folders', 'Branches, commits, pushes and pull requests from the workspace UI (Git folders, formerly Repos).',
+             ['Git Reference.html#everyday', 'Git Reference.html#prs']),
+            ('2', 'Declarative Automation Bundles', 'Bundles (formerly Asset Bundles): resources, variables and target overrides for dev, test and prod.',
+             [f'{SD}#bundles', f'{SD}#environments']),
+            ('3', 'Databricks CLI in pipelines', 'bundle validate, deploy and run in automated CI/CD; passing secrets as BUNDLE_VAR_ environment variables.',
+             [f'{SD}#bundles', 'DevOps Reference.html#cicd']),
+        ]),
+        D('d6', 'Troubleshooting, Monitoring, and Optimization', 10, [
+            ('1', 'Monitoring jobs', 'Run history against baselines, job statuses, task graphs to find upstream blockers, run times and failure rates.',
+             [f'{DA}#ops']),
+            ('2', 'Spark UI bottlenecks', 'Reading stage metrics for skew, shuffle and spill; salting and AQE.',
+             [f'{SD}#tuning', f'{SD}#partition-optimization']),
+            ('3', 'Layout and failures', 'Liquid clustering and predictive optimization; cluster start failures, library conflicts and out-of-memory errors.',
+             [f'{SD}#liquid-clustering', f'{SD}#memory']),
+        ]),
+        D('d7', 'Governance and Security', 15, [
+            ('1', 'Managed and external tables', 'Creating, altering, dropping and converting managed and external tables; what happens to data on DROP.',
+             [f'{DA}#unity-catalog']),
+            ('2', 'Privileges', 'GRANT, REVOKE and DENY to users, groups and service principals; USE CATALOG and USE SCHEMA; the securable hierarchy.',
+             [f'{DA}#unity-catalog']),
+            ('3', 'Row filters, column masks and ABAC', 'Group-based masking with is_account_group_member; row-level security; attribute-based policies with tags.',
+             [f'{DA}#unity-catalog', 'Data Architect Reference.html#security']),
+        ]),
+    ],
+)
+
 # ---------------------------------------------------------------------------------------------- AWS SAA-C03
 SAA = dict(
     slug='aws-solutions-architect-associate',
@@ -659,14 +746,18 @@ DBX_SET = dict(
     ],
 )
 
-EXAMS = [SAA, SAP, DBX]
-PREP_SETS = [SAA_SET, SAP_SET, DBX_SET]
+from cert_practice import DATABRICKS as DEA_SET   # the existing practice set, relabelled to the May 2026 sections
+EXAMS = [SAA, SAP, DEA, DBX]
+PREP_SETS = [SAA_SET, SAP_SET, DEA_SET, DBX_SET]
 for _e, _s in zip(EXAMS, PREP_SETS):
     _e['practice'] = _s['path']
     _e['quiz'] = _s['slug']
     _e['minutes'] = _s['minutes']
     _e['nq'] = len(_s['questions'])
     _s['prep'] = f'certifications/{_e["slug"]}/'
+for _e in (SAA, SAP, DBX):   # plans published before the 15/30/60-day options: keep their day ids
+    _e['legacy_weeks'] = _e['weeks']
 SAA['chips'] = ['IAM', 'VPC', 'S3', 'RDS', 'Auto Scaling']
 SAP['chips'] = ['Organizations', 'Transit Gateway', 'Bedrock', 'StackSets', 'DR']
+DEA['chips'] = ['Auto Loader', 'Lakeflow Jobs', 'Unity Catalog', 'Bundles']
 DBX['chips'] = ['Lakeflow', 'Unity Catalog', 'Liquid clustering', 'Bundles']

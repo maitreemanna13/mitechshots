@@ -6,6 +6,9 @@ dash-track) and the roadmap boxes. Progress (checklist, plan days, start date) l
 import html
 import json
 
+from quizbank import CERT_NAMES, SET_TECH
+from build_quizzes import app_html
+
 HUB = 'certifications/'
 LABELS = [(80, 'Looking ready'), (65, 'Nearly ready'), (40, 'Building up'), (0, 'Early days')]
 
@@ -14,47 +17,66 @@ def cert_url(e):
     return f'{HUB}{e["slug"]}/'
 
 
-def plan(e):
-    """Day-by-day plan. Weeks 1..W-1: six study days (topics shared out by domain weight) and a weekly review.
-    Final week: two timed mocks, revision of the weakest domains, the official guide and rest."""
-    W = e['weeks']
-    slots = (W - 1) * 6
+LENGTHS = (15, 30, 60)
+
+
+def plan(e, L):
+    """Day-by-day plan of L days. Before the final block, every 7th day is a weekly review and the rest are study days,
+    shared out by domain weight (largest remainder). With fewer study days than topics, a day covers several topics.
+    Final block: 7 days (two timed mocks, the two weakest domains, the official guide, final revision, rest), or 4 days for short plans.
+    plan(e, weeks * 7) gives exactly the original weekly plan, so its day ids stay valid."""
+    if L >= 28:
+        final = [
+            dict(kind='mock', title='Mock assessment 1: the full practice set, timed'),
+            dict(kind='weak', title='Revise your weakest domain', n=0),
+            dict(kind='weak', title='Revise your second-weakest domain', n=1),
+            dict(kind='guide', title='Read the official exam guide again'),
+            dict(kind='mock', title='Mock assessment 2: retake the practice set, timed'),
+            dict(kind='final', title='Final revision: everything not ticked in the checklist'),
+            dict(kind='rest', title='Rest, and check the exam-day arrangements'),
+        ]
+    else:
+        final = [
+            dict(kind='mock', title='Mock assessment: the full practice set, timed'),
+            dict(kind='weak', title='Revise your weakest domain', n=0),
+            dict(kind='final', title='Final revision: everything not ticked in the checklist'),
+            dict(kind='rest', title='Rest, and check the exam-day arrangements'),
+        ]
+    R = L - len(final)
+    slots = R - R // 7
     items = [(d, it) for d in e['domains'] for it in d['items']]
-    share = [slots * d['weight'] / 100 / len(d['items']) for d, _ in items]
-    alloc = [max(1, int(x)) for x in share]
-    order = sorted(range(len(items)), key=lambda i: share[i] - int(share[i]), reverse=True)
-    i = 0
-    while sum(alloc) < slots:                       # largest remainder first
-        alloc[order[i % len(order)]] += 1
-        i += 1
-    while sum(alloc) > slots:                       # too many minimums: trim the biggest
-        alloc[alloc.index(max(alloc))] -= 1
     queue = []
-    for (d, it), n in zip(items, alloc):
-        for p in range(n):
-            queue.append(dict(kind='study', title=it['title'].rstrip('.'), dom=d, item=it, p=p, parts=n,
-                              part=f'part {p + 1} of {n}' if n > 1 else ''))
-    days = []
-    for w in range(W - 1):
-        week = queue[w * 6:(w + 1) * 6]
-        days += week
-        doms = []
-        for x in week:
+    if slots >= len(items):
+        share = [slots * d['weight'] / 100 / len(d['items']) for d, _ in items]
+        alloc = [max(1, int(x)) for x in share]
+        order = sorted(range(len(items)), key=lambda i: share[i] - int(share[i]), reverse=True)
+        i = 0
+        while sum(alloc) < slots:                       # largest remainder first
+            alloc[order[i % len(order)]] += 1
+            i += 1
+        while sum(alloc) > slots:                       # too many minimums: trim the biggest
+            alloc[alloc.index(max(alloc))] -= 1
+        for (d, it), n in zip(items, alloc):
+            for p in range(n):
+                queue.append(dict(kind='study', title=it['title'].rstrip('.'), dom=d, items=[it], p=p, parts=n,
+                                  part=f'part {p + 1} of {n}' if n > 1 else ''))
+    else:                                               # short plan: several topics a day, in outline order
+        for k in range(slots):
+            group = items[k * len(items) // slots:(k + 1) * len(items) // slots]
+            queue.append(dict(kind='study', title='; '.join(it['title'].rstrip('.') for _, it in group), dom=group[0][0],
+                              items=[it for _, it in group], p=0, parts=1, part=''))
+    days, q, doms = [], iter(queue), []
+    for n in range(1, R + 1):
+        if n % 7 == 0:
+            days.append(dict(kind='review', title='Weekly review', doms=doms)); doms = []
+        else:
+            x = next(q); days.append(x)
             if x['dom']['name'] not in doms:
                 doms.append(x['dom']['name'])
-        days.append(dict(kind='review', title='Weekly review', doms=doms))
-    days += [
-        dict(kind='mock', title='Mock assessment 1: the full practice set, timed'),
-        dict(kind='weak', title='Revise your weakest domain', n=0),
-        dict(kind='weak', title='Revise your second-weakest domain', n=1),
-        dict(kind='guide', title='Read the official exam guide again'),
-        dict(kind='mock', title='Mock assessment 2: retake the practice set, timed'),
-        dict(kind='final', title='Final revision: everything not ticked in the checklist'),
-        dict(kind='rest', title='Rest, and check the exam-day arrangements'),
-    ]
+    days += final
     for n, x in enumerate(days, 1):
         x['n'] = n
-    return days
+    return days, R
 
 
 FINAL_CHECKS = [
@@ -119,7 +141,7 @@ def build(ns, exams, sections, quizzes, existing_certs):
         return (f'<a class="guide-card cx-card" data-track="{e["track"]}" href="{cert_url(e)}" data-cert=\'{esc(json.dumps(spec(e)), quote=True)}\'>'
                 f'<span class="strip"></span><span class="inner"><span class="tag">{esc(e["vendor"])} · {e["level"]}</span>'
                 f'<h3 class="display">{esc(e["short"])}</h3>'
-                f'<span class="rm-cardfacts">{esc(e["code"])} · {len(e["domains"])} domains · {n_items} topics · {e["weeks"]}-week plan</span>'
+                f'<span class="rm-cardfacts">{esc(e["code"])} · {len(e["domains"])} domains · {n_items} topics · 15 to 60-day plans</span>'
                 f'<p>{esc(e["intro"].split(". ")[0].rstrip("."))}.</p><span class="chips">{chips}</span>'
                 f'<span class="rm-cardprog"><span class="dash-track" aria-hidden="true"><span style="width: 0%"></span></span>'
                 f'<em data-cx-status>Not started</em></span></span>'
@@ -128,7 +150,7 @@ def build(ns, exams, sections, quizzes, existing_certs):
     # ------------------------------------------------------------------ one page per exam
     for e in exams:
         page = cert_url(e)
-        days = plan(e)
+        e['cert_name'], e['qtech'] = CERT_NAMES[e['quiz']], SET_TECH[e['quiz']]
         facts = ''.join(f'<div><dt>{esc(k)}</dt><dd>{esc(v)}</dd></div>' for k, v in e['facts'])
         dom_html = ''
         for i, d in enumerate(e['domains'], 1):
@@ -141,44 +163,69 @@ def build(ns, exams, sections, quizzes, existing_certs):
                          f'<h3 class="display">{esc(d["name"])}</h3></div><p class="cx-dommeta" data-dom="{esc(d["name"])}">{len(d["items"])} topics</p></div>'
                          f'<ol class="cx-items">{items}</ol></section>')
 
-        weeks_html = ''
-        for w in range(e['weeks']):
-            rows = ''
-            for x in days[w * 7:(w + 1) * 7]:
-                if x['kind'] == 'study':
-                    step = ('Read the linked sections and note what is new to you.' if x['p'] == 0 and x['parts'] > 1 else
-                            'Recap: explain each point aloud without notes, then tick it in the checklist.' if x['p'] == x['parts'] - 1 and x['parts'] > 1 else
-                            'Go deeper: draw the architecture or write the commands for each point.' if x['parts'] > 1 else
-                            'Read the linked sections, then explain each point aloud and tick it.')
-                    sub = (f'{esc(x["dom"]["name"])}{" · " + x["part"] if x["part"] else ""}. {step}'
-                           + (f' Covers: {esc(x["item"]["know"])}' if x['p'] == 0 else ''))
-                    links = ' · '.join(f'<a href="{url(l.split("#")[0])}#{l.split("#")[1]}">{esc(sections[tuple(l.split("#", 1))])}</a>' for l in x['item']['links'])
-                    act = f'{links} · <a href="{page}#t-{x["item"]["id"]}">tick it in the checklist</a>'
-                elif x['kind'] == 'review':
-                    sub = 'Go back over this week: ' + esc('; '.join(x['doms'])) + '. Tick the checklist items you can now explain to someone else.'
-                    act = f'<a href="{e["practice"]}">Practice set</a> · <a href="{e["practice"]}#review">review your last attempt</a>'
-                elif x['kind'] == 'mock':
-                    sub = f'All {e["nq"]} questions with the {e["minutes"]}-minute timer, no notes. Then read every explanation.'
-                    act = f'<a href="{e["practice"]}">Start the practice set</a>'
-                elif x['kind'] == 'weak':
-                    sub = '<span data-weak="' + str(x['n']) + '">Your readiness panel shows which domain this is.</span> Re-read its checklist topics and the linked guide sections.'
-                    act = '<a href="' + page + '#readiness">See readiness by domain</a>'
-                elif x['kind'] == 'guide':
-                    sub = 'Check the domains and weightings still match this plan, and note anything new.'
-                    act = f'<a href="{e["guide"]}" rel="noopener" target="_blank">Official exam guide</a>'
-                elif x['kind'] == 'final':
-                    sub = 'Go through every checklist item you have not ticked, and the exam-day checklist below.'
-                    act = f'<a href="{page}#checklist">Topic checklist</a>'
-                else:
-                    sub = 'Light reading only. Confirm the time, ID and room or system check.'
-                    act = f'<a href="{page}#exam-day">Exam-day checklist</a>'
-                rows += (f'<li class="cx-day" data-day="{x["n"]}" data-kind="{x["kind"]}"><label class="cx-tick"><input type="checkbox" data-plan="{x["n"]}">'
-                         f'<span><em class="cx-date">Day {x["n"]}</em><strong>{esc(x["title"])}</strong><small>{sub}</small></span></label>'
-                         f'<p class="cx-act">{act}</p></li>')
-            label = 'Final week: mocks and revision' if w == e['weeks'] - 1 else f'Week {w + 1}'
-            weeks_html += (f'<details class="cx-week" data-week="{w + 1}"{" open" if w == 0 else ""}><summary><span>{label}</span>'
-                           f'<small data-weekcount="{w + 1}">0 of 7 done</small></summary><ol class="cx-days">{rows}</ol></details>')
+        def render_plan(L, prefix):
+            days, R = plan(e, L)
+            groups = [days[i:min(i + 7, R)] for i in range(0, R, 7)] + [days[R:]]
+            out = ''
+            for gi, grp in enumerate(groups):
+                rows = ''
+                for x in grp:
+                    if x['kind'] == 'study':
+                        step = ('Read the linked sections and note what is new to you.' if x['p'] == 0 and x['parts'] > 1 else
+                                'Recap: explain each point aloud without notes, then tick it in the checklist.' if x['p'] == x['parts'] - 1 and x['parts'] > 1 else
+                                'Go deeper: draw the architecture or write the commands for each point.' if x['parts'] > 1 else
+                                'Read the linked sections, then explain each point aloud and tick it.')
+                        sub = (f'{esc(x["dom"]["name"])}{" · " + x["part"] if x["part"] else ""}. {step}'
+                               + (f' Covers: {esc(" ".join(it["know"] for it in x["items"]))}' if x['p'] == 0 else ''))
+                        seen, links = set(), []
+                        for it in x['items']:
+                            for l in it['links']:
+                                if l not in seen:
+                                    seen.add(l)
+                                    links.append(f'<a href="{url(l.split("#")[0])}#{l.split("#")[1]}">{esc(sections[tuple(l.split("#", 1))])}</a>')
+                        act = ' · '.join(links) + f' · <a href="{page}#t-{x["items"][0]["id"]}">tick it in the checklist</a>'
+                    elif x['kind'] == 'review':
+                        sub = 'Go back over this week: ' + esc('; '.join(x['doms'])) + '. Tick the checklist items you can now explain to someone else.'
+                        act = f'<a href="{page}#practice">Practise these domains</a> · <a href="{page}#flashcards">flashcards</a>'
+                    elif x['kind'] == 'mock':
+                        sub = f'A full mock: all {e["nq"]} questions with the {e["minutes"]}-minute timer, no notes. Then read every explanation.'
+                        act = f'<a href="{page}#practice">Start a mock exam</a> · <a href="{e["practice"]}">fixed practice set</a>'
+                    elif x['kind'] == 'weak':
+                        sub = '<span data-weak="' + str(x['n']) + '">Your readiness panel shows which domain this is.</span> Re-read its checklist topics and the linked guide sections.'
+                        act = '<a href="' + page + '#readiness">See readiness by domain</a>'
+                    elif x['kind'] == 'guide':
+                        sub = 'Check the domains and weightings still match this plan, and note anything new.'
+                        act = f'<a href="{e["guide"]}" rel="noopener" target="_blank">Official exam guide</a>'
+                    elif x['kind'] == 'final':
+                        sub = 'Go through every checklist item you have not ticked, the revision sheet and the exam-day checklist below.'
+                        act = f'<a href="{page}#checklist">Topic checklist</a> · <a href="{page}#revision">revision sheet</a>'
+                    else:
+                        sub = 'Light reading only. Confirm the time, ID and room or system check.'
+                        act = f'<a href="{page}#exam-day">Exam-day checklist</a>'
+                    rows += (f'<li class="cx-day" data-day="{x["n"]}" data-kind="{x["kind"]}"><label class="cx-tick"><input type="checkbox" data-plan="{prefix}{x["n"]}">'
+                             f'<span><em class="cx-date">Day {x["n"]}</em><strong>{esc(x["title"])}</strong><small>{sub}</small></span></label>'
+                             f'<p class="cx-act">{act}</p></li>')
+                last = gi == len(groups) - 1
+                label = ('Final days: mocks and revision' if L < 28 else 'Final week: mocks and revision') if last else f'Week {gi + 1}'
+                out += (f'<details class="cx-week" data-week="{gi + 1}"{" open" if gi == 0 else ""}><summary><span>{label}</span>'
+                        f'<small data-weekcount>0 of {len(grp)} done</small></summary><ol class="cx-days">{rows}</ol></details>')
+            return out
 
+        opts = [(str(L), f'{L} days', f'{L}-') for L in LENGTHS]
+        if e.get('legacy_weeks'):
+            opts.append(('legacy', f'{e["legacy_weeks"]} weeks (original plan)', ''))
+        plans_html = ''.join(f'<div class="cx-plan" data-len="{k}"{"" if k == "30" else " hidden"}>'
+                             f'{render_plan(int(k) if k != "legacy" else e["legacy_weeks"] * 7, pre)}</div>' for k, _, pre in opts)
+        len_html = ''.join(f'<label class="qc-pill"><input type="radio" name="cx-len" value="{k}"{" checked" if k == "30" else ""}><span>{esc(t)}</span></label>'
+                           for k, t, _ in opts)
+        flash = [dict(id=it['id'], d=d['name'], t=it['title'], k=it['know']) for d in e['domains'] for it in d['items']]
+        revision = ''.join(f'<h3>{esc(d["name"])} <small>{d["weight"]}%</small></h3><dl>' +
+                           ''.join(f'<dt>{esc(it["title"])}</dt><dd>{esc(it["know"])}</dd>' for it in d['items']) + '</dl>'
+                           for d in e['domains'])
+        qcfg = dict(ctx='cert-' + e['slug'], name=e['short'], banks=[ns['QZ_FILES'][e['qtech']]],
+                    techs={}, types=ns['QZ_TYPES'], cert=e['cert_name'], certSlug=e['slug'],
+                    mock=dict(n=e['nq'], minutes=e['minutes']))
+        qdata = json.dumps(qcfg, ensure_ascii=False).replace('</', '<' + chr(92) + '/')
         final = ''.join(f'<li><label class="cx-tick"><input type="checkbox" data-chk="{k}"><span>{esc(t)}</span></label></li>' for k, t in FINAL_CHECKS)
         others = ''.join(card(x) for x in exams if x is not e)
         body = f"""
@@ -191,8 +238,8 @@ def build(ns, exams, sections, quizzes, existing_certs):
     <ul class="rm-facts">
       <li><strong>{esc(e['code'])}</strong></li>
       <li><strong>{len(e['domains'])}</strong> domains</li>
-      <li><strong>{e['weeks']}</strong>-week daily plan</li>
-      <li><strong>{e['nq']}</strong>-question practice set</li>
+      <li><strong>15, 30 or 60</strong>-day plans</li>
+      <li><strong>{e['nq']}</strong>-question mock exam</li>
       <li><strong>Free</strong>, no sign-up</li>
     </ul>
 
@@ -201,7 +248,7 @@ def build(ns, exams, sections, quizzes, existing_certs):
       <span class="dash-track" role="progressbar" aria-label="Exam readiness" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span style="width: 0%"></span></span>
       <ul class="cx-doms" data-ready-doms></ul>
       <div class="rm-actions">
-        <a class="btn btn-rust" href="{e['practice']}">Take the practice set</a>
+        <a class="btn btn-rust" href="{page}#practice">Mock exam and practice</a>
         <a class="btn btn-line" href="{page}#plan">Daily study plan</a>
       </div>
       <p class="rm-saved">Readiness is an estimate from your checklist (40%) and your last practice score in each domain (60%), weighted like the exam.
@@ -218,13 +265,46 @@ def build(ns, exams, sections, quizzes, existing_certs):
       <p>The domains and weightings come from the official guide. Tick a topic when you can explain it without notes.</p></div>
       {dom_html}</section>
 
-    <section class="cx-sec" id="plan"><div class="section-head"><div><span class="kicker">{e['weeks']} weeks · about an hour a day</span><h2 class="display">Daily study plan</h2></div>
-      <p>Time is shared out by domain weight. Pick a start date to see each day's date and today's task.</p></div>
-      <div class="rm-box cx-start"><label for="cx-date"><strong>Start date</strong></label>
+    <div class="rm-box cx-goal" id="goal"><strong>Daily goal</strong>
+      <div class="qc-pills">{''.join(f'<label class="qc-pill"><input type="radio" name="cx-goal" value="{m}"><span>{m} min</span></label>' for m in (30, 60, 90))}</div>
+      <p class="cx-goalnow" data-goal-now>Pick a daily study goal. Time on this site's study pages counts towards it.</p>
+      <span class="dash-track" aria-hidden="true"><span style="width: 0%"></span></span></div>
+
+    <section class="cx-sec" id="plan"><div class="section-head"><div><span class="kicker">15, 30 or 60 days · about an hour a day</span><h2 class="display">Daily study plan</h2></div>
+      <p>Time is shared out by domain weight. Choose a length and a start date to see each day's date and today's task.</p></div>
+      <div class="rm-box cx-start"><fieldset class="cx-len"><legend><strong>Plan length</strong></legend><div class="qc-pills">{len_html}</div></fieldset>
+        <label for="cx-date"><strong>Start date</strong></label>
         <input type="date" id="cx-date"> <button type="button" class="btn btn-rust" data-plan-start>Start my plan</button>
         <button type="button" class="btn btn-line" data-plan-reset hidden>Reset the plan</button>
         <p class="cx-today" data-today hidden></p></div>
-      {weeks_html}</section>
+      {plans_html}</section>
+
+    <section class="cx-sec" id="practice"><div class="section-head"><div><span class="kicker">Mock exams and domain practice</span><h2 class="display">Practice questions</h2></div>
+      <p>Original questions tagged with this exam's domains. Take a timed mock, practise one domain, or retry the ones you got wrong.
+        Your domain scores feed the readiness estimate above.</p></div>
+      {app_html(qcfg, e['nq'], [(d, sum(1 for q in ns['QBANK'] if e['cert_name'] in q['certs'] and q['domain'] == d)) for d in sorted({q['domain'] for q in ns['QBANK'] if e['cert_name'] in q['certs']})], icon)}
+      <p class="cx-fixed">Prefer a fixed order? The <a href="{e['practice']}">{e['nq']}-question practice set</a> has the same questions on one page, with the optional timer.</p></section>
+
+    <section class="cx-sec" id="flashcards"><div class="section-head"><div><span class="kicker">{len(flash)} cards</span><h2 class="display">Flashcards</h2></div>
+      <p>One card per checklist topic. Say the answer out loud, then flip.</p></div>
+      <div class="cx-fc" data-cards="{esc(json.dumps(flash, ensure_ascii=False), quote=True)}">
+        <p class="cx-fcmeta" data-fc-meta>Loading cards…</p>
+        <div class="cx-card-fc" data-fc-card tabindex="0" aria-live="polite"></div>
+        <div class="qc-actions"><button type="button" class="btn btn-line" data-fc="flip">Flip</button>
+          <button type="button" class="btn btn-line" data-fc="again">Again</button>
+          <button type="button" class="btn btn-rust" data-fc="know">I knew it</button>
+          <label class="cx-fcopt"><input type="checkbox" data-fc-only> Only cards I don't know yet</label></div></div></section>
+
+    <section class="cx-sec" id="revision"><div class="section-head"><div><span class="kicker">One page</span><h2 class="display">Revision notes</h2></div>
+      <p>Every topic in a single sheet, for the last days before the exam.</p></div>
+      <details class="rm-box cx-rev"><summary>Open the revision sheet</summary><div class="cx-revbody">{revision}</div>
+        <p><button type="button" class="btn btn-line" onclick="window.print()">Print the sheet</button></p></details></section>
+
+    <section class="cx-sec" id="notes"><div class="section-head"><div><span class="kicker">Only you can see these</span><h2 class="display">My notes</h2></div>
+      <p>Saved in this browser and shown on My learning too.</p></div>
+      <form class="rm-box cx-notes"><label for="cx-note" class="dash-muted">Add a note for this exam</label>
+        <textarea id="cx-note" rows="3" maxlength="4000"></textarea>
+        <button type="submit" class="btn btn-rust">Save note</button><ul class="cx-notelist" data-notes></ul></form></section>
 
     <section class="cx-sec" id="exam-day"><div class="section-head"><div><span class="kicker">Before you sit it</span><h2 class="display">Exam-day revision checklist</h2></div></div>
       <ul class="rm-box cx-final">{final}</ul></section>
@@ -234,8 +314,8 @@ def build(ns, exams, sections, quizzes, existing_certs):
       <div class="guides rm-hubgrid">{others}</div></section>
   </div>
 </main>"""
-        desc = (f'Free, unofficial {e["short"]} ({e["code"]}) preparation: a {e["weeks"]}-week daily study plan, a checklist for every exam domain, '
-                f'a timed {e["nq"]}-question practice set and a readiness score.')
+        desc = (f'Free, unofficial {e["short"]} ({e["code"]}) preparation: 15, 30 and 60-day study plans, a checklist for every exam domain, '
+                f'a timed {e["nq"]}-question mock exam, flashcards and a readiness score.')
         ld_obj = {'@context': 'https://schema.org', '@type': 'LearningResource', 'name': f'{e["short"]} study plan',
                   'description': desc, 'url': BASE_URL + page, 'inLanguage': 'en', 'isAccessibleForFree': True,
                   'learningResourceType': 'Study plan', 'educationalLevel': e['level'],
@@ -251,15 +331,15 @@ def build(ns, exams, sections, quizzes, existing_certs):
                    f'<span>{len(q["questions"])} original scenario questions with explanations and a score per topic.</span>'
                    f'<small data-quiz-best="{q["slug"]}" data-total="{len(q["questions"])}">Not taken yet</small></a>' for q in existing_certs)
     desc = ('Free, unofficial certification preparation for AWS Solutions Architect Associate and Professional and Databricks Data Engineer '
-            'Professional: daily study plans, domain checklists, timed practice sets and readiness tracking.')
+            'Associate and Professional: 15, 30 and 60-day study plans, domain checklists, timed mock exams, flashcards and readiness tracking.')
     body = f"""
 <main id="main" class="rm cx">
   <div class="container">
     {crumbs_html([('Home', '')])}
     <span class="kicker">Certification preparation</span>
     <h1 class="display">Prepare for your next certification.</h1>
-    <p class="rm-lede">Each plan follows the official exam guide's domains and weightings, with a topic checklist, a day-by-day plan,
-      a timed practice set of original questions and a readiness score. Everything is free and saved in this browser.</p>
+    <p class="rm-lede">Each plan follows the official exam guide's domains and weightings, with a topic checklist, 15, 30 or 60-day plans,
+      timed mock exams and domain practice from original questions, flashcards, revision notes and a readiness score. Everything is free and saved in this browser.</p>
     <section class="rm-hubsec"><div class="section-head"><div><span class="kicker">{len(exams)} study plans</span><h2 class="display">Choose your exam</h2></div></div>
       <div class="guides rm-hubgrid">{''.join(card(e) for e in exams)}</div></section>
     <section class="cx-sec"><div class="section-head"><div><span class="kicker">Practice only</span><h2 class="display">More practice sets</h2></div>
@@ -267,7 +347,7 @@ def build(ns, exams, sections, quizzes, existing_certs):
     <section class="rm-box rm-how"><h2>How this works</h2><ul>
       <li><strong>Unofficial.</strong> Plans and questions are written by MiTechShots. They are not real exam questions and we are not affiliated with AWS or Databricks.</li>
       <li><strong>Checked.</strong> Domains, weightings and exam facts were checked against each official exam guide on {ns["CERT_CHECKED"]}. Exams change: check before you book.</li>
-      <li><strong>Readiness.</strong> 40% from your checklist and 60% from your last practice score, per domain, weighted like the exam.</li>
+      <li><strong>Readiness.</strong> 40% from your checklist and 60% from your latest practice score in each domain, weighted like the exam.</li>
       <li><strong>Private.</strong> Progress stays in this browser. No account is needed.</li>
     </ul></section>
   </div>
@@ -312,8 +392,16 @@ CERT_JS = r'''
       resetBtn = document.querySelector('[data-plan-reset]'), todayP = document.querySelector('[data-today]');
   var esc = function (t) { var d = document.createElement('div'); d.textContent = t; return d.innerHTML; };
 
+  function planKey(c) {   // the chosen plan length; a plan started before the options existed keeps its original days
+    var k = c.len || (Object.keys(c.plan).some(function (x) { return x.indexOf('-') < 0; }) ? 'legacy' : '30');
+    return document.querySelector('.cx-plan[data-len="' + k + '"]') ? k : '30';
+  }
+  var planBox;
   function paint() {
-    var c = P.cert(slug), r = P.certReady(S);
+    var c = P.cert(slug), r = P.certReady(S), key = planKey(c);
+    Array.prototype.forEach.call(document.querySelectorAll('.cx-plan'), function (el) { el.hidden = el.getAttribute('data-len') !== key; });
+    planBox = document.querySelector('.cx-plan[data-len="' + key + '"]');
+    var radio = document.querySelector('input[name=cx-len][value="' + key + '"]'); if (radio) radio.checked = true;
     // readiness
     box.querySelector('[data-ready-pct]').textContent = r.pct + '%';
     box.querySelector('[data-ready-label]').textContent = '· ' + label(r.pct);
@@ -343,26 +431,27 @@ CERT_JS = r'''
     dateIn.value = c.start || iso(now);
     startBtn.textContent = c.start ? 'Change the start date' : 'Start my plan';
     resetBtn.hidden = !c.start;
-    Array.prototype.forEach.call(document.querySelectorAll('.cx-day'), function (li) {
+    Array.prototype.forEach.call(document.querySelectorAll('.cx-day.is-today'), function (li) { li.classList.remove('is-today'); li.removeAttribute('id'); });
+    Array.prototype.forEach.call(planBox.querySelectorAll('.cx-day'), function (li) {
       var n = +li.getAttribute('data-day'), em = li.querySelector('.cx-date');
       if (start) { var dt = new Date(start.getTime()); dt.setDate(dt.getDate() + n - 1); em.textContent = 'Day ' + n + ' · ' + fmt(dt); }
       else em.textContent = 'Day ' + n;
       li.classList.toggle('is-today', n === todayN);
     });
-    Array.prototype.forEach.call(document.querySelectorAll('.cx-week'), function (w) {
+    Array.prototype.forEach.call(planBox.querySelectorAll('.cx-week'), function (w) {
       var all = w.querySelectorAll('[data-plan]'), done = w.querySelectorAll('[data-plan]:checked').length;
       w.querySelector('[data-weekcount]').textContent = done + ' of ' + all.length + ' done';
     });
-    var total = document.querySelectorAll('.cx-day').length;
+    var total = planBox.querySelectorAll('.cx-day').length;
     if (start) {
-      var t = document.querySelector('.cx-day.is-today');
+      var t = planBox.querySelector('.cx-day.is-today');
       todayP.hidden = false;
       todayP.innerHTML = t ? 'Today is day ' + todayN + ' of ' + total + ': <a href="' + location.pathname + '#plan-today">' + esc(t.querySelector('strong').textContent) + '</a>' :
         todayN < 1 ? 'Your plan starts on ' + fmt(start) + '.' : 'Your ' + total + '-day plan has finished. Keep revising with the practice set.';
     } else todayP.hidden = true;
   }
   function openToday() {
-    var t = document.querySelector('.cx-day.is-today');
+    var t = planBox && planBox.querySelector('.cx-day.is-today');
     if (!t) return;
     var w = t.closest('details'); if (w) w.open = true;
     t.id = 'plan-today';
@@ -371,6 +460,8 @@ CERT_JS = r'''
     var i = e.target;
     if (i.hasAttribute('data-chk')) P.certTick(slug, 'chk', i.getAttribute('data-chk'), i.checked);
     else if (i.hasAttribute('data-plan')) P.certTick(slug, 'plan', i.getAttribute('data-plan'), i.checked);
+    else if (i.name === 'cx-len') { P.certSet(slug, 'len', i.value); paint(); openToday(); return; }
+    else if (i.name === 'cx-goal') { P.certSet(slug, 'goal', +i.value); goal(); return; }
     else return;
     paint();
   });
@@ -378,6 +469,64 @@ CERT_JS = r'''
   resetBtn.addEventListener('click', function () {
     if (window.confirm('Clear the start date and the ticked plan days? Your topic checklist is kept.')) { P.certStart(slug, null); paint(); }
   });
+  // daily goal: minutes of study today (counted on study pages) against the chosen goal
+  function goal() {
+    var g = P.cert(slug).goal, box = document.querySelector('.cx-goal'); if (!box) return;
+    var mins = Math.round(((P.data().time || {})[P.day()] || 0) / 60);
+    Array.prototype.forEach.call(box.querySelectorAll('input[name=cx-goal]'), function (i) { i.checked = +i.value === g; });
+    box.querySelector('[data-goal-now]').textContent = g ? 'Today: ' + mins + ' of ' + g + ' minutes' + (mins >= g ? '. Goal met, well done.' : '.') :
+      'Pick a daily study goal. Time on this site\'s study pages counts towards it (today so far: ' + mins + ' min).';
+    box.querySelector('.dash-track span').style.width = (g ? Math.min(100, Math.round(100 * mins / g)) : 0) + '%';
+  }
+  // flashcards
+  var fc = document.querySelector('.cx-fc');
+  if (fc) {
+    var cards = JSON.parse(fc.getAttribute('data-cards')), order = cards.map(function (_, i) { return i; }), at = 0, flipped = false;
+    var cardEl = fc.querySelector('[data-fc-card]'), only = fc.querySelector('[data-fc-only]');
+    var deck = function () {
+      var known = P.cert(slug).fc;
+      return order.filter(function (i) { return !only.checked || !known[cards[i].id]; });
+    };
+    var draw = function () {
+      var d = deck(), known = P.cert(slug).fc, nk = cards.filter(function (c) { return known[c.id]; }).length;
+      fc.querySelector('[data-fc-meta]').textContent = nk + ' of ' + cards.length + ' cards known' + (d.length ? ' · card ' + (at % d.length + 1) + ' of ' + d.length : '');
+      if (!d.length) { cardEl.innerHTML = '<p><strong>You know every card.</strong> Untick the filter to go through them again.</p>'; return; }
+      var c = cards[d[at % d.length]];
+      cardEl.innerHTML = '<small>' + esc(c.d) + '</small>' + (flipped ? '<p>' + esc(c.k) + '</p>' : '<strong>' + esc(c.t) + '</strong><span class="cx-fchint">Flip to check your answer</span>');
+      cardEl.classList.toggle('is-back', flipped);
+    };
+    for (var i = order.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)), t0 = order[i]; order[i] = order[j]; order[j] = t0; }
+    fc.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-fc]'), act = b ? b.getAttribute('data-fc') : (e.target.closest('[data-fc-card]') ? 'flip' : null);
+      if (!act) return;
+      var d = deck(); if (!d.length) return;
+      if (act === 'flip') { flipped = !flipped; }
+      else { P.certCard(slug, cards[d[at % d.length]].id, act === 'know'); flipped = false; if (act === 'again' || !only.checked) at++; }
+      draw();
+    });
+    cardEl.addEventListener('keydown', function (e) { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); flipped = !flipped; draw(); } });
+    only.addEventListener('change', function () { at = 0; flipped = false; draw(); });
+    draw();
+  }
+  // personal notes for this exam (shared with the My learning notes)
+  var nf = document.querySelector('.cx-notes');
+  if (nf) {
+    var here = location.pathname.replace(/^\//, ''), title = (document.querySelector('h1') || {}).textContent || '';
+    var listNotes = function () {
+      var ns = (P.data().notes || []).filter(function (n) { return n.url === here; });
+      nf.querySelector('[data-notes]').innerHTML = ns.map(function (n) {
+        return '<li><p>' + esc(n.text) + '</p><small>' + new Date(n.ts).toLocaleDateString('en-GB') + '</small> <button type="button" data-del="' + esc(n.id) + '">Delete</button></li>';
+      }).join('');
+    };
+    nf.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var ta = nf.querySelector('textarea'); if (!ta.value.trim()) return;
+      P.addNote(ta.value.trim(), { url: here, title: title }); ta.value = ''; listNotes();
+    });
+    nf.addEventListener('click', function (e) { var b = e.target.closest('[data-del]'); if (b) { P.delNote(b.getAttribute('data-del')); listNotes(); } });
+    listNotes();
+  }
+  goal();
   paint();
   openToday();
   if (location.hash === '#plan-today') { var t = document.getElementById('plan-today'); if (t) t.scrollIntoView(); }
@@ -385,6 +534,41 @@ CERT_JS = r'''
 '''
 
 CERT_CSS = r'''
+.cx-goal { margin: 22px 0 0; display: grid; gap: 10px; }
+.cx-goal .qc-pills { margin: 2px 0; }
+.cx-goalnow { margin: 0; color: var(--muted); font-size: 15px; }
+.cx-len { border: 0; padding: 0; margin: 0 0 14px; }
+.cx-len legend { margin-bottom: 8px; }
+.cx .qc { margin: 18px 0 0; }
+.cx-fixed { font-size: 15px; color: var(--muted); }
+.cx-fc { background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 22px 24px; }
+.cx-fcmeta { margin: 0 0 12px; color: var(--muted); font-size: 14px; }
+.cx-card-fc { min-height: 170px; display: flex; flex-direction: column; justify-content: center; gap: 8px; padding: 24px; margin: 0 0 16px;
+  border-radius: 18px; background: var(--cream); border: 1.5px solid var(--line); cursor: pointer; }
+.cx-card-fc:focus-visible { outline: 2px solid var(--rust); outline-offset: 2px; }
+.cx-card-fc small { font-weight: 700; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--rust); }
+.cx-card-fc strong { font-family: var(--serif); font-size: 26px; line-height: 1.2; }
+.cx-card-fc p { margin: 0; font-size: 17px; }
+.cx-card-fc.is-back { background: var(--tint, #f6e1d5); }
+.cx-fchint { font-size: 14px; color: var(--muted); }
+.cx-fcopt { font-size: 15px; display: inline-flex; gap: 6px; align-items: center; }
+.cx-rev summary { cursor: pointer; font-weight: 700; }
+.cx-revbody h3 { font-family: var(--serif); font-size: 21px; margin: 20px 0 6px; }
+.cx-revbody h3 small { font-family: var(--sans); font-size: 13px; color: var(--muted); }
+.cx-revbody dt { font-weight: 700; margin-top: 8px; }
+.cx-revbody dd { margin: 2px 0 0; color: var(--muted); font-size: 15.5px; }
+.cx-notes { display: grid; gap: 10px; }
+.cx-notes textarea { font: inherit; font-size: 16px; padding: 12px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--cream); color: var(--ink); }
+.cx-notes .btn { justify-self: start; border: 0; cursor: pointer; font-family: inherit; }
+.cx-notelist { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.cx-notelist li { background: var(--cream); border-radius: 12px; padding: 10px 14px; }
+.cx-notelist p { margin: 0 0 4px; white-space: pre-wrap; }
+.cx-notelist button { background: none; border: 0; color: var(--rust); font: 700 13px var(--sans); cursor: pointer; }
+@media print {
+  .site-header, .site-footer, .cx-ready, .qz-disclaimer, .cx-sec:not(#revision), .rm-facts, .crumbs, .rm-related, .cx-goal { display: none !important; }
+  .cx-rev > summary, .cx-rev .btn { display: none; }
+}
+
 /* certification preparation (shared tokens only) */
 .cx-ready { max-width: 860px; }
 .cx-doms { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 12px; }
