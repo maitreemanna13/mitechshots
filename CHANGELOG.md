@@ -21,6 +21,27 @@ Nothing on this branch is live until the owner approves a deploy.
 - **18 achievement badges and milestones**: streaks, challenges, quizzes, exercises, roadmaps, revisions, notes and exam readiness.
 - **A "Today's challenge" card** on the dashboard.
 
+### Added: certification preparation (phase 4, part 2)
+- **Study plans** (`/certifications/`) for three exams, checked against the official exam guides on 5 December 2026:
+  - **AWS Solutions Architect – Associate (SAA-C03).** Exam guide v1.1 (29 October 2026). Domains 30/26/24/20.
+  - **AWS Solutions Architect – Professional (SAP-C03).** SAP-C03 replaced SAP-C02 on 17 November 2026, with five new domains (25/25/15/15/20).
+    It adds Amazon Bedrock and agents, post-quantum cryptography in KMS and data residency.
+  - **Databricks Data Engineer Professional.** Exam guide of 9 October 2026, with nine sections (23/12/12/10/15/8/5/10/5).
+    The Databricks web page still shows an older ten-section outline; the plan follows the newer PDF guide.
+- Each plan has:
+  - exam facts from the official guide
+  - a **topic checklist** for every domain, with links to the guide sections to study
+  - a **daily study plan** (6 or 8 weeks), with time shared out by domain weight, a weekly review and a final week of mocks and revision.
+    The learner picks a start date, and today's task is highlighted.
+  - an **exam-day checklist**
+  - a **readiness indicator**: per domain, 40% from the checklist and 60% from the last practice score, weighted like the exam
+- **Three new practice sets** of 20 original scenario questions each, spread across domains by weight. Quiz pages for practice sets
+  with a plan have an optional **mock timer** (it counts down and warns; it never submits for you) and a link back to the plan.
+- **My learning** lists each study plan with its readiness and the days done. The two Associate practice sets stay listed as before.
+- Everything is unofficial, with a disclaimer on every page: original questions, no exam dumps and no claim of affiliation.
+- Analytics events (names only): `cert-plan-start`, `cert-topic-done`, `cert-day-done`.
+- Footer link: "Certification preparation".
+
 ### Changed: roadmaps match the site design system
 - **Audit:** the roadmap pages used their own components: dotted pattern strips, a coloured band under the header,
   pill-shaped level labels, bordered boxes and sans-serif card titles. None of these appear on the homepage or the guides.
@@ -102,7 +123,7 @@ Nothing on this branch is live until the owner approves a deploy.
 ## Plan (in priority order)
 
 1. **Roadmaps and dashboard.** Done on this branch and awaiting review.
-2. **Engagement**: daily and weekly challenges, revision reminders and badges are done on this branch. Still to do in this phase: certification preparation (item 4).
+2. **Engagement**: daily and weekly challenges, revision reminders and badges are done. Certification preparation (item 4) is done too.
    Original plan:
    - A daily tech challenge: a deterministic pick from a bank of original questions, the same for everyone each day, with no AI API.
    - Weekly challenges, milestones and badges.
@@ -111,7 +132,7 @@ Nothing on this branch is live until the owner approves a deploy.
    - filters by technology, level, role and round
    - random practice and mock assessments
    - confidence ratings and readiness tracking
-4. **Certification preparation.** Add AWS Solutions Architect Associate and Professional, and Databricks DE Professional
+4. **Certification preparation.** Done for SAA-C03, SAP-C03 and Databricks DE Professional. Original plan: add AWS Solutions Architect Associate and Professional, and Databricks DE Professional
    (checked against the official exam guides; unofficial and original questions only), with daily study plans and readiness indicators.
 5. **Traffic growth**:
    - Landing pages for the target searches (PySpark, Databricks, AWS and data architect interview questions,

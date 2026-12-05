@@ -242,7 +242,7 @@
       stat(topicsDone.length, 'topics completed', rms.length ? rms.length + (rms.length === 1 ? ' roadmap' : ' roadmaps') + ' in progress' : 'Pick a roadmap to start') +
       stat(avg === null ? '–' : avg + '%', 'quiz average', tried.length + ' of ' + quizzes.length + ' quizzes taken') + '</div>';
 
-    var empty = !d.visits.length && !d.bm.length && !tried.length && !Object.keys(d.ex).length && !rms.length && !d.notes.length;
+    var empty = !d.visits.length && !d.bm.length && !tried.length && !Object.keys(d.ex).length && !rms.length && !d.notes.length && !Object.keys(d.cert || {}).length;
     if (empty) {
       html += '<div class="dash-empty"><h2 class="display">Nothing here yet</h2><p>Pick a roadmap, or open a guide or a question, and your progress, ' +
         'bookmarks, study time and streak will appear here.</p><p><a class="btn btn-rust" href="roadmaps/">Choose a roadmap</a> ' +
@@ -336,10 +336,17 @@
         }).join('') + '</ul></section>';
     }
 
-    // ---- certification preparation
-    var certs = quizzes.filter(function (q) { return q.cert; });
-    if (certs.length) {
-      html += '<section class="dash-sec"><h2 class="display">Certification preparation</h2><ul class="dash-list">' + certs.map(function (q) {
+    // ---- certification preparation: study plans with readiness, then the practice sets that have no plan
+    var plans = C.certs || [], planQuiz = {};
+    plans.forEach(function (x) { planQuiz[x.quiz] = 1; });
+    var certs = quizzes.filter(function (q) { return q.cert && !planQuiz[q.slug]; });
+    if (plans.length || certs.length) {
+      html += '<section class="dash-sec"><h2 class="display">Certification preparation</h2><p class="dash-muted"><a href="certifications/">All study plans</a></p><ul class="dash-list">' + plans.map(function (x) {
+        var r = window.MT_P.certReady(x), c = window.MT_P.cert(x.slug), days = Object.keys(c.plan).length;
+        var state = !r.started ? 'Not started' : r.pct >= 80 ? 'Looking ready' : r.pct >= 65 ? 'Nearly ready' : r.pct >= 40 ? 'Building up' : 'Early days';
+        return '<li><a href="' + href(x.url) + (c.start ? '#plan-today' : '') + '"><small>Study plan</small><strong>' + esc(x.title) + '</strong><small>' +
+          (r.started ? 'Readiness ' + r.pct + '% · ' + (days ? days + ' plan days done · ' : '') : '') + state + '</small></a></li>';
+      }).join('') + certs.map(function (q) {
         var r = d.quiz[q.slug], pct = r ? Math.round(100 * r.best / r.total) : null;
         var state = pct === null ? 'Not started' : pct >= 80 ? 'Looking ready' : pct >= 60 ? 'Nearly there' : 'Keep practising';
         return '<li><a href="' + href(q.url) + '"><small>Unofficial practice</small><strong>' + esc(q.title) + '</strong><small>' +
@@ -542,8 +549,24 @@
       });
       return by;
     }
+    // optional mock timer: counts down, warns at the end, never submits for you
+    var tbtn = document.querySelector('.qz-timer'), clock = form.querySelector('.qz-clock'), tick = null;
+    function stopTimer() { if (tick) { clearInterval(tick); tick = null; } }
+    if (tbtn && clock) tbtn.addEventListener('click', function () {
+      var end = Date.now() + 60000 * +tbtn.getAttribute('data-minutes');
+      stopTimer(); clock.hidden = false; clock.classList.remove('is-over');
+      tbtn.textContent = 'Restart the timer';
+      function show() {
+        var left = Math.max(0, Math.round((end - Date.now()) / 1000));
+        clock.textContent = left ? Math.floor(left / 60) + ':' + ('0' + left % 60).slice(-2) + ' left' : 'Time is up: check your answers';
+        if (!left) { clock.classList.add('is-over'); stopTimer(); }
+      }
+      show(); tick = setInterval(show, 1000);
+      form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
     // mark the answers on the page; record=false replays a saved attempt without counting a new one
     function mark(record) {
+      stopTimer();
       var score = 0, picks = [];
       Array.prototype.forEach.call(items, function (li) {
         var ans = li.getAttribute('data-answer'), picked = li.querySelector('input:checked'), opts = li.querySelectorAll('.qz-opt');
@@ -968,7 +991,7 @@
     });
   }
   // --- roadmap page
-  var box = document.querySelector('.rm-progress');
+  var box = document.querySelector('.rm-progress[data-roadmap]');
   if (box) {
     var slug = box.getAttribute('data-roadmap'), ids = box.getAttribute('data-topics').split(' ');
     var steps = Array.prototype.slice.call(document.querySelectorAll('.rm-step'));
@@ -1128,4 +1151,100 @@
     if (location.hash === '#solution') { var so = document.getElementById('solution'); so.open = true; }
     paint();
   }
+})();
+
+/* certification preparation: readiness, topic checklist and daily plan (saved in this browser) */
+(function () {
+  var P = window.MT_P;
+  if (!P) return;
+  function label(p) { return p >= 80 ? 'Looking ready' : p >= 65 ? 'Nearly ready' : p >= 40 ? 'Building up' : 'Early days'; }
+  function spec(el) { try { return JSON.parse(el.getAttribute('data-cert')); } catch (e) { return null; } }
+  // cards on the hub and the related lists
+  Array.prototype.forEach.call(document.querySelectorAll('.cx-card'), function (a) {
+    var s = spec(a); if (!s) return;
+    var r = P.certReady(s);
+    a.querySelector('.dash-track span').style.width = r.pct + '%';
+    a.querySelector('[data-cx-status]').textContent = r.started ? 'Readiness ' + r.pct + '% · ' + label(r.pct) : 'Not started';
+    if (r.started) a.classList.add('is-started');
+  });
+  var box = document.querySelector('.cx-ready');
+  if (!box) return;
+  var S = spec(box), slug = S.slug;
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function iso(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function parse(s) { var p = s.split('-'); return new Date(+p[0], +p[1] - 1, +p[2]); }
+  function fmt(d) { return d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }); }
+  var dateIn = document.getElementById('cx-date'), startBtn = document.querySelector('[data-plan-start]'),
+      resetBtn = document.querySelector('[data-plan-reset]'), todayP = document.querySelector('[data-today]');
+  var esc = function (t) { var d = document.createElement('div'); d.textContent = t; return d.innerHTML; };
+
+  function paint() {
+    var c = P.cert(slug), r = P.certReady(S);
+    // readiness
+    box.querySelector('[data-ready-pct]').textContent = r.pct + '%';
+    box.querySelector('[data-ready-label]').textContent = '· ' + label(r.pct);
+    var tr = box.querySelector('.dash-track'); tr.setAttribute('aria-valuenow', String(r.pct)); tr.firstChild.style.width = r.pct + '%';
+    box.querySelector('[data-ready-doms]').innerHTML = r.domains.map(function (d) {
+      var p = Math.round(100 * d.score);
+      return '<li><span class="cx-dtop"><strong>' + esc(d.name) + '</strong><small>' + d.w + '% of exam · checklist ' + d.ticked + '/' + d.n +
+        ' · practice ' + (d.quiz === null ? 'not taken' : Math.round(100 * d.quiz) + '%') + '</small></span>' +
+        '<span class="dash-track" aria-hidden="true"><span style="width: ' + p + '%"></span></span></li>';
+    }).join('');
+    // weakest domains for the final-week days (lowest score, ties broken by weight)
+    var weak = r.domains.slice().sort(function (a, b) { return a.score - b.score || b.w - a.w; });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-weak]'), function (el) {
+      var w = weak[+el.getAttribute('data-weak')];
+      if (w) el.textContent = (r.taken ? 'Right now that is ' : 'Until you take the practice set, this is the domain with the fewest ticks: ') + w.name + '.';
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-dom]'), function (el) {
+      var d = r.domains.filter(function (x) { return x.name === el.getAttribute('data-dom'); })[0];
+      if (d) el.textContent = d.ticked + ' of ' + d.n + ' topics ticked';
+    });
+    // ticks
+    Array.prototype.forEach.call(document.querySelectorAll('[data-chk]'), function (i) { i.checked = !!c.chk[i.getAttribute('data-chk')]; i.closest('li').classList.toggle('is-done', i.checked); });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-plan]'), function (i) { i.checked = !!c.plan[i.getAttribute('data-plan')]; i.closest('li').classList.toggle('is-done', i.checked); });
+    // plan dates and today
+    var start = c.start && parse(c.start), now = new Date(); now.setHours(0, 0, 0, 0);
+    var todayN = start ? Math.floor((now - start) / 86400000) + 1 : 0;
+    dateIn.value = c.start || iso(now);
+    startBtn.textContent = c.start ? 'Change the start date' : 'Start my plan';
+    resetBtn.hidden = !c.start;
+    Array.prototype.forEach.call(document.querySelectorAll('.cx-day'), function (li) {
+      var n = +li.getAttribute('data-day'), em = li.querySelector('.cx-date');
+      if (start) { var dt = new Date(start.getTime()); dt.setDate(dt.getDate() + n - 1); em.textContent = 'Day ' + n + ' · ' + fmt(dt); }
+      else em.textContent = 'Day ' + n;
+      li.classList.toggle('is-today', n === todayN);
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('.cx-week'), function (w) {
+      var all = w.querySelectorAll('[data-plan]'), done = w.querySelectorAll('[data-plan]:checked').length;
+      w.querySelector('[data-weekcount]').textContent = done + ' of ' + all.length + ' done';
+    });
+    var total = document.querySelectorAll('.cx-day').length;
+    if (start) {
+      var t = document.querySelector('.cx-day.is-today');
+      todayP.hidden = false;
+      todayP.innerHTML = t ? 'Today is day ' + todayN + ' of ' + total + ': <a href="' + location.pathname + '#plan-today">' + esc(t.querySelector('strong').textContent) + '</a>' :
+        todayN < 1 ? 'Your plan starts on ' + fmt(start) + '.' : 'Your ' + total + '-day plan has finished. Keep revising with the practice set.';
+    } else todayP.hidden = true;
+  }
+  function openToday() {
+    var t = document.querySelector('.cx-day.is-today');
+    if (!t) return;
+    var w = t.closest('details'); if (w) w.open = true;
+    t.id = 'plan-today';
+  }
+  document.addEventListener('change', function (e) {
+    var i = e.target;
+    if (i.hasAttribute('data-chk')) P.certTick(slug, 'chk', i.getAttribute('data-chk'), i.checked);
+    else if (i.hasAttribute('data-plan')) P.certTick(slug, 'plan', i.getAttribute('data-plan'), i.checked);
+    else return;
+    paint();
+  });
+  startBtn.addEventListener('click', function () { if (dateIn.value) { P.certStart(slug, dateIn.value); paint(); openToday(); } });
+  resetBtn.addEventListener('click', function () {
+    if (window.confirm('Clear the start date and the ticked plan days? Your topic checklist is kept.')) { P.certStart(slug, null); paint(); }
+  });
+  paint();
+  openToday();
+  if (location.hash === '#plan-today') { var t = document.getElementById('plan-today'); if (t) t.scrollIntoView(); }
 })();

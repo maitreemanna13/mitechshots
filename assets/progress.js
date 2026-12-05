@@ -3,13 +3,13 @@
   var KEY = 'mt_progress_v1';
   function pad(n) { return (n < 10 ? '0' : '') + n; }
   function day(d) { d = d || new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
-  function blank() { return { v: 1, visits: [], seen: {}, bm: [], done: {}, days: [], quiz: {}, ex: {}, topics: {}, rm: {}, act: {}, time: {}, goals: {}, notes: [], ch: {}, rev: {}, revn: 0 }; }
+  function blank() { return { v: 1, visits: [], seen: {}, bm: [], done: {}, days: [], quiz: {}, ex: {}, topics: {}, rm: {}, act: {}, time: {}, goals: {}, notes: [], ch: {}, rev: {}, revn: 0, cert: {} }; }
   function load() {
     try {
       var d = JSON.parse(localStorage.getItem(KEY) || 'null');
       if (!d || d.v !== 1) return blank();
       ['visits', 'bm', 'days', 'notes'].forEach(function (k) { if (!Array.isArray(d[k])) d[k] = []; });
-      ['seen', 'done', 'quiz', 'ex', 'topics', 'rm', 'act', 'time', 'goals', 'ch', 'rev'].forEach(function (k) { if (!d[k] || typeof d[k] !== 'object') d[k] = {}; });
+      ['seen', 'done', 'quiz', 'ex', 'topics', 'rm', 'act', 'time', 'goals', 'ch', 'rev', 'cert'].forEach(function (k) { if (!d[k] || typeof d[k] !== 'object') d[k] = {}; });
       return d;
     } catch (e) { return blank(); }
   }
@@ -177,6 +177,36 @@
       markDay(d);
       save(d);
       event('revision-done');
+    },
+    // certification preparation: {slug: {start: 'YYYY-MM-DD', chk: {itemId: ts}, plan: {dayNumber: ts}}}
+    cert: function (slug) {
+      var c = load().cert[slug] || {};
+      return { start: c.start || null, chk: c.chk || {}, plan: c.plan || {} };
+    },
+    certStart: function (slug, start) {
+      var d = load(), c = d.cert[slug] = d.cert[slug] || {};
+      if (start) { c.start = start; event('cert-plan-start'); } else { delete c.start; c.plan = {}; }
+      save(d);
+    },
+    certTick: function (slug, kind, id, on) {   // kind: 'chk' (checklist item) or 'plan' (study day)
+      var d = load(), c = d.cert[slug] = d.cert[slug] || {};
+      c[kind] = c[kind] || {};
+      if (on) { c[kind][id] = Date.now(); markDay(d); } else delete c[kind][id];
+      save(d);
+      if (on) event(kind === 'chk' ? 'cert-topic-done' : 'cert-day-done');
+    },
+    // readiness: per domain 40% checklist + 60% last practice score in that domain, weighted by the exam's domain weights
+    certReady: function (spec) {
+      var d = load(), c = d.cert[spec.slug] || {}, chk = c.chk || {}, q = d.quiz[spec.quiz], doms = (q && q.domains) || {};
+      var total = 0, rows = spec.domains.map(function (m) {
+        var ticked = m.items.filter(function (x) { return chk[x]; }).length, cp = m.items.length ? ticked / m.items.length : 0;
+        var qd = doms[m.name], qp = qd && qd[1] ? qd[0] / qd[1] : null;
+        var score = 0.4 * cp + 0.6 * (qp || 0);
+        total += m.w * score;
+        return { name: m.name, w: m.w, ticked: ticked, n: m.items.length, quiz: qp, score: score };
+      });
+      var w = spec.domains.reduce(function (a, m) { return a + m.w; }, 0) || 1;
+      return { pct: Math.round(100 * total / w), domains: rows, taken: !!q, started: !!(c.start || Object.keys(chk).length || q) };
     },
     setGoals: function (g) { var d = load(); d.goals = g; save(d); event('goal-set'); },
     addNote: function (text, page) {

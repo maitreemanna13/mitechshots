@@ -925,6 +925,9 @@ SITE_JS += ROADMAP_JS
 from build_challenges import CHALLENGE_JS, CHALLENGE_CSS
 SITE_CSS += CHALLENGE_CSS
 SITE_JS += CHALLENGE_JS
+from build_certs import CERT_JS, CERT_CSS
+SITE_CSS += CERT_CSS
+SITE_JS += CERT_JS
 ASSET_V = hashlib.md5((SITE_CSS + SITE_JS + AUTH_JS + GUIDE_JS + PROGRESS_JS).encode('utf-8')).hexdigest()[:10]
 
 def my_link(current=False):
@@ -1045,7 +1048,7 @@ def footer():
         ('SQL Interview Questions Reference.html', 'SQL interview traps'),
         ('DE Interview Questions Reference.html', 'DE interview questions'),
         ('Data Modelling Reference.html', 'Data modelling'),
-        ('dbt Reference.html', 'dbt on Databricks'))) + '<li><a href="roadmaps/">Learning roadmaps</a></li><li><a href="challenges/">Daily tech challenge</a></li><li><a href="questions/sql/">SQL question bank</a></li><li><a href="practice/">Practice: quizzes and calculators</a></li>'
+        ('dbt Reference.html', 'dbt on Databricks'))) + '<li><a href="roadmaps/">Learning roadmaps</a></li><li><a href="challenges/">Daily tech challenge</a></li><li><a href="certifications/">Certification preparation</a></li><li><a href="questions/sql/">SQL question bank</a></li><li><a href="practice/">Practice: quizzes and calculators</a></li>'
     return f"""<footer class="site-footer">
   <div class="container">
     <div class="grid">
@@ -1580,6 +1583,9 @@ QPAGES, QSEARCH = build_questions.build(globals(), questions=SQL_QUESTIONS, outp
 from quiz_sql import QUIZ as SQL_QUIZ
 from exercises_sql import EXERCISES as SQL_EXERCISES
 from cert_practice import CERT_SETS
+from certs import EXAMS as CERT_EXAMS, PREP_SETS as CERT_PREP_SETS, CHECKED as CERT_CHECKED
+ASSOC_CERT_SETS = CERT_SETS
+CERT_SETS = CERT_SETS + CERT_PREP_SETS
 from quiz_python import PYTHON_SETS
 from exercises_python import EXERCISES as PY_EXERCISES
 import build_practice
@@ -1605,6 +1611,9 @@ from challenges import CHALLENGES
 import build_challenges
 CPAGES, CH_CATALOG = build_challenges.build(globals(), CHALLENGES, _sections, _titles)
 QPAGES = QPAGES + CPAGES
+import build_certs
+XPAGES, CX_CATALOG = build_certs.build(globals(), CERT_EXAMS, _sections, CERT_PREP_SETS, ASSOC_CERT_SETS)
+QPAGES = QPAGES + XPAGES
 write('index.html', build_home(q))
 write('assets/progress.js', PROGRESS_JS)
 
@@ -1620,6 +1629,7 @@ def build_dashboard():
         'exercises': [{'slug': e['slug'], 'url': build_practice.ex_url(e), 'title': html.unescape(e['title'])} for e in SQL_EXERCISES],
         'roadmaps': RM_CATALOG,
         'challenges': CH_CATALOG,
+        'certs': CX_CATALOG,
         'topics': RM_TOPICS,
         'pyexercises': [{'slug': build_practice.pyex_key(e), 'url': build_practice.pyex_url(e), 'title': e['title']} for e in PY_EXERCISES],
     }

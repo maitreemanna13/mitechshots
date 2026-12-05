@@ -303,7 +303,7 @@ ROADMAP_JS = r'''
     });
   }
   // --- roadmap page
-  var box = document.querySelector('.rm-progress');
+  var box = document.querySelector('.rm-progress[data-roadmap]');
   if (box) {
     var slug = box.getAttribute('data-roadmap'), ids = box.getAttribute('data-topics').split(' ');
     var steps = Array.prototype.slice.call(document.querySelectorAll('.rm-step'));

@@ -16,13 +16,13 @@ PROGRESS_JS = r'''/* MiTechShots learner progress: saved in this browser only (g
   var KEY = 'mt_progress_v1';
   function pad(n) { return (n < 10 ? '0' : '') + n; }
   function day(d) { d = d || new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
-  function blank() { return { v: 1, visits: [], seen: {}, bm: [], done: {}, days: [], quiz: {}, ex: {}, topics: {}, rm: {}, act: {}, time: {}, goals: {}, notes: [], ch: {}, rev: {}, revn: 0 }; }
+  function blank() { return { v: 1, visits: [], seen: {}, bm: [], done: {}, days: [], quiz: {}, ex: {}, topics: {}, rm: {}, act: {}, time: {}, goals: {}, notes: [], ch: {}, rev: {}, revn: 0, cert: {} }; }
   function load() {
     try {
       var d = JSON.parse(localStorage.getItem(KEY) || 'null');
       if (!d || d.v !== 1) return blank();
       ['visits', 'bm', 'days', 'notes'].forEach(function (k) { if (!Array.isArray(d[k])) d[k] = []; });
-      ['seen', 'done', 'quiz', 'ex', 'topics', 'rm', 'act', 'time', 'goals', 'ch', 'rev'].forEach(function (k) { if (!d[k] || typeof d[k] !== 'object') d[k] = {}; });
+      ['seen', 'done', 'quiz', 'ex', 'topics', 'rm', 'act', 'time', 'goals', 'ch', 'rev', 'cert'].forEach(function (k) { if (!d[k] || typeof d[k] !== 'object') d[k] = {}; });
       return d;
     } catch (e) { return blank(); }
   }
@@ -190,6 +190,36 @@ PROGRESS_JS = r'''/* MiTechShots learner progress: saved in this browser only (g
       markDay(d);
       save(d);
       event('revision-done');
+    },
+    // certification preparation: {slug: {start: 'YYYY-MM-DD', chk: {itemId: ts}, plan: {dayNumber: ts}}}
+    cert: function (slug) {
+      var c = load().cert[slug] || {};
+      return { start: c.start || null, chk: c.chk || {}, plan: c.plan || {} };
+    },
+    certStart: function (slug, start) {
+      var d = load(), c = d.cert[slug] = d.cert[slug] || {};
+      if (start) { c.start = start; event('cert-plan-start'); } else { delete c.start; c.plan = {}; }
+      save(d);
+    },
+    certTick: function (slug, kind, id, on) {   // kind: 'chk' (checklist item) or 'plan' (study day)
+      var d = load(), c = d.cert[slug] = d.cert[slug] || {};
+      c[kind] = c[kind] || {};
+      if (on) { c[kind][id] = Date.now(); markDay(d); } else delete c[kind][id];
+      save(d);
+      if (on) event(kind === 'chk' ? 'cert-topic-done' : 'cert-day-done');
+    },
+    // readiness: per domain 40% checklist + 60% last practice score in that domain, weighted by the exam's domain weights
+    certReady: function (spec) {
+      var d = load(), c = d.cert[spec.slug] || {}, chk = c.chk || {}, q = d.quiz[spec.quiz], doms = (q && q.domains) || {};
+      var total = 0, rows = spec.domains.map(function (m) {
+        var ticked = m.items.filter(function (x) { return chk[x]; }).length, cp = m.items.length ? ticked / m.items.length : 0;
+        var qd = doms[m.name], qp = qd && qd[1] ? qd[0] / qd[1] : null;
+        var score = 0.4 * cp + 0.6 * (qp || 0);
+        total += m.w * score;
+        return { name: m.name, w: m.w, ticked: ticked, n: m.items.length, quiz: qp, score: score };
+      });
+      var w = spec.domains.reduce(function (a, m) { return a + m.w; }, 0) || 1;
+      return { pct: Math.round(100 * total / w), domains: rows, taken: !!q, started: !!(c.start || Object.keys(chk).length || q) };
     },
     setGoals: function (g) { var d = load(); d.goals = g; save(d); event('goal-set'); },
     addNote: function (text, page) {
@@ -360,7 +390,7 @@ SITE_PROGRESS_JS = r'''
       stat(topicsDone.length, 'topics completed', rms.length ? rms.length + (rms.length === 1 ? ' roadmap' : ' roadmaps') + ' in progress' : 'Pick a roadmap to start') +
       stat(avg === null ? '–' : avg + '%', 'quiz average', tried.length + ' of ' + quizzes.length + ' quizzes taken') + '</div>';
 
-    var empty = !d.visits.length && !d.bm.length && !tried.length && !Object.keys(d.ex).length && !rms.length && !d.notes.length;
+    var empty = !d.visits.length && !d.bm.length && !tried.length && !Object.keys(d.ex).length && !rms.length && !d.notes.length && !Object.keys(d.cert || {}).length;
     if (empty) {
       html += '<div class="dash-empty"><h2 class="display">Nothing here yet</h2><p>Pick a roadmap, or open a guide or a question, and your progress, ' +
         'bookmarks, study time and streak will appear here.</p><p><a class="btn btn-rust" href="roadmaps/">Choose a roadmap</a> ' +
@@ -454,10 +484,17 @@ SITE_PROGRESS_JS = r'''
         }).join('') + '</ul></section>';
     }
 
-    // ---- certification preparation
-    var certs = quizzes.filter(function (q) { return q.cert; });
-    if (certs.length) {
-      html += '<section class="dash-sec"><h2 class="display">Certification preparation</h2><ul class="dash-list">' + certs.map(function (q) {
+    // ---- certification preparation: study plans with readiness, then the practice sets that have no plan
+    var plans = C.certs || [], planQuiz = {};
+    plans.forEach(function (x) { planQuiz[x.quiz] = 1; });
+    var certs = quizzes.filter(function (q) { return q.cert && !planQuiz[q.slug]; });
+    if (plans.length || certs.length) {
+      html += '<section class="dash-sec"><h2 class="display">Certification preparation</h2><p class="dash-muted"><a href="certifications/">All study plans</a></p><ul class="dash-list">' + plans.map(function (x) {
+        var r = window.MT_P.certReady(x), c = window.MT_P.cert(x.slug), days = Object.keys(c.plan).length;
+        var state = !r.started ? 'Not started' : r.pct >= 80 ? 'Looking ready' : r.pct >= 65 ? 'Nearly ready' : r.pct >= 40 ? 'Building up' : 'Early days';
+        return '<li><a href="' + href(x.url) + (c.start ? '#plan-today' : '') + '"><small>Study plan</small><strong>' + esc(x.title) + '</strong><small>' +
+          (r.started ? 'Readiness ' + r.pct + '% · ' + (days ? days + ' plan days done · ' : '') : '') + state + '</small></a></li>';
+      }).join('') + certs.map(function (q) {
         var r = d.quiz[q.slug], pct = r ? Math.round(100 * r.best / r.total) : null;
         var state = pct === null ? 'Not started' : pct >= 80 ? 'Looking ready' : pct >= 60 ? 'Nearly there' : 'Keep practising';
         return '<li><a href="' + href(q.url) + '"><small>Unofficial practice</small><strong>' + esc(q.title) + '</strong><small>' +

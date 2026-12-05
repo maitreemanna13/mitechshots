@@ -86,6 +86,12 @@ def build(ns, quizzes, exercises=(), py_exercises=()):
         links = [f'<a href="{url(f)}">{t}</a>' for f, t in more]
         more_html = links[0] if len(links) == 1 else ', '.join(links[:-1]) + ' and ' + links[-1]
         disclaimer = f'<p class="qz-disclaimer" role="note">{quiz["disclaimer"]}</p>' if cert else ''
+        if quiz.get('prep'):
+            disclaimer += (f'<p class="qz-prepnote">Part of the <a href="{quiz["prep"]}">{quiz["title"].split(":")[0]} study plan</a>: '
+                           'your score per domain feeds its readiness indicator.</p>')
+        mins = quiz.get('minutes')
+        mock = (f'<p class="qz-mock"><strong>Mock mode.</strong> Answer all {len(qs)} questions in {mins} minutes, about the pace of the real exam. '
+                f'<button type="button" class="btn btn-line qz-timer" data-minutes="{mins}">Start a {mins}-minute timer</button></p>') if mins else ''
         body = f"""
 <main id="main" class="qa">
   <div class="container qa-wrap">
@@ -94,9 +100,10 @@ def build(ns, quizzes, exercises=(), py_exercises=()):
     <h1 class="display qa-title">{quiz['title']}</h1>
     <p class="lead qz-intro">{quiz['intro']}</p>
     {disclaimer}
+    {mock}
     <form class="qz" data-quiz="{quiz['slug']}" data-total="{len(qs)}" novalidate>
       <ol class="qz-list">{''.join(items)}</ol>
-      <div class="qz-bar"><span class="qz-progress" aria-live="polite">0 of {len(qs)} answered</span>
+      <div class="qz-bar"><span class="qz-progress" aria-live="polite">0 of {len(qs)} answered</span><span class="qz-clock" hidden></span>
         <button type="submit" class="btn btn-rust qz-submit">Check my answers</button></div>
       <div class="qz-result" hidden tabindex="-1"></div>
     </form>
@@ -297,8 +304,24 @@ PRACTICE_JS = r'''
       });
       return by;
     }
+    // optional mock timer: counts down, warns at the end, never submits for you
+    var tbtn = document.querySelector('.qz-timer'), clock = form.querySelector('.qz-clock'), tick = null;
+    function stopTimer() { if (tick) { clearInterval(tick); tick = null; } }
+    if (tbtn && clock) tbtn.addEventListener('click', function () {
+      var end = Date.now() + 60000 * +tbtn.getAttribute('data-minutes');
+      stopTimer(); clock.hidden = false; clock.classList.remove('is-over');
+      tbtn.textContent = 'Restart the timer';
+      function show() {
+        var left = Math.max(0, Math.round((end - Date.now()) / 1000));
+        clock.textContent = left ? Math.floor(left / 60) + ':' + ('0' + left % 60).slice(-2) + ' left' : 'Time is up: check your answers';
+        if (!left) { clock.classList.add('is-over'); stopTimer(); }
+      }
+      show(); tick = setInterval(show, 1000);
+      form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
     // mark the answers on the page; record=false replays a saved attempt without counting a new one
     function mark(record) {
+      stopTimer();
       var score = 0, picks = [];
       Array.prototype.forEach.call(items, function (li) {
         var ans = li.getAttribute('data-answer'), picked = li.querySelector('input:checked'), opts = li.querySelectorAll('.qz-opt');
@@ -502,6 +525,10 @@ PRACTICE_CSS = r'''
 .qz-disclaimer { background: var(--paper); border: 1px solid var(--line); border-left: 4px solid var(--mustard); border-radius: 12px; padding: 12px 16px; font-size: 14.5px !important; color: var(--muted); margin: 0 0 24px; }
 .qz-disclaimer strong { color: var(--ink); }
 .qz-domains { margin-top: 18px; display: grid; gap: 12px; }
+.qz-mock, .qz-prepnote { margin: 0 0 18px; color: var(--muted); }
+.qz-mock .btn { margin-top: 10px; display: flex; width: max-content; }
+.qz-clock { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--accent); }
+.qz-clock.is-over { color: var(--rust); }
 .qz-reviewbox { margin: 0 0 18px; }
 .qa .qz-domains h2 { margin: 6px 0 2px; font-size: 22px; }
 .qz-dom-top { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
