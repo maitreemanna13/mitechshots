@@ -21,6 +21,21 @@ Nothing on this branch is live until the owner approves a deploy.
 - **18 achievement badges and milestones**: streaks, challenges, quizzes, exercises, roadmaps, revisions, notes and exam readiness.
 - **A "Today's challenge" card** on the dashboard.
 
+### Changed: roadmaps match the site design system
+- **Audit:** the roadmap pages used their own components: dotted pattern strips, a coloured band under the header,
+  pill-shaped level labels, bordered boxes and sans-serif card titles. None of these appear on the homepage or the guides.
+- **Roadmap cards** (roadmaps page, related roadmaps) now use the homepage guide card unchanged: solid colour strip, category label,
+  serif title, technology chips and the "Explore roadmap" footer with the round arrow button. They add difficulty, topics,
+  hours and weeks, plus a progress bar.
+- **Category filters** on the roadmaps page: All, Data engineering, Architecture, Cloud, Databricks and Generative AI.
+  All cards show without JavaScript.
+- **Roadmap pages** use the homepage section heading (a "Stage 1 of 3" kicker and a serif heading) for each level.
+  Boxes use the shared card surface (paper, `--radius`, `--shadow`), and buttons match `.btn-line`. The extra band under the header is gone.
+  The vertical path, numbered stages, expandable topics, done, in-progress and upcoming states, Mark as done and Continue are unchanged.
+- **No new colours, fonts or dependencies.** Only existing tokens are used. The homepage is unchanged.
+- **Light and dark mode:** the site has a single cream theme and no theme switch (the owner chose not to add a dark theme),
+  so there is nothing to keep in sync between pages.
+
 ### Changed: design
 - **Roadmaps** have each roadmap's colour band (dotted pattern) and coloured levels (olive, gold and rust from the track palette).
   Topics are back on the original vertical timeline, now with a coloured dashed line, coloured numbered nodes and a colour strip on each topic card.

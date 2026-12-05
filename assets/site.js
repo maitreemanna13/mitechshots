@@ -1052,6 +1052,18 @@
     window.addEventListener('resize', ends);
     ends();
   });
+  // --- hub: category filter (all cards show without JavaScript)
+  var fl = document.querySelector('.rm-filter');
+  if (fl) fl.addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    var f = b.getAttribute('data-filter'), shown = 0;
+    Array.prototype.forEach.call(fl.querySelectorAll('button'), function (x) { x.setAttribute('aria-pressed', String(x === b)); });
+    Array.prototype.forEach.call(document.querySelectorAll('.rm-hubsec .rm-hubcard'), function (a) {
+      var on = !f || a.getAttribute('data-cat').split(' ').indexOf(f) > -1;
+      a.hidden = !on; if (on) shown++;
+    });
+    document.querySelector('.rm-empty').hidden = shown > 0;
+  });
   // --- hub: progress on each card
   Array.prototype.forEach.call(document.querySelectorAll('.rm-hubcard'), function (a) {
     var d = P.data(), ids = a.getAttribute('data-topics').split(' ');

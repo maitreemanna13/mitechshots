@@ -21,6 +21,30 @@ COLOR = {'junior-data-engineer': 'de', 'data-engineer': 'de', 'senior-data-engin
          'aws-solutions-architect': 'cloud', 'cloud-data-engineer': 'cloud',
          'databricks-data-engineer': 'devops', 'generative-ai-engineer': 'genai'}
 LEVEL_COLOR = {'Beginner': 'cloud', 'Intermediate': 'ds', 'Advanced': 'de'}
+# hub filters: first category is the card's label
+CATS = [('career', 'Data engineering'), ('arch', 'Architecture'), ('cloud', 'Cloud'), ('databricks', 'Databricks'), ('ai', 'Generative AI')]
+CAT = {'junior-data-engineer': ['career'], 'data-engineer': ['career'], 'senior-data-engineer': ['career'],
+       'lead-data-engineer': ['career'], 'data-engineering-manager': ['career'], 'data-architect': ['arch', 'career'],
+       'aws-solutions-architect': ['cloud', 'arch'], 'cloud-architect': ['arch', 'cloud'], 'cloud-data-engineer': ['cloud'],
+       'databricks-data-engineer': ['databricks'], 'databricks-architect': ['databricks', 'arch'], 'generative-ai-engineer': ['ai']}
+# starting difficulty, from each roadmap's prerequisites
+LEVEL = {'junior-data-engineer': 'Entry level', 'data-engineer': 'Intermediate', 'senior-data-engineer': 'Advanced',
+         'lead-data-engineer': 'Advanced', 'data-engineering-manager': 'Advanced', 'data-architect': 'Advanced',
+         'aws-solutions-architect': 'Intermediate', 'cloud-architect': 'Advanced', 'cloud-data-engineer': 'Intermediate',
+         'databricks-data-engineer': 'Intermediate', 'databricks-architect': 'Advanced', 'generative-ai-engineer': 'Intermediate'}
+# technologies covered, as chips on the cards (taken from each roadmap's topics)
+TECH = {'junior-data-engineer': ['SQL', 'Python', 'Spark', 'Airflow'],
+        'data-engineer': ['Spark', 'Delta Lake', 'Airflow', 'dbt', 'Kafka'],
+        'senior-data-engineer': ['Spark tuning', 'Kafka', 'Databricks', 'Flink'],
+        'lead-data-engineer': ['Architecture', 'Governance', 'CI/CD', 'Databricks'],
+        'data-engineering-manager': ['Architecture', 'Delivery', 'Governance'],
+        'data-architect': ['Modelling', 'Lakehouse', 'Governance', 'Migration'],
+        'aws-solutions-architect': ['S3', 'Glue', 'Redshift', 'EMR', 'Lambda'],
+        'cloud-architect': ['AWS', 'Azure', 'Google Cloud', 'IaC'],
+        'cloud-data-engineer': ['AWS', 'Azure', 'Terraform', 'Kubernetes'],
+        'databricks-data-engineer': ['PySpark', 'Delta Lake', 'Lakeflow', 'Unity Catalog'],
+        'databricks-architect': ['Lakehouse', 'Unity Catalog', 'Delta Lake', 'Spark'],
+        'generative-ai-engineer': ['LLMs', 'RAG', 'Vector search', 'Evaluation']}
 
 
 def rm_url(r):
@@ -118,6 +142,23 @@ def build(ns, roadmaps, topics, sections, titles, quiz_keys, ex_keys):
 
     by_slug = {r['slug']: r for r in roadmaps}
 
+    def card(r):
+        """A roadmap card built from the homepage guide card: colour strip, label, serif title, chips, progress, action."""
+        ids = [x for _, lst in r['levels'] for x in lst]
+        h = hours(ids)
+        chips = ''.join(f'<span class="chip">{esc(x)}</span>' for x in TECH[r['slug']])
+        return (f'<a class="guide-card rm-hubcard" data-track="{COLOR[r["slug"]]}" data-cat="{" ".join(CAT[r["slug"]])}" href="{rm_url(r)}" '
+                f'data-roadmap="{r["slug"]}" data-topics="{" ".join(ids)}"><span class="strip"></span><span class="inner">'
+                f'<span class="tag">{dict(CATS)[CAT[r["slug"]][0]]}</span>'
+                f'<h3 class="display">{esc(r["role"])}</h3>'
+                f'<span class="rm-cardfacts">{LEVEL[r["slug"]]} · {len(ids)} topics · {h} h · ~{weeks(h)} weeks</span>'
+                f'<p>{esc(r["intro"].split(". ")[0].rstrip("."))}.</p>'
+                f'<span class="chips">{chips}</span>'
+                f'<span class="rm-cardprog"><span class="dash-track" aria-hidden="true"><span style="width: 0%"></span></span>'
+                f'<em data-hub-status>Not started</em></span></span>'
+                f'<span class="foot"><span class="read">Explore roadmap</span><span class="circle-btn">{icon("arrow", 18)}</span></span></a>')
+
+
     # ------------------------------------------------------------------ one page per roadmap
     for r in roadmaps:
         page = rm_url(r)
@@ -125,6 +166,7 @@ def build(ns, roadmaps, topics, sections, titles, quiz_keys, ex_keys):
         total_h = hours(ids)
         c = counts(ids)
         n = 0
+        stage = 0
         levels_html = ''
         for lvl, lst in r['levels']:
             steps = ''
@@ -138,25 +180,23 @@ def build(ns, roadmaps, topics, sections, titles, quiz_keys, ex_keys):
                 steps += (
                     f'\n<li class="rm-step" id="t-{tid}" data-topic="{tid}" data-keys="{" ".join(esc(k) for k in touch_keys(t))}">'
                     f'<span class="rm-node" aria-hidden="true">{n}</span>'
-                    f'<div class="rm-body"><span class="rm-strip" aria-hidden="true"></span><div class="rm-top">'
+                    f'<div class="rm-body"><span class="strip" aria-hidden="true"></span><div class="rm-top">'
                     f'<span class="rm-status" data-status hidden></span><span class="rm-meta">About {t["hours"]} h · {nlinks} resources</span></div>'
                     f'<h3>{esc(t["title"])}</h3>'
                     f'<p>{esc(t["summary"])}</p>'
                     f'<details class="rm-details"><summary>What to study</summary><div class="rm-groups">{groups}</div></details>'
                     f'<button type="button" class="rm-done" data-topic="{tid}" aria-pressed="false" hidden>Mark as done</button>'
                     f'</div></li>')
-            levels_html += (f'\n<section class="rm-level" data-track="{LEVEL_COLOR[lvl]}"><div class="rm-level-head">'
-                            f'<div><span class="rm-pill">{lvl}</span><p class="rm-level-meta">{len(lst)} topics · about {hours(lst)} hours</p></div></div>'
+            stage += 1
+            levels_html += (f'\n<section class="rm-level" data-track="{LEVEL_COLOR[lvl]}"><div class="section-head rm-level-head">'
+                            f'<div><span class="kicker">Stage {stage} of {len(r["levels"])}</span><h2 class="display">{lvl}</h2></div>'
+                            f'<p class="rm-level-meta">{len(lst)} topics · about {hours(lst)} hours</p></div>'
                             f'<ol class="rm-path">{steps}</ol></section>')
 
         prereq = ''.join(f'<li>{esc(p)}</li>' for p in r['prereqs'])
-        related = ''.join(
-            f'<a class="rm-card" data-track="{COLOR[s]}" href="{rm_url(by_slug[s])}"><span class="rm-strip" aria-hidden="true"></span><strong>{esc(by_slug[s]["title"])}</strong>'
-            f'<span>{len([x for _, l in by_slug[s]["levels"] for x in l])} topics · about '
-            f'{hours([x for _, l in by_slug[s]["levels"] for x in l])} hours</span></a>' for s in r['related'])
+        related = ''.join(card(by_slug[s]) for s in r['related'])
         body = f"""
 <main id="main" class="rm">
-  <div class="rm-hero-band" aria-hidden="true"></div>
   <div class="container">
     {crumbs_html([('Home', ''), ('Roadmaps', HUB)])}
     <span class="kicker">Learning roadmap</span>
@@ -190,7 +230,8 @@ def build(ns, roadmaps, topics, sections, titles, quiz_keys, ex_keys):
     </div>
     {levels_html}
     {resume}
-    <section class="rm-related"><h2 class="display">Related roadmaps</h2><div class="rm-cards">{related}</div></section>
+    <section class="rm-related"><div class="section-head"><div><span class="kicker">Keep going</span><h2 class="display">Related roadmaps</h2></div></div>
+      <div class="guides rm-hubgrid">{related}</div></section>
   </div>
 </main>"""
         ld_obj = {'@context': 'https://schema.org', '@type': 'ItemList', 'name': r['title'],
@@ -204,20 +245,10 @@ def build(ns, roadmaps, topics, sections, titles, quiz_keys, ex_keys):
         pages.append((page, 'tools/roadmaps.py'))
 
     # ------------------------------------------------------------------ hub
-    def card(r):
-        ids = [x for _, lst in r['levels'] for x in lst]
-        h = hours(ids)
-        return (f'<a class="rm-hubcard" data-track="{COLOR[r["slug"]]}" href="{rm_url(r)}" data-roadmap="{r["slug"]}" data-topics="{" ".join(ids)}">'
-                f'<span class="rm-strip" aria-hidden="true"></span>'
-                f'<span class="rm-levels" aria-hidden="true">' + ''.join(f'<i data-track="{LEVEL_COLOR[l]}"></i>' for l, _ in r['levels']) + '</span>'
-                f'<small>{len(ids)} topics · about {h} hours · ~{weeks(h)} weeks</small>'
-                f'<strong>{esc(r["role"])}</strong><span>{esc(r["intro"].split(". ")[0].rstrip("."))}.</span>'
-                f'<span class="dash-track" aria-hidden="true"><span style="width: 0%"></span></span>'
-                f'<em data-hub-status>Not started</em></a>')
-
     career = ['junior-data-engineer', 'data-engineer', 'senior-data-engineer', 'lead-data-engineer', 'data-architect',
               'data-engineering-manager']
     special = [r['slug'] for r in roadmaps if r['slug'] not in career]
+    filters = ''.join(f'<button type="button" aria-pressed="false" data-filter="{k}">{v}</button>' for k, v in CATS)
     desc = ('Free, interactive learning roadmaps for data engineering roles: junior to senior data engineer, lead, '
             'architect and manager, plus AWS, Databricks, cloud and generative AI paths.')
     body = f"""
@@ -228,8 +259,12 @@ def build(ns, roadmaps, topics, sections, titles, quiz_keys, ex_keys):
     <h1 class="display">Pick a role. Follow the path.</h1>
     <p class="rm-lede">Each roadmap puts the guides, interview questions, exercises and quizzes already on MiTechShots in a sensible order,
       from beginner to advanced, with study-time estimates. Mark topics as done and your progress is saved in this browser. Everything is free.</p>
-    <section><h2 class="display rm-hub-h">Data engineering career path</h2><div class="rm-hubgrid">{''.join(card(by_slug[s]) for s in career)}</div></section>
-    <section><h2 class="display rm-hub-h">Platform and specialist roadmaps</h2><div class="rm-hubgrid">{''.join(card(by_slug[s]) for s in special)}</div></section>
+    <section class="rm-hubsec" aria-labelledby="rm-all-h">
+      <div class="section-head"><div><span class="kicker">{len(roadmaps)} roadmaps</span><h2 class="display" id="rm-all-h">Choose your path</h2></div>
+        <div class="rm-filter" role="group" aria-label="Filter roadmaps"><button type="button" aria-pressed="true" data-filter="">All</button>{filters}</div></div>
+      <div class="guides rm-hubgrid">{''.join(card(by_slug[s]) for s in career + special)}</div>
+      <p class="rm-empty" hidden>No roadmaps in this category.</p>
+    </section>
     <section class="rm-box rm-how"><h2>How the roadmaps work</h2><ul>
       <li><strong>Levels.</strong> Each roadmap runs from beginner to advanced. Skip topics you already know and mark them as done.</li>
       <li><strong>Time estimates.</strong> Hours are for reading and practice at a steady pace. Weeks assume {HOURS_PER_WEEK} hours a week.</li>
@@ -249,7 +284,7 @@ def build(ns, roadmaps, topics, sections, titles, quiz_keys, ex_keys):
     write(HUB + 'index.html', finish(doc, HUB))
     pages.insert(0, (HUB, 'tools/roadmaps.py'))
 
-    home = '<div class="rm-hubgrid rm-home">' + ''.join(card(r) for r in roadmaps) + '</div>'
+    home = '<div class="guides rm-hubgrid">' + ''.join(card(r) for r in roadmaps) + '</div>'
     catalog = [{'slug': r['slug'], 'title': r['title'], 'url': rm_url(r),
                 'topics': [x for _, lst in r['levels'] for x in lst]} for r in roadmaps]
     topic_cat = {tid: {'title': t['title'], 'hours': t['hours']} for tid, t in topics.items()}
@@ -352,6 +387,18 @@ ROADMAP_JS = r'''
     window.addEventListener('resize', ends);
     ends();
   });
+  // --- hub: category filter (all cards show without JavaScript)
+  var fl = document.querySelector('.rm-filter');
+  if (fl) fl.addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    var f = b.getAttribute('data-filter'), shown = 0;
+    Array.prototype.forEach.call(fl.querySelectorAll('button'), function (x) { x.setAttribute('aria-pressed', String(x === b)); });
+    Array.prototype.forEach.call(document.querySelectorAll('.rm-hubsec .rm-hubcard'), function (a) {
+      var on = !f || a.getAttribute('data-cat').split(' ').indexOf(f) > -1;
+      a.hidden = !on; if (on) shown++;
+    });
+    document.querySelector('.rm-empty').hidden = shown > 0;
+  });
   // --- hub: progress on each card
   Array.prototype.forEach.call(document.querySelectorAll('.rm-hubcard'), function (a) {
     var d = P.data(), ids = a.getAttribute('data-topics').split(' ');
@@ -364,29 +411,86 @@ ROADMAP_JS = r'''
 '''
 
 ROADMAP_CSS = r'''
-/* learning roadmaps */
+/* learning roadmaps: built only from the site's shared tokens and components (guide-card, section-head, kicker, btn, chip, dash-track) */
 .rm { padding-top: 22px; padding-bottom: 64px; }
 .rm h1 { font-size: clamp(34px, 4vw, 56px); margin: 8px 0 14px; line-height: 1.05; }
-.rm-lede { font-size: 19px; max-width: 760px; color: var(--ink); }
-.rm-facts { list-style: none; padding: 0; margin: 18px 0 22px; display: flex; flex-wrap: wrap; gap: 10px; }
-.rm-facts li { background: var(--paper); border: 1px solid var(--line); border-radius: 999px; padding: 7px 14px; font-size: 15px; }
-.rm-progress { background: var(--paper); border: 1px solid var(--line); border-radius: 20px; padding: 18px 22px; max-width: 760px; }
+.rm-lede { font-size: 19px; max-width: 760px; color: var(--muted); }
+.rm-facts { list-style: none; padding: 0; margin: 18px 0 22px; display: flex; flex-wrap: wrap; gap: 8px; }
+.rm-facts li { font-size: 13.5px; font-weight: 700; color: var(--accent); background: var(--tint); border-radius: 999px; padding: 6px 13px; }
+.rm-facts strong { font-weight: 800; }
+.rm-progress, .rm-box { background: var(--paper); border-radius: var(--radius); box-shadow: var(--shadow); padding: 20px 24px; }
+.rm-progress { max-width: 760px; }
 .rm-progress-top { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
 .rm-progress .dash-track span { transition: width .3s; }
 .rm-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
 .rm-actions [hidden] { display: none !important; }
 .rm-saved { margin: 12px 0 0; font-size: 14px; color: var(--muted); }
 .rm-complete { margin: 14px 0 0; font-weight: 700; color: var(--olive); }
-.rm-intro-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 28px; }
-.rm-box { background: var(--paper); border: 1px solid var(--line); border-radius: 20px; padding: 18px 24px; }
+.rm-intro-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 28px; }
 .rm-box h2 { font-size: 18px; margin: 0 0 8px; }
 .rm-box ul { margin: 0; padding-left: 20px; }
 .rm-box li { margin: 4px 0; }
-.rm-level { margin-top: 40px; }
-.rm-level-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; margin-bottom: 14px; }
-.rm-pill { display: inline-block; font-family: var(--serif); font-weight: 800; font-size: 26px; color: #fff; background: var(--tile);
-  padding: 6px 18px 8px; border-radius: 14px; letter-spacing: -.01em; }
-.rm-level-meta { color: var(--muted); margin: 8px 0 0; }
+/* stages: same heading pattern as homepage sections */
+.rm-level { margin-top: 52px; }
+.rm-level-head { margin-bottom: 18px; }
+.rm-level-head .kicker { color: var(--accent); }
+.rm-level-meta { margin: 0; }
+/* vertical learning path */
+.rm-path { list-style: none; margin: 0; padding: 0; position: relative; }
+.rm-path::before { content: ""; position: absolute; left: 19px; top: 20px; bottom: 20px; width: 3px; border-radius: 3px; background: var(--tile); opacity: .45; }
+.rm-step { position: relative; display: flex; gap: 18px; padding: 0 0 18px; scroll-margin-top: 96px; }
+.rm-node { position: relative; z-index: 1; flex-shrink: 0; width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center;
+  font: 700 15px var(--sans); background: var(--paper); border: 3px solid var(--tile); color: var(--accent); }
+.rm-step[data-state="done"] .rm-node { background: var(--olive); border-color: var(--olive); color: var(--paper); font-size: 0; }
+.rm-step[data-state="done"] .rm-node::after { content: "✓"; font-size: 18px; }
+.rm-step.is-next .rm-node { background: var(--tile); color: var(--paper); box-shadow: 0 0 0 5px var(--tint); }
+.rm-body { position: relative; flex: 1; min-width: 0; background: var(--paper); border-radius: var(--radius); padding: 0 22px 20px; box-shadow: var(--shadow); overflow: hidden; }
+.rm-body > .strip { display: block; height: 10px; margin: 0 -22px 16px; background: var(--tile); }
+.rm-step.is-next .rm-body { box-shadow: 0 0 0 2px var(--tile), var(--shadow); }
+.rm-top { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; justify-content: space-between; }
+.rm-body h3 { margin: 10px 0 6px; font-size: 21px; line-height: 1.2; }
+.rm-status { font-size: 11.5px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; padding: 4px 11px; border-radius: 999px;
+  background: var(--sand); color: var(--muted); }
+.rm-step[data-state="progress"] .rm-status { background: var(--tint); color: var(--accent); }
+.rm-step[data-state="done"] .rm-status { background: var(--olive); color: var(--paper); }
+.rm-meta { font-size: 13.5px; color: var(--muted); }
+.rm-body > p { margin: 6px 0; font-size: 15.5px; color: var(--muted); }
+.rm-details { margin: 12px 0 4px; }
+.rm-details summary { cursor: pointer; font-size: 12.5px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--rust); }
+.rm-groups { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 22px; margin-top: 6px; }
+.rm-group h4 { margin: 12px 0 4px; font-size: 11.5px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); }
+.rm-group ul { list-style: none; margin: 0; padding: 0; }
+.rm-group li { margin: 6px 0; line-height: 1.35; font-size: 15px; }
+.rm-group li small { display: block; color: var(--muted); font-size: 12.5px; }
+.rm-done { margin-top: 12px; display: inline-flex; align-items: center; padding: 11px 20px; border-radius: 999px; font: 700 12.5px var(--sans);
+  letter-spacing: .12em; text-transform: uppercase; border: 2px solid currentColor; background: transparent; color: var(--ink); cursor: pointer;
+  transition: transform .15s ease, background .15s ease; }
+.rm-done:hover { transform: translateY(-1px); }
+.rm-done:focus-visible { outline: 2px solid var(--rust); outline-offset: 3px; }
+.rm-done[aria-pressed="true"] { background: var(--olive); border-color: var(--olive); color: var(--paper); }
+.rm-resume { margin: 44px 0 0; display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; justify-content: space-between;
+  background: var(--sand); border-radius: var(--radius); padding: 20px 26px; }
+.rm-resume p { margin: 0; max-width: 620px; }
+.rm-related { margin-top: 52px; }
+/* roadmap cards = homepage guide cards plus facts and progress */
+.rm-hubgrid { grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); }
+.rm-hubcard[hidden] { display: none; }
+.rm-cardfacts { font-size: 13.5px; font-weight: 600; color: var(--ink); }
+.rm-hubcard .chips { margin-top: 0; padding-top: 2px; }
+.rm-cardprog { display: grid; gap: 6px; margin-top: auto; padding-top: 6px; }
+.rm-hubcard .dash-track { height: 8px; }
+.rm-hubcard em { font-style: normal; font-size: 13.5px; font-weight: 600; color: var(--muted); }
+.rm-hubcard.is-started em { color: var(--rust); }
+.rm-hubsec { margin-top: 44px; }
+.rm-filter { display: flex; flex-wrap: wrap; gap: 8px; }
+.rm-filter button { font: 600 15px var(--sans); padding: 9px 16px; border-radius: 999px; background: var(--paper); border: 1px solid var(--line);
+  color: var(--ink); cursor: pointer; }
+.rm-filter button:hover { border-color: var(--rust); }
+.rm-filter button:focus-visible { outline: 2px solid var(--rust); outline-offset: 2px; }
+.rm-filter button[aria-pressed="true"] { background: var(--rust); border-color: var(--rust); color: #fff; }
+.rm-empty { color: var(--muted); }
+.rm-how { margin-top: 44px; }
+/* homepage: role chips and the popular-guides slider */
 .slider-head { display: flex; justify-content: flex-end; margin: -6px 0 10px; }
 .rm-arrows { display: flex; gap: 8px; }
 .rm-arrows button { width: 42px; height: 42px; border-radius: 50%; border: 1.5px solid var(--line); background: var(--paper); color: var(--ink);
@@ -398,68 +502,17 @@ ROADMAP_CSS = r'''
 .slide-row::-webkit-scrollbar { display: none; }
 .slide-row > * { flex: 0 0 290px; scroll-snap-align: start; }
 .slide-row:focus-visible { outline: 2px solid var(--rust); outline-offset: 4px; border-radius: 12px; }
-.rm-path { list-style: none; margin: 0; padding: 0; position: relative; }
-.rm-path::before { content: ""; position: absolute; left: 19px; top: 20px; bottom: 20px; width: 4px; border-radius: 4px; background: var(--tile);
-  background-image: repeating-linear-gradient(180deg, rgba(255,255,255,.35) 0 6px, transparent 6px 14px); }
-.rm-step { position: relative; display: flex; gap: 18px; padding: 0 0 18px; scroll-margin-top: 96px; }
-.rm-node { position: relative; z-index: 1; flex-shrink: 0; width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center;
-  font: 700 15px var(--sans); background: var(--cream); border: 3px solid var(--tile); color: var(--accent); }
-.rm-step[data-state="done"] .rm-node { background: var(--olive); border-color: var(--olive); color: #fff; font-size: 0; }
-.rm-step[data-state="done"] .rm-node::after { content: "✓"; font-size: 18px; }
-.rm-step.is-next .rm-node { background: var(--tile); color: #fff; box-shadow: 0 0 0 5px var(--tint); }
-.rm-body { position: relative; flex: 1; min-width: 0; background: var(--paper); border-radius: 20px; padding: 0 22px 18px; box-shadow: var(--shadow); overflow: hidden; }
-.rm-strip { display: block; height: 10px; margin: 0 -22px 14px; background: var(--tile);
-  background-image: radial-gradient(circle at 6px 5px, rgba(255,255,255,.35) 2px, transparent 2.5px); background-size: 14px 10px; }
-.rm-step.is-next .rm-body { box-shadow: 0 0 0 2px var(--tile), var(--shadow); }
-.rm-top { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; justify-content: space-between; }
-.rm-body h3 { margin: 10px 0 6px; font-size: 20px; line-height: 1.25; }
-.rm-status { font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; padding: 4px 10px; border-radius: 999px;
-  background: var(--sand); color: var(--muted); }
-.rm-step[data-state="progress"] .rm-status { background: var(--tint); color: var(--accent); }
-.rm-step[data-state="done"] .rm-status { background: var(--olive); color: #fff; }
-.rm-meta { font-size: 13.5px; color: var(--muted); }
-.rm-body > p { margin: 6px 0; font-size: 15.5px; }
-.rm-details { margin: 10px 0 4px; }
-.rm-details summary { cursor: pointer; font-weight: 700; color: var(--rust); }
-.rm-groups { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 22px; margin-top: 6px; }
-.rm-group h4 { margin: 10px 0 4px; font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
-.rm-group ul { list-style: none; margin: 0; padding: 0; }
-.rm-group li { margin: 6px 0; line-height: 1.35; font-size: 15px; }
-.rm-group li small { display: block; color: var(--muted); font-size: 12.5px; }
-.rm-done { margin-top: 10px; font: 700 12px var(--sans); letter-spacing: .08em; text-transform: uppercase; padding: 9px 16px; border-radius: 999px;
-  border: 1.5px solid var(--line); background: var(--cream); color: var(--ink); cursor: pointer; }
-.rm-done:hover, .rm-done:focus-visible { border-color: var(--rust); }
-.rm-done[aria-pressed="true"] { background: var(--olive); border-color: var(--olive); color: #fff; }
-.rm-hero-band { height: 14px; background: var(--tile); background-image: radial-gradient(circle at 7px 7px, rgba(255,255,255,.3) 2.5px, transparent 3px);
-  background-size: 18px 14px; margin: -22px 0 22px; }
-.rm-resume { margin: 40px 0 0; display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; justify-content: space-between;
-  background: var(--sand); border-radius: 20px; padding: 18px 24px; }
-.rm-resume p { margin: 0; max-width: 620px; }
-.rm-related h2 { font-size: 28px; margin: 40px 0 14px; }
-.rm-cards, .rm-hubgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
-.rm-card, .rm-hubcard { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 0 20px 18px; background: var(--paper);
-  border-radius: 20px; text-decoration: none; color: var(--ink); box-shadow: var(--shadow); overflow: hidden; transition: transform .16s ease, box-shadow .16s ease; }
-.rm-card:hover, .rm-hubcard:hover { transform: translateY(-3px); box-shadow: 0 18px 36px rgba(47,38,25,.14); }
-.rm-card .rm-strip, .rm-hubcard .rm-strip { margin-bottom: 8px; }
-.rm-levels { display: flex; gap: 4px; margin-bottom: 4px; }
-.rm-levels i { flex: 1; height: 5px; border-radius: 3px; background: var(--tile); }
-
-.rm-card span, .rm-hubcard span { color: var(--muted); font-size: 15px; }
-.rm-hubcard strong, .rm-card strong { font-size: 19px; line-height: 1.25; }
-.rm-hubcard small { font-size: 11.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
-.rm-hubcard .dash-track { margin-top: auto; }
-.rm-hubcard em { font-style: normal; font-size: 13.5px; font-weight: 600; color: var(--muted); }
-.rm-hubcard.is-started em { color: var(--rust); }
-.rm-hub-h { font-size: 28px; margin: 36px 0 14px; }
-.rm-how { margin-top: 36px; }
-.rm-home-all { margin: 8px 0 0; display: flex; flex-wrap: wrap; gap: 10px; }
 .rm-chips { display: flex; flex-wrap: wrap; gap: 10px; }
 .rm-chips a { display: inline-flex; align-items: center; gap: 6px; padding: 11px 18px; border-radius: 999px; background: var(--paper); border: 1px solid var(--line);
   color: var(--ink); text-decoration: none; font-weight: 600; }
 .rm-chips a:hover { border-color: var(--rust); }
 .rm-chips .rm-chip-all { background: var(--rust); border-color: var(--rust); color: #fff; }
-@media (max-width: 900px) { .rm-cards, .rm-hubgrid { grid-template-columns: 1fr 1fr; } .rm-intro-grid, .rm-groups { grid-template-columns: 1fr; } }
-@media (max-width: 600px) { .rm-cards, .rm-hubgrid { grid-template-columns: 1fr; } .slide-row > * { flex-basis: 82vw; }
-  .rm-lede { font-size: 17px; } .rm-pill { font-size: 22px; }
-  .rm-step { gap: 10px; } .rm-node { width: 34px; height: 34px; font-size: 13px; } .rm-path::before { left: 15px; } .rm-body { padding: 0 16px 14px; } .rm-strip { margin: 0 -16px 12px; } }
+/* colour strip still used by the challenge cards */
+.rm-strip { display: block; height: 10px; margin: 0 -20px 14px; background: var(--tile);
+  background-image: radial-gradient(circle at 6px 5px, rgba(255,255,255,.35) 2px, transparent 2.5px); background-size: 14px 10px; }
+@media (max-width: 900px) { .rm-intro-grid, .rm-groups { grid-template-columns: 1fr; } }
+@media (max-width: 600px) { .slide-row > * { flex-basis: 82vw; } .rm-lede { font-size: 17px; }
+  .rm-step { gap: 10px; } .rm-node { width: 34px; height: 34px; font-size: 13px; } .rm-path::before { left: 15px; }
+  .rm-body { padding: 0 16px 16px; } .rm-body > .strip { margin: 0 -16px 12px; } .rm-progress, .rm-box { padding: 18px; }
+  .rm-filter { overflow-x: auto; flex-wrap: nowrap; padding-bottom: 4px; } .rm-filter button { flex-shrink: 0; } }
 '''
