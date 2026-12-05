@@ -269,7 +269,7 @@
     // the image path is made relative so it loads (and downloads) from this site, including test copies
     return { url: meta('og:url', true), title: meta('og:title', true), desc: meta('og:description', true),
              img: meta('og:image', true).replace(/^https:\/\/mitechshots\.com\//, ''),
-             kind: d.k, label: d.l, tech: d.c, tags: d.g, hook: d.h, cta: d.a };
+             kind: d.k, label: d.l, tech: d.c, tags: d.g, hook: d.h, cta: d.a, key: d.p };
   }
 
   // analytics: one GoatCounter event per action, path = action/detail/technology/page (public page path only)
@@ -431,31 +431,128 @@
     ta.focus(); ta.setSelectionRange(0, 0); ta.scrollTop = 0;
   }
 
-  // ---- feedback at the end of the page
-  var FB = 'mt_feedback_v1';
+  // ---- feedback ("Was this helpful?"): shared vote counts from the feedback API (tools/feedback-worker, Cloudflare D1).
+  // The database is the only source of the counts; this browser remembers just an anonymous id and its own last vote.
+  var FB = 'mt_feedback_v1', FB_API = 'https://mitechshots-feedback.mitechshots.workers.dev', fbState = {}, fbViews = {};
   function fbGet() { try { return JSON.parse(localStorage.getItem(FB)) || {}; } catch (e) { return {}; } }
+  function fbRemember(id, v) { var all = fbGet(); if (v) all[id] = v; else delete all[id]; try { localStorage.setItem(FB, JSON.stringify(all)); } catch (e) {} }
+  function fbId(info) { return info.key === 'home' ? 'homepage' : info.key; }
+  function visitorId() {
+    var v; try { v = localStorage.getItem('mt_vid'); } catch (e) {}
+    if (!v || !/^[A-Za-z0-9_-]{16,64}$/.test(v)) {
+      var a = new Uint8Array(16); (window.crypto || window.msCrypto).getRandomValues(a);
+      v = btoa(String.fromCharCode.apply(null, a)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      try { localStorage.setItem('mt_vid', v); } catch (e) {}
+    }
+    return v;
+  }
+  // signed in: the Clerk session token lets the server count the vote against the account
+  function fbHeaders(post) {
+    var h = post ? { 'Content-Type': 'application/json' } : {};
+    try {
+      if (window.Clerk && window.Clerk.session && window.Clerk.session.getToken)
+        return window.Clerk.session.getToken().then(function (t) { if (t) h.Authorization = 'Bearer ' + t; return h; }, function () { return h; });
+    } catch (e) {}
+    return Promise.resolve(h);
+  }
+  function fbPaint(id) { (fbViews[id] || []).forEach(function (f) { f(); }); }
+  function fbLoad(id) {
+    if (fbState[id]) return;
+    var s = fbState[id] = { up: 0, down: 0, mine: null, ready: false, failed: false, busy: false, msg: '', err: false };
+    fbHeaders(false).then(function (h) {
+      return fetch(FB_API + '/v1/feedback?id=' + encodeURIComponent(id) + '&vid=' + visitorId(), { headers: h, cache: 'no-store' });
+    }).then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
+      .then(function (d) { if (s.busy) return; s.up = d.up; s.down = d.down; s.mine = d.mine; s.ready = true; s.failed = false; fbRemember(id, d.mine); fbPaint(id); })
+      .catch(function () { s.failed = true; fbPaint(id); });
+  }
+  function fbVote(id, v, info) {
+    var s = fbState[id];
+    if (!s || s.busy) return;
+    var prev = { up: s.up, down: s.down, mine: s.mine }, next = s.mine === v ? null : v;   // the same button again removes the vote
+    // optimistic update, rolled back below if the server does not confirm it
+    if (s.mine) s[s.mine] = Math.max(0, s[s.mine] - 1);
+    if (next) s[next]++;
+    s.mine = next; s.busy = true; s.msg = 'Saving…'; s.err = false; fbPaint(id);
+    fbHeaders(true).then(function (h) {
+      return fetch(FB_API + '/v1/feedback', { method: 'POST', headers: h, cache: 'no-store', body: JSON.stringify({ id: id, vote: next, vid: visitorId() }) });
+    }).then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
+      .then(function (d) {
+        s.up = d.up; s.down = d.down; s.mine = d.mine; s.ready = true; s.failed = false; s.busy = false; s.err = false;
+        s.msg = !d.mine ? 'Your vote was removed.' : d.mine === 'up' ? 'Thanks! Glad it helped.' : 'Thanks for telling us. We use this to decide what to improve first.';
+        fbRemember(id, d.mine); fbPaint(id);
+        if (d.mine) track('feedback/' + d.mine, info);
+      })
+      .catch(function (e) {
+        s.up = prev.up; s.down = prev.down; s.mine = prev.mine; s.busy = false; s.err = true; s.retry = v;
+        s.msg = e && e.message === '429' ? 'Too many votes in a short time. Please wait a minute, then try again.'
+                                        : 'Your vote could not be saved. Please try again.';
+        fbPaint(id);
+      });
+  }
+  // the Yes / No buttons with their counts; several on one page with the same id stay in step
+  function feedback(info, id, opts) {
+    opts = opts || {};
+    id = id || fbId(info);
+    var el = document.createElement('div');
+    el.className = 'sh-fb' + (opts.compact ? ' sh-fb-c' : '');
+    el.innerHTML = (opts.heading === false ? '' : '<div class="sh-h" role="heading" aria-level="2">Was this content helpful?</div>') +
+      (opts.label ? '<span class="sh-fb-l">' + esc(opts.label) + '</span>' : '') +
+      '<button type="button" class="sh-b" data-fb="up" aria-pressed="false">' + IC.up + '<span>Yes</span><span class="sh-n" hidden></span></button>' +
+      '<button type="button" class="sh-b" data-fb="down" aria-pressed="false">' + IC.down + '<span>No</span><span class="sh-n" hidden></span></button>' +
+      '<p class="sh-fb-msg" aria-live="polite"></p>';
+    var msg = el.querySelector('.sh-fb-msg');
+    if (!FB_API) {        // no feedback API configured (local copies): buttons work, but nothing claims to be saved centrally
+      var was = fbGet()[id];
+      Array.prototype.forEach.call(el.querySelectorAll('[data-fb]'), function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-fb') === was)); });
+      el.addEventListener('click', function (e) {
+        var b = e.target.closest('[data-fb]'); if (!b) return;
+        fbRemember(id, b.getAttribute('data-fb'));
+        Array.prototype.forEach.call(el.querySelectorAll('[data-fb]'), function (x) { x.setAttribute('aria-pressed', String(x === b)); });
+        msg.textContent = 'Vote counts are not available on this copy of the site.';
+      });
+      return el;
+    }
+    function paint() {
+      var s = fbState[id];
+      ['up', 'down'].forEach(function (k) {
+        var b = el.querySelector('[data-fb="' + k + '"]'), n = b.querySelector('.sh-n');
+        b.setAttribute('aria-pressed', String(s.mine === k));
+        b.disabled = s.busy;
+        n.hidden = !s.ready;
+        n.textContent = s.ready ? s[k] : '';
+        b.setAttribute('aria-label', (k === 'up' ? 'Yes, helpful' : 'No, not helpful') +
+          (s.ready ? ': ' + s[k] + (s[k] === 1 ? ' vote' : ' votes') : '') + (s.mine === k ? ' (your vote, select again to remove it)' : ''));
+      });
+      msg.textContent = s.msg || (s.failed && !s.ready ? 'Vote counts could not be loaded right now.' : '');
+      msg.classList.toggle('is-err', !!s.err);
+      if (s.err) {
+        var r = document.createElement('button');
+        r.type = 'button'; r.className = 'sh-retry'; r.textContent = 'Try again';
+        r.addEventListener('click', function () { fbVote(id, s.retry, info); });
+        msg.appendChild(document.createTextNode(' ')); msg.appendChild(r);
+      }
+    }
+    (fbViews[id] = fbViews[id] || []).push(paint);
+    fbLoad(id);
+    paint();
+    el.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-fb]');
+      if (b && !b.disabled) fbVote(id, b.getAttribute('data-fb'), info);
+    });
+    return el;
+  }
+
+  // ---- feedback and sharing block at the end of the page
   function endBlock(info) {
     var el = document.createElement('section');
     el.className = 'sh-end';
     el.setAttribute('aria-label', 'Feedback and sharing');
-    var was = fbGet()[pagePath(info.url)];
-    el.innerHTML = '<div class="sh-fb"><div class="sh-h" role="heading" aria-level="2">Was this content helpful?</div>' +
-      '<button type="button" class="sh-b" data-fb="up" aria-pressed="' + (was === 'up') + '">' + IC.up + 'Yes</button>' +
-      '<button type="button" class="sh-b" data-fb="down" aria-pressed="' + (was === 'down') + '">' + IC.down + 'No</button>' +
-      '<p class="sh-fb-msg" aria-live="polite">' + (was ? 'Thanks for your feedback.' : '') + '</p></div>' +
-      '<div class="sh-end-share"><p>Found this useful? Share it with your network.</p></div>';
-    el.querySelector('.sh-end-share').appendChild(bar(info, { label: false }));
-    el.querySelector('.sh-fb').addEventListener('click', function (e) {
-      var b = e.target.closest('[data-fb]');
-      if (!b) return;
-      var v = b.getAttribute('data-fb'), all = fbGet(), p = pagePath(info.url);
-      if (all[p] === v) return;
-      all[p] = v;
-      try { localStorage.setItem(FB, JSON.stringify(all)); } catch (x) {}
-      Array.prototype.forEach.call(el.querySelectorAll('[data-fb]'), function (x) { x.setAttribute('aria-pressed', String(x === b)); });
-      el.querySelector('.sh-fb-msg').textContent = v === 'up' ? 'Thanks! Glad it helped.' : 'Thanks for telling us. We use this to decide what to improve first.';
-      track('feedback/' + v, info);
-    });
+    el.appendChild(feedback(info));
+    var sh = document.createElement('div');
+    sh.className = 'sh-end-share';
+    sh.innerHTML = '<p>Found this useful? Share it with your network.</p>';
+    sh.appendChild(bar(info, { label: false }));
+    el.appendChild(sh);
     return el;
   }
 
@@ -526,7 +623,8 @@
     if (guide) sectionButtons(info);
   }
 
-  window.MTShare = { bar: bar, dialog: dialog, links: links, post: post, copy: copy, toast: toast, track: track, withUtm: withUtm };
+  window.MTShare = { bar: bar, dialog: dialog, links: links, post: post, copy: copy, toast: toast, track: track, withUtm: withUtm,
+                     feedback: feedback };
   function start() {
     referral();
     place();

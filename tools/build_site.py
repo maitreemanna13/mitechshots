@@ -1822,6 +1822,10 @@ _missing = [pg for pg in _share_pages if pg not in SHARE_CARDS]
 assert not _missing, 'pages without share metadata: ' + ', '.join(_missing[:10])
 _cards = [SHARE_CARDS[pg] for pg in _share_pages]
 share.render_cards(ROOT, _cards + [SHARE_CARDS[pg] for pg, _ in TS_SCHEDULED])   # scheduled Tech Shots: cards ready, not listed
+# valid feedback content ids for the feedback API (tools/feedback-worker): id -> [content type, technology]
+_fb_ids = {('homepage' if c['key'] == 'home' else c['key']): [c['kind'], c['tech']]
+           for c in _cards + [SHARE_CARDS[pg] for pg, _ in TS_SCHEDULED]}
+write('assets/feedback-ids.json', json.dumps(_fb_ids, ensure_ascii=False, sort_keys=True, separators=(',', ':')))
 _cat = share.catalog(_cards, {pg: git_date(src) for pg, src in _share_src.items()})
 write('assets/share-catalog.json', _cat)
 _pm_doc = head(f'Content promotion · {SITE}', 'Share MiTechShots pages: preview cards, suggested posts and direct links.',

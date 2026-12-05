@@ -480,7 +480,7 @@ TECHSHOT_JS = r'''
       if (q.a.indexOf(v) > -1) l.classList.add('is-right'); else if (mine.indexOf(v) > -1) l.classList.add('is-wrong');
     });
     card.querySelector('.ts-actions').hidden = true;
-    var bm = !!qc().bm[q.id], fb = (function () { try { return JSON.parse(localStorage.getItem('mt_ts_fb') || '{}')[q.id]; } catch (e) { return null; } })();
+    var bm = !!qc().bm[q.id];
     var s = stats();
     var out = card.querySelector('.ts-out');
     out.innerHTML =
@@ -490,14 +490,16 @@ TECHSHOT_JS = r'''
       (q.pn ? '<div class="ts-pnote"><p class="ts-lbl">In production</p><p>' + esc(q.pn) + '</p></div>' : '') +
       (q.art ? '<p class="ts-rel"><a href="' + q.art.u + '" data-ts="related">Related guide: ' + esc(q.art.t) + ' <span aria-hidden="true">→</span></a></p>' : '') +
       '<div class="ts-tools"><button type="button" class="ts-tool" data-ts="bm" aria-pressed="' + bm + '">' + (bm ? '★ Bookmarked' : '☆ Bookmark') + '</button>' +
-      '<span class="ts-fbk" role="group" aria-label="Was this question useful?"><span>Useful?</span>' +
-      '<button type="button" class="ts-tool" data-ts="fb" data-v="up" aria-pressed="' + (fb === 'up') + '">Yes</button>' +
-      '<button type="button" class="ts-tool" data-ts="fb" data-v="down" aria-pressed="' + (fb === 'down') + '">No</button></span>' +
+      '<span class="ts-fbk" role="group" aria-label="Was this question useful?"></span>' +
       (day ? '' : '<a class="ts-tool" href="' + x.u + '">Question page</a>') + '</div>' +
       '<div class="ts-qshare"></div>' +
       '<p class="ts-you">Your Tech Shots: <strong>' + s.n + '</strong> answered · <strong>' + s.streak + '</strong>-day streak · <strong>' + s.pct + '%</strong> correct. ' +
       '<a href="my-learning.html#quizzes">See your progress</a></p>';
-    if (window.MTShare) { var b = window.MTShare.bar(qInfo(x)); b.classList.add('ts-sbar'); out.querySelector('.ts-qshare').appendChild(b); }
+    if (window.MTShare) {
+      var b = window.MTShare.bar(qInfo(x)); b.classList.add('ts-sbar'); out.querySelector('.ts-qshare').appendChild(b);
+      // shared vote counts, under the same id as this day's page (feedback API, see share.py)
+      if (window.MTShare.feedback) out.querySelector('.ts-fbk').appendChild(window.MTShare.feedback(qInfo(x), 'daily-tech-shots-' + x.d, { heading: false, label: 'Useful?', compact: true }));
+    }
     if (fresh) {
       var f = out.querySelector('.qc-fb'); if (f) f.focus({ preventScroll: true });
       // day pages: the MiResumeBuilder banner (resume_promo.py) appears with the result, as on quizzes
@@ -530,14 +532,6 @@ TECHSHOT_JS = r'''
         if (P) P.qcUpdate(function (s) { if (s.bm[q.id]) delete s.bm[q.id]; else s.bm[q.id] = Date.now(); });
         var on = !!qc().bm[q.id]; b.setAttribute('aria-pressed', String(on)); b.textContent = on ? '★ Bookmarked' : '☆ Bookmark';
         if (on) count('techshot/bookmark/' + tk + '/' + q.id);
-      } else if (k === 'fb') {
-        var v = b.getAttribute('data-v'), all = {};
-        try { all = JSON.parse(localStorage.getItem('mt_ts_fb') || '{}'); } catch (er) {}
-        if (all[q.id] === v) return;
-        all[q.id] = v; try { localStorage.setItem('mt_ts_fb', JSON.stringify(all)); } catch (er) {}
-        Array.prototype.forEach.call(card.querySelectorAll('[data-ts=fb]'), function (x2) { x2.setAttribute('aria-pressed', String(x2 === b)); });
-        count('techshot/feedback/' + v + '/' + q.id);
-        if (window.MTShare) window.MTShare.toast('Thanks for the feedback.');
       } else if (k === 'related') count('techshot/related-click/' + tk + '/' + q.id);
     });
   }

@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=Fraunces:opsz,wght,SOFT@9..144,600..800,0..100&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/site.css?v=2982ad07aa">
+<link rel="stylesheet" href="assets/site.css?v=a6b7696d8a">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23a9471f'/%3E%3Ctext x='16' y='23' font-family='Georgia' font-weight='700' font-size='19' fill='%23f6ede1' text-anchor='middle'%3EM%3C/text%3E%3C/svg%3E">
 <link rel="canonical" href="https://mitechshots.com/promote/">
 <meta property="og:type" content="website">
@@ -31,7 +31,7 @@
 <meta name="robots" content="noindex">
 <script>window.goatcounter = { endpoint: "https://mitechshots.goatcounter.com/count" };</script>
 <script async src="https://gc.zgo.at/count.js"></script>
-<script>window.MT_AUTH = {"key": "pk_test_aHVtb3JvdXMtamVubmV0LTI5MTEuY2xlcmsuYWNjb3VudHMuZGV2JA", "free": 0};</script><script src="assets/auth.js?v=2982ad07aa" defer></script>
+<script>window.MT_AUTH = {"key": "pk_test_aHVtb3JvdXMtamVubmV0LTI5MTEuY2xlcmsuYWNjb3VudHMuZGV2JA", "free": 0};</script><script src="assets/auth.js?v=a6b7696d8a" defer></script>
 </head>
 <body data-track="interview">
 <a class="skip" href="promote/#main">Skip to content</a>
@@ -87,8 +87,55 @@
         <li>Settings (on or off, page types, headlines, button text, links, preview image) are in <code>tools/resume_promo.py</code>; change them and rebuild.</li>
       </ul>
     </section>
+    <section class="pm-stats" id="pm-fb" aria-labelledby="pm-fb-h" data-api="https://mitechshots-feedback.mitechshots.workers.dev">
+      <h2 class="display" id="pm-fb-h">Feedback votes</h2>
+      <p>“Was this helpful?” votes as stored in the feedback database (one vote per visitor per page), read live.</p>
+      <div id="pm-fb-out"><p>Loading…</p></div>
+    </section>
   </div>
 </main>
+<script>
+/* promotion page: live feedback counts from the feedback API (aggregates only; no visitor data is returned) */
+(function () {
+  var box = document.getElementById('pm-fb'), out = document.getElementById('pm-fb-out'), api = box && box.getAttribute('data-api');
+  if (!api) return;
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  Promise.all([fetch(api + '/v1/stats', { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); }),
+               fetch('assets/share-catalog.json', { cache: 'no-store' }).then(function (r) { return r.json(); }).catch(function () { return []; })])
+  .then(function (res) {
+    var items = res[0].items, names = {};
+    res[1].forEach(function (c) { var k = (c.i || '').split('/').pop().replace(/\.png$/, ''); names[k === 'home' ? 'homepage' : k] = { t: c.t, u: c.u, k: c.k }; });
+    if (!items.length) { out.innerHTML = '<p>No votes have been stored yet.</p>'; return; }
+    var up = 0, down = 0, byType = {}, byTech = {};
+    items.forEach(function (x) {
+      up += x.up; down += x.down;
+      var t = (names[x.id] && names[x.id].k) || x.type, g = x.tech || 'Other';
+      byType[t] = byType[t] || [0, 0]; byType[t][0] += x.up; byType[t][1] += x.down;
+      byTech[g] = byTech[g] || [0, 0]; byTech[g][0] += x.up; byTech[g][1] += x.down;
+    });
+    function group(title, o) {
+      return '<h3>' + title + '</h3><table class="pm-fbt"><thead><tr><th scope="col">' + title.split(' ').pop() + '</th><th scope="col">Yes</th><th scope="col">No</th></tr></thead><tbody>' +
+        Object.keys(o).sort(function (a, b) { return (o[b][0] + o[b][1]) - (o[a][0] + o[a][1]); }).map(function (k) {
+          return '<tr><td>' + esc(k) + '</td><td>' + o[k][0] + '</td><td>' + o[k][1] + '</td></tr>'; }).join('') + '</tbody></table>';
+    }
+    out.innerHTML = '<p><strong>' + (up + down) + '</strong> votes on <strong>' + items.length + '</strong> pages: <strong>' + up + '</strong> yes, <strong>' + down + '</strong> no. ' +
+      'Read at ' + esc(new Date(res[0].at).toLocaleString()) + '.</p>' +
+      '<h3>By page</h3><table class="pm-fbt"><thead><tr><th scope="col">Page</th><th scope="col">Type</th><th scope="col">Yes</th><th scope="col">No</th><th scope="col">Comments</th><th scope="col">Last vote</th></tr></thead><tbody>' +
+      items.map(function (x) {
+        var n = names[x.id];
+        return '<tr><td>' + (n ? '<a href="' + esc(n.u || '/') + '">' + esc(n.t) + '</a>' : esc(x.id)) + '<br><small>' + esc(x.id) + '</small></td><td>' + esc(n ? n.k : x.type) +
+          '</td><td>' + x.up + '</td><td>' + x.down + '</td><td>' + x.comments + '</td><td>' + esc((x.last || '').slice(0, 16).replace('T', ' ')) + '</td></tr>';
+      }).join('') + '</tbody></table>' + group('By content type', byType) + group('By technology', byTech);
+  }).catch(function (e) { out.innerHTML = '<p>The feedback counts could not be loaded (' + esc(e.message) + ').</p>'; });
+})();
+</script>
+<style>
+.pm-fbt { width: 100%; border-collapse: collapse; margin: 6px 0 14px; font-size: 15px; }
+.pm-fbt th, .pm-fbt td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.pm-fbt td:nth-child(n+2), .pm-fbt th:nth-child(n+2) { white-space: nowrap; }
+.pm-fbt small { color: var(--muted); }
+#pm-fb h3 { font-size: 18px; margin: 16px 0 4px; }
+</style>
 <footer class="site-footer">
   <div class="container">
     <div class="grid">
@@ -104,7 +151,7 @@
     <small><span>© 2026 MiTechShots</span><span>Built for learners preparing for data and AI roles</span></small>
   </div>
 </footer>
-<script src="assets/progress.js?v=2982ad07aa" defer></script>
-<script src="assets/site.js?v=2982ad07aa" defer></script>
+<script src="assets/progress.js?v=a6b7696d8a" defer></script>
+<script src="assets/site.js?v=a6b7696d8a" defer></script>
 </body>
 </html>

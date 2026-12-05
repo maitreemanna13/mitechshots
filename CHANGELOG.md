@@ -3,7 +3,21 @@
 Work for the "completely free learning platform" brief happens on the branch `feature/free-learning-platform`.
 Nothing on this branch is live until the owner approves a deploy.
 
-## Unreleased (feature/home-refine)
+## Unreleased (feature/home-refine): feedback votes fix
+
+### Fixed: "Was this helpful?" votes were never shared
+- **Root cause:** the site had no backend. Votes were saved only in each visitor's own browser (localStorage) and sent as a GoatCounter event. No shared count existed, and none was fetched or shown, so other visitors' likes could never appear.
+- **Fix:** a new free Cloudflare Worker and D1 database (`tools/feedback-worker/`).
+  - One vote per visitor (or signed-in account) per page, written atomically.
+  - Live counts on every page's Yes/No buttons.
+  - Change or remove a vote.
+  - "Thanks" appears only after the server confirms the save. Failures roll back and offer "Try again".
+  - Rate limits and an allow-list of content ids (`assets/feedback-ids.json`).
+  - `/` and `/index.html` share the id `homepage`.
+- **Also:** the Tech Shot "Useful?" buttons now use the same shared counts as their day page. The Promote page has a live "Feedback votes" table by page, type and technology.
+- **Deployed:** the Worker runs at `https://mitechshots-feedback.mitechshots.workers.dev` (D1 database `mitechshots-feedback`). Votes are accepted once this site build, which includes `assets/feedback-ids.json`, is live.
+
+## Earlier (feature/home-refine)
 
 ### Added: Daily Tech Shot (`tools/techshots.py`, `tools/build_techshots.py`)
 - **Home page section** after the hero:
