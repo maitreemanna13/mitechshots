@@ -913,6 +913,10 @@ import site_nav
 SITE_CSS += site_nav.NAV_CSS
 SITE_JS += site_nav.NAV_JS
 GUIDE_JS += site_nav.NAV_JS
+import share
+SITE_CSS += share.SHARE_CSS + share.PROMOTE_CSS
+SITE_JS += share.SHARE_JS + share.PROMOTE_JS
+GUIDE_JS += share.SHARE_JS
 ASSET_V = hashlib.md5((SITE_CSS + SITE_JS + AUTH_JS + GUIDE_JS + PROGRESS_JS).encode('utf-8')).hexdigest()[:10]
 
 def my_link(current=False):
@@ -937,16 +941,28 @@ def git_date(f):
         _GIT_DATES[f] = d or datetime.date.today().isoformat()
     return _GIT_DATES[f]
 
-def social_meta(title, desc, page, kind='website'):
-    """Open Graph + Twitter card tags, with the site-wide share image (assets/og-image.png, 1200x630)."""
+SHARE_CARDS = {}        # page -> share.info(), for the social cards, the share buttons and the promotion page
+TRACK_SLUGS = {t['slug'] for t in TRACKS}
+
+def social_meta(title, desc, page, kind='website', share_on=True):
+    """Open Graph + Twitter card tags. Public pages get their own 1200x630 card (assets/og/<key>.png, see share.py);
+    private or redirect pages use the site-wide image and get no share buttons."""
     t, d = esc_attr(title), esc_attr(desc)
-    img = f'{BASE_URL}{OG_IMAGE}'
+    if share_on:
+        c = share.info(page, title, desc, TRACK_SLUGS)
+        SHARE_CARDS[page] = c
+        img, alt = f'{BASE_URL}{c["img"]}', esc_attr(f'{c["title"]}: {c["cat"]} on {SITE}')
+        extra = f'<meta name="mt-share" content="{esc_attr(share.meta_json(c))}">\n'
+    else:
+        img, alt, extra = f'{BASE_URL}{OG_IMAGE}', OG_IMAGE_ALT, ''
     return (f'<meta property="og:type" content="{kind}">\n<meta property="og:site_name" content="{SITE}">\n'
             f'<meta property="og:title" content="{t}">\n<meta property="og:description" content="{d}">\n'
             f'<meta property="og:url" content="{BASE_URL}{page}">\n<meta property="og:locale" content="en_GB">\n'
             f'<meta property="og:image" content="{img}">\n<meta property="og:image:width" content="1200">\n'
-            f'<meta property="og:image:height" content="630">\n<meta property="og:image:alt" content="{OG_IMAGE_ALT}">\n'
-            f'<meta name="twitter:card" content="summary_large_image">\n<meta name="twitter:image" content="{img}">\n')
+            f'<meta property="og:image:height" content="630">\n<meta property="og:image:alt" content="{alt}">\n'
+            f'<meta name="twitter:card" content="summary_large_image">\n<meta name="twitter:title" content="{t}">\n'
+            f'<meta name="twitter:description" content="{d}">\n<meta name="twitter:image" content="{img}">\n'
+            f'<meta name="twitter:image:alt" content="{alt}">\n' + extra)
 
 OG_IMAGE = 'assets/og-image.png'
 OG_IMAGE_ALT = 'MiTechShots: data engineering, cloud and AI study guides and interview practice'
@@ -979,7 +995,8 @@ def guide_ld(g):
     return ld(art) + ld(crumbs)
 
 def head(title, desc, extra='', page='', ld_html=''):
-    canonical = f'<link rel="canonical" href="{BASE_URL}{page}">\n' + social_meta(title, desc, page) + ld_html
+    public = 'noindex' not in extra and 'http-equiv="refresh"' not in extra
+    canonical = f'<link rel="canonical" href="{BASE_URL}{page}">\n' + social_meta(title, desc, page, share_on=public) + ld_html
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -1386,7 +1403,7 @@ def guide_css(t):
   </style>
 """
     i = css.rindex('  </style>')
-    return css[:i] + site_nav.NAV_CSS + css[i:]
+    return css[:i] + site_nav.NAV_CSS + share.SHARE_CSS + css[i:]
 
 def guide_nav(t, f=''):
     nav, tools = main_nav()
@@ -1498,7 +1515,7 @@ def theme_guide(g):
     # the page script swaps in this template as the whole document, so it needs its own title and description
     tpl = re.sub(r'\n<title>[^<]*</title>\n<meta name="description" content="[^"]*">', '', tpl)
     # each tag is inserted as "\n<tag>" and removed the same way, so rebuilding leaves the file unchanged
-    tpl = re.sub(r'\n<meta (?:property="og:|name="twitter:)[^>]*>', '', tpl)
+    tpl = re.sub(r'\n<meta (?:property="og:|name="twitter:|name="mt-share")[^>]*>', '', tpl)
     tpl = re.sub(r'\n<script type="application/ld\+json">.*?</script>', '', tpl, flags=re.S)
     tpl = tpl.replace('<html>', '<html lang="en">', 1)
     tags =''.join('\n' + line for line in (social_meta(title, desc, url(f), 'article') + guide_ld(g)).strip().split('\n'))
@@ -1520,7 +1537,7 @@ def theme_guide(g):
     # canonical URL
     outer_a = re.sub(r'\n  <link rel="canonical" href="[^"]*">', '', outer_a)
     outer_a = outer_a.replace('</title>', f'</title>\n  <link rel="canonical" href="{BASE_URL}{url(f)}">', 1)
-    outer_a = re.sub(r'(?:\n  <meta (?:property="og:|name="twitter:)[^>]*>)+', '', outer_a)
+    outer_a = re.sub(r'(?:\n  <meta (?:property="og:|name="twitter:|name="mt-share")[^>]*>)+', '', outer_a)
     outer_a = re.sub(r'\n  <script type="application/ld\+json">.*?</script>', '', outer_a, flags=re.S)
     head_tags = ''.join('\n  ' + line for line in (social_meta(title, desc, url(f), 'article') + guide_ld(g)).strip().split('\n'))
     outer_a = outer_a.replace(f'<link rel="canonical" href="{BASE_URL}{url(f)}">',
@@ -1699,6 +1716,22 @@ def build_404():
     return re.sub(r'(\s(?:href|src)=")(?!https?:|/|#|mailto:|data:|javascript:)', r'\1/', doc)
 
 write('404.html', build_404())
+
+# ---------------------------------------------------------------- sharing: promotion page, social cards, catalog
+PROMOTE = 'promote/'
+_share_pages = [''] + [f"{t['slug']}.html" for t in TRACKS] + [url(g[0]) for g in GUIDES] + [pg for pg, _ in QPAGES]
+_share_src = dict(zip(_share_pages, ['index.html'] + [f"{t['slug']}.html" for t in TRACKS] + [g[0] for g in GUIDES] + [src for _, src in QPAGES]))
+_missing = [pg for pg in _share_pages if pg not in SHARE_CARDS]
+assert not _missing, 'pages without share metadata: ' + ', '.join(_missing[:10])
+_cards = [SHARE_CARDS[pg] for pg in _share_pages]
+share.render_cards(ROOT, _cards)
+_cat = share.catalog(_cards, {pg: git_date(src) for pg, src in _share_src.items()})
+write('assets/share-catalog.json', _cat)
+_pm_doc = head(f'Content promotion · {SITE}', 'Share MiTechShots pages: preview cards, suggested posts and direct links.',
+               '<meta name="robots" content="noindex">\n', page=PROMOTE) + \
+    f'\n<body data-track="interview">\n{header()}{share.promote_body(len(_cards), hashlib.md5(_cat.encode("utf-8")).hexdigest()[:10])}\n{footer()}'
+_pm_doc = _pm_doc.replace('<head>\n', '<head>\n<base href="/">\n', 1).replace('href="#main"', f'href="{PROMOTE}#main"')
+write(PROMOTE + 'index.html', _pm_doc)
 import datetime
 today = datetime.date.today().isoformat()
 pages = [''] + [f"{t['slug']}.html" for t in TRACKS] + [url(g[0]) for g in GUIDES]

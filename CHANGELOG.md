@@ -3,6 +3,53 @@
 Work for the "completely free learning platform" brief happens on the branch `feature/free-learning-platform`.
 Nothing on this branch is live until the owner approves a deploy.
 
+## Unreleased (feature/content-sharing)
+
+### Added: a social preview for every public page
+- Each of the 178 public pages has its own 1200x630 card in `assets/og/`, for example `assets/og/spark-databricks-reference.png`.
+  - The card shows the logo, the page title, the technology and page type, a one-line summary, an icon and "100% free · no sign-up".
+  - Long titles shrink and wrap so they are never cut off.
+- **How the cards are made:**
+  - `tools/og_render.mjs` draws them in headless Edge, using the site's own fonts (stored in `tools/og-fonts/`) and colours.
+  - The build runs it automatically and only redraws cards whose content changed. It needs no npm packages and no paid service.
+  - If Edge is not available, the page keeps the site-wide image instead of a broken link.
+- **Meta tags in the HTML itself,** not added by JavaScript:
+  - `og:image`, `og:image:alt`, `twitter:title`, `twitter:description`, `twitter:image` and `twitter:image:alt` for every page.
+  - The existing canonical, `og:title`, `og:description` and `og:url` are kept.
+- My learning, the 404 page and the promotion page keep the site-wide image and get no share buttons.
+
+### Added: share buttons on every public page
+- **Below the title and description:** LinkedIn, WhatsApp and Copy link.
+  - A **More** menu holds X, Facebook, Telegram, Reddit, Email and "Create a LinkedIn post".
+  - On guides the buttons sit next to Bookmark.
+  - On phones the buttons show icons only, and a native **Share** button appears where the device supports it.
+- **At the end of every page:** "Was this content helpful?" with Yes and No, then "Found this useful? Share it with your network."
+- **Section links on guides:** a link icon beside each section heading copies or shares a link straight to that section.
+- **Share links carry UTM tags,** so visits from them show as campaigns in GoatCounter: `utm_source=<platform>&utm_medium=social&utm_campaign=share`.
+- Only the platforms' public share URLs are used. No social account needs to be connected, and nothing is posted automatically.
+
+### Added: post generator
+- "Create a LinkedIn post" opens a dialog with the preview card, an editable suggested post, the direct link, and buttons to:
+  - copy the text and open LinkedIn;
+  - copy the post text;
+  - copy the link;
+  - download the image;
+  - share on other platforms.
+- The suggested post is built from fixed templates using the page's own title, description and technology hashtags. No AI is used.
+- LinkedIn does not let other sites fill in the text of a post, so the text is copied for the visitor to paste.
+
+### Added: content promotion page (`/promote/`)
+- Search all 178 public pages and filter them by technology and page type, newest first or A to Z.
+- Each page shows its preview card and has buttons to write a post, copy the link, download the image or open LinkedIn.
+- The page is `noindex`, not in the sitemap and not linked from the site. It shows public content only.
+
+### Added: analytics (GoatCounter events, no personal data)
+- `share/<platform>/<technology>/<page>`: a click on a share button. A click does not prove that a post was published.
+- `share/copy-link`, `share/copy-post`, `share/image-download` and `share/linkedin-post`.
+- `feedback/up` and `feedback/down`, per page.
+- `referral/new` and `referral/returning`, per source and page, for visits that arrive from a shared link.
+- `referral/engaged`: the visitor was still on the page after 30 seconds.
+
 ## Unreleased (feature/nav-quiz-cert-centres)
 
 ### Changed: navigation

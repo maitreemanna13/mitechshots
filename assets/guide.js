@@ -241,3 +241,294 @@
     if (h.indexOf('#') < 0 && h.replace(/index\.html$/, '') === here) a.setAttribute('aria-current', 'page');
   });
 })();
+
+/* sharing, post generator and feedback (share.py): public page URLs only, nothing about the visitor */
+(function () {
+  if (window.MTShare) return;
+  var SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">';
+  var IC = {
+    li: '<svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4.98 3.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5zM3 9h4v12H3zM9 9h3.8v1.7h.1c.5-1 1.8-2 3.8-2 4 0 4.8 2.6 4.8 6V21h-4v-5.6c0-1.3 0-3-1.9-3s-2.1 1.4-2.1 2.9V21H9z"/></svg>',
+    wa: SVG + '<path d="M20.5 11.8a8.5 8.5 0 0 1-12.6 7.4L3.5 20.5l1.3-4.3A8.5 8.5 0 1 1 20.5 11.8z"/><path d="M9.2 8.6c-.3 2.9 3.2 6.4 6.2 6.2l.8-1.5-1.9-1-.9.8c-.9-.4-2-1.5-2.4-2.4l.8-.9-1-1.9z"/></svg>',
+    link: SVG + '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>',
+    share: SVG + '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>',
+    more: SVG + '<path d="M6 9l6 6 6-6"/></svg>',
+    up: SVG + '<path d="M7 10v11H3V10z"/><path d="M7 10l4-8a3 3 0 0 1 3 3v4h5.5a2 2 0 0 1 2 2.3l-1.4 8A2 2 0 0 1 18.1 21H7"/></svg>',
+    down: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="transform: rotate(180deg)"><path d="M7 10v11H3V10z"/><path d="M7 10l4-8a3 3 0 0 1 3 3v4h5.5a2 2 0 0 1 2 2.3l-1.4 8A2 2 0 0 1 18.1 21H7"/></svg>',
+    post: SVG + '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>'
+  };
+  var canNative = !!navigator.share && window.matchMedia && matchMedia('(pointer: coarse)').matches;
+
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function meta(n, prop) { var m = document.querySelector('meta[' + (prop ? 'property' : 'name') + '="' + n + '"]'); return m ? m.getAttribute('content') : ''; }
+
+  // the current page, from its own head tags (the same ones social networks read)
+  function pageInfo() {
+    var raw = meta('mt-share');
+    if (!raw) return null;
+    var d; try { d = JSON.parse(raw); } catch (e) { return null; }
+    // the image path is made relative so it loads (and downloads) from this site, including test copies
+    return { url: meta('og:url', true), title: meta('og:title', true), desc: meta('og:description', true),
+             img: meta('og:image', true).replace(/^https:\/\/mitechshots\.com\//, ''),
+             kind: d.k, label: d.l, tech: d.c, tags: d.g, hook: d.h, cta: d.a };
+  }
+
+  // analytics: one GoatCounter event per action, path = action/detail/technology/page (public page path only)
+  function count(path, title) {
+    var tries = 0;
+    (function go() {
+      if (window.goatcounter && window.goatcounter.count) {
+        try { window.goatcounter.count({ path: path, title: title || path, event: true }); } catch (e) {}
+      } else if (tries++ < 20) setTimeout(go, 500);
+    })();
+  }
+  function pagePath(u) { try { return new URL(u).pathname; } catch (e) { return location.pathname; } }
+  function track(action, info, hash) {
+    count(action + '/' + (info.tech || 'other').replace(/\s+/g, '-').toLowerCase() + pagePath(info.url) + (hash || ''), action);
+  }
+
+  function withUtm(u, source, medium, hash) {
+    return u + (u.indexOf('?') < 0 ? '?' : '&') + 'utm_source=' + source + '&utm_medium=' + (medium || 'social') + '&utm_campaign=share' + (hash || '');
+  }
+  function links(info, hash) {
+    var e = encodeURIComponent, t = info.title;
+    function u(src, med) { return e(withUtm(info.url, src, med, hash)); }
+    return {
+      linkedin: 'https://www.linkedin.com/sharing/share-offsite/?url=' + u('linkedin'),
+      whatsapp: 'https://wa.me/?text=' + e(t + ' ' + withUtm(info.url, 'whatsapp', 'social', hash)),
+      x: 'https://twitter.com/intent/tweet?url=' + u('x') + '&text=' + e(t),
+      facebook: 'https://www.facebook.com/sharer/sharer.php?u=' + u('facebook'),
+      telegram: 'https://t.me/share/url?url=' + u('telegram') + '&text=' + e(t),
+      reddit: 'https://www.reddit.com/submit?url=' + u('reddit') + '&title=' + e(t),
+      email: 'mailto:?subject=' + e(t) + '&body=' + e((info.desc ? info.desc + '\n\n' : '') + withUtm(info.url, 'email', 'email', hash))
+    };
+  }
+  function post(info) {
+    return info.hook + '\n\n' + info.desc + '\n\n' + info.cta + '\n\n' + withUtm(info.url, 'linkedin') + '\n\n' + info.tags;
+  }
+
+  var toastT;
+  function toast(msg, extra) {
+    var el = document.querySelector('.sh-toast');
+    if (!el) { el = document.createElement('div'); el.className = 'sh-toast'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
+    el.innerHTML = esc(msg) + (extra || '');
+    el.hidden = false;
+    clearTimeout(toastT); toastT = setTimeout(function () { el.hidden = true; }, 5000);
+  }
+  function copy(text) {
+    if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
+    return new Promise(function (ok, bad) {
+      var ta = document.createElement('textarea'); ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy') ? ok() : bad(); } catch (e) { bad(e); }
+      ta.remove();
+    });
+  }
+  function copyLink(info, hash, msg) {
+    var link = withUtm(info.url, 'copy', 'share', hash);
+    copy(link).then(function () { toast(msg || 'Link copied'); }, function () { toast('Copy this link: ' + info.url + (hash || '')); });
+    track('share/copy-link', info, hash);
+  }
+  function nativeShare(info, hash) {
+    track('share/native', info, hash);
+    return navigator.share({ title: info.title, text: info.desc, url: withUtm(info.url, 'native', 'share', hash) }).catch(function () {});
+  }
+
+  // ---- the button bar
+  var menuId = 0;
+  function bar(info, opts) {
+    opts = opts || {};
+    var L = links(info), id = 'sh-menu-' + (++menuId);
+    var el = document.createElement('div');
+    el.className = 'sh-bar';
+    el.setAttribute('role', 'group');
+    el.setAttribute('aria-label', 'Share this page');
+    el.innerHTML = (opts.label === false ? '' : '<span class="sh-lbl">Share</span>') +
+      (canNative ? '<button type="button" class="sh-b sh-native" data-sh="native">' + IC.share + '<span class="sh-t">Share</span></button>' : '') +
+      '<a class="sh-b sh-pri" data-sh="linkedin" href="' + esc(L.linkedin) + '" target="_blank" rel="noopener" aria-label="Share on LinkedIn">' + IC.li + '<span class="sh-t">LinkedIn</span></a>' +
+      '<a class="sh-b" data-sh="whatsapp" href="' + esc(L.whatsapp) + '" target="_blank" rel="noopener" aria-label="Share on WhatsApp">' + IC.wa + '<span class="sh-t">WhatsApp</span></a>' +
+      '<button type="button" class="sh-b" data-sh="copy" aria-label="Copy link">' + IC.link + '<span class="sh-t">Copy link</span></button>' +
+      '<div class="sh-more"><button type="button" class="sh-b" aria-expanded="false" aria-haspopup="true" aria-controls="' + id + '">' +
+      '<span class="sh-t">More</span>' + IC.more + '</button><div class="sh-menu" id="' + id + '" hidden>' +
+      '<button type="button" data-sh="post">Create a LinkedIn post…</button><hr>' +
+      ['x', 'facebook', 'telegram', 'reddit', 'email'].map(function (k) {
+        var name = { x: 'X (Twitter)', facebook: 'Facebook', telegram: 'Telegram', reddit: 'Reddit', email: 'Email' }[k];
+        return '<a data-sh="' + k + '" href="' + esc(L[k]) + '"' + (k === 'email' ? '' : ' target="_blank" rel="noopener"') + '>' + name + '</a>';
+      }).join('') + (navigator.share && !canNative ? '<button type="button" data-sh="native">More apps…</button>' : '') + '</div></div>';
+    var moreBtn = el.querySelector('.sh-more > button'), menu = el.querySelector('.sh-menu');
+    function close(focus) { menu.hidden = true; moreBtn.setAttribute('aria-expanded', 'false'); if (focus) moreBtn.focus(); }
+    moreBtn.addEventListener('click', function () {
+      var open = menu.hidden;
+      menu.hidden = !open; moreBtn.setAttribute('aria-expanded', String(open));
+      if (open) { var f = menu.querySelector('a, button'); if (f) f.focus(); }
+    });
+    menu.addEventListener('keydown', function (e) {
+      var items = Array.prototype.slice.call(menu.querySelectorAll('a, button')), i = items.indexOf(document.activeElement);
+      if (e.key === 'Escape') { e.preventDefault(); close(true); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length].focus(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
+    });
+    document.addEventListener('click', function (e) { if (!menu.hidden && !el.querySelector('.sh-more').contains(e.target)) close(false); });
+    el.addEventListener('click', function (e) {
+      var a = e.target.closest('[data-sh]');
+      if (!a) return;
+      var k = a.getAttribute('data-sh');
+      if (k === 'copy') { copyLink(info); return; }
+      if (k === 'native') { e.preventDefault(); close(false); nativeShare(info); return; }
+      if (k === 'post') { close(false); dialog(info); return; }
+      track('share/' + k, info);     // a click, not a confirmed post
+      if (k !== 'linkedin' && k !== 'whatsapp') close(false);
+    });
+    return el;
+  }
+
+  // ---- post generator
+  function dialog(info) {
+    var dlg = document.getElementById('sh-dlg');
+    if (!dlg) {
+      dlg = document.createElement('dialog');
+      dlg.id = 'sh-dlg'; dlg.className = 'sh-dlg';
+      dlg.setAttribute('aria-labelledby', 'sh-dlg-h');
+      document.body.appendChild(dlg);
+      dlg.addEventListener('click', function (e) { if (e.target === dlg) dlg.close(); });
+    }
+    var L = links(info), text = post(info), file = (info.img || '').split('/').pop();
+    dlg.innerHTML = '<div class="sh-dlg-in"><div class="sh-dlg-top"><h2 id="sh-dlg-h">Share this ' + esc((info.label || 'page').toLowerCase()) + '</h2>' +
+      '<button type="button" class="sh-x" aria-label="Close">×</button></div>' +
+      '<div class="sh-card"><img src="' + esc(info.img) + '" alt="Social preview: ' + esc(info.title) + '" width="1200" height="630">' +
+      '<div><small>mitechshots.com</small><strong>' + esc(info.title) + '</strong><span>' + esc(info.desc) + '</span></div></div>' +
+      '<label for="sh-post">Suggested post (edit it as you like)</label><textarea id="sh-post">' + esc(text) + '</textarea>' +
+      '<label for="sh-url">Direct link</label><div class="sh-url"><input id="sh-url" readonly value="' + esc(info.url) + '">' +
+      '<button type="button" class="sh-b" data-a="link">' + IC.link + 'Copy link</button></div>' +
+      '<div class="sh-acts"><button type="button" class="sh-b sh-pri" data-a="li">' + IC.li + 'Copy text and open LinkedIn</button>' +
+      '<button type="button" class="sh-b" data-a="text">Copy post text</button>' +
+      '<a class="sh-b" data-a="img" href="' + esc(info.img) + '" download="' + esc(file) + '">Download image</a></div>' +
+      '<p class="sh-note">LinkedIn does not let other sites fill in your post, so the text is copied for you to paste. Nothing is posted until you press Post on LinkedIn.</p>' +
+      '<div class="sh-more-row"></div></div>';
+    var row = dlg.querySelector('.sh-more-row'), b = bar(info, { label: false });
+    b.querySelector('[data-sh="post"]').remove(); b.querySelector('.sh-menu hr').remove();
+    b.setAttribute('aria-label', 'Share on other platforms');
+    row.appendChild(b);
+    var ta = dlg.querySelector('#sh-post');
+    dlg.querySelector('.sh-x').onclick = function () { dlg.close(); };
+    dlg.querySelector('.sh-acts').addEventListener('click', function (e) {
+      var a = e.target.closest('[data-a]');
+      if (!a) return;
+      var k = a.getAttribute('data-a');
+      if (k === 'text') { copy(ta.value).then(function () { toast('Post text copied'); }); track('share/copy-post', info); }
+      if (k === 'img') track('share/image-download', info);
+      if (k === 'li') {
+        copy(ta.value).then(function () { toast('Post text copied. Paste it into LinkedIn.'); }, function () {});
+        window.open(L.linkedin, '_blank', 'noopener');
+        track('share/linkedin-post', info);
+      }
+    });
+    dlg.querySelector('[data-a="link"]').onclick = function () { copyLink(info); };
+    if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', '');
+    ta.focus(); ta.setSelectionRange(0, 0); ta.scrollTop = 0;
+  }
+
+  // ---- feedback at the end of the page
+  var FB = 'mt_feedback_v1';
+  function fbGet() { try { return JSON.parse(localStorage.getItem(FB)) || {}; } catch (e) { return {}; } }
+  function endBlock(info) {
+    var el = document.createElement('section');
+    el.className = 'sh-end';
+    el.setAttribute('aria-label', 'Feedback and sharing');
+    var was = fbGet()[pagePath(info.url)];
+    el.innerHTML = '<div class="sh-fb"><h2>Was this content helpful?</h2>' +
+      '<button type="button" class="sh-b" data-fb="up" aria-pressed="' + (was === 'up') + '">' + IC.up + 'Yes</button>' +
+      '<button type="button" class="sh-b" data-fb="down" aria-pressed="' + (was === 'down') + '">' + IC.down + 'No</button>' +
+      '<p class="sh-fb-msg" aria-live="polite">' + (was ? 'Thanks for your feedback.' : '') + '</p></div>' +
+      '<div class="sh-end-share"><p>Found this useful? Share it with your network.</p></div>';
+    el.querySelector('.sh-end-share').appendChild(bar(info, { label: false }));
+    el.querySelector('.sh-fb').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-fb]');
+      if (!b) return;
+      var v = b.getAttribute('data-fb'), all = fbGet(), p = pagePath(info.url);
+      if (all[p] === v) return;
+      all[p] = v;
+      try { localStorage.setItem(FB, JSON.stringify(all)); } catch (x) {}
+      Array.prototype.forEach.call(el.querySelectorAll('[data-fb]'), function (x) { x.setAttribute('aria-pressed', String(x === b)); });
+      el.querySelector('.sh-fb-msg').textContent = v === 'up' ? 'Thanks! Glad it helped.' : 'Thanks for telling us. We use this to decide what to improve first.';
+      track('feedback/' + v, info);
+    });
+    return el;
+  }
+
+  // ---- section links (guides): copy or share a link to one heading
+  function sectionButtons(info) {
+    Array.prototype.forEach.call(document.querySelectorAll('doc-page h2[id], doc-page h3[id]'), function (h) {
+      if (h.querySelector('.sh-sec')) return;
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'sh-sec';
+      b.setAttribute('aria-label', 'Link to this section: ' + h.textContent.trim());
+      b.innerHTML = IC.link;
+      b.addEventListener('click', function (e) {
+        e.preventDefault(); e.stopPropagation();
+        var hash = '#' + h.id, sec = { url: info.url, title: h.textContent.trim() + ' · ' + info.title, desc: info.desc, tech: info.tech };
+        if (canNative) { nativeShare(sec, hash); return; }
+        var L = links(sec, hash);
+        copyLink(sec, hash, 'Link to this section copied');
+        var t = document.querySelector('.sh-toast');
+        if (t) t.innerHTML += '<a href="' + esc(L.linkedin) + '" target="_blank" rel="noopener">LinkedIn</a><a href="' + esc(L.whatsapp) + '" target="_blank" rel="noopener">WhatsApp</a>';
+      });
+      h.appendChild(b);
+    });
+  }
+
+  // ---- visits that arrive from a shared link (counted once per page view, no identifiers)
+  function referral() {
+    var q = new URLSearchParams(location.search), src = q.get('utm_source'), med = q.get('utm_medium') || '';
+    var seen = null; try { seen = localStorage.getItem('mt_seen'); localStorage.setItem('mt_seen', '1'); } catch (e) {}
+    if (!src || !/^(social|share|email)$/.test(med)) return;
+    src = src.replace(/[^a-z0-9-]/gi, '').slice(0, 20).toLowerCase();
+    count('referral/' + (seen ? 'returning' : 'new') + '/' + src + location.pathname, 'referral');
+    var engaged = false;
+    setTimeout(function () {
+      if (!engaged && document.visibilityState === 'visible') { engaged = true; count('referral/engaged/' + src + location.pathname, 'referral engaged'); }
+    }, 30000);
+  }
+
+  // ---- placement
+  function place() {
+    var info = pageInfo();
+    if (!info) return;
+    var guide = document.querySelector('doc-page');
+    if (!document.querySelector('.sh-top')) {
+      var top = bar(info); top.classList.add('sh-top');
+      var metaEl = document.getElementById('mt-meta');
+      if (guide && metaEl) metaEl.appendChild(top);
+      else if (!guide) {
+        // below the title and its description: skip decorative marks (aria-hidden svg), then take one paragraph
+        var h1 = document.querySelector('main h1');
+        if (h1) {
+          var after = h1, n = h1.nextElementSibling;
+          while (n && n.tagName.toLowerCase() === 'svg' && n.getAttribute('aria-hidden') === 'true') { after = n; n = n.nextElementSibling; }
+          if (n && n.tagName === 'P') after = n;
+          after.parentNode.insertBefore(top, after.nextSibling);
+        }
+      }
+    }
+    if (!document.querySelector('.sh-end')) {
+      var host = guide || (function () {
+        var m = document.querySelector('main'); if (!m) return null;
+        var kids = Array.prototype.filter.call(m.children, function (c) { return c.classList.contains('container') || c.tagName === 'SECTION'; });
+        var last = kids[kids.length - 1];
+        if (last && last.tagName === 'SECTION') last = last.querySelector('.container') || last;
+        return last || m;
+      })();
+      if (host) host.appendChild(endBlock(info));
+    }
+    if (guide) sectionButtons(info);
+  }
+
+  window.MTShare = { bar: bar, dialog: dialog, links: links, post: post, copy: copy, toast: toast, track: track, withUtm: withUtm };
+  function start() {
+    referral();
+    place();
+    if (document.querySelector('doc-page') || !document.querySelector('main')) {   // guides render late and may re-render
+      [500, 1300, 3100, 6000].forEach(function (t) { setTimeout(place, t); });
+    }
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+})();
