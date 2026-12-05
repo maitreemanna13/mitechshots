@@ -3,7 +3,37 @@
 Work for the "completely free learning platform" brief happens on the branch `feature/free-learning-platform`.
 Nothing on this branch is live until the owner approves a deploy.
 
-## Unreleased (feature/resume-builder-promo)
+## Unreleased (feature/home-refine)
+
+### Added: Daily Tech Shot (`tools/techshots.py`, `tools/build_techshots.py`)
+- **Home page section** after the hero:
+  - Question of the Day with options, a submit button, the result, the answer, the explanation, a production note, the related guide, a bookmark, feedback and share buttons.
+  - Today's Technical Insight with its image, reading time, "Read full article" and share buttons.
+  - A "Missed a Tech Shot?" carousel, newest first.
+- **Pages:**
+  - `daily-tech-shots/` is the archive, with search, filters (technology, type, difficulty, month) and "Load more".
+  - Each day has its own page at `daily-tech-shots/<date>/`.
+  - Each original article has its own page at `daily-tech-shots/<slug>/`.
+  - Only published days are listed or included in the sitemap. Share previews never show the answer.
+- **Scheduling:**
+  - Content publishes daily at 06:00 Asia/Kolkata. The browser picks the newest published entry, so new days appear without a rebuild (the schedule is built 60 days ahead).
+  - Edit the schedule with `SCHEDULE` overrides (draft, scheduled, archived). View it with `python tools/techshots.py list|calendar`.
+  - `MT_NOW` (build) and `?ts_now=` (browser) simulate a different time for testing.
+- **Progress:**
+  - Answers are saved in the browser (`qc.tsd`) and count in the quiz history, accuracy, results by technology, weak topics and bookmarks.
+  - My learning shows the number answered, the streak and accuracy.
+- **Analytics:** GoatCounter `techshot/...` events: view, attempt, correct or wrong, bookmark, feedback, insight-click, related-click, carousel-click, archive-filter.
+- **Share types:** "Question of the Day" (`dailyq`) and "Tech Shot" (`post`). Share links keep a guide section's `#anchor`.
+
+### Changed: home page
+- Content is narrower (1240px) and centred.
+- Track tiles are a 4-column grid, with an 8th tile for Certifications.
+- Popular guide cards are compact, with reading time and difficulty.
+- A new "Recently published" section is ordered by first-commit date.
+- The MiResumeBuilder banner now also appears on the home page.
+- The out-of-date "Free" text in the stats band is corrected.
+
+## Earlier (feature/resume-builder-promo)
 
 ### Added: MiResumeBuilder banner (`tools/resume_promo.py`)
 - **Where it appears:**

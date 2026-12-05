@@ -396,6 +396,23 @@
           esc(n.text).replace(/\n/g, '<br>') + '</p></div><button type="button" class="dash-x" data-delnote="' + esc(n.id) + '">Delete</button></li>';
       }).join('') + '</ul>' : '') + '</section>';
 
+    // ---- Daily Tech Shot (build_techshots.py): answered days, streak in India time (the publishing time zone), accuracy
+    var tsr = qc.tsd || {}, tsk = Object.keys(tsr);
+    if (tsk.length) {
+      var tsOk = tsk.filter(function (k) { return tsr[k].ok; }).length, tsToday;
+      try { tsToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); }
+      catch (e) { tsToday = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10); }
+      var tsPrev = function (x) { var t = new Date(x + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() - 1); return t.toISOString().slice(0, 10); };
+      var tsS = 0, tsD = tsr[tsToday] ? tsToday : tsPrev(tsToday);
+      while (tsr[tsD]) { tsS++; tsD = tsPrev(tsD); }
+      html += '<section class="dash-sec" id="tech-shots"><h2 class="display">Daily Tech Shot</h2><div class="dash-stats dash-stats-3">' +
+        stat(tsk.length, tsk.length === 1 ? 'Tech Shot answered' : 'Tech Shots answered', 'Questions of the Day') +
+        stat(tsS, 'day streak', tsr[tsToday] ? 'Today\'s is done' : 'Answer today\'s to keep it going') +
+        stat(Math.round(100 * tsOk / tsk.length) + '%', 'correct', tsOk + ' of ' + tsk.length + ' right first time') + '</div>' +
+        '<p class="dash-muted"><a href="index.html#daily-tech-shot">Today\'s Tech Shot</a> · <a href="daily-tech-shots/">Every Tech Shot</a>. ' +
+        'Results by technology and weak topics are included in the quiz results below.</p></section>';
+    }
+
     // ---- quiz centre results
     if (qc.h.length || Object.keys(qc.bm).length) {
       var hs = qc.h, okAll = 0, nAll = 0, techs = {}, tops = {}, techName = {};
@@ -410,7 +427,7 @@
       var last = hs.slice(-10), weakT = Object.keys(tops).filter(function (k) { return tops[k][1] >= 2 && tops[k][0] / tops[k][1] < 0.6; })
         .sort(function (a, b) { return tops[a][0] / tops[a][1] - tops[b][0] / tops[b][1]; });
       var mocks = hs.filter(function (h) { return h.ctx.indexOf('cert-') === 0 && h.mode === 'timed'; }).slice(-5).reverse();
-      var ctxLink = function (c) { return c.indexOf('cert-') === 0 ? 'certifications/' + c.slice(5) + '/#practice' : 'quizzes/' + (c === 'daily' || c === 'weekly' ? 'mixed' : c) + '/'; };
+      var ctxLink = function (c) { return c === 'techshot' ? 'daily-tech-shots/' : c.indexOf('cert-') === 0 ? 'certifications/' + c.slice(5) + '/#practice' : 'quizzes/' + (c === 'daily' || c === 'weekly' ? 'mixed' : c) + '/'; };
       html += '<section class="dash-sec" id="quizzes"><h2 class="display">Quiz results</h2>' +
         '<div class="dash-stats dash-stats-3">' + stat(hs.length, hs.length === 1 ? 'quiz attempt' : 'quiz attempts', nAll + ' questions answered') +
         stat(nAll ? Math.round(100 * okAll / nAll) + '%' : '–', 'accuracy', 'Across every attempt') +
@@ -1751,6 +1768,304 @@
   }
 })();
 
+/* Daily Tech Shot (build_techshots.py): today's question and insight, the "missed" carousel, the archive and day pages */
+(function () {
+  var P = window.MT_P;
+  var home = document.getElementById('ts-home'), arch = document.getElementById('ts-arch'), day = document.getElementById('ts-day');
+  if (!home && !arch && !day) return;
+  var TZ = 'Asia/Kolkata', BASE = 'https://mitechshots.com/';
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function plain(h) { var d = document.createElement('div'); d.innerHTML = h; return (d.textContent || '').replace(/\s+/g, ' ').trim(); }
+  function clip(s, n) { return s.length <= n ? s : s.slice(0, n - 1).replace(/\s+\S*$/, '') + '…'; }
+  // "YYYY-MM-DD HH:MM" in the publishing time zone (Intl does the conversion, daylight saving included)
+  function nowStamp() {
+    var o = /[?&]ts_now=([0-9T:-]+)/.exec(location.search);
+    if (o) return o[1].replace('T', ' ');
+    try {
+      var p = {};
+      new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+        .formatToParts(new Date()).forEach(function (x) { p[x.type] = x.value; });
+      return p.year + '-' + p.month + '-' + p.day + ' ' + p.hour + ':' + p.minute;
+    } catch (e) { var d = new Date(Date.now() + 330 * 60000); return d.toISOString().slice(0, 16).replace('T', ' '); }
+  }
+  var NOW = nowStamp(), TODAY = NOW.slice(0, 10);
+  function isPub(x) { return x.st !== 'archived' && (x.d + ' ' + x.t) <= NOW; }
+  var MON = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  var DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  function dt(d) { var a = d.split('-'); return new Date(Date.UTC(+a[0], +a[1] - 1, +a[2])); }
+  function longDate(d) { var x = dt(d); return DAYS[x.getUTCDay()] + ', ' + x.getUTCDate() + ' ' + MON[x.getUTCMonth()] + ' ' + x.getUTCFullYear(); }
+  function shortDate(d) { var x = dt(d); return x.getUTCDate() + ' ' + MON[x.getUTCMonth()].slice(0, 3) + ' ' + x.getUTCFullYear(); }
+  function addDays(d, n) { var x = dt(d); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); }
+  function count(path) {
+    var tries = 0;
+    (function go() {
+      if (window.goatcounter && window.goatcounter.count) { try { window.goatcounter.count({ path: path, title: path, event: true }); } catch (e) {} }
+      else if (tries++ < 20) setTimeout(go, 500);
+    })();
+  }
+  function slug(s) { return String(s).toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''); }
+  var TYPES = { question: 'Question of the Day', insight: 'Insight', post: 'Article', challenge: 'Challenge' };
+  var QTYPES = { single: 'Single choice', multi: 'Multiple answers', tf: 'True or false', code: 'Code output', sql: 'SQL interpretation', scenario: 'Production scenario', design: 'Architecture decision' };
+  function secsLabel(s) { return s <= 75 ? 'About 1 minute' : 'About ' + Math.round(s / 60) + ' minutes'; }
+  function same(a, b) { return a.length === b.length && a.every(function (v) { return b.indexOf(v) > -1; }); }
+  function qc() { return P ? P.qc() : { tsd: {}, bm: {} }; }
+  function tsd() { return qc().tsd || {}; }
+
+  // ---- your Tech Shot record: answered days, streak (consecutive days up to today), accuracy
+  function stats() {
+    var r = tsd(), days = Object.keys(r), ok = 0, streak = 0, d = r[TODAY] ? TODAY : addDays(TODAY, -1);
+    days.forEach(function (k) { ok += r[k].ok ? 1 : 0; });
+    while (r[d]) { streak++; d = addDays(d, -1); }
+    return { n: days.length, ok: ok, streak: streak, pct: days.length ? Math.round(100 * ok / days.length) : 0 };
+  }
+
+  // ---- share info for the share bar (share.py): the question page never shows the answer in its preview
+  function qInfo(x) {
+    return { url: BASE + x.u, title: x.q.tech + ' question of the day: ' + x.q.topic, desc: clip(plain(x.q.q), 150),
+             img: x.img,
+             kind: 'dailyq', label: 'Question of the Day', tech: x.q.tech, tags: '#' + slug(x.q.tech).replace(/-/g, '') + ' #DataEngineering #TechShot #MiTechShots',
+             hook: 'Can you answer this ' + x.q.tech + ' question? ' + clip(plain(x.q.q), 160), cta: 'Answer it for free on MiTechShots.' };
+  }
+  function iInfo(x) {
+    var u = x.i.u.split('#');
+    return { url: BASE + u[0], hash: u[1] ? '#' + u[1] : '', title: x.i.title, desc: x.i.desc, img: x.i.img, kind: 'post', label: 'Tech Shot',
+             tech: x.i.tech, tags: '#' + slug(x.i.tech).replace(/-/g, '') + ' #DataEngineering #TechShot #MiTechShots',
+             hook: "Today's Tech Shot: " + x.i.title + '.', cta: 'Read it for free on MiTechShots.' };
+  }
+
+  // ---- question card
+  function qCard(x, label) {
+    var q = x.q, multi = q.type === 'multi';
+    var opts = q.o.map(function (o, i) {
+      return '<label class="qc-opt' + (q.mono ? ' qc-mono' : '') + '"><input type="' + (multi ? 'checkbox' : 'radio') + '" name="ts-o-' + x.d + '" value="' + i + '"><span>' + esc(o) + '</span></label>';
+    }).join('');
+    return '<article class="ts-card ts-q" data-d="' + x.d + '" aria-labelledby="ts-qt-' + x.d + '">' +
+      '<p class="ts-kick"><span class="ts-label">Question of the Day</span><span class="ts-when">' + esc(label) + '</span></p>' +
+      '<p class="ts-chips"><span class="chip">' + esc(q.tech) + '</span><span class="chip ts-lv">' + q.level + '</span><span class="chip">' + (QTYPES[q.type] || q.type) + '</span><span class="chip">' + secsLabel(q.secs) + '</span></p>' +
+      '<h3 class="ts-qtext" id="ts-qt-' + x.d + '">' + q.q + '</h3>' +
+      (q.code ? '<pre class="qc-code"><code>' + esc(q.code) + '</code></pre>' : '') +
+      (multi ? '<p class="qc-hint">Select all that apply.</p>' : '') +
+      '<fieldset class="qc-opts" aria-labelledby="ts-qt-' + x.d + '">' + opts + '</fieldset>' +
+      '<div class="ts-actions"><button type="button" class="btn btn-rust" data-ts="submit" disabled>Submit answer</button></div><div class="ts-out"></div></article>';
+  }
+  function iCard(x, label) {
+    var i = x.i;
+    return '<article class="ts-card ts-i" data-d="' + x.d + '">' +
+      '<a class="ts-img" href="' + i.u + '" tabindex="-1" aria-hidden="true"><img src="' + i.img + '" alt="" width="1200" height="630" loading="lazy"></a>' +
+      '<p class="ts-kick"><span class="ts-label">' + (label === 'Today' ? 'Today&#39;s Technical Insight' : 'Technical Insight') + '</span><span class="ts-when">' + esc(label) + '</span></p>' +
+      '<p class="ts-chips"><span class="chip">' + esc(i.tech) + '</span><span class="chip">' + i.min + ' min read</span>' + (i.lv ? '<span class="chip">' + i.lv + '</span>' : '') +
+      '<span class="chip">' + TYPES[i.type] + '</span></p>' +
+      '<h3 class="ts-ititle"><a href="' + i.u + '" data-ts="read">' + esc(i.title) + '</a></h3>' +
+      '<p class="ts-desc">' + esc(i.desc) + '</p><p class="ts-from">' + esc(i.from) + ' · <time datetime="' + x.d + '">' + longDate(x.d) + '</time></p>' +
+      '<div class="ts-iact"><a class="btn btn-rust" href="' + i.u + '" data-ts="read">Read full article <span aria-hidden="true">→</span></a></div>' +
+      '<div class="ts-share"></div></article>';
+  }
+
+  // the answered state: result, correct answer, explanation, production note, related guide, bookmark, feedback, share
+  function showResult(card, x, rec, fresh) {
+    var q = x.q, ok = !!rec.ok, mine = rec.a || [];
+    Array.prototype.forEach.call(card.querySelectorAll('.qc-opt'), function (l) {
+      var inp = l.querySelector('input'), v = +inp.value;
+      inp.disabled = true; inp.checked = mine.indexOf(v) > -1;
+      if (q.a.indexOf(v) > -1) l.classList.add('is-right'); else if (mine.indexOf(v) > -1) l.classList.add('is-wrong');
+    });
+    card.querySelector('.ts-actions').hidden = true;
+    var bm = !!qc().bm[q.id], fb = (function () { try { return JSON.parse(localStorage.getItem('mt_ts_fb') || '{}')[q.id]; } catch (e) { return null; } })();
+    var s = stats();
+    var out = card.querySelector('.ts-out');
+    out.innerHTML =
+      '<div class="qc-fb ' + (ok ? 'is-right' : 'is-wrong') + '" role="status" tabindex="-1"><strong>' + (ok ? 'Correct.' : 'Not quite.') + '</strong> ' +
+      'The answer: ' + q.a.map(function (a) { return esc(q.o[a]); }).join('; ') + '.</div>' +
+      '<div class="ts-x"><p class="ts-lbl">Why</p>' + q.x + '</div>' +
+      (q.pn ? '<div class="ts-pnote"><p class="ts-lbl">In production</p><p>' + esc(q.pn) + '</p></div>' : '') +
+      (q.art ? '<p class="ts-rel"><a href="' + q.art.u + '" data-ts="related">Related guide: ' + esc(q.art.t) + ' <span aria-hidden="true">→</span></a></p>' : '') +
+      '<div class="ts-tools"><button type="button" class="ts-tool" data-ts="bm" aria-pressed="' + bm + '">' + (bm ? '★ Bookmarked' : '☆ Bookmark') + '</button>' +
+      '<span class="ts-fbk" role="group" aria-label="Was this question useful?"><span>Useful?</span>' +
+      '<button type="button" class="ts-tool" data-ts="fb" data-v="up" aria-pressed="' + (fb === 'up') + '">Yes</button>' +
+      '<button type="button" class="ts-tool" data-ts="fb" data-v="down" aria-pressed="' + (fb === 'down') + '">No</button></span>' +
+      (day ? '' : '<a class="ts-tool" href="' + x.u + '">Question page</a>') + '</div>' +
+      '<div class="ts-qshare"></div>' +
+      '<p class="ts-you">Your Tech Shots: <strong>' + s.n + '</strong> answered · <strong>' + s.streak + '</strong>-day streak · <strong>' + s.pct + '%</strong> correct. ' +
+      '<a href="my-learning.html#quizzes">See your progress</a></p>';
+    if (window.MTShare) { var b = window.MTShare.bar(qInfo(x)); b.classList.add('ts-sbar'); out.querySelector('.ts-qshare').appendChild(b); }
+    if (fresh) {
+      var f = out.querySelector('.qc-fb'); if (f) f.focus({ preventScroll: true });
+      // day pages: the MiResumeBuilder banner (resume_promo.py) appears with the result, as on quizzes
+      if (day) { try { document.dispatchEvent(new CustomEvent('mt:quiz-result', { detail: { el: out } })); } catch (e) {} }
+    }
+  }
+  function bindQ(card, x) {
+    var q = x.q, btn = card.querySelector('[data-ts=submit]'), t0 = Date.now();
+    var rec = tsd()[x.d];
+    if (rec && rec.q === q.id) { showResult(card, x, rec, false); }
+    card.addEventListener('change', function () { btn.disabled = !card.querySelector('.qc-opts input:checked'); });
+    card.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-ts]'); if (!b) return;
+      var k = b.getAttribute('data-ts'), tk = slug(q.tech);
+      if (k === 'submit') {
+        var mine = Array.prototype.map.call(card.querySelectorAll('.qc-opts input:checked'), function (i) { return +i.value; });
+        if (!mine.length) return;
+        var ok = same(mine, q.a), r = { q: q.id, ok: ok ? 1 : 0, a: mine, ts: Date.now() };
+        if (P) P.qcUpdate(function (s) {
+          s.tsd = s.tsd || {}; s.tsd[x.d] = r;
+          var top = {}, techs = {}; top[q.topic] = [ok ? 1 : 0, 1]; techs[q.tk] = [ok ? 1 : 0, 1];
+          s.h.push({ ctx: 'techshot', name: 'Daily Tech Shot', ts: r.ts, n: 1, ok: ok ? 1 : 0, sec: Math.round((Date.now() - t0) / 1000), mode: 'practice', top: top, techs: techs });
+          if (s.h.length > 200) s.h = s.h.slice(-200);
+          if (ok) delete s.wrong[q.id]; else s.wrong[q.id] = Date.now();
+        });
+        count('techshot/attempt/' + tk + '/' + q.id); count('techshot/' + (ok ? 'correct' : 'wrong') + '/' + tk + '/' + q.id);
+        showResult(card, x, r, true);
+        paintSlides();
+      } else if (k === 'bm') {
+        if (P) P.qcUpdate(function (s) { if (s.bm[q.id]) delete s.bm[q.id]; else s.bm[q.id] = Date.now(); });
+        var on = !!qc().bm[q.id]; b.setAttribute('aria-pressed', String(on)); b.textContent = on ? '★ Bookmarked' : '☆ Bookmark';
+        if (on) count('techshot/bookmark/' + tk + '/' + q.id);
+      } else if (k === 'fb') {
+        var v = b.getAttribute('data-v'), all = {};
+        try { all = JSON.parse(localStorage.getItem('mt_ts_fb') || '{}'); } catch (er) {}
+        if (all[q.id] === v) return;
+        all[q.id] = v; try { localStorage.setItem('mt_ts_fb', JSON.stringify(all)); } catch (er) {}
+        Array.prototype.forEach.call(card.querySelectorAll('[data-ts=fb]'), function (x2) { x2.setAttribute('aria-pressed', String(x2 === b)); });
+        count('techshot/feedback/' + v + '/' + q.id);
+        if (window.MTShare) window.MTShare.toast('Thanks for the feedback.');
+      } else if (k === 'related') count('techshot/related-click/' + tk + '/' + q.id);
+    });
+  }
+  function bindI(card, x) {
+    if (window.MTShare) { var b = window.MTShare.bar(iInfo(x), { label: false }); b.classList.add('ts-sbar'); card.querySelector('.ts-share').appendChild(b); }
+    card.addEventListener('click', function (e) {
+      if (e.target.closest('[data-ts=read]')) count('techshot/insight-click/' + x.i.type + '/' + x.i.id);
+    });
+  }
+  function mount(grid, x, label) {
+    grid.innerHTML = qCard(x, label) + iCard(x, label);
+    bindQ(grid.querySelector('.ts-q'), x); bindI(grid.querySelector('.ts-i'), x);
+    grid.setAttribute('data-d', x.d);
+  }
+
+  // ---- carousel of earlier days
+  function slide(x) {
+    return '<a class="ts-slide" href="' + x.u + '" data-d="' + x.d + '"><small><time datetime="' + x.d + '">' + shortDate(x.d) + '</time></small>' +
+      '<span class="ts-sq"><span class="chip">' + esc(x.q.tech) + '</span><strong>' + esc(clip(x.q.q, 90)) + '</strong></span>' +
+      '<span class="ts-si">Insight: ' + esc(x.i.title) + '</span><span class="ts-st">Not answered yet</span></a>';
+  }
+  function paintSlides() {
+    var r = tsd();
+    Array.prototype.forEach.call(document.querySelectorAll('.ts-slide'), function (a) {
+      var rec = r[a.getAttribute('data-d')], st = a.querySelector('.ts-st');
+      a.classList.toggle('is-done', !!rec);
+      st.textContent = rec ? (rec.ok ? '✓ Answered correctly' : '✓ Answered') : 'Not answered yet';
+    });
+  }
+
+  function load(src, cb) {
+    fetch(src, { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(cb).catch(function () {});
+  }
+
+  // ---- home page
+  if (home) {
+    load(home.getAttribute('data-src'), function (D) {
+      var list = D.items.filter(isPub), cur = list[list.length - 1];
+      var el = document.querySelector('.ts-today');
+      if (el) { el.textContent = longDate(TODAY); el.setAttribute('datetime', TODAY); }
+      if (!cur) {
+        home.innerHTML = '<p class="ts-none">The first Daily Tech Shot is published at 06:00 India time. Meanwhile, try the <a href="challenges/">daily challenge</a> or the <a href="quizzes/">Quiz centre</a>.</p>';
+        return;
+      }
+      var v =(/[?&]v=([^&]+)/.exec(home.getAttribute('data-src')) || [])[1] || '';
+      load('assets/techshots/' + cur.d + '.json?v=' + v, function (full) {
+        mount(home, full, cur.d === TODAY ? 'Today' : 'From ' + shortDate(cur.d));
+        count('techshot/view/' + slug(full.q.tech) + '/' + full.q.id);
+      });
+      var earlier = list.slice(0, -1).reverse().slice(0, 14), wrap = document.querySelector('.ts-missed');
+      if (wrap) {
+        var row = wrap.querySelector('.ts-row');
+        row.innerHTML = earlier.map(slide).join('');
+        wrap.hidden = !earlier.length;
+        var first = document.querySelector('.ts-first'); if (first) first.hidden = !!earlier.length;
+        row.dispatchEvent(new Event('scroll'));
+        row.addEventListener('click', function (e) { var a = e.target.closest('.ts-slide'); if (a) count('techshot/carousel-click/' + a.getAttribute('data-d')); });
+        paintSlides();
+      }
+    });
+  }
+
+  // ---- day page
+  if (day && window.MT_TSD) {
+    var X = window.MT_TSD, sched = document.querySelector('.ts-sched');
+    if (!isPub(X)) {
+      sched.hidden = false;
+      sched.textContent = 'Scheduled: this Tech Shot is published on ' + longDate(X.d) + ' at ' + X.t + ' India time.';
+    }
+    mount(day, X, shortDate(X.d));
+    count('techshot/view/' + slug(X.q.tech) + '/' + X.q.id);
+  }
+
+  // ---- archive: search, filters, load more
+  if (arch) {
+    var list = document.getElementById('ts-list'), more = document.getElementById('ts-more'), cnt = document.getElementById('ts-count');
+    var f = { q: document.getElementById('ts-f-q'), tech: document.getElementById('ts-f-tech'), type: document.getElementById('ts-f-type'),
+              lv: document.getElementById('ts-f-lv'), mo: document.getElementById('ts-f-mo') };
+    var PAGE = 12, shown = PAGE, rows = [];
+    function item(x, kind) {
+      var mo = x.d.slice(0, 7);
+      if (kind === 'question') {
+        var q = x.q;
+        return { el: '<li class="ts-item" data-type="question" data-tech="' + esc(q.tech) + '" data-lv="' + q.level + '" data-mo="' + mo + '"><a href="' + x.u + '"><span class="ts-item-top"><span class="ts-type ts-type-question">' + TYPES.question + '</span>' +
+          '<time datetime="' + x.d + '">' + shortDate(x.d) + '</time></span><strong>' + esc(clip(q.q, 140)) + '</strong><span class="ts-item-meta">' + esc(q.tech) + ' · ' + q.level + ' · ' + esc(q.topic) + '</span></a></li>',
+          text: (q.q + ' ' + q.tech + ' ' + q.topic).toLowerCase(), type: 'question', tech: q.tech, lv: q.level, mo: mo, d: x.d };
+      }
+      var i = x.i;
+      return { el: '<li class="ts-item" data-type="' + i.type + '" data-tech="' + esc(i.tech) + '" data-lv="' + i.lv + '" data-mo="' + mo + '"><a href="' + i.u + '"><span class="ts-item-top"><span class="ts-type ts-type-' + i.type + '">' + TYPES[i.type] + '</span>' +
+        '<time datetime="' + x.d + '">' + shortDate(x.d) + '</time></span><strong>' + esc(i.title) + '</strong><span class="ts-item-meta">' + esc(i.tech) + (i.lv ? ' · ' + i.lv : '') + ' · ' + i.min + ' min read</span></a></li>',
+        text: (i.title + ' ' + i.desc + ' ' + i.tech).toLowerCase(), type: i.type, tech: i.tech, lv: i.lv, mo: mo, d: x.d };
+    }
+    function apply(reset) {
+      if (reset) shown = PAGE;
+      var qv = f.q.value.trim().toLowerCase(), words = qv ? qv.split(/\s+/) : [];
+      var hits = rows.filter(function (r) {
+        return (!f.tech.value || r.tech === f.tech.value) && (!f.type.value || r.type === f.type.value) && (!f.lv.value || r.lv === f.lv.value) &&
+          (!f.mo.value || r.mo === f.mo.value) && words.every(function (w) { return r.text.indexOf(w) > -1; });
+      });
+      list.innerHTML = hits.slice(0, shown).map(function (r) { return r.el; }).join('');
+      more.hidden = hits.length <= shown;
+      cnt.textContent = hits.length === rows.length ? rows.length + ' Tech Shots' : hits.length + ' of ' + rows.length + ' Tech Shots';
+      document.getElementById('ts-empty').hidden = hits.length > 0;
+    }
+    var timer;
+    function changed(e) {
+      apply(true);
+      clearTimeout(timer);
+      var which = e && e.target && e.target.id ? e.target.id.replace('ts-f-', '') : 'search';
+      timer = setTimeout(function () { count('techshot/archive-filter/' + which); }, 1200);
+    }
+    load(arch.getAttribute('data-src'), function (D) {
+      var pub = D.items.filter(isPub).reverse();
+      rows = [];
+      pub.forEach(function (x) { rows.push(item(x, 'insight')); rows.push(item(x, 'question')); });
+      // months that were published after the page was built
+      var have = {}; Array.prototype.forEach.call(f.mo.options, function (o) { have[o.value] = 1; });
+      pub.forEach(function (x) {
+        var m = x.d.slice(0, 7);
+        if (!have[m]) { have[m] = 1; var o = document.createElement('option'); o.value = m; o.textContent = MON[+m.slice(5) - 1] + ' ' + m.slice(0, 4); f.mo.insertBefore(o, f.mo.options[1]); }
+      });
+      var u = new URLSearchParams(location.search);
+      ['q', 'tech', 'type', 'lv', 'mo'].forEach(function (k) { if (u.get(k)) f[k].value = u.get(k); });
+      apply(true);
+    });
+    f.q.addEventListener('input', changed);
+    ['tech', 'type', 'lv', 'mo'].forEach(function (k) { f[k].addEventListener('change', changed); });
+    more.addEventListener('click', function () {
+      var first = list.children.length;
+      shown += PAGE; apply(false);
+      var nx = list.children[first]; if (nx) nx.querySelector('a').focus();
+    });
+    arch.addEventListener('click', function (e) {
+      if (e.target.closest('[data-ts=reset]')) { f.q.value = ''; ['tech', 'type', 'lv', 'mo'].forEach(function (k) { f[k].value = ''; }); apply(true); f.q.focus(); }
+    });
+  }
+})();
+
 /* main navigation: disclosure menus, keyboard, phone menu, current section */
 (function () {
   var nav = document.getElementById('site-nav');
@@ -1860,6 +2175,7 @@
   }
   function pagePath(u) { try { return new URL(u).pathname; } catch (e) { return location.pathname; } }
   function track(action, info, hash) {
+    hash = hash || info.hash || '';
     count(action + '/' + (info.tech || 'other').replace(/\s+/g, '-').toLowerCase() + pagePath(info.url) + (hash || ''), action);
   }
 
@@ -1867,6 +2183,7 @@
     return u + (u.indexOf('?') < 0 ? '?' : '&') + 'utm_source=' + source + '&utm_medium=' + (medium || 'social') + '&utm_campaign=share' + (hash || '');
   }
   function links(info, hash) {
+    hash = hash || info.hash || '';
     var e = encodeURIComponent, t = info.title;
     function u(src, med) { return e(withUtm(info.url, src, med, hash)); }
     return {
@@ -1880,7 +2197,7 @@
     };
   }
   function post(info) {
-    return info.hook + '\n\n' + info.desc + '\n\n' + info.cta + '\n\n' + withUtm(info.url, 'linkedin') + '\n\n' + info.tags;
+    return info.hook + '\n\n' + info.desc + '\n\n' + info.cta + '\n\n' + withUtm(info.url, 'linkedin', 'social', info.hash || '') + '\n\n' + info.tags;
   }
 
   var toastT;
@@ -1901,11 +2218,13 @@
     });
   }
   function copyLink(info, hash, msg) {
+    hash = hash || info.hash || '';
     var link = withUtm(info.url, 'copy', 'share', hash);
     copy(link).then(function () { toast(msg || 'Link copied'); }, function () { toast('Copy this link: ' + info.url + (hash || '')); });
     track('share/copy-link', info, hash);
   }
   function nativeShare(info, hash) {
+    hash = hash || info.hash || '';
     track('share/native', info, hash);
     return navigator.share({ title: info.title, text: info.desc, url: withUtm(info.url, 'native', 'share', hash) }).catch(function () {});
   }
@@ -2170,7 +2489,7 @@
 
 /* ResumeBuilderPromo (resume_promo.py): after the share block, or with a quiz result; public page key only in analytics */
 (function () {
-  var C = {"enabled":true,"kinds":{"guide":true,"topic":true,"roadmap":true,"cert":true,"quiz":true,"challenge":true,"question":true,"exercise":true,"calculator":true,"hub":true,"home":false},"base":"https://www.miresumebuilder.com","primary":{"text":"Build Your Resume for Free","path":"/build"},"secondary":{"text":"Check Your ATS Compatibility","path":"/ats-resume-checker"},"description":"Turn your technical expertise into a professional, ATS-friendly resume with MiResumeBuilder.","benefits":["41 templates, unlimited edits and free PDF and Word downloads","Unlimited ATS checks and job-keyword matching, run in your browser","AI suggestions to sharpen your wording, with free daily credits"],"byline":"From the creator of MiTechShots.","preview_img":"","headline_default":"You've built your skills. Now build your resume.","headlines":[["kind:quiz","Scored well? Put those skills on your resume."],["kind:roadmap","Your next career milestone starts with a great resume."],["kind:cert","Showcase your certifications and technical skills."],["kind:question","Ready for your next interview? Upgrade your resume."],["interview","Ready for your next interview? Upgrade your resume."],["tech:PySpark","Turn your Spark expertise into a job-ready resume."],["tech:Apache Spark","Turn your Spark expertise into a job-ready resume."],["tech:SQL","Showcase your SQL skills with a professional resume."],["tech:Databricks","Highlight your Databricks expertise to recruiters."],["tech:Open table formats","Highlight your lakehouse expertise to recruiters."],["tech:AWS","Build a resume that showcases your cloud expertise."],["tech:Cloud","Build a resume that showcases your cloud expertise."],["tech:Data architecture","Build a resume that reflects your architectural expertise."],["tech:Python","Showcase your Python skills with a professional resume."],["tech:Generative AI","Show recruiters the AI work you can really do."],["tech:Streaming","Turn your streaming experience into a job-ready resume."]]};
+  var C = {"enabled":true,"kinds":{"guide":true,"topic":true,"roadmap":true,"cert":true,"quiz":true,"challenge":true,"question":true,"exercise":true,"calculator":true,"hub":true,"home":true,"dailyq":true,"post":true},"base":"https://www.miresumebuilder.com","primary":{"text":"Build Your Resume for Free","path":"/build"},"secondary":{"text":"Check Your ATS Compatibility","path":"/ats-resume-checker"},"description":"Turn your technical expertise into a professional, ATS-friendly resume with MiResumeBuilder.","benefits":["41 templates, unlimited edits and free PDF and Word downloads","Unlimited ATS checks and job-keyword matching, run in your browser","AI suggestions to sharpen your wording, with free daily credits"],"byline":"From the creator of MiTechShots.","preview_img":"","headline_default":"You've built your skills. Now build your resume.","headlines":[["kind:quiz","Scored well? Put those skills on your resume."],["kind:roadmap","Your next career milestone starts with a great resume."],["kind:cert","Showcase your certifications and technical skills."],["kind:question","Ready for your next interview? Upgrade your resume."],["interview","Ready for your next interview? Upgrade your resume."],["tech:PySpark","Turn your Spark expertise into a job-ready resume."],["tech:Apache Spark","Turn your Spark expertise into a job-ready resume."],["tech:SQL","Showcase your SQL skills with a professional resume."],["tech:Databricks","Highlight your Databricks expertise to recruiters."],["tech:Open table formats","Highlight your lakehouse expertise to recruiters."],["tech:AWS","Build a resume that showcases your cloud expertise."],["tech:Cloud","Build a resume that showcases your cloud expertise."],["tech:Data architecture","Build a resume that reflects your architectural expertise."],["tech:Python","Showcase your Python skills with a professional resume."],["tech:Generative AI","Show recruiters the AI work you can really do."],["tech:Streaming","Turn your streaming experience into a job-ready resume."]]};
   if (!C.enabled || window.MTResumePromo) return;
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function info() {
@@ -2227,7 +2546,7 @@
   }
   function placeEnd() {
     var d = info();
-    if (!d || !C.kinds[d.k] || d.k === 'quiz' || document.querySelector('.rp')) return;
+    if (!d || !C.kinds[d.k] || d.k === 'quiz' || d.k === 'dailyq' || document.querySelector('.rp')) return;
     var end = document.querySelector('.sh-end');
     if (end) end.parentNode.insertBefore(build(d, 'page_end'), end.nextSibling);
   }
@@ -2236,7 +2555,7 @@
     var d = info();
     if (!d || !C.kinds.quiz || !e.detail || !e.detail.el) return;
     var old = document.querySelector('.rp');
-    if (old && d.k === 'quiz') old.remove();
+    if (old && (d.k === 'quiz' || d.k === 'dailyq')) old.remove();
     if (document.querySelector('.rp')) return;
     e.detail.el.appendChild(build({ k: 'quiz', c: d.c, p: d.p }, 'quiz_result'));
   });

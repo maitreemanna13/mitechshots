@@ -27,6 +27,8 @@ KINDS = {
     'exercise':   ('Hands-on exercise', 'Solve it in your browser for free on MiTechShots.'),
     'calculator': ('Engineering calculator', 'Try the calculator for free on MiTechShots.'),
     'hub':        ('Free practice', 'Practise for free on MiTechShots.'),
+    'dailyq':     ('Question of the Day', 'Answer it for free on MiTechShots.'),
+    'post':       ('Tech Shot', 'Read the full Tech Shot for free on MiTechShots.'),
 }
 
 # small 24x24 stroke icons drawn large on the card
@@ -92,7 +94,8 @@ TECHS = [
 ]
 DEFAULT_TECH = ('Data engineering', '#DataEngineering', 'database', RUST, 'Learning data engineering?')
 
-KIND_ICON = {'home': 'book', 'roadmap': 'map', 'cert': 'badge', 'quiz': 'question', 'calculator': 'calc', 'challenge': 'wrench'}
+KIND_ICON = {'home': 'book', 'roadmap': 'map', 'cert': 'badge', 'quiz': 'question', 'calculator': 'calc', 'challenge': 'wrench',
+             'dailyq': 'question'}
 
 
 def key_for(page):
@@ -119,6 +122,9 @@ def kind_for(page, track_slugs):
         return 'challenge'
     if first == 'questions':
         return 'question'
+    if first == 'daily-tech-shots':     # hub, one page per day (a question), one per original post
+        rest = p.split('/')[1] if p.count('/') > 1 else ''
+        return 'hub' if not rest else 'dailyq' if re.match(r'\d{4}-\d\d-\d\d$', rest) else 'post'
     if first == 'practice':
         if 'exercises' in p:
             return 'exercise'
@@ -183,6 +189,10 @@ def info(page, title, desc, track_slugs):
         hook = f'A {tech} interview question that trips people up: {t}'
     elif kind == 'exercise':
         hook = f'Can you solve this {tech} problem? {t}'
+    elif kind == 'dailyq':
+        hook = f'Can you answer today\'s {tech} question? No peeking at the explanation.'
+    elif kind == 'post':
+        hook = f'A quick Tech Shot for data engineers: {t}.'
     elif kind == 'home':
         hook = 'Learning data engineering, cloud or AI?'
     elif kind in ('topic', 'hub'):
@@ -369,6 +379,7 @@ SHARE_JS = r'''
   }
   function pagePath(u) { try { return new URL(u).pathname; } catch (e) { return location.pathname; } }
   function track(action, info, hash) {
+    hash = hash || info.hash || '';
     count(action + '/' + (info.tech || 'other').replace(/\s+/g, '-').toLowerCase() + pagePath(info.url) + (hash || ''), action);
   }
 
@@ -376,6 +387,7 @@ SHARE_JS = r'''
     return u + (u.indexOf('?') < 0 ? '?' : '&') + 'utm_source=' + source + '&utm_medium=' + (medium || 'social') + '&utm_campaign=share' + (hash || '');
   }
   function links(info, hash) {
+    hash = hash || info.hash || '';
     var e = encodeURIComponent, t = info.title;
     function u(src, med) { return e(withUtm(info.url, src, med, hash)); }
     return {
@@ -389,7 +401,7 @@ SHARE_JS = r'''
     };
   }
   function post(info) {
-    return info.hook + '\n\n' + info.desc + '\n\n' + info.cta + '\n\n' + withUtm(info.url, 'linkedin') + '\n\n' + info.tags;
+    return info.hook + '\n\n' + info.desc + '\n\n' + info.cta + '\n\n' + withUtm(info.url, 'linkedin', 'social', info.hash || '') + '\n\n' + info.tags;
   }
 
   var toastT;
@@ -410,11 +422,13 @@ SHARE_JS = r'''
     });
   }
   function copyLink(info, hash, msg) {
+    hash = hash || info.hash || '';
     var link = withUtm(info.url, 'copy', 'share', hash);
     copy(link).then(function () { toast(msg || 'Link copied'); }, function () { toast('Copy this link: ' + info.url + (hash || '')); });
     track('share/copy-link', info, hash);
   }
   function nativeShare(info, hash) {
+    hash = hash || info.hash || '';
     track('share/native', info, hash);
     return navigator.share({ title: info.title, text: info.desc, url: withUtm(info.url, 'native', 'share', hash) }).catch(function () {});
   }

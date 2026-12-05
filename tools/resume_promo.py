@@ -16,7 +16,8 @@ CONFIG = {
     'enabled': True,                       # global switch
     # page types (share.py kinds) that show the banner; 'quiz' = only on the result, after the quiz is finished
     'kinds': {'guide': True, 'topic': True, 'roadmap': True, 'cert': True, 'quiz': True, 'challenge': True,
-              'question': True, 'exercise': True, 'calculator': True, 'hub': True, 'home': False},
+              'question': True, 'exercise': True, 'calculator': True, 'hub': True, 'home': True,
+              'dailyq': True, 'post': True},       # dailyq (Daily Tech Shot day page) = with the result only, like quiz
     'base': 'https://www.miresumebuilder.com',
     'primary': {'text': 'Build Your Resume for Free', 'path': '/build'},
     'secondary': {'text': 'Check Your ATS Compatibility', 'path': '/ats-resume-checker'},
@@ -148,7 +149,7 @@ JS = r'''
   }
   function placeEnd() {
     var d = info();
-    if (!d || !C.kinds[d.k] || d.k === 'quiz' || document.querySelector('.rp')) return;
+    if (!d || !C.kinds[d.k] || d.k === 'quiz' || d.k === 'dailyq' || document.querySelector('.rp')) return;
     var end = document.querySelector('.sh-end');
     if (end) end.parentNode.insertBefore(build(d, 'page_end'), end.nextSibling);
   }
@@ -157,7 +158,7 @@ JS = r'''
     var d = info();
     if (!d || !C.kinds.quiz || !e.detail || !e.detail.el) return;
     var old = document.querySelector('.rp');
-    if (old && d.k === 'quiz') old.remove();
+    if (old && (d.k === 'quiz' || d.k === 'dailyq')) old.remove();
     if (document.querySelector('.rp')) return;
     e.detail.el.appendChild(build({ k: 'quiz', c: d.c, p: d.p }, 'quiz_result'));
   });

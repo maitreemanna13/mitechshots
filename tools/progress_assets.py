@@ -17,7 +17,7 @@ PROGRESS_JS = r'''/* MiTechShots learner progress: saved in this browser only (g
   function pad(n) { return (n < 10 ? '0' : '') + n; }
   function day(d) { d = d || new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
   function blank() { return { v: 1, visits: [], seen: {}, bm: [], done: {}, days: [], quiz: {}, ex: {}, topics: {}, rm: {}, act: {}, time: {}, goals: {}, notes: [], ch: {}, rev: {}, revn: 0, cert: {}, qc: qcBlank() }; }
-  function qcBlank() { return { h: [], cur: {}, wrong: {}, bm: {}, daily: {}, week: {} }; }
+  function qcBlank() { return { h: [], cur: {}, wrong: {}, bm: {}, daily: {}, week: {}, tsd: {} }; }
   function load() {
     try {
       var d = JSON.parse(localStorage.getItem(KEY) || 'null');
@@ -26,7 +26,7 @@ PROGRESS_JS = r'''/* MiTechShots learner progress: saved in this browser only (g
       ['seen', 'done', 'quiz', 'ex', 'topics', 'rm', 'act', 'time', 'goals', 'ch', 'rev', 'cert'].forEach(function (k) { if (!d[k] || typeof d[k] !== 'object') d[k] = {}; });
       if (!d.qc || typeof d.qc !== 'object') d.qc = qcBlank();
       if (!Array.isArray(d.qc.h)) d.qc.h = [];
-      ['cur', 'wrong', 'bm', 'daily', 'week'].forEach(function (k) { if (!d.qc[k] || typeof d.qc[k] !== 'object') d.qc[k] = {}; });
+      ['cur', 'wrong', 'bm', 'daily', 'week', 'tsd'].forEach(function (k) { if (!d.qc[k] || typeof d.qc[k] !== 'object') d.qc[k] = {}; });
       return d;
     } catch (e) { return blank(); }
   }
@@ -579,6 +579,23 @@ SITE_PROGRESS_JS = r'''
           esc(n.text).replace(/\n/g, '<br>') + '</p></div><button type="button" class="dash-x" data-delnote="' + esc(n.id) + '">Delete</button></li>';
       }).join('') + '</ul>' : '') + '</section>';
 
+    // ---- Daily Tech Shot (build_techshots.py): answered days, streak in India time (the publishing time zone), accuracy
+    var tsr = qc.tsd || {}, tsk = Object.keys(tsr);
+    if (tsk.length) {
+      var tsOk = tsk.filter(function (k) { return tsr[k].ok; }).length, tsToday;
+      try { tsToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); }
+      catch (e) { tsToday = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10); }
+      var tsPrev = function (x) { var t = new Date(x + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() - 1); return t.toISOString().slice(0, 10); };
+      var tsS = 0, tsD = tsr[tsToday] ? tsToday : tsPrev(tsToday);
+      while (tsr[tsD]) { tsS++; tsD = tsPrev(tsD); }
+      html += '<section class="dash-sec" id="tech-shots"><h2 class="display">Daily Tech Shot</h2><div class="dash-stats dash-stats-3">' +
+        stat(tsk.length, tsk.length === 1 ? 'Tech Shot answered' : 'Tech Shots answered', 'Questions of the Day') +
+        stat(tsS, 'day streak', tsr[tsToday] ? 'Today\'s is done' : 'Answer today\'s to keep it going') +
+        stat(Math.round(100 * tsOk / tsk.length) + '%', 'correct', tsOk + ' of ' + tsk.length + ' right first time') + '</div>' +
+        '<p class="dash-muted"><a href="index.html#daily-tech-shot">Today\'s Tech Shot</a> · <a href="daily-tech-shots/">Every Tech Shot</a>. ' +
+        'Results by technology and weak topics are included in the quiz results below.</p></section>';
+    }
+
     // ---- quiz centre results
     if (qc.h.length || Object.keys(qc.bm).length) {
       var hs = qc.h, okAll = 0, nAll = 0, techs = {}, tops = {}, techName = {};
@@ -593,7 +610,7 @@ SITE_PROGRESS_JS = r'''
       var last = hs.slice(-10), weakT = Object.keys(tops).filter(function (k) { return tops[k][1] >= 2 && tops[k][0] / tops[k][1] < 0.6; })
         .sort(function (a, b) { return tops[a][0] / tops[a][1] - tops[b][0] / tops[b][1]; });
       var mocks = hs.filter(function (h) { return h.ctx.indexOf('cert-') === 0 && h.mode === 'timed'; }).slice(-5).reverse();
-      var ctxLink = function (c) { return c.indexOf('cert-') === 0 ? 'certifications/' + c.slice(5) + '/#practice' : 'quizzes/' + (c === 'daily' || c === 'weekly' ? 'mixed' : c) + '/'; };
+      var ctxLink = function (c) { return c === 'techshot' ? 'daily-tech-shots/' : c.indexOf('cert-') === 0 ? 'certifications/' + c.slice(5) + '/#practice' : 'quizzes/' + (c === 'daily' || c === 'weekly' ? 'mixed' : c) + '/'; };
       html += '<section class="dash-sec" id="quizzes"><h2 class="display">Quiz results</h2>' +
         '<div class="dash-stats dash-stats-3">' + stat(hs.length, hs.length === 1 ? 'quiz attempt' : 'quiz attempts', nAll + ' questions answered') +
         stat(nAll ? Math.round(100 * okAll / nAll) + '%' : '–', 'accuracy', 'Across every attempt') +

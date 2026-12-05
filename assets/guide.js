@@ -283,6 +283,7 @@
   }
   function pagePath(u) { try { return new URL(u).pathname; } catch (e) { return location.pathname; } }
   function track(action, info, hash) {
+    hash = hash || info.hash || '';
     count(action + '/' + (info.tech || 'other').replace(/\s+/g, '-').toLowerCase() + pagePath(info.url) + (hash || ''), action);
   }
 
@@ -290,6 +291,7 @@
     return u + (u.indexOf('?') < 0 ? '?' : '&') + 'utm_source=' + source + '&utm_medium=' + (medium || 'social') + '&utm_campaign=share' + (hash || '');
   }
   function links(info, hash) {
+    hash = hash || info.hash || '';
     var e = encodeURIComponent, t = info.title;
     function u(src, med) { return e(withUtm(info.url, src, med, hash)); }
     return {
@@ -303,7 +305,7 @@
     };
   }
   function post(info) {
-    return info.hook + '\n\n' + info.desc + '\n\n' + info.cta + '\n\n' + withUtm(info.url, 'linkedin') + '\n\n' + info.tags;
+    return info.hook + '\n\n' + info.desc + '\n\n' + info.cta + '\n\n' + withUtm(info.url, 'linkedin', 'social', info.hash || '') + '\n\n' + info.tags;
   }
 
   var toastT;
@@ -324,11 +326,13 @@
     });
   }
   function copyLink(info, hash, msg) {
+    hash = hash || info.hash || '';
     var link = withUtm(info.url, 'copy', 'share', hash);
     copy(link).then(function () { toast(msg || 'Link copied'); }, function () { toast('Copy this link: ' + info.url + (hash || '')); });
     track('share/copy-link', info, hash);
   }
   function nativeShare(info, hash) {
+    hash = hash || info.hash || '';
     track('share/native', info, hash);
     return navigator.share({ title: info.title, text: info.desc, url: withUtm(info.url, 'native', 'share', hash) }).catch(function () {});
   }
@@ -535,7 +539,7 @@
 
 /* ResumeBuilderPromo (resume_promo.py): after the share block, or with a quiz result; public page key only in analytics */
 (function () {
-  var C = {"enabled":true,"kinds":{"guide":true,"topic":true,"roadmap":true,"cert":true,"quiz":true,"challenge":true,"question":true,"exercise":true,"calculator":true,"hub":true,"home":false},"base":"https://www.miresumebuilder.com","primary":{"text":"Build Your Resume for Free","path":"/build"},"secondary":{"text":"Check Your ATS Compatibility","path":"/ats-resume-checker"},"description":"Turn your technical expertise into a professional, ATS-friendly resume with MiResumeBuilder.","benefits":["41 templates, unlimited edits and free PDF and Word downloads","Unlimited ATS checks and job-keyword matching, run in your browser","AI suggestions to sharpen your wording, with free daily credits"],"byline":"From the creator of MiTechShots.","preview_img":"","headline_default":"You've built your skills. Now build your resume.","headlines":[["kind:quiz","Scored well? Put those skills on your resume."],["kind:roadmap","Your next career milestone starts with a great resume."],["kind:cert","Showcase your certifications and technical skills."],["kind:question","Ready for your next interview? Upgrade your resume."],["interview","Ready for your next interview? Upgrade your resume."],["tech:PySpark","Turn your Spark expertise into a job-ready resume."],["tech:Apache Spark","Turn your Spark expertise into a job-ready resume."],["tech:SQL","Showcase your SQL skills with a professional resume."],["tech:Databricks","Highlight your Databricks expertise to recruiters."],["tech:Open table formats","Highlight your lakehouse expertise to recruiters."],["tech:AWS","Build a resume that showcases your cloud expertise."],["tech:Cloud","Build a resume that showcases your cloud expertise."],["tech:Data architecture","Build a resume that reflects your architectural expertise."],["tech:Python","Showcase your Python skills with a professional resume."],["tech:Generative AI","Show recruiters the AI work you can really do."],["tech:Streaming","Turn your streaming experience into a job-ready resume."]]};
+  var C = {"enabled":true,"kinds":{"guide":true,"topic":true,"roadmap":true,"cert":true,"quiz":true,"challenge":true,"question":true,"exercise":true,"calculator":true,"hub":true,"home":true,"dailyq":true,"post":true},"base":"https://www.miresumebuilder.com","primary":{"text":"Build Your Resume for Free","path":"/build"},"secondary":{"text":"Check Your ATS Compatibility","path":"/ats-resume-checker"},"description":"Turn your technical expertise into a professional, ATS-friendly resume with MiResumeBuilder.","benefits":["41 templates, unlimited edits and free PDF and Word downloads","Unlimited ATS checks and job-keyword matching, run in your browser","AI suggestions to sharpen your wording, with free daily credits"],"byline":"From the creator of MiTechShots.","preview_img":"","headline_default":"You've built your skills. Now build your resume.","headlines":[["kind:quiz","Scored well? Put those skills on your resume."],["kind:roadmap","Your next career milestone starts with a great resume."],["kind:cert","Showcase your certifications and technical skills."],["kind:question","Ready for your next interview? Upgrade your resume."],["interview","Ready for your next interview? Upgrade your resume."],["tech:PySpark","Turn your Spark expertise into a job-ready resume."],["tech:Apache Spark","Turn your Spark expertise into a job-ready resume."],["tech:SQL","Showcase your SQL skills with a professional resume."],["tech:Databricks","Highlight your Databricks expertise to recruiters."],["tech:Open table formats","Highlight your lakehouse expertise to recruiters."],["tech:AWS","Build a resume that showcases your cloud expertise."],["tech:Cloud","Build a resume that showcases your cloud expertise."],["tech:Data architecture","Build a resume that reflects your architectural expertise."],["tech:Python","Showcase your Python skills with a professional resume."],["tech:Generative AI","Show recruiters the AI work you can really do."],["tech:Streaming","Turn your streaming experience into a job-ready resume."]]};
   if (!C.enabled || window.MTResumePromo) return;
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function info() {
@@ -592,7 +596,7 @@
   }
   function placeEnd() {
     var d = info();
-    if (!d || !C.kinds[d.k] || d.k === 'quiz' || document.querySelector('.rp')) return;
+    if (!d || !C.kinds[d.k] || d.k === 'quiz' || d.k === 'dailyq' || document.querySelector('.rp')) return;
     var end = document.querySelector('.sh-end');
     if (end) end.parentNode.insertBefore(build(d, 'page_end'), end.nextSibling);
   }
@@ -601,7 +605,7 @@
     var d = info();
     if (!d || !C.kinds.quiz || !e.detail || !e.detail.el) return;
     var old = document.querySelector('.rp');
-    if (old && d.k === 'quiz') old.remove();
+    if (old && (d.k === 'quiz' || d.k === 'dailyq')) old.remove();
     if (document.querySelector('.rp')) return;
     e.detail.el.appendChild(build({ k: 'quiz', c: d.c, p: d.p }, 'quiz_result'));
   });
