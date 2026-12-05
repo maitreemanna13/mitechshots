@@ -435,7 +435,7 @@
     el.className = 'sh-end';
     el.setAttribute('aria-label', 'Feedback and sharing');
     var was = fbGet()[pagePath(info.url)];
-    el.innerHTML = '<div class="sh-fb"><h2>Was this content helpful?</h2>' +
+    el.innerHTML = '<div class="sh-fb"><div class="sh-h" role="heading" aria-level="2">Was this content helpful?</div>' +
       '<button type="button" class="sh-b" data-fb="up" aria-pressed="' + (was === 'up') + '">' + IC.up + 'Yes</button>' +
       '<button type="button" class="sh-b" data-fb="down" aria-pressed="' + (was === 'down') + '">' + IC.down + 'No</button>' +
       '<p class="sh-fb-msg" aria-live="polite">' + (was ? 'Thanks for your feedback.' : '') + '</p></div>' +
@@ -530,5 +530,82 @@
       [500, 1300, 3100, 6000].forEach(function (t) { setTimeout(place, t); });
     }
   }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+})();
+
+/* ResumeBuilderPromo (resume_promo.py): after the share block, or with a quiz result; public page key only in analytics */
+(function () {
+  var C = {"enabled":true,"kinds":{"guide":true,"topic":true,"roadmap":true,"cert":true,"quiz":true,"challenge":true,"question":true,"exercise":true,"calculator":true,"hub":true,"home":false},"base":"https://www.miresumebuilder.com","primary":{"text":"Build Your Resume for Free","path":"/build"},"secondary":{"text":"Check Your ATS Compatibility","path":"/ats-resume-checker"},"description":"Turn your technical expertise into a professional, ATS-friendly resume with MiResumeBuilder.","benefits":["41 templates, unlimited edits and free PDF and Word downloads","Unlimited ATS checks and job-keyword matching, run in your browser","AI suggestions to sharpen your wording, with free daily credits"],"byline":"From the creator of MiTechShots.","preview_img":"","headline_default":"You've built your skills. Now build your resume.","headlines":[["kind:quiz","Scored well? Put those skills on your resume."],["kind:roadmap","Your next career milestone starts with a great resume."],["kind:cert","Showcase your certifications and technical skills."],["kind:question","Ready for your next interview? Upgrade your resume."],["interview","Ready for your next interview? Upgrade your resume."],["tech:PySpark","Turn your Spark expertise into a job-ready resume."],["tech:Apache Spark","Turn your Spark expertise into a job-ready resume."],["tech:SQL","Showcase your SQL skills with a professional resume."],["tech:Databricks","Highlight your Databricks expertise to recruiters."],["tech:Open table formats","Highlight your lakehouse expertise to recruiters."],["tech:AWS","Build a resume that showcases your cloud expertise."],["tech:Cloud","Build a resume that showcases your cloud expertise."],["tech:Data architecture","Build a resume that reflects your architectural expertise."],["tech:Python","Showcase your Python skills with a professional resume."],["tech:Generative AI","Show recruiters the AI work you can really do."],["tech:Streaming","Turn your streaming experience into a job-ready resume."]]};
+  if (!C.enabled || window.MTResumePromo) return;
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function info() {
+    var m = document.querySelector('meta[name="mt-share"]');
+    if (!m) return null;
+    try { return JSON.parse(m.getAttribute('content')); } catch (e) { return null; }
+  }
+  function headline(d) {
+    var title = (document.title || '').toLowerCase();
+    for (var i = 0; i < C.headlines.length; i++) {
+      var k = C.headlines[i][0];
+      if ((k.indexOf('kind:') === 0 && d.k === k.slice(5)) || (k.indexOf('tech:') === 0 && d.c === k.slice(5)) ||
+          (k.indexOf(':') < 0 && title.indexOf(k) >= 0)) return C.headlines[i][1];
+    }
+    return C.headline_default;
+  }
+  function slug(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''); }
+  function link(path, d, where) {
+    return C.base + path + '?utm_source=mitechshots&utm_medium=referral&utm_campaign=resume_builder&utm_content=' +
+      encodeURIComponent((d.p || 'page').replace(/-/g, '_')) + (where ? '&utm_term=' + where : '');
+  }
+  function count(path) {
+    var tries = 0;
+    (function go() {
+      if (window.goatcounter && window.goatcounter.count) { try { window.goatcounter.count({ path: path, title: path, event: true }); } catch (e) {} }
+      else if (tries++ < 20) setTimeout(go, 500);
+    })();
+  }
+  function build(d, where) {
+    var tag = d.k + '/' + slug(d.c) + '/' + (d.p || 'page');
+    var el = document.createElement('aside');
+    el.className = 'rp';
+    el.setAttribute('aria-label', 'MiResumeBuilder, a free resume builder from the creator of MiTechShots');
+    el.innerHTML = '<div><div class="rp-brand"><span class="rp-logo">MiResume<b>Builder</b></span><span class="rp-by">' + esc(C.byline) + '</span></div>' +
+      '<div class="rp-h" role="heading" aria-level="2">' + esc(headline(d)) + '</div><p>' + esc(C.description) + '</p>' +
+      '<ul>' + C.benefits.map(function (b) { return '<li>' + esc(b) + '</li>'; }).join('') + '</ul>' +
+      '<div class="rp-acts"><a class="rp-cta rp-1" data-rp="build" href="' + esc(link(C.primary.path, d, where)) + '" target="_blank" rel="noopener">' + esc(C.primary.text) + '</a>' +
+      '<a class="rp-cta rp-2" data-rp="ats" href="' + esc(link(C.secondary.path, d, where)) + '" target="_blank" rel="noopener">' + esc(C.secondary.text) + '</a></div>' +
+      '<small class="rp-note">Opens miresumebuilder.com in a new tab. Free to use; downloads need a free sign-in, and AI suggestions use free daily credits.</small></div>' +
+      '<div class="rp-pv" aria-hidden="true">' + (C.preview_img ? '<img src="' + esc(C.preview_img) + '" alt="" loading="lazy" width="168" height="218">' :
+        '<i class="h"></i><i class="s"></i><i class="w"></i><i class="m"></i><i class="t"></i><i class="w"></i><i class="n"></i><i class="m"></i><i class="t"></i><i class="w"></i><i class="m"></i><i class="w"></i><i class="n"></i>') + '</div>';
+    el.addEventListener('click', function (e) {
+      var a = e.target.closest('[data-rp]');
+      if (a) count('promo/click/' + a.getAttribute('data-rp') + '/' + tag);
+    });
+    // an impression = at least half the banner on screen, once per page view
+    var seen = false;
+    function view() { if (!seen) { seen = true; count('promo/view/' + tag); } }
+    if ('IntersectionObserver' in window) {
+      var io = new IntersectionObserver(function (es) { es.forEach(function (x) { if (x.isIntersecting) { view(); io.disconnect(); } }); }, { threshold: 0.5 });
+      io.observe(el);
+    }
+    return el;
+  }
+  function placeEnd() {
+    var d = info();
+    if (!d || !C.kinds[d.k] || d.k === 'quiz' || document.querySelector('.rp')) return;
+    var end = document.querySelector('.sh-end');
+    if (end) end.parentNode.insertBefore(build(d, 'page_end'), end.nextSibling);
+  }
+  // quizzes: shown with the result only (build_quizzes.py and build_practice.py fire mt:quiz-result)
+  document.addEventListener('mt:quiz-result', function (e) {
+    var d = info();
+    if (!d || !C.kinds.quiz || !e.detail || !e.detail.el) return;
+    var old = document.querySelector('.rp');
+    if (old && d.k === 'quiz') old.remove();
+    if (document.querySelector('.rp')) return;
+    e.detail.el.appendChild(build({ k: 'quiz', c: d.c, p: d.p }, 'quiz_result'));
+  });
+  window.MTResumePromo = { build: build };
+  function start() { placeEnd(); [700, 1500, 3300, 6300].forEach(function (t) { setTimeout(placeEnd, t); }); }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();

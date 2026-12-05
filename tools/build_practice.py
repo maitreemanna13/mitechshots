@@ -349,6 +349,7 @@ PRACTICE_JS = r'''
         (prev && record ? '<p class="qz-prev">Your best before this attempt: ' + prev.best + ' / ' + prev.total + '.</p>' : '') + domains() +
         '<p class="qz-acts"><button type="button" class="btn btn-rust qz-again">Try again</button> <a class="btn btn-line" href="my-learning.html">My learning</a></p>';
       result.hidden = false; bar.style.display = 'none';
+      try { document.dispatchEvent(new CustomEvent('mt:quiz-result', { detail: { el: result } })); } catch (e) {}   // MiResumeBuilder banner
       result.querySelector('.qz-again').addEventListener('click', reset);
       result.focus({ preventScroll: true });
       result.scrollIntoView({ behavior: 'smooth', block: 'center' });

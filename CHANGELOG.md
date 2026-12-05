@@ -3,6 +3,35 @@
 Work for the "completely free learning platform" brief happens on the branch `feature/free-learning-platform`.
 Nothing on this branch is live until the owner approves a deploy.
 
+## Unreleased (feature/resume-builder-promo)
+
+### Added: MiResumeBuilder banner (`tools/resume_promo.py`)
+- **Where it appears:**
+  - At the end of every public page except the home page, after the "Was this helpful? / Share" block and before the footer.
+  - On quiz pages, only with the result, once the quiz is finished. It never appears while a quiz is in progress.
+- **Contents:** "From the creator of MiTechShots", a headline that fits the page, the description, three benefits,
+  "Build Your Resume for Free" (`/build`), "Check Your ATS Compatibility" (`/ats-resume-checker`) and a small drawn resume preview.
+- **Headlines** come from fixed templates chosen by page type and technology, for example:
+  - Spark: "Turn your Spark expertise into a job-ready resume."
+  - SQL: "Showcase your SQL skills with a professional resume."
+  - Interview questions: "Ready for your next interview? Upgrade your resume."
+  - Everything else: "You've built your skills. Now build your resume."
+- **Claims checked against miresumebuilder.com (FAQ and pricing, 5 December 2026):**
+  - Templates, edits, PDF and Word downloads, and the ATS checker are free.
+  - Downloads need a free sign-in.
+  - AI suggestions use daily free credits: 5 a day when signed in, 3 without an account. The banner says "free daily credits" and never "unlimited AI".
+- **Styling:** MiResumeBuilder's plum (`#702d55`) and rose (`#a45380`) are used as accents on the site's own card style.
+  - The preview has a fixed size, so the layout does not shift.
+  - There is no animation and no pop-up.
+  - Links open in a new tab.
+- **Tracked links:** `utm_source=mitechshots&utm_medium=referral&utm_campaign=resume_builder&utm_content=<page>`, plus `utm_term=page_end` or `utm_term=quiz_result`.
+- **GoatCounter events** (page key only):
+  - `promo/view/<type>/<technology>/<page>`: counted when half the banner is on screen.
+  - `promo/click/build/...` and `promo/click/ats/...`.
+  - `/promote/` lists the filters and explains how to work out the click-through rate.
+- **Settings** in `CONFIG`: a global switch, which page types show the banner, headlines, button text, links, benefits and an optional preview image.
+- The footer has a new **"Our products"** section linking to MiResumeBuilder.
+
 ## Unreleased (feature/content-sharing)
 
 ### Added: a social preview for every public page

@@ -574,6 +574,7 @@ QUIZC_JS = r'''
       (readList.length ? '<section class="qc-sec"><h2 class="qc-h3">Recommended reading</h2><ul class="qc-rel">' +
         readList.slice(0, 8).map(function (a) { return '<li><a href="' + a.u + '">' + esc(a.t) + '</a></li>'; }).join('') + '</ul></section>' : '') +
       '<section class="qc-sec"><h2 class="qc-h3">Answers and explanations</h2>' + review + '</section>';
+    try { document.dispatchEvent(new CustomEvent('mt:quiz-result', { detail: { el: res } })); } catch (e) {}   // MiResumeBuilder banner
     res.querySelector('.qc-big').focus && res.querySelector('.qc-big').setAttribute('tabindex', '-1');
     res.querySelector('.qc-big').focus();
     res.onclick = function (e) {

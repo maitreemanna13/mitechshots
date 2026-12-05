@@ -204,7 +204,7 @@ def card_hash(c):
 
 def meta_json(c):
     """What the share buttons need beyond the og: tags."""
-    return json.dumps({'k': c['kind'], 'l': c['label'], 'c': c['tech'], 'g': c['tags'], 'h': c['hook'], 'a': c['cta']},
+    return json.dumps({'k': c['kind'], 'l': c['label'], 'c': c['tech'], 'p': c['key'], 'g': c['tags'], 'h': c['hook'], 'a': c['cta']},
                       ensure_ascii=False, separators=(',', ':'))
 
 
@@ -285,9 +285,9 @@ h2:hover > .sh-sec, h3:hover > .sh-sec, .sh-sec:focus-visible { opacity: 1; }
 /* end of article */
 .sh-end { margin: 48px 0 8px; padding: 26px 28px; border: 1px solid var(--line, #e3d3bd); border-radius: var(--radius, 22px);
   background: var(--paper, #fcf8f2); font-family: var(--sans, 'DM Sans', system-ui, sans-serif); color: var(--ink, #2f2619); }
-.sh-end h2 { font: 800 24px var(--serif, 'Fraunces', Georgia, serif); margin: 0 0 12px; color: var(--ink, #2f2619); }
+.sh-end .sh-h { font: 800 24px var(--serif, 'Fraunces', Georgia, serif); margin: 0 0 12px; color: var(--ink, #2f2619); }
 .sh-fb { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.sh-fb h2 { margin: 0 8px 0 0; }
+.sh-fb .sh-h { margin: 0 8px 0 0; }
 .sh-fb .sh-b[aria-pressed="true"] { background: var(--rust, #a9471f); border-color: var(--rust, #a9471f); color: #fff; }
 .sh-fb-msg { flex-basis: 100%; margin: 4px 0 0; color: var(--muted, #66594a); font-size: 15px; min-height: 1em; }
 .sh-end-share { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--line, #e3d3bd); }
@@ -521,7 +521,7 @@ SHARE_JS = r'''
     el.className = 'sh-end';
     el.setAttribute('aria-label', 'Feedback and sharing');
     var was = fbGet()[pagePath(info.url)];
-    el.innerHTML = '<div class="sh-fb"><h2>Was this content helpful?</h2>' +
+    el.innerHTML = '<div class="sh-fb"><div class="sh-h" role="heading" aria-level="2">Was this content helpful?</div>' +
       '<button type="button" class="sh-b" data-fb="up" aria-pressed="' + (was === 'up') + '">' + IC.up + 'Yes</button>' +
       '<button type="button" class="sh-b" data-fb="down" aria-pressed="' + (was === 'down') + '">' + IC.down + 'No</button>' +
       '<p class="sh-fb-msg" aria-live="polite">' + (was ? 'Thanks for your feedback.' : '') + '</p></div>' +
@@ -737,6 +737,17 @@ def promote_body(n, v):
         <li><a href="{gc}?filter=referral%2F" target="_blank" rel="noopener">Visitors from shared links</a>: <code>referral/new</code>,
           <code>referral/returning</code> and <code>referral/engaged</code> (still reading after 30 seconds).</li>
         <li><a href="{gc}?filter=feedback%2F" target="_blank" rel="noopener">“Was this helpful?” answers</a>: <code>feedback/up</code> and <code>feedback/down</code> per page.</li>
+      </ul>
+    </section>
+    <section class="pm-stats" aria-labelledby="pm-rp-h">
+      <h2 class="display" id="pm-rp-h">MiResumeBuilder promotion</h2>
+      <p>The banner at the end of pages (and with quiz results) links to MiResumeBuilder with
+        <code>utm_source=mitechshots&amp;utm_medium=referral&amp;utm_campaign=resume_builder&amp;utm_content=&lt;page&gt;</code>.</p>
+      <ul>
+        <li><a href="{gc}?filter=promo%2Fview" target="_blank" rel="noopener">Banner impressions</a>: <code>promo/view/&lt;page type&gt;/&lt;technology&gt;/&lt;page&gt;</code>, counted when half the banner is on screen.</li>
+        <li><a href="{gc}?filter=promo%2Fclick" target="_blank" rel="noopener">Banner clicks</a>: <code>promo/click/build/…</code> and <code>promo/click/ats/…</code>.
+          Click-through rate = clicks ÷ impressions for the same filter, for example <code>promo/click/build/guide</code> against <code>promo/view/guide</code>.</li>
+        <li>Settings (on or off, page types, headlines, button text, links, preview image) are in <code>tools/resume_promo.py</code>; change them and rebuild.</li>
       </ul>
     </section>
   </div>

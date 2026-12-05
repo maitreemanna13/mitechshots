@@ -917,6 +917,10 @@ import share
 SITE_CSS += share.SHARE_CSS + share.PROMOTE_CSS
 SITE_JS += share.SHARE_JS + share.PROMOTE_JS
 GUIDE_JS += share.SHARE_JS
+import resume_promo
+SITE_CSS += resume_promo.CSS + resume_promo.FOOTER_CSS
+SITE_JS += resume_promo.js()
+GUIDE_JS += resume_promo.js()
 ASSET_V = hashlib.md5((SITE_CSS + SITE_JS + AUTH_JS + GUIDE_JS + PROGRESS_JS).encode('utf-8')).hexdigest()[:10]
 
 def my_link(current=False):
@@ -1067,6 +1071,7 @@ def footer():
       <div><h4>Popular guides</h4><ul>{pop}</ul></div>
       <div><h4>Start here</h4><ul>{start}</ul></div>
     </div>
+    {resume_promo.footer_html()}
     <small><span>© 2026 {SITE}</span><span>Built for learners preparing for data and AI roles</span></small>
   </div>
 </footer>
@@ -1403,7 +1408,7 @@ def guide_css(t):
   </style>
 """
     i = css.rindex('  </style>')
-    return css[:i] + site_nav.NAV_CSS + share.SHARE_CSS + css[i:]
+    return css[:i] + site_nav.NAV_CSS + share.SHARE_CSS + resume_promo.CSS + css[i:]
 
 def guide_nav(t, f=''):
     nav, tools = main_nav()
