@@ -4,7 +4,7 @@ import os
 from docmerge import p, h3, pre, table, ul, note, make_page
 from architect_modelling import summary
 
-ROOT = 'C:/Users/Maitree Manna/mitechshots'
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the repository root (works on any machine)
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 def img(path, alt, mime=None):

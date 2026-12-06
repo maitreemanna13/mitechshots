@@ -5,7 +5,7 @@ Run with the olenv interpreter (needs duckdb, pandas, numpy, matplotlib):
 """
 import os, sys
 
-ROOT = 'C:/Users/Maitree Manna/mitechshots'
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the repository root (works on any machine)
 TRACK = 'advanced-data-engineering'
 M1, M2, M3 = 'Module 1 · Programming', 'Module 2 · Data Engineering Fundamentals', 'Module 3 · Data Engineering Tools'
 M4, M5, M6 = 'Module 4 · Cloud Technologies', 'Module 5 · DSA for Data Engineers', 'Module 6 · GenAI &amp; Agentic Systems'

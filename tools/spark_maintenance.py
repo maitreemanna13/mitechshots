@@ -2,7 +2,8 @@
 from docmerge import p, h3, pre, table, ul, note, append_sections
 from architect_modelling import summary
 
-ROOT = 'C:/Users/Maitree Manna/mitechshots'
+import os
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the repository root (works on any machine)
 
 SECTION = ('table-maintenance', 'Table Maintenance: OPTIMIZE, VACUUM and Predictive Optimization', [
  p('Delta tables need housekeeping, like any database. Three features do it, and each has one job:'),

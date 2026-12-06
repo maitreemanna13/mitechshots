@@ -7,7 +7,8 @@ import contextlib, html, io, textwrap, datetime, decimal
 from docmerge import p, h3, pre, table, ul, note, tiles, code
 from architect_modelling import summary
 
-ROOT = 'C:/Users/Maitree Manna/mitechshots'
+import os
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the repository root (works on any machine)
 
 def say(text):
     return summary([text])

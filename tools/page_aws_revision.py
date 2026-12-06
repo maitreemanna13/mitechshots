@@ -1,7 +1,8 @@
 """Card: AWS Services Revision Sheet (cloud track). Compact tables: one-line use + one-line key point per service."""
 from docmerge import table, make_page
 
-ROOT = 'C:/Users/Maitree Manna/mitechshots'
+import os
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the repository root (works on any machine)
 S = []
 
 def sec(sid, title, rows, head=('AWS service', 'Use', 'Key point')):

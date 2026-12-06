@@ -4,7 +4,8 @@ from docmerge import p, h3, pre, table, ul, note, make_page
 from architect_modelling import summary
 from adv_common import spark_py
 
-ROOT = 'C:/Users/Maitree Manna/mitechshots'
+import os
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the repository root (works on any machine)
 S = []
 
 def dbx_only(what='Databricks-only code'):
