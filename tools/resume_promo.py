@@ -136,7 +136,7 @@ JS = r'''
         '<i class="h"></i><i class="s"></i><i class="w"></i><i class="m"></i><i class="t"></i><i class="w"></i><i class="n"></i><i class="m"></i><i class="t"></i><i class="w"></i><i class="m"></i><i class="w"></i><i class="n"></i>') + '</div>';
     el.addEventListener('click', function (e) {
       var a = e.target.closest('[data-rp]');
-      if (a) count('promo/click/' + a.getAttribute('data-rp') + '/' + tag);
+      if (a) { count('promo/click/' + a.getAttribute('data-rp') + '/' + tag); try { if (window.MTA) window.MTA.track('resume'); } catch (e2) {} }
     });
     // an impression = at least half the banner on screen, once per page view
     var seen = false;

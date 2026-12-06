@@ -23,6 +23,30 @@ Workers (100,000 requests a day) and D1 (5 GB). Nothing here is paid.
 - **Statistics:** `/v1/stats` returns aggregate counts only, with no visitor data. The Promote page (`/promote/`) shows them
   by page, content type and technology.
 
+## Readership analytics (`src/analytics.js`, `migrations/0002_analytics.sql`)
+The same Worker and database also count page views, engaged reads and learning actions. The page side is in `tools/analytics.py`.
+- **Endpoints:** `POST /v1/events` (batched, `text/plain`, also used by `navigator.sendBeacon`), `GET /v1/counts?ids=`, `GET /v1/trending`
+  and `GET /v1/admin/report` (needs `Authorization: Bearer <ADMIN_KEY>`).
+- **No double counting:** every event has a deduplication key, which is the primary key of `events`.
+  - A view or an engaged read counts once per page per 30-minute session.
+  - A roadmap start counts once per visitor.
+  - Every other action counts once per client event id, so a retried request can't count twice.
+  - Counters in `totals` move only when the event row was really inserted (`changes() = 1` in the same transaction).
+- **Not counted:**
+  - crawlers and automated browsers (by user agent), Do Not Track and Global Privacy Control;
+  - browsers that opted out on `/privacy/`, and the administrator's browser;
+  - `ADMIN_USERS`, and origins not on the allow-list (which excludes local development);
+  - more than 10 views of one page from one network address in a day.
+- **Public counts** read one row from `totals`. Trending runs one indexed query and is cached in the Worker for 10 minutes.
+- **Stored privately:** visitor and session ids are salted hashes. The referrer is kept as a host name only, the device as a category, and no IP address is stored.
+
+Deploy the analytics part (after the first deploy below):
+```
+npx wrangler d1 migrations apply mitechshots-feedback --remote     # adds events, totals, marks, visitors (existing votes untouched)
+npx wrangler secret put ADMIN_KEY                                   # a long random string; keep it in a password manager
+npx wrangler deploy
+```
+
 ## Deploy (once)
 ```
 cd tools/feedback-worker

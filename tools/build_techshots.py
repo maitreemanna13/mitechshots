@@ -558,12 +558,14 @@ TECHSHOT_JS = r'''
           if (ok) delete s.wrong[q.id]; else s.wrong[q.id] = Date.now();
         });
         count('techshot/attempt/' + tk + '/' + q.id); count('techshot/' + (ok ? 'correct' : 'wrong') + '/' + tk + '/' + q.id);
+        try { if (window.MTA) window.MTA.track('quiz_done', 'daily-tech-shots-' + x.d); } catch (e) {}
         showResult(card, x, r, true);
         paintSlides();
       } else if (k === 'bm') {
         if (P) P.qcUpdate(function (s) { if (s.bm[q.id]) delete s.bm[q.id]; else s.bm[q.id] = Date.now(); });
         var on = !!qc().bm[q.id]; b.setAttribute('aria-pressed', String(on)); b.textContent = on ? '★ Bookmarked' : '☆ Bookmark';
         if (on) count('techshot/bookmark/' + tk + '/' + q.id);
+        try { if (window.MTA) window.MTA.track(on ? 'bookmark' : 'unbookmark', 'daily-tech-shots-' + x.d); } catch (e) {}
       } else if (k === 'related') count('techshot/related-click/' + tk + '/' + q.id);
     });
   }

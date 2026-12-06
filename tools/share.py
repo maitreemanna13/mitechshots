@@ -390,6 +390,11 @@ SHARE_JS = r'''
   function pagePath(u) { try { return new URL(u).pathname; } catch (e) { return location.pathname; } }
   function track(action, info, hash) {
     hash = hash || info.hash || '';
+    try {
+      var A = window.MTA, id = info.key ? (info.key === 'home' ? 'homepage' : info.key) : A && A.page && A.page.id;
+      if (A && action.indexOf('share/') === 0) A.track('share', id, { method: action.slice(6) });
+      if (A && action === 'feedback/up') A.track('like', id);
+    } catch (e) {}
     count(action + '/' + (info.tech || 'other').replace(/\s+/g, '-').toLowerCase() + pagePath(info.url) + (hash || ''), action);
   }
 

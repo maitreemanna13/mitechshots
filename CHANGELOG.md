@@ -3,7 +3,29 @@
 Work for the "completely free learning platform" brief happens on the branch `feature/free-learning-platform`.
 Nothing on this branch is live until the owner approves a deploy.
 
-## Unreleased (feature/seo): technical SEO
+## Unreleased (feature/seo): readership analytics
+
+Full details, costs and test results: `tools/ANALYTICS-REPORT.md`.
+
+### Added
+- **View and engaged-read counting:**
+  - It is stored centrally in the existing Cloudflare Worker and D1 database (new tables `events`, `totals`, `marks` and `visitors`). Nothing is paid.
+  - One view per page per 30-minute session.
+  - An engaged read means 30 seconds of active reading and 60% scrolled (12 seconds and 50% for short pages and Tech Shot articles). Time only counts while the tab is visible and the reader is active.
+  - Retries and repeat views never count twice. Crawlers, automation, Do Not Track, Global Privacy Control, opted-out browsers and the administrator are not counted.
+- **Public counts** on guides, Tech Shots, articles, questions, challenges, roadmaps, certification pages and quizzes:
+  - views and engaged reads, plus likes, bookmarks and quiz attempts when there are any;
+  - small icons in the existing colours, shown only once a page has at least one view.
+- **Trending on MiTechShots** on the home page: the five most viewed articles of the last seven days, with views and reading time. Until five articles have at least three views each, the home page shows only "Recently published", as before.
+- **Private dashboard at `/admin/`:**
+  - protected by an administrator key checked by the Worker; marked noindex and blocked in `robots.txt`;
+  - views, estimated unique visitors (shown apart from signed-in accounts), returning visitors, engaged reads, reading time and scroll depth;
+  - trends by day, week or month, top articles, technologies, traffic sources (Google, LinkedIn and others), campaigns, devices, quizzes and MiResumeBuilder clicks;
+  - filters and CSV export.
+- **`/privacy/` page**, linked from the footer, with a "Don't count my visits" switch.
+- **Optional Google Analytics 4:** off until a measurement id is set in `tools/analytics.py`. It then loads only after the visitor agrees in a consent notice, and sends custom events with content ids only.
+
+## Earlier (feature/seo): technical SEO
 
 Full audit and numbers: `tools/SEO-REPORT.md`. Run the audit any time with `python tools/seo_audit.py . --live`.
 

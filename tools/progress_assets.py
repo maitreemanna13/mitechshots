@@ -34,7 +34,11 @@ PROGRESS_JS = r'''/* MiTechShots learner progress: saved in this browser only (g
   function event(name) {
     // event name only: no titles, URLs of personal lists or identifiers
     try { if (window.goatcounter && window.goatcounter.count) window.goatcounter.count({ path: 'event/' + name, title: name, event: true }); } catch (e) {}
+    // quiz attempts count against the page they happen on
+    var k = { 'quiz-centre-start': 'quiz_start', 'quiz-centre-finish': 'quiz_done', 'quiz-complete': 'quiz_done' }[name];
+    if (k) mta(k);
   }
+  function mta(kind, id) { try { if (window.MTA) window.MTA.track(kind, id); } catch (e) {} }
   function trim(m, n) {   // keep the newest n days of a {day: value} map
     var k = Object.keys(m).sort();
     k.slice(0, Math.max(0, k.length - n)).forEach(function (x) { delete m[x]; });
@@ -96,6 +100,7 @@ PROGRESS_JS = r'''/* MiTechShots learner progress: saved in this browser only (g
       if (!had) d.bm.unshift({ url: page.url, title: page.title, kind: page.kind, track: page.track, ts: Date.now() });
       save(d);
       event(had ? 'bookmark-remove' : 'bookmark-add');
+      if (window.MTA) mta(had ? 'unbookmark' : 'bookmark', window.MTA.idFor(page.url));
       return !had;
     },
     isDone: function (url) { return !!load().done[url]; },
@@ -123,7 +128,7 @@ PROGRESS_JS = r'''/* MiTechShots learner progress: saved in this browser only (g
       var d = load();
       if (on) { if (d.rm[slug]) return; d.rm[slug] = { start: Date.now() }; } else { delete d.rm[slug]; }
       save(d);
-      if (on) event('roadmap-start');
+      if (on) { event('roadmap-start'); mta('roadmap', 'roadmaps-' + slug); }
     },
     quizResult: function (slug) { return load().quiz[slug] || null; },
     quiz: function (slug, score, total, extra) {

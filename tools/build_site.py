@@ -945,6 +945,11 @@ import resume_promo
 SITE_CSS += resume_promo.CSS + resume_promo.FOOTER_CSS
 SITE_JS += resume_promo.js()
 GUIDE_JS += resume_promo.js()
+# readership analytics (views, engaged reads, public counts, Trending): tools/analytics.py, stored by tools/feedback-worker
+import analytics, analytics_admin
+SITE_JS += analytics.build_js(share.FEEDBACK_API)
+GUIDE_JS += analytics.build_js(share.FEEDBACK_API)
+SITE_CSS += analytics_admin.ADMIN_CSS
 ASSET_V = hashlib.md5((SITE_CSS + SITE_JS + AUTH_JS + GUIDE_JS + PROGRESS_JS).encode('utf-8')).hexdigest()[:10]
 
 def my_link(current=False):
@@ -1125,7 +1130,7 @@ def footer():
       <div><h4>Start here</h4><ul>{start}</ul></div>
     </div>
     {resume_promo.footer_html()}
-    <small><span>© 2026 {SITE}</span><span>Built for learners preparing for data and AI roles</span></small>
+    <small><span>© 2026 {SITE} · <a href="privacy/">Privacy</a></span><span>Built for learners preparing for data and AI roles</span></small>
   </div>
 </footer>
 <script src="assets/progress.js?v={ASSET_V}" defer></script>
@@ -1855,7 +1860,21 @@ assert not _missing, 'pages without share metadata: ' + ', '.join(_missing[:10])
 _cards = [SHARE_CARDS[pg] for pg in _share_pages]
 share.render_cards(ROOT, _cards + [SHARE_CARDS[pg] for pg, _ in TS_SCHEDULED])   # scheduled Tech Shots: cards ready, not listed
 # valid feedback content ids for the feedback API (tools/feedback-worker): id -> [content type, technology]
-_fb_ids = {('homepage' if c['key'] == 'home' else c['key']): [c['kind'], c['tech']]
+_GUIDE_MIN_URL = {url(f): m for f, m in GUIDE_MIN.items()}
+def _page_minutes(pg):
+    if pg in _GUIDE_MIN_URL:
+        return _GUIDE_MIN_URL[pg]
+    f = urllib.parse.unquote(pg)
+    f = 'index.html' if not f else f + 'index.html' if f.endswith('/') else f
+    try:
+        t = open(os.path.join(ROOT, f), encoding='utf-8').read()
+    except OSError:
+        return 0
+    m = re.search(r'<main\b.*?</main>', t, re.S)
+    body = re.sub(r'<(script|style|template)\b[^>]*>.*?</\1>', ' ', m.group(0) if m else '', flags=re.S)
+    return max(1, round(len(re.sub(r'<[^>]+>', ' ', body).split()) / 200)) if m else 0
+import urllib.parse
+_fb_ids = {('homepage' if c['key'] == 'home' else c['key']): [c['kind'], c['tech'], c['title'], c['page'] or './', _page_minutes(c['page'])]
            for c in _cards + [SHARE_CARDS[pg] for pg, _ in TS_SCHEDULED]}
 write('assets/feedback-ids.json', json.dumps(_fb_ids, ensure_ascii=False, sort_keys=True, separators=(',', ':')))
 _cat = share.catalog(_cards, {pg: git_date(src) for pg, src in _share_src.items()})
@@ -1865,6 +1884,13 @@ _pm_doc = head(f'Content promotion · {SITE}', 'Share MiTechShots pages: preview
     f'\n<body data-track="interview">\n{header()}{share.promote_body(len(_cards), hashlib.md5(_cat.encode("utf-8")).hexdigest()[:10])}\n{footer()}'
 _pm_doc = _pm_doc.replace('<head>\n', '<head>\n<base href="/">\n', 1).replace('href="#main"', f'href="{PROMOTE}#main"')
 write(PROMOTE + 'index.html', _pm_doc)
+def _plain_page(page, title, desc, body, extra=''):
+    doc = head(title, desc, extra, page=page, share=False) + f'\n<body data-track="interview">\n{header()}{body}\n{footer()}'
+    write(page + 'index.html', doc.replace('<head>\n', '<head>\n<base href="/">\n', 1).replace('href="#main"', f'href="{page}#main"'))
+_plain_page('privacy/', f'Privacy · {SITE}', 'What MiTechShots records, why, and how to turn counting off: anonymous view and reading counts, no adverts, no data sharing.',
+            analytics_admin.privacy_body(SITE, bool(analytics.GA4_ID)))
+_plain_page('admin/', f'Analytics · {SITE}', 'Private readership dashboard for the site administrator.',
+            analytics_admin.admin_body(share.FEEDBACK_API), '<meta name="robots" content="noindex, nofollow">\n')
 import datetime
 today = datetime.date.today().isoformat()
 pages = [''] + [f"{t['slug']}.html" for t in TRACKS] + [url(g[0]) for g in GUIDES]
@@ -1875,7 +1901,7 @@ _dates = content_dates.Dates(ROOT)
 def _built_file(pg):
     f = urllib.parse.unquote(pg)
     return 'index.html' if not f else f + 'index.html' if f.endswith('/') else f
-_sm_pages = list(dict.fromkeys(pages + [pg for pg, _ in QPAGES]))
+_sm_pages = list(dict.fromkeys(pages + [pg for pg, _ in QPAGES] + ['privacy/']))
 write('sitemap.xml', '<?xml version="1.0" encoding="UTF-8"?>\n'
       '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
       + ''.join(f'  <url><loc>{BASE_URL}{pg}</loc><lastmod>{_dates.get(pg, _built_file(pg))}</lastmod></url>\n'
@@ -1883,6 +1909,6 @@ write('sitemap.xml', '<?xml version="1.0" encoding="UTF-8"?>\n'
       + '</urlset>\n')
 _dates.save()
 # /tools/ holds the build scripts (public on GitHub Pages, but not pages for search results); no page loads anything from it
-write('robots.txt', f'User-agent: *\nAllow: /\nDisallow: /tools/\nDisallow: /CHANGELOG.md\n\nSitemap: {BASE_URL}sitemap.xml\n')
+write('robots.txt', f'User-agent: *\nAllow: /\nDisallow: /tools/\nDisallow: /admin/\nDisallow: /CHANGELOG.md\n\nSitemap: {BASE_URL}sitemap.xml\n')
 print('wrote home, tracks, assets, sitemap (%d urls);' % len(_sm_pages), q, 'interview questions;',
       len(QPAGES) - len(PPAGES) - len(RPAGES) - len(CPAGES) - 1, 'question pages;', len(PPAGES), 'practice pages;', len(RPAGES), 'roadmap pages;', len(CPAGES), 'challenge pages')

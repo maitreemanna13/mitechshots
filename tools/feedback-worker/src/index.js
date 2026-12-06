@@ -5,10 +5,13 @@
 //                                                           -> { id, up, down, mine }   (vote null removes the vote)
 //   GET  /v1/stats                                          -> aggregate counts per content item (no visitor data)
 //   GET  /v1/health
+//   Readership analytics (views, engaged reads, learning actions): see src/analytics.js
 //
 // Content ids, types and technologies come from the site's own list (SITE/assets/feedback-ids.json), so unknown ids are
 // refused and the type cannot be spoofed. Anonymous ids are stored only as salted hashes. No database credentials reach the
 // browser: the page talks to this Worker, and only the Worker has the D1 binding.
+
+import * as A from './analytics.js';
 
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,159}$/;
 const VID_RE = /^[A-Za-z0-9_-]{16,64}$/;
@@ -27,6 +30,10 @@ export default {
       if (url.pathname === '/v1/feedback' && req.method === 'GET') return await getCounts(req, url, env, cors);
       if (url.pathname === '/v1/feedback' && req.method === 'POST') return await postVote(req, env, ctx, cors);
       if (url.pathname === '/v1/stats' && req.method === 'GET') return await stats(env, cors);
+      if (url.pathname === '/v1/events' && req.method === 'POST') return await A.postEvents(req, env, ctx, cors, H);
+      if (url.pathname === '/v1/counts' && req.method === 'GET') return await A.getCounts(url, env, cors, H);
+      if (url.pathname === '/v1/trending' && req.method === 'GET') return await A.trending(env, cors, H);
+      if (url.pathname === '/v1/admin/report' && req.method === 'GET') return await A.report(req, url, env, cors, H);
       return json({ error: 'not_found' }, 404, cors);
     } catch (e) {
       log('unhandled', { path: url.pathname, method: req.method, err: String((e && e.stack) || e) });
@@ -69,9 +76,12 @@ async function loadCatalog(env) {
 // Clerk session token (RS256 JWT) -> user id, or null when absent or invalid (the vote then counts as anonymous)
 async function clerkUser(req, env) {
   const h = req.headers.get('Authorization') || '';
-  if (!h.startsWith('Bearer ') || !env.CLERK_ISSUER) return null;
+  return h.startsWith('Bearer ') ? clerkToken(h.slice(7), env) : null;
+}
+async function clerkToken(token, env) {
+  if (!token || !env.CLERK_ISSUER) return null;
   try {
-    const [hb, pb, sb] = h.slice(7).split('.');
+    const [hb, pb, sb] = token.split('.');
     const head = JSON.parse(new TextDecoder().decode(b64urlBytes(hb)));
     const body = JSON.parse(new TextDecoder().decode(b64urlBytes(pb)));
     if (head.alg !== 'RS256') return null;
@@ -89,6 +99,9 @@ async function clerkUser(req, env) {
     return ok ? String(body.sub).slice(0, 80) : null;
   } catch (e) { return null; }
 }
+
+// what the analytics module needs from here
+const H = { json, log, sha, ID_RE, VID_RE, loadCatalog, clerkToken };
 
 async function who(req, env, vid) {
   const user = await clerkUser(req, env);
