@@ -1,0 +1,48 @@
+# Rebuilds the site every morning, just after the Daily Tech Shot publication time (06:00 India time), so the new day's
+# page is listed in the archive and the sitemap and becomes indexable. Free: GitHub Actions minutes for public repos.
+# It commits only when the build changed something, and GitHub Pages then publishes the commit as usual.
+name: Daily build
+
+on:
+  schedule:
+    - cron: '35 0 * * *'          # 00:35 UTC = 06:05 India time
+  workflow_dispatch: {}           # "Run workflow" button, for a manual rebuild
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # full history: publication dates and sitemap dates come from git
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'      # share cards are drawn by tools/og_render.mjs in the runner's Google Chrome
+
+      - name: Build the site
+        run: python -u tools/build_site.py .
+
+      - name: SEO check
+        run: python tools/seo_audit.py . > /tmp/seo.txt && head -60 /tmp/seo.txt
+
+      - name: Commit and push if anything changed
+        run: |
+          if [ -z "$(git status --porcelain)" ]; then echo "No changes."; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Daily build $(TZ=Asia/Kolkata date +%Y-%m-%d)"
+          git push
