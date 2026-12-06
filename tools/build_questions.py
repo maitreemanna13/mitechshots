@@ -50,6 +50,17 @@ def build(ns, bank='sql', bank_title='SQL', questions=None, outputs=None, track_
     head, header, footer, ld, breadcrumb_ld = ns['head'], ns['header'], ns['footer'], ns['ld'], ns['breadcrumb_ld']
     SITE, BASE_URL, ORG, TRACK, url = ns['SITE'], ns['BASE_URL'], ns['ORG'], ns['TRACK'], ns['url']
     write, git_date = ns['write'], ns['git_date']
+    import datetime, subprocess
+    import share
+
+    def first_published(rel):
+        """Date of the commit that added the page (its publication date); today for a page not committed yet."""
+        try:
+            out = subprocess.run(['git', 'log', '--diff-filter=A', '--format=%cs', '--', rel], cwd=ns['ROOT'],
+                                 capture_output=True, text=True, timeout=30).stdout.split()
+        except Exception:
+            out = []
+        return out[-1] if out else datetime.date.today().isoformat()
     track = TRACK[track_slug]
     by_slug = {q['slug']: q for q in questions}
     hub = f'questions/{bank}/'
@@ -75,7 +86,8 @@ def build(ns, bank='sql', bank_title='SQL', questions=None, outputs=None, track_
         art = {'@context': 'https://schema.org', '@type': 'TechArticle', 'headline': title_plain[:110],
                'description': desc, 'url': BASE_URL + page, 'mainEntityOfPage': BASE_URL + page,
                'inLanguage': 'en', 'proficiencyLevel': q['level'], 'about': q['topic'],
-               'author': ORG, 'publisher': ORG}
+               'author': ORG, 'publisher': ORG, 'datePublished': first_published(page + 'index.html'),
+               'image': f'{BASE_URL}{share.OG_DIR}/{share.key_for(page)}.png'}
         examples = []
         for ex, r in zip(q['examples'], res):
             examples.append(f'<h3>{html.escape(ex["title"])}</h3>{code_block(ex["sql"])}{result_block(r)}')

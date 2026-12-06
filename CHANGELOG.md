@@ -3,7 +3,40 @@
 Work for the "completely free learning platform" brief happens on the branch `feature/free-learning-platform`.
 Nothing on this branch is live until the owner approves a deploy.
 
-## Unreleased (feature/home-refine): feedback votes fix
+## Unreleased (feature/seo): technical SEO
+
+Full audit and numbers: `tools/SEO-REPORT.md`. Run the audit any time with `python tools/seo_audit.py . --live`.
+
+### Fixed
+- **Tech Shot pages for future days were indexable.**
+  - 62 pages (60 days and 2 articles) are written ahead of their publication date. They were not in the sitemap and not linked from anywhere.
+  - They now carry `noindex` until the first build after they are published. Their share cards are still made in advance.
+- **Guides had no viewport tag in the served HTML.** All 58 guides now have one, so Google's mobile check sees a mobile page before any script runs.
+- **Structured data:**
+  - Guide and SQL-question TechArticle data now includes `image` (the page's share card) and `datePublished` (the date the page was first committed).
+  - Day pages' LearningResource data also includes `image`.
+- **Duplicate meta descriptions:**
+  - Seven day pages shared one description, because the question text was generic.
+  - Day-page descriptions now name the technology, the date and the topic.
+- **Titles and descriptions too long for search results:**
+  - Titles drop their middle category label when they run over 65 characters.
+  - Descriptions are cut at a word boundary at 160 characters.
+  - Social cards keep the full text.
+  - Certification titles no longer repeat the exam name (they read "Data Engineer Associate" before, with the name repeated in brackets).
+- **Sitemap dates:**
+  - `lastmod` was the last commit date. Every build rewrites every file, so that date said nothing about the content.
+  - It is now the day the page's main content last changed (`tools/content_dates.py`, stored in `tools/content_dates.json`).
+- **robots.txt:** `/tools/` (build scripts) and `/CHANGELOG.md` are excluded from crawling.
+
+### Added
+- **Day pages:**
+  - a byline and date: "By MiTechShots · Sunday, 6 December 2026 · Advanced";
+  - a plain-HTML "Keep learning" section: the guide section the question comes from, the day's insight, up to three earlier Tech Shots on the same technology, and the archive.
+- **Tech Shot articles:** a byline, and links to up to three other articles (same technology first).
+- `tools/seo_audit.py`: an offline audit of every built page. It also has a live HTTP check.
+- `.github/workflows/daily-build.yml`: a rebuild at 06:05 India time each day, so the new day's page becomes indexable and enters the sitemap. **Not active until the owner approves it** (see the report).
+
+## Earlier (feature/home-refine): feedback votes fix
 
 ### Fixed: "Was this helpful?" votes were never shared
 - **Root cause:** the site had no backend. Votes were saved only in each visitor's own browser (localStorage) and sent as a GoatCounter event. No shared count existed, and none was fetched or shown, so other visitors' likes could never appear.

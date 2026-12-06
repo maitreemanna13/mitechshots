@@ -237,6 +237,19 @@ def build(ns, qbank, sections, guide_titles, challenges, ch_url):
         return json.dumps(obj, ensure_ascii=False, separators=(',', ':')).replace('</', '<\\/')
 
     pages, scheduled = [], []
+    # Pages for days still to come are written now (so their share cards exist) but stay out of search results until
+    # the build after their publication time; the daily rebuild (.github/workflows/daily-build.yml) makes that happen.
+    NOINDEX = '<meta name="robots" content="noindex">\n'
+
+    def related(links):
+        """Plain-HTML related links for crawlers and readers: [(href, title, note)], first occurrence of each href kept."""
+        seen, lis = set(), []
+        for href, t, note in links:
+            if href and href not in seen:
+                seen.add(href)
+                lis.append(f'<li><a href="{href}">{esc(t)}</a>' + (f'<small>{esc(note)}</small>' if note else '') + '</li>')
+        return (f'<section class="ts-refs"><h2>Keep learning</h2><ul class="ch-links">{"".join(lis)}</ul></section>'
+                if lis else '')
 
     # ------------------------------------------------------------------ one page per day
     for k, (x, e) in enumerate(zip(entries, plan)):
@@ -251,6 +264,12 @@ def build(ns, qbank, sections, guide_titles, challenges, ch_url):
                + f'<a href="{HUB}">All Tech Shots</a>'
                + (f'<a href="{nxt["u"]}" rel="next">{short_date(nxt["d"])} →</a>' if nxt else '<span></span>') + '</nav>')
         title = f'{q["tech"]} question of the day: {q["topic"]}'
+        same = [y for y in reversed(entries[:k]) if y['d'] in pub_dates and y['q']['tk'] == q['tk']][:3]
+        more = related(
+            ([(q['art']['u'], q['art']['t'], 'Study guide: the section this question comes from')] if q['art'] else [])
+            + [(x['i']['u'], x['i']['title'], f'Today\'s insight · {x["i"]["from"]}')]
+            + [(y['u'], f'{y["q"]["tech"]} question: {y["q"]["topic"]}', f'Daily Tech Shot · {short_date(y["d"])}') for y in same]
+            + [(HUB, 'All Daily Tech Shots', 'Search every question and insight by technology, level and month')])
         body = f"""
 <main id="main" class="ts-page">
   <div class="container">
@@ -258,16 +277,23 @@ def build(ns, qbank, sections, guide_titles, challenges, ch_url):
     <span class="kicker">Daily Tech Shot · {long_date(x['d'])}</span>
     <h1 class="display">{esc(title)}</h1>
     <p class="ts-lede">One question and one insight for {long_date(x['d'])}. Answer first, then read the explanation and what it means in production.</p>
+    <p class="ts-meta">By {SITE} · <time datetime="{x['d']}">{long_date(x['d'])}</time> · {q['level']}</p>
     <p class="ts-sched" hidden></p>
     <div class="ts-grid" id="ts-day" data-d="{x['d']}">{q_card(x, short_date(x['d']))}{i_card(x, short_date(x['d']))}</div>
+    {more}
     {nav}
   </div>
 </main>"""
-        desc = clip(plain(q['q']), 140) + ' Try it, then read the explanation and production notes.'
+        # unique per day: several days share generic question text ("What does this print?")
+        lead = f'{q["tech"]} question for {short_date(x["d"])} on {q["topic"]}: '
+        desc = lead + clip(plain(q['q']), max(40, 158 - len(lead)))
         ld_obj = {'@context': 'https://schema.org', '@type': 'LearningResource', 'name': title, 'description': desc,
                   'url': BASE_URL + page, 'learningResourceType': 'Quiz', 'educationalLevel': q['level'], 'about': q['tech'],
-                  'datePublished': x['d'], 'isAccessibleForFree': True, 'inLanguage': 'en', 'publisher': ns['ORG']}
-        doc = head(f'{title} · {short_date(x["d"])} · {SITE}', desc, page=page,
+                  'datePublished': x['d'], 'isAccessibleForFree': True, 'inLanguage': 'en', 'publisher': ns['ORG'],
+                  'image': BASE_URL + og(page)}
+        live_now = x['d'] in pub_dates
+        doc = head(f'{q["tech"]} question: {q["topic"]} ({short_date(x["d"])}) · {SITE}', desc, page=page,
+                   extra='' if live_now else NOINDEX, share=True,
                    ld_html=ld(ld_obj) + ld(breadcrumb_ld([('Home', ''), ('Daily Tech Shots', HUB), (short_date(x['d']), page)]))) + \
             f'\n<body data-track="interview">\n{header()}{body}\n<script>window.MT_TSD = {js_data(x)};</script>\n{footer()}'
         write(page + 'index.html', finish(doc, page))
@@ -288,6 +314,10 @@ def build(ns, qbank, sections, guide_titles, challenges, ch_url):
             f'<li><a href="{url(link.split("#")[0])}{"#" + link.split("#", 1)[1] if "#" in link else ""}">{esc(t)}</a>'
             f'<small>{esc(html.unescape(guide_titles.get(link.split("#")[0], "")))}</small></li>' for t, link in p['refs'])
         mins = post_minutes(p)
+        others = [(f'{HUB}{o}/', TS.POSTS[o]['title'], f'Tech Shot article · {tech_name(TS.POSTS[o]["tech"])}')
+                  for o in sorted((o for o in post_first if o != slug and post_first[o] in pub_dates),
+                                  key=lambda o: (TS.POSTS[o]['tech'] != p['tech'], post_first[o]))][:3]
+        more = related(others + [(HUB, 'All Daily Tech Shots', 'Search every question and insight by technology, level and month')])
         body = f"""
 <main id="main" class="ts-page ts-post">
   <div class="container">
@@ -295,17 +325,19 @@ def build(ns, qbank, sections, guide_titles, challenges, ch_url):
     <span class="kicker">Tech Shot · {esc(tech_name(p['tech']))}</span>
     <h1 class="display">{esc(p['title'])}</h1>
     <p class="ts-lede">{esc(p['desc'])}</p>
-    <p class="ts-meta"><time datetime="{d}">{long_date(d)}</time> · {mins} min read · {p['level']}</p>
+    <p class="ts-meta">By {SITE} · <time datetime="{d}">{long_date(d)}</time> · {mins} min read · {p['level']}</p>
     <article class="ts-body">{p['body']}</article>
     <section class="ts-refs"><h2>Go deeper</h2><ul class="ch-links">{refs}</ul></section>
     <p class="ts-also">Published as the insight of the <a href="{x['u']}">Daily Tech Shot for {short_date(d)}</a>, with a question to test yourself.</p>
+    {more}
   </div>
 </main>"""
         ld_obj = {'@context': 'https://schema.org', '@type': 'TechArticle', 'headline': p['title'], 'description': p['desc'],
                   'url': BASE_URL + page, 'datePublished': d, 'author': ns['ORG'], 'publisher': ns['ORG'],
                   'isAccessibleForFree': True, 'inLanguage': 'en', 'proficiencyLevel': p['level'],
                   'image': BASE_URL + og(page)}
-        doc = head(f'{p["title"]} · {SITE}', p['desc'], page=page, extra='<meta property="article:published_time" content="' + d + '">\n',
+        doc = head(f'{p["title"]} · {SITE}', p['desc'], page=page, share=True,
+                   extra=('' if d in pub_dates else NOINDEX) + '<meta property="article:published_time" content="' + d + '">\n',
                    ld_html=ld(ld_obj) + ld(breadcrumb_ld([('Home', ''), ('Daily Tech Shots', HUB), (p['title'], page)]))) + \
             f'\n<body data-track="interview">\n{header()}{body}\n{footer()}'
         write(page + 'index.html', finish(doc, page))
@@ -750,6 +782,7 @@ TECHSHOT_CSS = r'''
 .ts-body pre code { background: none; padding: 0; color: inherit; }
 .ts-refs h2 { font-size: 22px; margin: 34px 0 8px; }
 .ts-also { margin-top: 24px; }
+.ts-page:not(.ts-post) .ts-refs, .ts-page:not(.ts-post) .ts-meta { max-width: 820px; }
 .ts-filters { display: grid; grid-template-columns: 2fr repeat(4, minmax(0, 1fr)); gap: 12px; align-items: end; margin: 18px 0 10px; }
 .ts-filters label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 700; color: var(--muted); min-width: 0; }
 .ts-filters input, .ts-filters select { font: inherit; font-size: 15.5px; font-weight: 500; color: var(--ink); background: var(--paper); border: 1.5px solid var(--line);

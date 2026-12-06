@@ -320,7 +320,8 @@ def build(ns, exams, sections, quizzes, existing_certs):
                   'description': desc, 'url': BASE_URL + page, 'inLanguage': 'en', 'isAccessibleForFree': True,
                   'learningResourceType': 'Study plan', 'educationalLevel': e['level'],
                   'teaches': [d['name'] for d in e['domains']]}
-        doc = head(f'{e["short"]} ({e["code"]}) study plan, free · {SITE}', desc, page=page,
+        code = '' if e['code'] in e['short'] else f' ({e["code"]})'      # no "Data Engineer Associate (Data Engineer Associate)"
+        doc = head(f'{e["short"]}{code} free study plan · {SITE}', desc, page=page,
                    ld_html=ld(ld_obj) + ld(breadcrumb_ld([('Home', ''), ('Certifications', HUB), (e['short'], page)]))) + \
             f'\n<body data-track="{e["track"]}">\n{header()}{body}\n{footer()}'
         write(page + 'index.html', finish(doc, page))

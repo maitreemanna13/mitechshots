@@ -1007,14 +1007,20 @@ def breadcrumb_ld(items):
             'itemListElement': [{'@type': 'ListItem', 'position': i + 1, 'name': html.unescape(n), 'item': BASE_URL + p}
                                 for i, (n, p) in enumerate(items)]}
 
+_FIRST_DATES = {}
 def guide_ld(g):
     f, title, desc, topics, tracks = g[:5]
     t = TRACK[tracks[0]]
     page = url(f)
+    if not _FIRST_DATES:
+        _FIRST_DATES.update(guide_first_dates() or {'': ''})
     art = {'@context': 'https://schema.org', '@type': 'TechArticle', 'headline': html.unescape(title),
            'description': html.unescape(desc), 'url': BASE_URL + page, 'mainEntityOfPage': BASE_URL + page,
            'inLanguage': 'en', 'keywords': ', '.join(html.unescape(x) for x in topics),
            'author': ORG, 'publisher': ORG, 'isPartOf': {'@type': 'WebSite', 'name': SITE, 'url': BASE_URL}}
+    if page in SHARE_CARDS:                 # social_meta() runs first and makes the card
+        art['image'] = BASE_URL + SHARE_CARDS[page]['img']
+    art['datePublished'] = _FIRST_DATES.get(f) or datetime.date.today().isoformat()
     if CLERK_PUBLISHABLE_KEY and FREE_GUIDES:
         # metered access (free guides, then a free account): tell search engines which part is gated
         art['isAccessibleForFree'] = False
@@ -1022,16 +1028,39 @@ def guide_ld(g):
     crumbs = breadcrumb_ld([('Home', ''), (t['name'], f'{t["slug"]}.html'), (title, page)])
     return ld(art) + ld(crumbs)
 
-def head(title, desc, extra='', page='', ld_html=''):
+TITLE_MAX, DESC_MAX = 65, 160      # about what Google shows before truncating
+
+def seo_title(title):
+    """The <title>: while it is too long, drop the middle ' · ' parts (category labels), keeping the page name and the
+    site name. Social cards keep the full title."""
+    parts = html.unescape(title).split(' · ')
+    while len(' · '.join(parts)) > TITLE_MAX and len(parts) > 2:
+        parts.pop(-2)
+    # still well over: drop the site name too (Google shows the site name above the result anyway)
+    if len(' · '.join(parts)) > TITLE_MAX + 5 and len(parts) == 2 and parts[-1] == SITE:
+        parts.pop()
+    return html.escape(' · '.join(parts), quote=False)
+
+def seo_desc(desc):
+    """The meta description, cut at a word boundary so it is not truncated mid-word in search results."""
+    d = re.sub(r'\s+', ' ', html.unescape(desc)).strip()
+    if len(d) <= DESC_MAX:
+        return d
+    d = d[:DESC_MAX - 1].rsplit(' ', 1)[0].rstrip(' ,;:·-–—')
+    return d + '…'
+
+def head(title, desc, extra='', page='', ld_html='', share=None):
+    """share: give the page a share card even though it is not public yet (scheduled pages, noindex until published)."""
     public = 'noindex' not in extra and 'http-equiv="refresh"' not in extra
-    canonical = f'<link rel="canonical" href="{BASE_URL}{page}">\n' + social_meta(title, desc, page, share_on=public) + ld_html
+    canonical = (f'<link rel="canonical" href="{BASE_URL}{page}">\n'
+                 + social_meta(title, desc, page, share_on=public if share is None else share) + ld_html)
     return f"""<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{title}</title>
-<meta name="description" content="{esc_attr(desc)}">
+<title>{seo_title(title)}</title>
+<meta name="description" content="{esc_attr(seo_desc(desc))}">
 <meta name="theme-color" content="#f6ede1">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -1612,8 +1641,8 @@ def theme_guide(g):
     tpl = tpl.replace('<html>', '<html lang="en">', 1)
     tags =''.join('\n' + line for line in (social_meta(title, desc, url(f), 'article') + guide_ld(g)).strip().split('\n'))
     tpl = tpl.replace('<meta charset="utf-8">',
-                      f'<meta charset="utf-8">\n<title>{html.escape(html.unescape(title) + " · " + SITE)}</title>\n'
-                      f'<meta name="description" content="{esc_attr(desc)}">' + tags, 1)
+                      f'<meta charset="utf-8">\n<title>{seo_title(html.escape(html.unescape(title) + " · " + SITE))}</title>\n'
+                      f'<meta name="description" content="{esc_attr(seo_desc(desc))}">' + tags, 1)
     save(path, s, m, tpl)
     # outside the template: loader colours and the document title
     s2 = open(path, encoding='utf-8').read()
@@ -1621,11 +1650,14 @@ def theme_guide(g):
     outer_a, outer_b = recolor(s2[:m2.start()], src, GUIDE_PAL), recolor(s2[m2.end():], src, GUIDE_PAL)
     outer_a = outer_a.replace('<html>', '<html lang="en">', 1)
     page_title = f'{html.unescape(title)} · {SITE}'
-    outer_a = re.sub(r'<title>.*?</title>', f'<title>{html.escape(page_title)}</title>', outer_a, count=1)
+    outer_a = re.sub(r'<title>.*?</title>', f'<title>{seo_title(html.escape(page_title))}</title>', outer_a, count=1)
     if '<meta name="description"' not in outer_a:
-        outer_a = outer_a.replace('</title>', f'</title>\n  <meta name="description" content="{esc_attr(desc)}">', 1)
+        outer_a = outer_a.replace('</title>', f'</title>\n  <meta name="description" content="{esc_attr(seo_desc(desc))}">', 1)
     else:
-        outer_a = re.sub(r'<meta name="description" content="[^"]*">', f'<meta name="description" content="{esc_attr(desc)}">', outer_a, count=1)
+        outer_a = re.sub(r'<meta name="description" content="[^"]*">', f'<meta name="description" content="{esc_attr(seo_desc(desc))}">', outer_a, count=1)
+    # mobile: the served document needs its own viewport tag (the template's only applies after the page script runs)
+    outer_a = re.sub(r'\n  <meta name="viewport"[^>]*>', '', outer_a)
+    outer_a = outer_a.replace('<meta charset="utf-8">', '<meta charset="utf-8">\n  <meta name="viewport" content="width=device-width, initial-scale=1">', 1)
     # canonical URL
     outer_a = re.sub(r'\n  <link rel="canonical" href="[^"]*">', '', outer_a)
     outer_a = outer_a.replace('</title>', f'</title>\n  <link rel="canonical" href="{BASE_URL}{url(f)}">', 1)
@@ -1836,12 +1868,21 @@ write(PROMOTE + 'index.html', _pm_doc)
 import datetime
 today = datetime.date.today().isoformat()
 pages = [''] + [f"{t['slug']}.html" for t in TRACKS] + [url(g[0]) for g in GUIDES]
+# lastmod = the day the page's main content last changed (tools/content_dates.py), not the build or commit date:
+# every build rewrites every file, so commit dates would tell Google that all pages change all the time.
+import content_dates, urllib.parse
+_dates = content_dates.Dates(ROOT)
+def _built_file(pg):
+    f = urllib.parse.unquote(pg)
+    return 'index.html' if not f else f + 'index.html' if f.endswith('/') else f
+_sm_pages = list(dict.fromkeys(pages + [pg for pg, _ in QPAGES]))
 write('sitemap.xml', '<?xml version="1.0" encoding="UTF-8"?>\n'
       '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-      + ''.join(f'  <url><loc>{BASE_URL}{pg}</loc><lastmod>{git_date(src)}</lastmod></url>\n' for pg, src in
-                zip(pages, ['index.html'] + [f"{t['slug']}.html" for t in TRACKS] + [g[0] for g in GUIDES]))
-      + ''.join(f'  <url><loc>{BASE_URL}{pg}</loc><lastmod>{git_date(src)}</lastmod></url>\n' for pg, src in QPAGES)
+      + ''.join(f'  <url><loc>{BASE_URL}{pg}</loc><lastmod>{_dates.get(pg, _built_file(pg))}</lastmod></url>\n'
+                for pg in _sm_pages)
       + '</urlset>\n')
-write('robots.txt', f'User-agent: *\nAllow: /\n\nSitemap: {BASE_URL}sitemap.xml\n')
-print('wrote home, tracks, assets, sitemap (%d urls);' % (len(pages) + len(QPAGES)), q, 'interview questions;',
+_dates.save()
+# /tools/ holds the build scripts (public on GitHub Pages, but not pages for search results); no page loads anything from it
+write('robots.txt', f'User-agent: *\nAllow: /\nDisallow: /tools/\nDisallow: /CHANGELOG.md\n\nSitemap: {BASE_URL}sitemap.xml\n')
+print('wrote home, tracks, assets, sitemap (%d urls);' % len(_sm_pages), q, 'interview questions;',
       len(QPAGES) - len(PPAGES) - len(RPAGES) - len(CPAGES) - 1, 'question pages;', len(PPAGES), 'practice pages;', len(RPAGES), 'roadmap pages;', len(CPAGES), 'challenge pages')
