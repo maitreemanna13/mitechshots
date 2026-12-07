@@ -25,7 +25,7 @@ How it was checked:
 | Technically indexable (live: 200, self-canonical, no noindex) | 183 (every sitemap URL) |
 | Redirected URLs | Host and protocol variants and directory slashes (1 hop each, 301), plus `Reference Docs Index.html` |
 | Intentionally excluded | 67 at build time: 62 scheduled Tech Shots, `404.html`, `admin/`, `my-learning.html`, `promote/` and the redirect page |
-| Unintentionally excluded | 1: `/daily-tech-shots/2026-12-07/`, published today, still noindex and out of the sitemap |
+| Unintentionally excluded | 1 at audit time: `/daily-tech-shots/2026-12-07/` (published today, noindex until the late daily run at 08:50 UTC; now indexable) |
 | Incorrect canonical tags | 0 |
 | Incorrect noindex directives | 0 in content. 1 noindex page (`admin/`) was blocked by robots.txt, so Google couldn't see its noindex. |
 | Sitemap inconsistencies | 0 (only indexable, canonical, 200 URLs, with real `lastmod` dates from git) |
@@ -33,11 +33,12 @@ How it was checked:
 | Broken internal links / orphan pages | 0 / 0 |
 
 ## Issues and fixes (branch `fix/indexing-audit`, not deployed)
-1. **The daily rebuild never ran on its schedule.**
-   - **Effect:** "Daily build" shows only manual runs on GitHub; the 06:05 India-time schedule has fired 0 times. So today's Tech Shot is live but still noindex, unlisted and out of the sitemap. This repeats every day until a rebuild runs, which is the main source of unintended "Excluded by noindex".
+1. **The daily rebuild ran hours late.**
+   - **Effect:** the 06:05 India-time schedule (00:35 UTC) first fired at 08:50 UTC, over 8 hours late. GitHub delays scheduled runs when it is busy. Until a run happens, the day's Tech Shot is live but noindex, unlisted and out of the sitemap. This is the main source of unintended "Excluded by noindex".
+   - **Already published:** the late run at 08:50 UTC published the 7 December page; it is now indexable and in the sitemap.
    - **Fixed:** a second, fallback schedule at 09:05 India time. A run that finds nothing new commits nothing.
-   - **Needs your OK:** run the workflow once now (Actions → Daily build → Run workflow) to publish today's page. That deploys to the live site.
-   - **Then:** watch whether the schedule starts firing. If it doesn't within a day or two, the likely fix is in the repository's Actions settings, not the code.
+   - **Fixed:** each run now checks out the latest `main`. A run queued behind another used to build the old commit, and its push was rejected; this happened to a manual run started during the late scheduled run.
+   - **Then:** watch the run times over the next few days. If both schedules keep arriving many hours late, consider an earlier first schedule, such as 05:35 India time with the page made indexable from 06:00. That would change how publication dates are decided, so it is a separate decision.
 2. **`/admin/` was both noindex and disallowed in robots.txt.** A disallowed page can't show Google its noindex and can still be indexed from links. The disallow is removed, in both `robots.txt` and the generator in `tools/build_site.py`. The page is a sign-in screen with no data in its HTML; its data comes from the authenticated API.
 
 ## Checked and correct
@@ -241,7 +242,7 @@ Every sitemap URL, plus the variants and private pages checked:
 | /privacy/ | Other | 200 | /privacy/ | (none: indexable) | Yes | Indexable | None | - | OK |
 | /index.html | Track page | 200 | / | (none: indexable) | No | Alternate (intentional) | Duplicate of / | Canonical → / is correct | No change |
 | /Reference Docs Index.html | Track page | 200 | / | (none: indexable) | No | Redirect (intentional) | Old index page, meta refresh to / | Keep | No change |
-| /daily-tech-shots/2026-12-07/ | Daily Tech Shot | 200 | /daily-tech-shots/2026-12-07/ | noindex | No | Should be indexable today | Published today but still noindex: the scheduled rebuild did not run | Run the daily build; add a fallback schedule | Fallback added (not deployed); rebuild needs your OK |
+| /daily-tech-shots/2026-12-07/ | Daily Tech Shot | 200 | /daily-tech-shots/2026-12-07/ | noindex | No | Should be indexable today | Published today but still noindex: the scheduled rebuild did not run | Fallback schedule; check out latest main | Page fixed by the 08:50 UTC run; workflow fixes in PR |
 | /admin/ | Other | 200 | /admin/ | noindex, nofollow | No | Excluded (intentional) | noindex, but robots.txt blocked Google from seeing it | Unblock in robots.txt | Fixed (not deployed) |
 | /my-learning.html | Track page | 200 | /my-learning.html | noindex | No | Excluded (intentional) | Personal progress page | Keep noindex | No change |
 | /promote/ | Other | 200 | /promote/ | noindex | No | Excluded (intentional) | Promotion tools | Keep noindex | No change |
