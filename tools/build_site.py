@@ -1908,7 +1908,9 @@ write('sitemap.xml', '<?xml version="1.0" encoding="UTF-8"?>\n'
                 for pg in _sm_pages)
       + '</urlset>\n')
 _dates.save()
-# /tools/ holds the build scripts (public on GitHub Pages, but not pages for search results); no page loads anything from it
-write('robots.txt', f'User-agent: *\nAllow: /\nDisallow: /tools/\nDisallow: /admin/\nDisallow: /CHANGELOG.md\n\nSitemap: {BASE_URL}sitemap.xml\n')
+# /tools/ holds the build scripts (public on GitHub Pages, but not pages for search results); no page loads anything from it.
+# /admin/ is not disallowed: it carries noindex, and Google has to fetch a page to see its noindex (a blocked URL can still be
+# indexed from links). It is only a sign-in screen; its data comes from the authenticated API.
+write('robots.txt', f'User-agent: *\nAllow: /\nDisallow: /tools/\nDisallow: /CHANGELOG.md\n\nSitemap: {BASE_URL}sitemap.xml\n')
 print('wrote home, tracks, assets, sitemap (%d urls);' % len(_sm_pages), q, 'interview questions;',
       len(QPAGES) - len(PPAGES) - len(RPAGES) - len(CPAGES) - 1, 'question pages;', len(PPAGES), 'practice pages;', len(RPAGES), 'roadmap pages;', len(CPAGES), 'challenge pages')
