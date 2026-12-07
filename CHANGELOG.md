@@ -3,6 +3,12 @@
 Work for the "completely free learning platform" brief happens on the branch `feature/free-learning-platform`.
 Nothing on this branch is live until the owner approves a deploy.
 
+## Unreleased (fix/indexing-audit): Search Console indexing audit
+
+- **robots.txt no longer blocks `/admin/`.** The page already has noindex, but Google can't read a noindex on a page it is told not to fetch. It is a sign-in screen; its data stays behind the authenticated API.
+- **Daily build gets a fallback run at 09:05 India time.** GitHub ran the 06:05 schedule over 8 hours late on 7 December, and until a run happens the day's Tech Shot stays noindex and out of the sitemap. The second run does nothing if the first already built the day.
+- **Daily build checks out the latest `main`.** A run queued behind another built the commit that triggered it, so its push was rejected.
+
 ## Unreleased (feature/seo): readership analytics
 
 Full details, costs and test results: `tools/ANALYTICS-REPORT.md`.
