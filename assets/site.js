@@ -2062,6 +2062,195 @@
   }
 })();
 
+  // ---- courses (tools/build_courses.py): progress kept in this browser under mt_course_v1
+  (function () {
+    if (!document.querySelector('.cr')) return;
+    var KEY = 'mt_course_v1';
+    function load() { try { var d = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { d = {}; }
+      d.done = d.done || {}; d.solved = d.solved || {}; d.bm = d.bm || {}; d.quiz = d.quiz || {}; return d; }
+    function save(d) { try { localStorage.setItem(KEY, JSON.stringify(d)); } catch (e) {} }
+    function ev(name) { if (window.MT_P && MT_P.event) MT_P.event(name); }
+    function press(b, on) { if (b) b.setAttribute('aria-pressed', String(!!on)); }
+    var body = document.body, chapter = body.getAttribute('data-chapter'), title = body.getAttribute('data-title');
+
+    // chapter: complete and bookmark, plus the site-wide recent list and bookmarks
+    if (chapter) {
+      if (window.MT_P && MT_P.visit) MT_P.visit({ url: chapter, title: title, kind: 'course', track: 'de' });
+      var cb = document.getElementById('cr-complete'), bb = document.getElementById('cr-bookmark');
+      press(cb, load().done[chapter]);
+      press(bb, window.MT_P && MT_P.isBookmarked ? MT_P.isBookmarked(chapter) : false);
+      cb && cb.addEventListener('click', function () {
+        var d = load(); if (d.done[chapter]) delete d.done[chapter]; else { d.done[chapter] = Date.now(); ev('course-chapter-complete'); }
+        save(d); press(cb, d.done[chapter]); cb.textContent = d.done[chapter] ? 'Chapter completed' : 'Mark chapter complete';
+      });
+      if (cb && load().done[chapter]) cb.textContent = 'Chapter completed';
+      bb && bb.addEventListener('click', function () {
+        if (window.MT_P && MT_P.toggleBookmark) press(bb, MT_P.toggleBookmark({ url: chapter, title: title, kind: 'course', track: 'de' }));
+      });
+      // table of contents: highlight the section in view
+      var links = {}; Array.prototype.forEach.call(document.querySelectorAll('.cr-toc a'), function (a) { links[a.hash.slice(1)] = a; });
+      if ('IntersectionObserver' in window) {
+        var io = new IntersectionObserver(function (es) { es.forEach(function (e) { if (e.isIntersecting && links[e.target.id]) {
+          for (var k in links) links[k].classList.remove('is-on'); links[e.target.id].classList.add('is-on'); } }); }, { rootMargin: '-20% 0px -70% 0px' });
+        Array.prototype.forEach.call(document.querySelectorAll('.cr-s'), function (s) { io.observe(s); });
+      }
+      // practice level filter
+      Array.prototype.forEach.call(document.querySelectorAll('.cr-qfilter [data-lv]'), function (b, _, all) {
+        b.addEventListener('click', function () {
+          var lv = b.getAttribute('data-lv');
+          Array.prototype.forEach.call(all, function (x) { press(x, x === b); });
+          Array.prototype.forEach.call(document.querySelectorAll('.cr-q'), function (q) { q.hidden = !!lv && q.getAttribute('data-level') !== lv; });
+        });
+      });
+      Array.prototype.forEach.call(document.querySelectorAll('.cr-sol'), function (s) {
+        s.addEventListener('toggle', function () { if (s.open) ev('course-solution-reveal'); });
+      });
+    }
+
+    // question cards (chapter and practice page): solved, bookmark, retry
+    function paintQ(el) {
+      var d = load(), k = el.getAttribute('data-key');
+      el.classList.toggle('is-solved', !!d.solved[k]);
+      var m = el.querySelector('.cr-solved-mark'); if (m) m.hidden = !d.solved[k];
+      press(el.querySelector('[data-act="solved"]'), d.solved[k]);
+      press(el.querySelector('[data-act="bookmark"]'), d.bm[k]);
+    }
+    var qs = document.querySelectorAll('.cr-q, .cr-pq');
+    Array.prototype.forEach.call(qs, function (el) {
+      paintQ(el);
+      el.addEventListener('click', function (e) {
+        var b = e.target.closest('button[data-act]'); if (!b) return;
+        var act = b.getAttribute('data-act'), k = el.getAttribute('data-key'), d = load();
+        if (act === 'solved') { if (d.solved[k]) delete d.solved[k]; else { d.solved[k] = Date.now(); ev('course-question-solved'); } }
+        else if (act === 'bookmark') { if (d.bm[k]) delete d.bm[k]; else d.bm[k] = Date.now(); }
+        else if (act === 'retry') { delete d.solved[k]; Array.prototype.forEach.call(el.querySelectorAll('details'), function (x) { x.open = false; }); }
+        else { reveal(el, act); return; }
+        save(d); paintQ(el); filter();
+      });
+    });
+
+    // practice page: hint and solution are fetched from the chapter data on demand
+    var list = document.getElementById('cr-pqs'), data = null;
+    function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+    function reveal(el, act) {
+      var out = el.querySelector('.cr-pq-out');
+      function show() {
+        var q = data[el.getAttribute('data-key')]; if (!q) return;
+        if (act === 'hint') out.innerHTML = '<p><strong>Hint:</strong> ' + esc(q.hint) + '</p>';
+        else {
+          var ans = q.options ? '<p><strong>Answer: ' + 'ABCDEFG'.charAt(q.answer) + '.</strong></p>' : '';
+          out.innerHTML = ans + (q.code ? '<pre class="cr-sol-code"><code>' + esc(q.solution) + '</code></pre>' : '<p>' + esc(q.solution) + '</p>') +
+            (q.output ? '<p><strong>Expected output:</strong></p><pre class="cr-sol-code"><code>' + esc(q.output) + '</code></pre>' : '') +
+            '<p><strong>Why:</strong> ' + esc(q.why) + '</p><p class="cr-interview">' + esc(q.interview) + '</p>';
+          ev('course-solution-reveal');
+        }
+      }
+      if (data) return show();
+      out.textContent = 'Loading…';
+      fetch(list.getAttribute('data-src')).then(function (r) { return r.json(); }).then(function (j) { data = j; show(); })
+        .catch(function () { out.textContent = 'Could not load the answer. Open the question in its chapter instead.'; });
+    }
+    var form = document.getElementById('cr-filters');
+    function filter() {
+      if (!form || !list) return;
+      var f = {}; Array.prototype.forEach.call(form.querySelectorAll('select'), function (s) { f[s.name] = s.value; });
+      var d = load(), n = 0;
+      Array.prototype.forEach.call(list.children, function (el) {
+        var k = el.getAttribute('data-key');
+        var ok = (!f.chapter || el.getAttribute('data-chapter') === f.chapter) && (!f.level || el.getAttribute('data-level') === f.level) &&
+          (!f.format || el.getAttribute('data-format') === f.format) && (!f.tag || (' ' + el.getAttribute('data-tags') + ' ').indexOf(' ' + f.tag + ' ') >= 0) &&
+          (!f.status || (f.status === 'solved' ? d.solved[k] : f.status === 'unsolved' ? !d.solved[k] : d.bm[k]));
+        el.hidden = !ok; if (ok) n++;
+      });
+      form.querySelector('.cr-count').textContent = n + ' of ' + list.children.length + ' questions shown';
+    }
+    if (form) {
+      form.addEventListener('change', filter); filter();
+      document.getElementById('cr-retry').addEventListener('click', function () {
+        var d = load(); Array.prototype.forEach.call(list.children, function (el) { delete d.solved[el.getAttribute('data-key')]; });
+        save(d); Array.prototype.forEach.call(list.children, function (el) { paintQ(el); var o = el.querySelector('.cr-pq-out'); o.innerHTML = ''; }); filter();
+      });
+    }
+
+    // assessment
+    Array.prototype.forEach.call(document.querySelectorAll('.cr-assess'), function (f) {
+      f.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var qsets = f.querySelectorAll('.cr-aq'), score = 0, missing = 0, topics = [];
+        Array.prototype.forEach.call(qsets, function (q) {
+          var c = q.querySelector('input:checked');
+          if (!c) { missing++; return; }
+        });
+        var out = f.querySelector('.cr-assess-out');
+        if (missing) { out.textContent = 'Answer every question first (' + missing + ' left).'; return; }
+        Array.prototype.forEach.call(qsets, function (q) {
+          var ok = q.querySelector('input:checked').value === q.getAttribute('data-answer');
+          q.classList.toggle('is-right', ok); q.classList.toggle('is-wrong', !ok);
+          q.querySelector('.cr-aq-ex').hidden = false;
+          if (ok) score++; else topics.push(q.getAttribute('data-topic'));
+        });
+        var pass = +f.getAttribute('data-pass'), slug = f.getAttribute('data-slug'), d = load(), r = d.quiz[slug] || { best: 0, attempts: 0 };
+        d.quiz[slug] = { best: Math.max(r.best, score), last: score, total: qsets.length, attempts: r.attempts + 1, ts: Date.now() };
+        save(d); ev('course-assessment');
+        out.innerHTML = 'You scored ' + score + ' of ' + qsets.length + (score >= pass ? '. Passed.' : '. The pass mark is ' + pass + '.') +
+          (topics.length ? ' Revise: ' + esc(topics.join(', ')) + '.' : '') + ' Best so far: ' + d.quiz[slug].best + '.';
+      });
+    });
+
+    // learning paths diagnostic
+    var dg = document.getElementById('cr-diagnostic');
+    function markPath(slug) {
+      Array.prototype.forEach.call(document.querySelectorAll('.cr-path'), function (p) {
+        var on = p.getAttribute('data-path') === slug; p.classList.toggle('is-rec', on); p.querySelector('.cr-rec').hidden = !on;
+      });
+    }
+    if (dg) {
+      var scores = JSON.parse(dg.getAttribute('data-scores')), names = JSON.parse(dg.getAttribute('data-names'));
+      if (load().path) markPath(load().path);
+      dg.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var tot = {}, answered = 0;
+        scores.forEach(function (opts, i) {
+          var c = dg.querySelector('input[name="d' + i + '"]:checked'); if (!c) return; answered++;
+          var s = opts[+c.value]; for (var k in s) tot[k] = (tot[k] || 0) + s[k];
+        });
+        var out = dg.querySelector('.cr-diag-out');
+        if (answered < scores.length) { out.textContent = 'Answer all ' + scores.length + ' questions first.'; return; }
+        var best = Object.keys(tot).sort(function (a, b) { return tot[b] - tot[a]; })[0];
+        var d = load(); d.path = best; save(d); ev('course-diagnostic');
+        out.innerHTML = 'Suggested path: <a href="' + location.pathname + '#' + best + '">' + esc(names[best]) + '</a>';
+        markPath(best);
+      });
+    }
+
+    // progress page
+    var pg = document.getElementById('cr-progress');
+    if (pg) {
+      var cat = JSON.parse(pg.getAttribute('data-catalog')), d = load();
+      var done = cat.chapters.filter(function (c) { return d.done[c.u]; }).length;
+      var qtot = cat.chapters.reduce(function (s, c) { return s + c.q; }, 0), solved = Object.keys(d.solved).length;
+      var rows = cat.chapters.map(function (c) {
+        var q = d.quiz[c.u];
+        return '<tr><td><a href="' + c.u + '">' + esc(c.t) + '</a></td><td>' + (d.done[c.u] ? 'Completed' : 'Not yet') + '</td><td>' +
+          Object.keys(d.solved).filter(function (k) { return k.indexOf(c.u + '#') === 0; }).length + ' of ' + c.q + '</td><td>' +
+          (q ? q.best + ' of ' + q.total : '-') + '</td></tr>';
+      }).join('');
+      var bms = Object.keys(d.bm).map(function (k) { return '<li><a href="' + k + '">' + esc(k.split('#')[1] || k) + '</a> in ' +
+        esc((cat.chapters.filter(function (c) { return k.indexOf(c.u) === 0; })[0] || { t: '' }).t) + '</li>'; }).join('');
+      pg.innerHTML = '<div class="cr-prog-grid"><div><strong>' + done + ' / ' + cat.chapters.length + '</strong>available chapters completed</div>' +
+        '<div><strong>' + solved + ' / ' + qtot + '</strong>practice questions solved</div>' +
+        '<div><strong>' + cat.total + '</strong>chapters in the full course</div>' +
+        '<div><strong>' + (d.path ? esc(cat.paths[d.path]) : 'None yet') + '</strong><a href="courses/data-architecture/learning-paths/">' + (d.path ? 'Your learning path' : 'Take the diagnostic') + '</a></div></div>' +
+        '<div class="cr-bar" role="img" aria-label="' + done + ' of ' + cat.chapters.length + ' chapters completed"><i style="width:' + (cat.chapters.length ? Math.round(100 * done / cat.chapters.length) : 0) + '%"></i></div>' +
+        '<div class="cr-table"><table><thead><tr><th scope="col">Chapter</th><th scope="col">Status</th><th scope="col">Questions solved</th><th scope="col">Best assessment</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+        '<h2 class="display cr-h2">Bookmarked questions</h2>' + (bms ? '<ul>' + bms + '</ul>' : '<p class="cr-note">No bookmarked questions yet.</p>') +
+        '<p><button type="button" class="cr-b" id="cr-reset">Reset my course progress</button></p>';
+      document.getElementById('cr-reset').addEventListener('click', function () {
+        if (confirm('Remove your course progress from this browser? This cannot be undone.')) { localStorage.removeItem(KEY); location.reload(); }
+      });
+    }
+  })();
+
 /* main navigation: disclosure menus, keyboard, phone menu, current section */
 (function () {
   var nav = document.getElementById('site-nav');
