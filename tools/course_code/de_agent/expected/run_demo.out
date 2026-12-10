@@ -1,0 +1,48 @@
+Tools offered to the model:
+  get_recent_runs  read  Recent runs of a pipeline, newest first.
+  get_pipeline     read  Owner, schedule, SLA, sources, targets and steps of a pipeline.
+  get_run_logs     read  Log lines of one run at or above a level. Secrets are redacted.
+  get_dq_results   read  Data quality check results for a table, optionally for one run.
+  get_lineage      read  Upstream or downstream tables of a table, up to 3 levels.
+  search_runbooks  read  Operational runbooks matching a short query.
+  rerun_pipeline   write Rerun a pipeline from a step. Changes production: needs human approval.
+
+Audit trail:
+  turn 1: c1 get_recent_runs({"limit": 3, "pipeline_id": "payments_daily"}) -> ok
+  turn 1: c2 get_pipeline({"pipeline_id": "payments_daily"}) -> ok
+  turn 2: c3 get_run_logs({"level": "WARN", "run_id": "r1042"}) -> ok
+  turn 2: c4 get_dq_results({"table": "payments_raw"}) -> ok
+  turn 3: c5 get_lineage({"direction": "downstream", "table": "payments_curated"}) -> ok
+  turn 3: c6 get_lineage({"depth": 1, "direction": "upstream", "table": "payments_raw"}) -> ok
+  turn 3: c7 search_runbooks({"query": "schema drift upstream producer"}) -> ok
+  turn 4: c8 rerun_pipeline({"from_step": "validate", "pipeline_id": "payments_daily", "reason": "rerun after the producer fixes txn_amount"}) -> approval_required
+  turn 5: final report accepted
+
+Status: completed in 5 model turns
+{
+  "pipeline": "payments_daily",
+  "failed_run": "r1042",
+  "root_cause": "Upstream schema drift: column txn_amount arrived as STRING, contract says DECIMAL(18,2). 588,867 rows hold formatted text such as '1,250.00', so the cast in step 'transform' fails.",
+  "confidence": "high",
+  "evidence": [
+    "c3: validate warnings and CAST_INVALID_INPUT error in run r1042",
+    "c4: check txn_amount_is_numeric FAIL (3.2% of rows) in r1042, PASS in r1041",
+    "c6: source fed by core_banking.transactions_cdc",
+    "c7: runbook RB-07 (Schema drift from an upstream producer)"
+  ],
+  "impact": [
+    "ledger_recon_report not refreshed (downstream of payments_daily)",
+    "risk_exposure_report not refreshed (downstream of payments_daily)"
+  ],
+  "recommended_actions": [
+    "Quarantine partition 2026-12-08 of payments_raw (runbook RB-07)",
+    "Ask the core banking producer team to restore txn_amount as DECIMAL(18,2), per the data contract",
+    "Do not widen the target column to STRING: it would hide the problem downstream",
+    "Rerun payments_daily from step 'validate' once the feed is fixed (needs approval)"
+  ],
+  "approval": {
+    "action": "rerun_pipeline",
+    "status": "approval_required",
+    "call": "c8"
+  }
+}

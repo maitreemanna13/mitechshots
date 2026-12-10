@@ -3,6 +3,25 @@
 Work for the "completely free learning platform" brief happens on the branch `feature/free-learning-platform`.
 Nothing on this branch is live until the owner approves a deploy.
 
+## Unreleased (feature/courses-phase1): Courses section, Phase 1
+
+Course: "Data Architecture, Advanced Data Engineering & Agentic AI Masterclass". Design and status rules: `tools/courses/data-architecture/ARCHITECTURE.md`.
+
+### Added
+- **Courses section** at `/courses/`, with the course landing page, learning paths with an optional diagnostic, practice questions with filters, capstone projects, and a progress page. Module and chapter pages are built only for modules that have content.
+- **Course catalogue** (`tools/course_catalog.py`): 20 modules, 253 chapters, 5 learning paths, refreshers and 6 capstones. Counts on pages are computed from it.
+- **Three complete chapters, in review:** Spark data skew and production troubleshooting; the TOGAF ADM for enterprise data architecture; building a tool-calling data engineering agent. Each has concepts at four depths, diagrams, a lab, 3 simulated scenarios, 15 practice questions, mistakes, a decision guide, an assessment, revision notes and references.
+- **Validator and tests:**
+  - `tools/course_schema.py` stops the build if a chapter breaks the content rules.
+  - `tools/test_course_code.py` runs the three labs (6 runs, 19 unit tests) against recorded output.
+- **Course progress** saved in the browser only: completed chapters, solved and bookmarked questions, assessment scores and the suggested path. Chapter visits and bookmarks also show in My learning.
+- **Navigation and home page:** a "Courses" menu, a featured course card on the home page and a footer link. The menu uses compact spacing up to 1599 px so the header still fits at 1440 px.
+- **Share cards:** a `course` kind.
+- **Tracking documents** in `tools/courses/data-architecture/`.
+
+### Not live yet
+- The course and its chapters are in review: every course page is noindex and outside the sitemap until they are set to published.
+
 ## Unreleased (fix/indexing-audit): Search Console indexing audit
 
 - **robots.txt no longer blocks `/admin/`.** The page already has noindex, but Google can't read a noindex on a page it is told not to fetch. It is a sign-in screen; its data stays behind the authenticated API.
