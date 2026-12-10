@@ -931,6 +931,9 @@ SITE_JS += QUIZC_JS
 from build_techshots import TECHSHOT_JS, TECHSHOT_CSS
 SITE_CSS += TECHSHOT_CSS + HOME_CSS
 SITE_JS += TECHSHOT_JS
+import build_courses
+SITE_CSS += build_courses.COURSE_CSS
+SITE_JS += build_courses.COURSE_JS
 import interview_hub as _ih
 SITE_CSS += _ih.CSS
 import site_nav
@@ -1117,7 +1120,7 @@ def footer():
         ('SQL Interview Questions Reference.html', 'SQL interview traps'),
         ('DE Interview Questions Reference.html', 'DE interview questions'),
         ('Data Modelling Reference.html', 'Data modelling'),
-        ('dbt Reference.html', 'dbt on Databricks'))) + '<li><a href="roadmaps/">Learning roadmaps</a></li><li><a href="challenges/">Daily tech challenge</a></li><li><a href="certifications/">Certification preparation</a></li><li><a href="quizzes/">Quiz centre</a></li><li><a href="interview-prep.html#hub">Interview prep by category</a></li><li><a href="questions/sql/">SQL question bank</a></li><li><a href="practice/">Practice: quizzes and calculators</a></li>'
+        ('dbt Reference.html', 'dbt on Databricks'))) + '<li><a href="courses/">Courses</a></li><li><a href="roadmaps/">Learning roadmaps</a></li><li><a href="challenges/">Daily tech challenge</a></li><li><a href="certifications/">Certification preparation</a></li><li><a href="quizzes/">Quiz centre</a></li><li><a href="interview-prep.html#hub">Interview prep by category</a></li><li><a href="questions/sql/">SQL question bank</a></li><li><a href="practice/">Practice: quizzes and calculators</a></li>'
     return f"""<footer class="site-footer">
   <div class="container">
     <div class="grid">
@@ -1289,6 +1292,7 @@ def build_home(qcount):
     </div>
   </section>
 {TS_HOME}
+{build_courses.home_card(COURSE_INFO, icon)}
   <section class="section" id="tracks" style="padding-top: 20px;">
     <div class="container">
       <div class="section-head"><div><span class="kicker">Our tracks</span><h2 class="display">Better learning, by track.</h2></div>
@@ -1781,6 +1785,9 @@ import build_techshots
 TSPAGES, TS_SCHEDULED, TS_HOME, TS_RECENT = build_techshots.build(globals(), QBANK, _sections, {g[0]: g[1] for g in GUIDES},
                                                                   CHALLENGES, build_challenges.ch_url)
 QPAGES = QPAGES + TSPAGES
+# Courses (tools/course_catalog.py, tools/courses/, tools/build_courses.py): only indexable pages are returned
+COPAGES, COURSE_INFO = build_courses.build(globals())
+QPAGES = QPAGES + COPAGES
 write('index.html', build_home(q))
 write('assets/progress.js', PROGRESS_JS)
 

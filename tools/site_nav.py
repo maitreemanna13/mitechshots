@@ -1,7 +1,7 @@
 """Main navigation, shared by every page (site pages and guide pages).
 
-Six sections in a fixed order, each a disclosure button with a dropdown panel:
-Learn, Roadmaps, Practice, Quizzes, Certifications, Interview Prep.
+Seven sections in a fixed order, each a disclosure button with a dropdown panel:
+Learn, Courses, Roadmaps, Practice, Quizzes, Certifications, Interview Prep.
 Personal links live in the profile menu (My learning). Search is a header icon that opens the home page search.
 
 NAV_CSS uses the shared tokens with fallbacks, because guide pages do not load site.css.
@@ -18,6 +18,13 @@ def sections(tracks, roadmaps_by_slug):
     return [
         dict(key='learn', label='Learn', overview=('All learning tracks', 'index.html#tracks'),
              items=learn),
+        dict(key='courses', label='Courses', overview=('All courses', 'courses/'),
+             items=[('Data Architecture, Advanced DE and Agentic AI Masterclass', 'courses/data-architecture/',
+                     'Learn to engineer, think like an architect, build with AI'),
+                    ('Learning paths', 'courses/data-architecture/learning-paths/', 'Five role-based paths and a diagnostic'),
+                    ('Course practice questions', 'courses/data-architecture/practice/', 'Filter by level, format and topic'),
+                    ('Capstone projects', 'courses/data-architecture/projects/', 'Six end-to-end projects'),
+                    ('My course progress', 'courses/data-architecture/progress/', 'Saved in this browser')]),
         dict(key='roadmaps', label='Roadmaps', overview=('All 12 roadmaps', 'roadmaps/'),
              items=[(roadmaps_by_slug[s]['role'], f'roadmaps/{s}/', None) for s, _ in rm]),
         dict(key='practice', label='Practice', overview=('All practice', 'practice/'),
@@ -111,7 +118,7 @@ NAV_CSS = r'''
 .mn-burger { display: none; background: none; border: 1px solid var(--line, #e3d3bd); border-radius: 12px; padding: 8px; color: var(--ink, #2f2619); cursor: pointer; }
 .mn-panel::before { content: ''; position: absolute; left: 0; right: 0; top: -10px; height: 10px; }
 .mn-prof.is-current > .mn-top { color: var(--rust, #a9471f); background: none; }
-@media (min-width: 1200px) and (max-width: 1379px) { .mn-top { padding: 10px 8px; letter-spacing: .07em; font-size: 12px; } }
+@media (min-width: 1200px) and (max-width: 1599px) { .mn-top { padding: 10px 8px; letter-spacing: .07em; font-size: 12px; } }
 @media (hover: hover) and (min-width: 1200px) { .mn-item:hover > .mn-panel { display: block; } }
 @media (max-width: 1199px) {
   .mn-burger { display: inline-flex; margin-left: 0; }

@@ -28,6 +28,7 @@ KINDS = {
     'question':   ('Interview question', 'Read the full answer for free on MiTechShots.'),
     'exercise':   ('Hands-on exercise', 'Solve it in your browser for free on MiTechShots.'),
     'calculator': ('Engineering calculator', 'Try the calculator for free on MiTechShots.'),
+    'course':     ('Free course', 'Learn for free on MiTechShots.'),
     'hub':        ('Free practice', 'Practise for free on MiTechShots.'),
     'dailyq':     ('Question of the Day', 'Answer it for free on MiTechShots.'),
     'post':       ('Tech Shot', 'Read the full Tech Shot for free on MiTechShots.'),
@@ -124,6 +125,8 @@ def kind_for(page, track_slugs):
         return 'challenge'
     if first == 'questions':
         return 'question'
+    if first == 'courses':
+        return 'course'
     if first == 'daily-tech-shots':     # hub, one page per day (a question), one per original post
         rest = p.split('/')[1] if p.count('/') > 1 else ''
         return 'hub' if not rest else 'dailyq' if re.match(r'\d{4}-\d\d-\d\d$', rest) else 'post'
