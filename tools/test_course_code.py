@@ -21,6 +21,19 @@ CODE = os.path.join(HERE, 'course_code')
 LABS = {
     'spark_skew': [(['profile_keys.py'], 'profile_keys', True), (['fix_skew.py'], 'fix_skew', True)],
     'togaf_gap': [(['gap_analysis.py'], 'gap_analysis', False), (['-m', 'unittest', 'test_gap.py'], None, False)],
+    'sql_analytics': [(['run_queries.py'], 'run_queries', False), (['-m', 'unittest', 'test_queries.py'], None, False)],
+    'sql_joins': [(['run_queries.py'], 'run_queries', False), (['-m', 'unittest', 'test_queries.py'], None, False)],
+    'sql_plans': [(['plan_lab.py'], 'plan_lab', False), (['-m', 'unittest', 'test_plans.py'], None, False)],
+    'data_layout': [(['layout_lab.py'], 'layout_lab', False), (['-m', 'unittest', 'test_layout.py'], None, False)],
+    'model_levels': [(['model_lab.py'], 'model_lab', False), (['-m', 'unittest', 'test_model.py'], None, False)],
+    'dim_model': [(['star_lab.py'], 'star_lab', False), (['-m', 'unittest', 'test_star.py'], None, False)],
+    'fact_types': [(['fact_types_lab.py'], 'fact_types_lab', False), (['-m', 'unittest', 'test_fact_types.py'], None, False)],
+    'conformed_dims': [(['conformed_lab.py'], 'conformed_lab', False), (['-m', 'unittest', 'test_conformed.py'], None, False)],
+    'scd': [(['scd_lab.py'], 'scd_lab', False), (['-m', 'unittest', 'test_scd.py'], None, False)],
+    'data_vault': [(['dv_lab.py'], 'dv_lab', False), (['-m', 'unittest', 'test_dv.py'], None, False)],
+    'temporal': [(['temporal_lab.py'], 'temporal_lab', False), (['-m', 'unittest', 'test_temporal.py'], None, False)],
+    'mdm': [(['mdm_lab.py'], 'mdm_lab', False), (['-m', 'unittest', 'test_mdm.py'], None, False)],
+    'bank_case': [(['bank_model.py'], 'bank_model', False), (['-m', 'unittest', 'test_bank_model.py'], None, False)],
     'de_agent': [(['run_demo.py'], 'run_demo', False), (['-m', 'unittest', 'test_agent.py'], None, False)],
 }
 

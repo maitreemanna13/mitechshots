@@ -1,0 +1,44 @@
+PART A: bitemporal
+customer_id  segment   valid_from  valid_to    rec_from    rec_to
+-----------  --------  ----------  ----------  ----------  ----------
+C1           Mass      2026-01-01  9999-12-31  2026-01-05  2026-02-03
+C1           Mass      2026-01-01  2026-02-01  2026-02-03  2026-03-10
+C1           Affluent  2026-02-01  9999-12-31  2026-02-03  9999-12-31
+C1           Mass      2026-01-01  2026-01-20  2026-03-10  9999-12-31
+C1           Affluent  2026-01-20  2026-02-01  2026-03-10  9999-12-31
+
+Segment of C1 on a valid date (rows) as known on a date (columns)
+valid date   known 2026-01-31  known 2026-02-28  known 2026-03-31
+2026-01-10   Mass              Mass              Mass
+2026-01-25   Mass              Mass              Affluent
+2026-02-10   Mass              Affluent          Affluent
+Checks (all 0): {'overlapping current valid periods': 0, 'overlapping bitemporal rectangles': 0}
+
+PART B: late-arriving data against a Type 2 dimension
+Load 02-05: 5 facts loaded, 1 inferred member created (C9)
+txn_id  txn_date    customer_id  customer_key  segment   is_inferred
+------  ----------  -----------  ------------  --------  -----------
+t1      2026-01-10  C1           1             Mass      0
+t2      2026-01-25  C1           1             Mass      0
+t3      2026-02-03  C1           3             Affluent  0
+t4      2026-01-28  C2           2             Mass      0
+t5      2026-02-04  C9           4             Unknown   1
+Spend as was: [('Affluent', 300, 1), ('Mass', 350, 3), ('Unknown', 80, 1)]
+
+02-07: C9's record arrives (Mass); inferred rows updated in place: 1
+Load 03-10: 1 late fact loaded (t6, dated 2026-01-05), 0 inferred members
+t6 joined to key 2 (C2's version valid on 2026-01-05)
+Spend as was: [('Affluent', 300, 1), ('Mass', 470, 5)]
+
+03-10: late change, C1 Affluent effective 2026-01-20 (after the 02-01 version exists)
+Facts re-pointed: 1
+Re-applying the same late change re-points: 0
+customer_key  customer_id  segment   valid_from  valid_to    is_current  is_inferred
+------------  -----------  --------  ----------  ----------  ----------  -----------
+1             C1           Mass      2026-01-01  2026-01-20  0           0
+5             C1           Affluent  2026-01-20  2026-02-01  0           0
+3             C1           Affluent  2026-02-01  9999-12-31  1           0
+2             C2           Mass      2026-01-01  9999-12-31  1           0
+4             C9           Mass      1900-01-01  9999-12-31  1           0
+Spend as was: [('Affluent', 500, 2), ('Mass', 270, 4)]
+Checks (all 0): {'one current row per customer': 0, 'overlapping versions': 0, 'facts outside their version': 0, 'unresolved inferred members': 0}

@@ -387,6 +387,19 @@ MODULES = [
 
 # chapter (module slug, chapter slug) -> content module in tools/courses/data-architecture/ and its status
 CONTENT = {
+    ('advanced-sql-data-modelling', 'enterprise-modelling-case-study'): ('ch_bank_case', 'review'),
+    ('advanced-sql-data-modelling', 'mdm-reference-semantic-layers'): ('ch_mdm_semantic', 'review'),
+    ('advanced-sql-data-modelling', 'temporal-bitemporal-late-data'): ('ch_temporal', 'review'),
+    ('advanced-sql-data-modelling', 'data-vault-2'): ('ch_data_vault', 'review'),
+    ('advanced-sql-data-modelling', 'slowly-changing-dimensions'): ('ch_scd', 'review'),
+    ('advanced-sql-data-modelling', 'conformed-dimensions-keys'): ('ch_conformed_keys', 'review'),
+    ('advanced-sql-data-modelling', 'fact-table-types'): ('ch_fact_types', 'review'),
+    ('advanced-sql-data-modelling', 'dimensional-modelling-grain'): ('ch_dimensional_grain', 'review'),
+    ('advanced-sql-data-modelling', 'modelling-levels-oltp-olap'): ('ch_modelling_levels', 'review'),
+    ('advanced-sql-data-modelling', 'indexing-partitioning-bucketing'): ('ch_indexing_partitioning', 'review'),
+    ('advanced-sql-data-modelling', 'execution-plans-query-tuning'): ('ch_execution_plans', 'review'),
+    ('advanced-sql-data-modelling', 'complex-joins-subqueries'): ('ch_complex_joins', 'review'),
+    ('advanced-sql-data-modelling', 'analytical-sql-ctes-windows'): ('ch_analytical_sql', 'review'),
     ('advanced-spark-pyspark', 'data-skew-production-troubleshooting'): ('ch_spark_data_skew', 'review'),
     ('enterprise-architecture-togaf', 'togaf-adm-enterprise-data-architecture'): ('ch_togaf_adm', 'review'),
     ('agentic-ai-development', 'tool-calling-data-engineering-agent'): ('ch_tool_calling_agent', 'review'),

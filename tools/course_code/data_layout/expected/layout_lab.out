@@ -1,0 +1,28 @@
+Synthetic data: 400 accounts, 24000 transactions in 2026.
+
+1. Partition pruning: March, North region
+  unpartitioned (1 file): 1 files, 787230 bytes, 24000 rows read
+  by txn_month (12 folders), prune on month: 1 files, 65448 bytes, 1997 rows read
+  by txn_month/region (48 folders), prune on both: 1 files, 16914 bytes, 508 rows read
+  by txn_month/region, predicate not mapped to partition columns: 48 files, 787230 bytes, 24000 rows read
+  rows the query needs: 508
+
+2. Over-partitioning: partition by month and account
+  4768 files for 24000 rows: 5.0 rows and 165 bytes per file on average
+  a one-month query now opens 399 files (65448 bytes)
+
+3. Bucketed join: transactions to accounts on account_id, 8 buckets
+  not bucketed: shuffle 24000 transaction rows + 400 account rows
+  both bucketed by account_id into 8: shuffle 0 rows; 24000 joined rows
+  transaction rows per bucket: smallest 2857, largest 3081
+
+4. Materialised summary with incremental refresh (SQLite)
+  initial refresh processed 20000 rows
+  incremental refresh processed 4000 rows (only rows above the high-water mark)
+  summary rows: 1344; identical to a full recompute: True
+  after an UPDATE to an old row: summary total differs from source by 100.0 (append-only refresh cannot see updates)
+
+5. Partial index: only open transactions
+  index holds 480 of 24000 rows
+  status = 'open' AND account_id = 12: SEARCH txn USING INDEX ix_open (account_id=?)
+  status = 'settled' AND account_id = 12: SCAN txn

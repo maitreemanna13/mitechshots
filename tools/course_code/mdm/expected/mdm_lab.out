@@ -1,0 +1,50 @@
+1. Matched pairs by rule
+a    b    rule
+---  ---  -----------------
+K1   R10  email
+K1   R10  name+dob+postcode
+K1   W7   email
+K2   R11  name+dob+postcode
+R10  W7   email
+
+2. Crosswalk: 8 source records -> 5 masters
+master_id  source_ids
+---------  ----------
+M1         K1 R10 W7
+M2         K2 R11
+M3         K3
+M4         R12
+M5         W8
+
+   A name-only rule would give 4 masters and merge ['K2', 'R11', 'R12'] (two different people)
+
+3. Golden records after survivorship
+master_id  name       dob         postcode  email                 country  source_count
+---------  ---------  ----------  --------  --------------------  -------  ------------
+M1         Asha Rao   1990-04-12  LS1 4AB   asha@example.com      GB       3
+M2         Ben Hale   1985-09-30  YO1 7HH   ben.hale@example.com  GB       2
+M3         Chen Li    1992-02-02  HU1 1AA   chen@example.com      IE       1
+M4         Ben Hale   1979-06-01  M1 1AE    bhale@example.com     GB       1
+M5         Dana Kerr                        dana@example.com               1
+
+4. Reference data: source codes with no mapping
+source  country_code  records
+------  ------------  -------
+web     XX            1
+
+5. Two teams, one question ("how many customers bought?")
+   team A (distinct source ids): 7
+   team B (distinct masters):    5
+   semantic layer "customers":   5
+
+6. Semantic layer query: revenue, customers, revenue_per_customer by country
+   SELECT COALESCE(country, '(unmapped)') AS country, SUM(amount) AS revenue, COUNT(DISTINCT master_id) AS customers, ROUND(1.0 * SUM(amount) / COUNT(DISTINCT master_id), 2) AS revenue_per_customer FROM mart_sales GROUP BY 1 ORDER BY 1
+country     revenue  customers  revenue_per_customer
+----------  -------  ---------  --------------------
+(unmapped)  10       1          10.0
+GB          270      3          90.0
+IE          40       1          40.0
+   rejected: unknown dimension: segment
+
+7. Mart reconciliation (mart, metric, fact): (320, 320, 320)
+8. Checks (all 0): {'source records not in crosswalk': 0, 'facts without a master': 0, 'golden records with conflicting dob': 0, 'mapped codes not in reference': 0}
