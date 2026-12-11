@@ -3,6 +3,28 @@
 Work for the "completely free learning platform" brief happens on the branch `feature/free-learning-platform`.
 Nothing on this branch is live until the owner approves a deploy.
 
+## Unreleased (feature/streaming-reference): Kinesis with Spark and Flink, Phase 5
+
+### Added
+- **Seven sections on `AWS Kinesis Reference.html`:**
+  - Kinesis Data Streams architecture and limits: 27 concepts, capacity modes, keys and sequence numbers,
+    resharding, hot shards, encryption, cross-account and private access, with current quotas;
+  - producers in Python: batching, partial failures, retries with full-jitter backoff, duplicates, KPL vs boto3;
+  - consumers: iterators and their expiry, checkpoints, KCL leases, Lambda event source mapping, EFO, resharding;
+  - PySpark Structured Streaming with Kinesis on EMR, Glue, Databricks and open-source Spark, with 10 pipelines;
+  - Apache Flink with Kinesis: connectors, SQL source, deduplication, windows, 7 sink pipelines, recovery;
+  - Amazon Managed Service for Apache Flink: packaging, IAM, deployment, snapshots, scaling, metrics and cost;
+  - 15 practice questions.
+- **Example code:** `tools/streaming_code/kinesis_client/` (an in-memory fake Kinesis, producer and consumer, 11
+  unit tests run at every build), `spark_kinesis/` (local Spark run, recorded) and `flink_kinesis/` (local
+  PyFlink run and plan checks against the real connector jars, recorded).
+- **Two code labels** in `tools/streaming/ui.py` for the local Kinesis runs.
+
+### Known limits
+- Nothing ran against AWS. Code that needs streams, EMR, Glue, Databricks or Managed Flink is labelled
+  static-checked, plan-checked or illustrative.
+- The awslabs Spark connector is not on Maven Central, so it was not run locally; connector-shaped rows stand in.
+
 ## Unreleased (feature/streaming-reference): Flink with Kafka, Phase 4
 
 ### Added

@@ -19,6 +19,8 @@ STATUS = {
     'tested': ('Tested', '#fbe6d4', '#7a2f10', 'Ran while building this page; the output below is real.'),
     'local': ('Tested locally', '#fbe6d4', '#7a2f10', 'Ran on local Spark 3.5.0 and Delta Lake 3.2.0, with a file source in place of Kafka; the output below is the recorded output.'),
     'local-flink': ('Tested locally', '#fbe6d4', '#7a2f10', 'Ran on a local PyFlink 1.20.6 mini cluster, with an in-memory source in place of Kafka; the output below is the recorded output.'),
+    'local-spark-kinesis': ('Tested locally', '#fbe6d4', '#7a2f10', "Ran on local Spark 3.5.0 with a file source that has the Kinesis connector's columns in place of a Kinesis stream; the output below is the recorded output."),
+    'local-flink-kinesis': ('Tested locally', '#fbe6d4', '#7a2f10', 'Ran on a local PyFlink 1.20.6 mini cluster with a JSON file in place of the Kinesis stream; the output below is the recorded output.'),
     'plan': ('Plan-checked', '#e8e1f3', '#4b3a6b', 'Flink built the execution plan with the real 1.20 connector jars, which validates every connector option; nothing connected to Kafka, a database or AWS.'),
     'static': ('Static-checked', '#e8e1f3', '#4b3a6b', 'Syntax checked at build time; needs a running broker, Connect cluster or cloud account, so it was not executed here.'),
     'illustrative': ('Illustrative', '#efe3d2', '#66594a', 'A sketch or fragment to show the idea.'),
@@ -50,7 +52,7 @@ def _pre(src, lang):
 
 def code(src, status, lang='python', title=''):
     """A labelled code block. Python marked tested or static is compiled here, so syntax errors fail the build."""
-    if lang == 'python' and status in ('tested', 'local', 'local-flink', 'plan', 'static'):
+    if lang == 'python' and status in ('tested', 'local', 'local-flink', 'local-spark-kinesis', 'local-flink-kinesis', 'plan', 'static'):
         compile(src, title or '<page code>', 'exec')
     if lang == 'json' and status == 'static':
         json.loads(src)                                     # connector configs must be valid JSON

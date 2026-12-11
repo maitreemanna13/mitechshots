@@ -18,6 +18,9 @@ from docmerge import load, save
 from page_streaming import render, strip_generated, renumber
 from ui import p, note, code, out, refs, run_tested
 import kinesis_moved
+from sec_kinesis_streams import fundamentals_section, producers_section, consumers_section
+from sec_kinesis_spark import spark_section
+from sec_kinesis_flink import flink_section, managed_flink_section, practice_section
 
 ROOT = os.path.dirname(HERE)
 PAGE = os.path.join(ROOT, 'AWS Kinesis Reference.html')
@@ -89,8 +92,10 @@ def lambda_section():
 
 # (insert before this existing h2 id, [section builders])
 PLAN = [
- ('firehose', [boto3_section]),
+ ('firehose', [fundamentals_section, boto3_section, producers_section, consumers_section,
+               spark_section, flink_section, managed_flink_section]),
  ('ops', [lambda_section]),
+ ('faq', [practice_section]),
 ]
 
 

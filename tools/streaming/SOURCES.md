@@ -475,3 +475,59 @@ Found by running, not stated in the docs (the page labels them as observations):
 
 Not verified, so not claimed on the page: a default Flink Kafka transaction timeout; a "Watermarks" tab in the web
 UI; Spark "real-time mode"; any guarantee for the Firehose sink.
+
+## Phase 5: Kinesis Data Streams, PySpark and Flink with Kinesis, Managed Flink (verified 2026-12-11)
+
+Sources: Kinesis Data Streams developer guide and API reference (quotas, keys, PutRecords, GetRecords,
+GetShardIterator, SubscribeToShard, resharding, KCL, KPL, VPC endpoints), Lambda Kinesis event source mapping docs,
+boto3 Kinesis reference, Amazon EMR release guide (7.1.0 Kinesis connector, 7.14.0 components), the awslabs
+`spark-sql-kinesis-connector` README and releases, AWS Glue Kinesis connection, EFO, streaming and version pages,
+Databricks Kinesis docs and options, Spark 4.1.4 Kinesis (DStream) docs, Flink 1.20 Kinesis, Firehose, DynamoDB
+and OpenSearch connector docs, Maven Central (`org/apache/flink`), and the Managed Service for Apache Flink
+developer guide, API reference (CreateApplication, RunConfiguration, ApplicationRestoreConfiguration,
+FlinkRunConfiguration, ApplicationCodeConfiguration, MonitoringConfiguration, CloudWatchLoggingOption), CLI
+reference (`stop-application`) and pricing page. The 75 links on the page all returned 200.
+
+| Fact | Value |
+|---|---|
+| Shard | 1 MB/s or 1,000 records/s in; 2 MB/s and 5 GetRecords/s out (shared) |
+| Record size | 1 MB default, raisable to 10 MiB per stream (`MaxRecordSizeInKiB`) |
+| PutRecords | 500 records, 10 MiB per request; no order guarantee; `ErrorCode` ProvisionedThroughputExceededException or InternalFailure |
+| GetRecords | 10,000 records or 10 MB per call; after a 10 MB call, calls in the next 5 s are throttled; `ChildShards` at shard end; `MillisBehindLatest` |
+| Iterators | GetShardIterator 5/s per shard; iterators expire after 5 minutes |
+| SubscribeToShard | 1 call/s per consumer per shard; EFO 2 MB/s per shard per consumer, about 70 ms |
+| Retention | 24 h to 8,760 h |
+| On-demand | 50 streams per account by default; new stream 4 MB/s write; up to 10 GB/s write in us-east-1, us-west-2, eu-west-1, 200 MB/s elsewhere; mode switch twice per 24 h |
+| Consumers | 20 registered per stream (50 with On-demand Advantage in listed Regions) |
+| Partition key | up to 256 characters, MD5 to a 128-bit integer |
+| Sequence number | unique per partition key within a shard; up to 129 digits |
+| KCL | Java with MultiLangDaemon for Python; KCL 3.x uses DynamoDB lease, worker metrics and coordinator state tables |
+| Lambda ESM | BatchSize default 100, max 10,000; ParallelizationFactor 1–10; MaximumRetryAttempts and MaximumRecordAgeInSeconds −1 by default; BisectBatchOnFunctionError; ReportBatchItemFailures with `itemIdentifier` = sequence number; on-failure destinations SQS or SNS; tumbling windows up to 900 s |
+| Spark | Apache Spark has only the DStream `spark-streaming-kinesis-asl`; EMR 7.1.0+ ships the awslabs connector (`aws-kinesis`); EMR 7.14.0 = Spark 3.5.8-amzn-0, Delta 3.3.2-amzn-3 |
+| awslabs connector | not on Maven Central (build from source); releases v1.0.0 to v2.0.0 (2026-04-10); options as on the page; no speculation, AvailableNow or continuous mode |
+| Glue | `create_data_frame.from_options(connection_type="kinesis")` with `streamARN`; options as on the page; `forEachBatch` with `windowSize` and `checkpointLocation`; Glue 6.0 = Spark 4.1.1 |
+| Databricks | `format("kinesis")`; `streamARN` needs DBR 16.1+; `consumerMode` efo from 11.3 LTS; AvailableNow from 13.3 LTS; `failOnDataLoss` true by default |
+| Flink connectors | `flink-connector-aws-kinesis-streams` 5.1.0-1.20 and 6.0.1-2.0; legacy `flink-connector-kinesis` 5.1.0-1.20; DynamoDB 5.1.0-1.20; OpenSearch last released as 1.2.0-1.19 |
+| KinesisStreamsSource | exactly-once; LATEST default; restores from checkpoint ignoring the start position; expired position falls back to TRIM_HORIZON; parents before children; EFO via reader type |
+| Kinesis sink | at-least-once; PutRecords; no aggregation |
+| PyFlink 1.20 | wraps only `FlinkKinesisConsumer`, `KinesisStreamsSink` and `KinesisFirehoseSink` |
+| Managed Flink runtimes | 2.3.0, 2.2.1, 1.20.5, 1.19.1, 1.18.1, 1.15.2; 1.20 = Java 11, Python 3.11; 2.3 = Java 17, Python 3.12 |
+| Managed Flink Python | zip in S3; run options group `kinesis.analytics.flink.run.options` (`python`, `jarfile`, `pyFiles`, `pyArchives`); properties in `/etc/flink/application_properties.json` |
+| CreateApplication | fields as in the page's JSON; `CodeContentType` PLAINTEXT or ZIPFILE; `MetricsLevel` APPLICATION, TASK, OPERATOR, PARALLELISM; `LogLevel` INFO, WARN, ERROR, DEBUG |
+| Restore | `ApplicationRestoreType` SKIP_RESTORE_FROM_SNAPSHOT, RESTORE_FROM_LATEST_SNAPSHOT, RESTORE_FROM_CUSTOM_SNAPSHOT; `AllowNonRestoredState` false by default and reset to false on update |
+| stop-application | takes a snapshot unless `--force` |
+| IAM | trust principal `kinesisanalytics.amazonaws.com` with `aws:SourceAccount` / `aws:SourceArn` (confused-deputy page); VPC actions: DescribeVpcs, DescribeSubnets, DescribeSecurityGroups, DescribeDhcpOptions, CreateNetworkInterface, CreateNetworkInterfacePermission, DescribeNetworkInterfaces, DeleteNetworkInterface |
+| Checkpoints | default on, 60,000 ms, min pause 5,000 ms; DEFAULT configuration overrides code |
+| Scaling | Parallelism default 1; ParallelismPerKPU 1–8; KPU = 1 vCPU, 4 GB, 50 GB storage; +1 orchestration KPU; autoscaling up at CPU ≥ 75% for 15 min, down at < 10% for 6 h |
+| Pricing | us-east-1 example: $0.11 per KPU-hour, $0.10 per GB-month storage; per-second billing, 10-minute minimum; enhanced snapshots remain after deletion and are billed |
+| Known issues | EFO KinesisStreamsSource fails on reshard (FLINK-37648); EFO + sink deadlock under backpressure (FLINK-34071); FlinkKinesisConsumer can be out of order during resharding |
+
+Found by running, not stated in the docs (labelled on the page as observations):
+- Flink SQL deduplication ordered by an event-time attribute plans as an updating stream, which the Kinesis,
+  filesystem and Kafka sinks reject; ordering by `PROCTIME()` keeps it append-only.
+- The OpenSearch 1.2.0-1.19 SQL connector plans cleanly on Flink 1.20.6.
+- Spark `dropDuplicatesWithinWatermark` state survives a restart from the checkpoint (the T9 retry was dropped).
+
+Not verified, so not claimed on the page: which Glue versions support streaming beyond the streaming page's
+note; the Python version of Managed Flink 2.2; a trust-policy principal other than the documented example; Glue
+streaming real-time mode details.

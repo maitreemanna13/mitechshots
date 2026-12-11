@@ -79,7 +79,7 @@ questions) move to supporting pages linked from this URL. The URL stays the entr
 | 3 | PySpark with Kafka (4.1–4.7) | Done 2026-12-11 (awaiting review). Logic tested on local Spark with a file source; Kafka I/O static-checked (no broker) |
 | 3a | Page split: Kafka on this URL, Kinesis and Firehose on `AWS Kinesis Reference.html` | Done 2026-12-11 (awaiting review) |
 | 4 | Flink and PyFlink (5.x), on `PyFlink Reference.html` | Done 2026-12-11 (awaiting review). Logic run on a local PyFlink 1.20.6 mini cluster (Java 8 worked); connectors plan-checked with real jars; Kafka I/O not run (no broker) |
-| 5 | Kinesis Data Streams plus Spark and Flink (6–8), on `AWS Kinesis Reference.html` | Not started: AWS parts static-checked only |
+| 5 | Kinesis Data Streams plus Spark and Flink (6–8), on `AWS Kinesis Reference.html` | Done 2026-12-11 (awaiting review). Producer and consumer tested against an in-memory fake Kinesis; Spark processing and Flink SQL run locally and recorded; Flink connectors plan-checked with real jars; nothing run against AWS |
 | 6 | Amazon Data Firehose (9), on `AWS Kinesis Reference.html` | Not started |
 | 7 | Projects, scenarios, capacity planning (11–13) | Not started |
 | 8 | Interview and practice questions, UI (14–15) | Not started. UI work touches shared JS and CSS, so report it before starting |
