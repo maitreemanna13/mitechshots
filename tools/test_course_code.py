@@ -34,6 +34,18 @@ LABS = {
     'temporal': [(['temporal_lab.py'], 'temporal_lab', False), (['-m', 'unittest', 'test_temporal.py'], None, False)],
     'mdm': [(['mdm_lab.py'], 'mdm_lab', False), (['-m', 'unittest', 'test_mdm.py'], None, False)],
     'bank_case': [(['bank_model.py'], 'bank_model', False), (['-m', 'unittest', 'test_bank_model.py'], None, False)],
+    'spark_exec': [(['exec_lab.py'], 'exec_lab', True), (['-m', 'unittest', 'test_exec.py'], None, True)],
+    'spark_plans': [(['plans_lab.py'], 'plans_lab', True), (['-m', 'unittest', 'test_plans_lab.py'], None, True)],
+    'spark_shuffle': [(['shuffle_lab.py'], 'shuffle_lab', True), (['-m', 'unittest', 'test_shuffle_lab.py'], None, True)],
+    'spark_joins': [(['joins_lab.py'], 'joins_lab', True), (['-m', 'unittest', 'test_joins_lab.py'], None, True)],
+    'spark_aqe': [(['aqe_lab.py'], 'aqe_lab', True), (['-m', 'unittest', 'test_aqe_lab.py'], None, True)],
+    'spark_memory': [(['memory_lab.py'], 'memory_lab', True), (['-m', 'unittest', 'test_memory_lab.py'], None, True)],
+    'spark_files': [(['files_lab.py'], 'files_lab', True), (['-m', 'unittest', 'test_files_lab.py'], None, True)],
+    'spark_sizing': [(['sizing.py'], 'sizing', False), (['-m', 'unittest', 'test_sizing.py'], None, False)],
+    'spark_ui': [(['diagnose_lab.py'], 'diagnose_lab', True), (['-m', 'unittest', 'test_diagnose_lab.py'], None, True)],
+    'spark_failures': [(['failures_lab.py'], 'failures_lab', True), (['-m', 'unittest', 'test_failures_lab.py'], None, True)],
+    'spark_benchmark': [(['benchmark_lab.py'], 'benchmark_lab', True), (['-m', 'unittest', 'test_benchmark_lab.py'], None, True)],
+    'spark_case': [(['case_lab.py'], 'case_lab', True), (['-m', 'unittest', 'test_case_lab.py'], None, True)],
     'de_agent': [(['run_demo.py'], 'run_demo', False), (['-m', 'unittest', 'test_agent.py'], None, False)],
 }
 

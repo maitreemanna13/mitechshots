@@ -387,6 +387,18 @@ MODULES = [
 
 # chapter (module slug, chapter slug) -> content module in tools/courses/data-architecture/ and its status
 CONTENT = {
+    ('advanced-spark-pyspark', 'spark-5tb-sla-case-study'): ('ch_spark_case_5tb', 'review'),
+    ('advanced-spark-pyspark', 'benchmarking-cost-optimisation'): ('ch_spark_benchmark', 'review'),
+    ('advanced-spark-pyspark', 'failures-corrupt-missing-files'): ('ch_spark_failures', 'review'),
+    ('advanced-spark-pyspark', 'spark-ui-diagnosis'): ('ch_spark_ui', 'review'),
+    ('advanced-spark-pyspark', 'cluster-sizing-100gb-10tb'): ('ch_spark_sizing', 'review'),
+    ('advanced-spark-pyspark', 'small-files-pruning-caching'): ('ch_spark_files', 'review'),
+    ('advanced-spark-pyspark', 'memory-management-oom'): ('ch_spark_memory', 'review'),
+    ('advanced-spark-pyspark', 'aqe-partition-sizing'): ('ch_spark_aqe', 'review'),
+    ('advanced-spark-pyspark', 'join-strategies'): ('ch_spark_joins', 'review'),
+    ('advanced-spark-pyspark', 'shuffle-spill-serialization'): ('ch_spark_shuffle', 'review'),
+    ('advanced-spark-pyspark', 'catalyst-tungsten-plans'): ('ch_spark_plans', 'review'),
+    ('advanced-spark-pyspark', 'spark-execution-lifecycle'): ('ch_spark_execution', 'review'),
     ('advanced-sql-data-modelling', 'enterprise-modelling-case-study'): ('ch_bank_case', 'review'),
     ('advanced-sql-data-modelling', 'mdm-reference-semantic-layers'): ('ch_mdm_semantic', 'review'),
     ('advanced-sql-data-modelling', 'temporal-bitemporal-late-data'): ('ch_temporal', 'review'),
