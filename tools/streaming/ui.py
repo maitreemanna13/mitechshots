@@ -6,7 +6,7 @@ Code blocks carry a status badge:
   static-checked  compiles (Python) but needs a broker or cloud account, so it was not run here
   illustrative    a sketch or configuration fragment
 """
-import html, os, subprocess, sys, zlib
+import html, json, os, subprocess, sys, zlib
 from docmerge import p, h3, ul, note, table, tighten, nobind
 
 VERIFIED = '10 December 2026'
@@ -17,7 +17,7 @@ INK, MUTED, RUST, RUST_DARK, CARD, BORDER, CODEBG = '#2f2619', '#66594a', '#a947
 
 STATUS = {
     'tested': ('Tested', '#fbe6d4', '#7a2f10', 'Ran while building this page; the output below is real.'),
-    'static': ('Static-checked', '#e8e1f3', '#4b3a6b', 'Compiles, but needs a running broker or cloud account, so it was not executed here.'),
+    'static': ('Static-checked', '#e8e1f3', '#4b3a6b', 'Syntax checked at build time; needs a running broker, Connect cluster or cloud account, so it was not executed here.'),
     'illustrative': ('Illustrative', '#efe3d2', '#66594a', 'A sketch or fragment to show the idea.'),
 }
 
@@ -49,6 +49,8 @@ def code(src, status, lang='python', title=''):
     """A labelled code block. Python marked tested or static is compiled here, so syntax errors fail the build."""
     if lang == 'python' and status in ('tested', 'static'):
         compile(src, title or '<page code>', 'exec')
+    if lang == 'json' and status == 'static':
+        json.loads(src)                                     # connector configs must be valid JSON
     label, bg, fg, why = STATUS[status]
     head = (f'<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: {CARD}; '
             f'border-radius: 16px 16px 0 0; padding: 8px 14px; margin-top: 14px; font-size: 13px; color: {MUTED};">'

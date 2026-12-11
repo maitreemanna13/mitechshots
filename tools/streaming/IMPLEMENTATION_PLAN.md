@@ -74,7 +74,7 @@ questions) move to supporting pages linked from this URL. The URL stays the entr
 |---|---|---|
 | 0 | Assessment, gap analysis, plan, tracker, verified facts | Done 2026-12-10 |
 | 1 | Kafka fundamentals and internals (3.1–3.6), corrections to existing sections, 30 practice questions, tested simulations and sizing calculator | Done 2026-12-10 (awaiting review) |
-| 2 | Kafka Connect, CDC, Schema Registry, security, monitoring (3.7–3.9) | Not started |
+| 2 | Kafka Connect, CDC, Schema Registry, security, monitoring (3.7–3.9), contents filter | Done 2026-12-11 (awaiting review) |
 | 3 | PySpark with Kafka (4.1–4.7) | Not started: needs Docker running for broker tests |
 | 4 | Flink and PyFlink (5.x) | Not started: needs Docker and Java 17 for local validation |
 | 5 | Kinesis Data Streams plus Spark and Flink (6–8) | Not started: AWS parts static-checked only |

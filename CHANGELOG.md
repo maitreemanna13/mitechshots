@@ -3,6 +3,25 @@
 Work for the "completely free learning platform" brief happens on the branch `feature/free-learning-platform`.
 Nothing on this branch is live until the owner approves a deploy.
 
+## Unreleased (feature/streaming-reference): Kafka & Kinesis reference, Phase 2
+
+### Added
+- **Seven more Kafka sections:**
+  - security and governance: TLS, SASL mechanisms, ACLs, and MSK IAM with secrets read from the environment;
+  - monitoring, tuning and troubleshooting: key MBeans, MSK monitoring levels and a troubleshooting tree;
+  - Kafka Connect: workers, tasks, the REST API, error handling and connector licences;
+  - schema registry and data contracts: formats, wire format and compatibility modes;
+  - Debezium CDC from PostgreSQL and MySQL, with S3, MongoDB and JDBC sinks;
+  - two practice sets.
+- **2 SVG diagrams and 30 practice questions.**
+- **Tested examples** in `tools/streaming_code/`: a CDC apply simulation and a schema-compatibility checker
+  (8 unit tests). Connector and client configurations are static-checked and marked as not cloud-tested.
+- **Contents filter** (shared guide script in `tools/build_site.py`): guide pages with 12 or more sections get a
+  search box above the contents list.
+
+### Changed
+- The meta description of the Kafka & Kinesis reference now mentions security, Connect and CDC.
+
 ## Unreleased (feature/streaming-reference): Kafka & Kinesis reference, Phase 1
 
 Plan, sources and tracker: `tools/streaming/`. Generator: `tools/page_streaming.py`.

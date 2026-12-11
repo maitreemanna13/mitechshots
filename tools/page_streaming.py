@@ -14,7 +14,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, 'streaming'))
 from docmerge import load, save
 import corrections
-import sec_kafka_fundamentals, sec_kafka_internals, sec_kafka_clients, sec_kafka_semantics
+import sec_kafka_fundamentals, sec_kafka_internals, sec_kafka_clients, sec_kafka_semantics, sec_kafka_ops, sec_kafka_connect
 
 ROOT = os.path.dirname(HERE)
 PAGE = os.path.join(ROOT, 'Streaming Kafka Kinesis Reference.html')
@@ -24,7 +24,10 @@ CODE = '<code style="background: #f7e1e8; padding: 2px 7px; border-radius: 6px; 
 PLAN = [
  ('compare', [sec_kafka_fundamentals.section, sec_kafka_internals.section, sec_kafka_clients.producer_section,
               sec_kafka_clients.consumer_section, sec_kafka_semantics.semantics_section,
-              sec_kafka_semantics.partitioning_section, sec_kafka_semantics.practice_section]),
+              sec_kafka_semantics.partitioning_section, sec_kafka_semantics.practice_section,
+              sec_kafka_ops.security_section, sec_kafka_ops.monitoring_section, sec_kafka_ops.practice_section,
+              sec_kafka_connect.connect_section, sec_kafka_connect.schema_section, sec_kafka_connect.cdc_section,
+              sec_kafka_connect.practice_section]),
 ]
 
 

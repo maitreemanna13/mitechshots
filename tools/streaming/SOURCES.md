@@ -130,3 +130,116 @@ Source: https://docs.aws.amazon.com/kinesisanalytics/latest/dev/discontinuation.
   production-ready in Kafka 3.9."
 - https://raw.githubusercontent.com/confluentinc/librdkafka/master/CONFIGURATION.md : `partitioner` default is
   `consistent_random` (CRC32 hash of the key); `murmur2_random` is the Java-compatible option.
+
+## Phase 2: Connect, CDC, schemas, security, monitoring (verified 2026-12-11)
+
+Kafka 4.4 docs:
+- Connect configs: https://kafka.apache.org/44/configuration/kafka-connect-configs/
+  - errors.tolerance none (values none, all); errors.retry.timeout 0 (-1 = forever);
+    errors.retry.delay.max.ms 60000; errors.log.enable false; errors.log.include.messages false.
+  - DLQ settings are listed for sink connectors only: topic name empty by default, RF 3, context headers false.
+  - exactly.once.source.support disabled (values disabled, enabled, preparing). Use preparing then enabled on
+    existing clusters.
+- Connect user guide and administration: https://kafka.apache.org/44/kafka-connect/user-guide/ and
+  https://kafka.apache.org/44/kafka-connect/administration/
+  - Stop API introduced in 3.5.0.
+  - Offsets can be modified only while the connector is stopped.
+  - Internal topics: config single partition and compacted; offset and status compacted.
+- Connect REST OpenAPI: https://kafka.apache.org/44/generated/connect_rest.yaml
+  - /connectors/{connector}/offsets supports GET, PATCH and DELETE; /stop is PUT.
+  - The version for PATCH and DELETE (3.6, KIP-875) is from general knowledge, not this page.
+- Security: https://kafka.apache.org/44/security/authentication-using-sasl/ and /authorization-and-acls/
+  - Mechanisms: GSSAPI, PLAIN, SCRAM-SHA-256/512, OAUTHBEARER.
+  - Security protocols: SASL_PLAINTEXT and SASL_SSL.
+  - KRaft SCRAM credentials via kafka-storage.sh format --add-scram or kafka-configs.sh.
+  - StandardAuthorizer; super.users separated by semicolons.
+  - With no ACLs, only super users have access.
+- Config providers: EnvVarConfigProvider, FileConfigProvider and DirectoryConfigProvider are built in
+  (https://kafka.apache.org/44/configuration/configuration-providers/).
+- Broker setting auto.leader.rebalance.enable defaults to true.
+- Monitoring MBeans (https://kafka.apache.org/44/operations/monitoring/):
+  - UnderReplicatedPartitions, OfflinePartitionsCount, ActiveControllerCount;
+  - IsrShrinks/ExpandsPerSec, RequestHandlerAvgIdlePercent, NetworkProcessorAvgIdlePercent;
+  - BytesInPerSec, RequestMetrics TotalTimeMs;
+  - raft-metrics;
+  - consumer records-lag-max, producer record-error-rate and request-latency-avg.
+- Not verified: the authorizer logger's default levels. The page names the logger only.
+
+Debezium (https://debezium.io/releases/ and the stable connector docs):
+- Release, licence and requirements:
+  - latest stable 3.7.1.Final; Apache 2.0;
+  - Java 17+ for connectors; Kafka Connect 3.1 and later.
+- PostgreSQL connector:
+  - snapshot.mode default initial;
+  - publication.autocreate.mode default all_tables;
+  - REPLICATION privilege needed;
+  - wal_level=logical;
+  - slots retain WAL during outages, so monitor them.
+- MySQL connector:
+  - binlog_format ROW and binlog_row_image FULL required;
+  - GTIDs recommended;
+  - never partition the schema history topic;
+  - snapshot.mode default initial.
+- Change events:
+  - envelope fields before, after, source, op, ts_ms (plus ts_us and ts_ns);
+  - a delete produces a d event plus a tombstone;
+  - op t means truncate.
+- ExtractNewRecordState: delete.tombstone.handling.mode default tombstone
+  (values drop, tombstone, rewrite, rewrite-with-tombstone, delete-to-tombstone).
+- JDBC sink:
+  - class io.debezium.connector.jdbc.JdbcSinkConnector;
+  - insert.mode insert, update or upsert;
+  - primary.key.mode none, kafka, record_key, record_value or record_header;
+  - delete.enabled default false;
+  - schema.evolution none, basic or validate-only;
+  - processed at least once;
+  - Oracle and Db2 drivers not bundled.
+- From page summaries, not verbatim: plugin.name default decoderbufs (the page recommends pgoutput explicitly),
+  tombstones.on.delete default true, topic naming prefix.schema.table.
+
+Connectors and registries:
+- Confluent S3 sink (https://docs.confluent.io/kafka-connectors/s3-sink/current/overview.html):
+  - Confluent Community License;
+  - S3SinkConnector; flush.size has no default;
+  - format classes for Avro, JSON, Parquet and ByteArray; Parquet needs the Avro, Protobuf or JSON Schema
+    converter;
+  - partitioners: Default, Field, TimeBased, Daily, Hourly;
+  - exactly-once with a deterministic partitioner;
+  - rotate.schedule.interval.ms is wall-clock based (it breaks exactly-once, per the summary).
+- Confluent JDBC sink: Community License; insert.mode insert, upsert or update; pk.mode none, kafka,
+  record_key or record_value; delete.enabled requires pk.mode=record_key; at least once; idempotent through
+  upserts.
+- MongoDB Kafka connector:
+  - Apache 2.0 (LICENSE.txt in mongodb/mongo-kafka); docs v3.1 current;
+  - class com.mongodb.kafka.connect.MongoSinkConnector (sample config in the repo);
+  - PartialValueStrategy with projection type AllowList or BlockList (from the connector source);
+  - ReplaceOneBusinessKeyStrategy;
+  - Debezium CDC handlers ...cdc.debezium.rdbms.postgres.PostgresHandler and the MySQL equivalent.
+- Confluent Schema Registry:
+  - default compatibility BACKWARD;
+  - upgrade order: consumers first for BACKWARD, producers first for FORWARD, either for FULL;
+  - wire format: byte 0 then a 4-byte big-endian schema ID;
+  - TopicNameStrategy subject <topic>-value;
+  - basic functionality under the Community License.
+- Apicurio Registry: Apache 2.0. AWS Glue Schema Registry: Avro, JSON Schema and Protobuf; 8 compatibility
+  modes.
+
+Amazon MSK:
+- Ports (https://docs.aws.amazon.com/msk/latest/developerguide/port-info.html):
+  - 9092 plaintext;
+  - TLS 9094, public 9194;
+  - SCRAM 9096, public 9196;
+  - IAM 9098, public 9198.
+- Multi-VPC private connectivity (aws-access-mult-vpc.html): powered by PrivateLink; a cluster policy names the
+  allowed accounts; supports IAM, TLS and SASL/SCRAM.
+- MSK Serverless requires IAM access control (serverless.html).
+- Monitoring levels: DEFAULT, PER_BROKER, PER_TOPIC_PER_BROKER, PER_TOPIC_PER_PARTITION.
+  - DEFAULT includes ActiveControllerCount, OfflinePartitionsCount, UnderReplicatedPartitions,
+    UnderMinIsrPartitionCount, KafkaDataLogsDiskUsed, CpuUser and BytesInPerSec (metrics-details.html).
+  - Lag metrics: EstimatedMaxTimeLag, EstimatedTimeLag, MaxOffsetLag, OffsetLag, SumOffsetLag
+    (consumer-lag.html).
+- IAM client settings (github.com/aws/aws-msk-iam-auth): SASL_SSL, AWS_MSK_IAM, IAMLoginModule,
+  IAMClientCallbackHandler.
+- Python signer: aws_msk_iam_sasl_signer.MSKAuthTokenProvider.generate_auth_token(region); the expiry is in
+  milliseconds.
+- Not verified: open-monitoring Prometheus port numbers. The page does not state them.

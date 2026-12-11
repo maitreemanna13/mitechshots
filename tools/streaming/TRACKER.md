@@ -29,9 +29,9 @@ Legend: Done · Partial · Not started. Counts are from the built page, not from
 | 3.4 Consumer | Done | `kafka-consumer` | 17 settings with protocol applicability, rebalancing protocols, failure and replay, share groups note, 1 static-checked client |
 | 3.5 Delivery semantics | Done | `kafka-semantics` | 5 failure timelines, tested simulation (5 unit tests) |
 | 3.6 Partitioning and sizing | Done | `kafka-partitioning` | Key choice, hot keys, resizing, reassignment, formulas, tested calculator (4 unit tests) for all required workloads, with and without tiered storage |
-| 3.7 Connect and CDC | Not started | | Phase 2 |
-| 3.8 Security and governance | Not started | | Phase 2 |
-| 3.9 Monitoring and tuning | Not started | | Phase 2; existing section `monitoring` kept |
+| 3.7 Connect and CDC | Done | `kafka-connect`, `kafka-schemas`, `kafka-cdc`, `kafka-connect-practice` | Connect architecture, REST and offsets, errors and DLQ, SMTs, licensing; Schema Registry with tested compatibility checker; Debezium PostgreSQL and MySQL, S3, MongoDB and JDBC sinks (JSON-validated, not deployed); tested CDC applier |
+| 3.8 Security and governance | Done | `kafka-security` | Auth options, secure client config, ACLs, MSK IAM (Java and Python), IAM policy, governance controls, 1 diagram |
+| 3.9 Monitoring and tuning | Done | `kafka-monitoring`, `kafka-ops-practice` | Metrics with MBeans, MSK CloudWatch levels, Prometheus/Grafana, decision tree, tuning levers |
 | 4 PySpark with Kafka | Not started | | Phase 3; needs Docker running |
 | 5 Flink and PyFlink | Not started | | Phase 4; link to `PyFlink Reference.html` |
 | 6 Kinesis Data Streams | Partial | `kinesis` corrected | Names, limits and modes corrected; deep dive is Phase 5 |
@@ -42,10 +42,10 @@ Legend: Done · Partial · Not started. Counts are from the built page, not from
 | 11 Projects | Not started | | Phase 7 |
 | 12 Production scenarios | Not started | | Phase 7 |
 | 13 Capacity planning | Partial | `kafka-partitioning` | Kafka sizing done; Kinesis, Spark, Flink and cost are Phase 7 |
-| 14 Practice and interview | Partial | | 30 practice questions (Kafka). Interview sections are Phase 8 |
-| 15 UI | Partial | | Difficulty badges, expandable answers, code status badges, doc links with dates and SVG diagrams added. The sticky contents sidebar already exists. Searchable TOC and copy buttons need shared JS, so report before Phase 8. The site has no dark mode |
+| 14 Practice and interview | Partial | | 60 practice questions (Kafka). Interview sections are Phase 8 |
+| 15 UI | Partial | `build_site.py` GUIDE_JS | Difficulty badges, expandable answers, code status badges, doc links with dates and SVG diagrams. Contents filter added to the shared guide script (approved 2026-12-11; appears on guides with 12+ sections). Copy buttons already existed on every guide. The site has no dark mode |
 | 16 Code quality | Ongoing | `tools/streaming/ui.py` | Python marked tested or static is compiled at build; tested code runs with its unit tests at build |
-| 17 Example repository | Partial | `tools/streaming_code/` | `kafka_semantics/`, `kafka_sizing/` |
+| 17 Example repository | Partial | `tools/streaming_code/` | `kafka_semantics/`, `kafka_sizing/`, `cdc_apply/`, `schema_compat/` |
 
 ## Content counts (Phase 1, from the built page on 2026-12-11)
 
@@ -61,13 +61,26 @@ Legend: Done · Partial · Not started. Counts are from the built page, not from
 - **Size:** about 11,000 words in generated sections; the page is about 14,100 words. The HTML file is 685 KB,
   up from 323 KB.
 
+## Content counts (Phase 2, from the built page on 2026-12-11)
+
+| | Phase 1 | Phase 2 | Total |
+|---|---|---|---|
+| Generated sections | 7 | 7 | 14 (31 on the page) |
+| SVG diagrams | 5 | 2 | 7 |
+| Practice questions | 30 | 30 | 60 |
+| Tested code blocks (with unit tests) | 2 (9 tests) | 2 (8 tests) | 4 (17 tests) |
+| Static-checked code blocks | 3 | 7 | 10 |
+| Illustrative code blocks | 12 | 12 | 24 |
+| Documentation link blocks | 6 | 5 | 11 |
+
+- **Words:** about 18,400 in generated sections and 21,800 on the page.
+- **HTML file:** 949 KB.
+
 ## Open decisions for the owner
 
 1. **Page size.** Phases 3 to 8 will roughly triple the page. The proposal is supporting pages for projects,
    scenarios and interview questions, linked from this URL.
-2. **Shared UI.** A searchable contents box and copy-code buttons need changes to the shared guide JS and CSS
-   in `build_site.py`. These need approval because they affect every guide page.
-3. **Description.** The page's meta description is set in the `build_site.py` reference list (shared file):
-   "Topics, partitions and offsets, NiFi, Lambda vs Kappa, watermarks and the Kafka engineer role." It should
-   be updated to match the new content. This is a one-line change in a shared file.
+2. **Shared UI:** approved 2026-12-11. The contents filter has been added to the guide script in
+   `build_site.py`. Copy buttons already existed.
+3. **Description:** approved 2026-12-11 and updated in the `build_site.py` reference list.
 4. **Docker.** Starting Docker Desktop would allow broker-backed tests in Phases 3 and 4.

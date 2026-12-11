@@ -86,7 +86,7 @@ GUIDES = [
  ('Hadoop HDFS Reference.html', 'Hadoop &amp; HDFS', 'Big data fundamentals, HDFS architecture, replication and fault tolerance, Hive and its evolution.', ['HDFS', 'YARN', 'Hive'], ['data-engineering']),
  ('Spark Databricks Reference.html', 'Spark &amp; Databricks', 'DataFrames, joins, tuning and salting, cluster sizing, Delta, Auto Loader, Lakeflow and production Databricks.', ['PySpark', 'Databricks', 'Tuning'], ['data-engineering']),
  ('Databricks Advanced Reference.html', 'Databricks Advanced', 'Unity Catalog grants, row filters and masks, SCD Type 2 with Delta MERGE and Lakeflow AUTO CDC, declarative pipelines, streaming, performance, Asset Bundles and a quick-reference table.', ['Unity Catalog', 'SCD2', 'Lakeflow'], ['data-engineering']),
- ('Streaming Kafka Kinesis Reference.html', 'Kafka &amp; Kinesis', 'Topics, partitions and offsets, NiFi, Lambda vs Kappa, watermarks and the Kafka engineer role.', ['Kafka', 'Kinesis', 'NiFi'], ['data-engineering']),
+ ('Streaming Kafka Kinesis Reference.html', 'Kafka &amp; Kinesis', 'Kafka internals, producers and consumers with verified defaults, delivery guarantees, sizing, security, Connect and Debezium CDC, plus Kinesis and Firehose.', ['Kafka', 'Kinesis', 'CDC'], ['data-engineering']),
  ('Data Architecture Patterns Reference.html', 'Data Architecture Patterns', 'Lambda vs Kappa with worked examples, medallion, lakehouse, data mesh, CDC and outbox, streaming reliability and reference architectures.', ['Lambda', 'Kappa', 'Data Mesh'], ['data-engineering']),
  ('Data Architect Reference.html', 'Enterprise Data Architect', 'Architecture styles, table formats, governance, security and lineage across clouds, plus implementing lakes, warehouses, lakehouses and data mesh, and modernising legacy systems.', ['Architecture', 'Governance', 'Modernisation'], ['data-engineering']),
  ('PyFlink Reference.html', 'PyFlink', 'Flink SQL and the DataStream API in Python, state, checkpoints, watermarks and deployment.', ['Flink', 'Streaming', 'State'], ['data-engineering']),
@@ -595,10 +595,43 @@ GUIDE_JS = r'''(function () {
   function init() {
     deepLink();
     spy();
-    copyButtons(); fixFrame(); wideTables();
+    copyButtons(); fixFrame(); wideTables(); tocFilter();
     // the page runtime may re-render once more after load; repeat for any new elements
-    setTimeout(function () { copyButtons(); fixFrame(); wideTables(); }, 1200);
-    setTimeout(function () { copyButtons(); fixFrame(); wideTables(); }, 3000);
+    setTimeout(function () { copyButtons(); fixFrame(); wideTables(); tocFilter(); }, 1200);
+    setTimeout(function () { copyButtons(); fixFrame(); wideTables(); tocFilter(); }, 3000);
+  }
+
+  // long guides: a filter box above the contents links (no effect on guides with fewer than 12 sections)
+  function tocFilter() {
+    var toc = document.getElementById('mt-toc');
+    if (!toc || toc.querySelector('.mt-toc-filter')) return;
+    var links = toc.querySelectorAll('a[href^="#"]');
+    if (links.length < 12 || !links[0].parentNode) return;
+    var list = links[0].parentNode;
+    var input = document.createElement('input');
+    input.type = 'search'; input.className = 'mt-toc-filter';
+    input.placeholder = 'Filter ' + links.length + ' sections';
+    input.setAttribute('aria-label', 'Filter the contents');
+    var none = document.createElement('div');
+    none.className = 'mt-toc-none'; none.textContent = 'No matching sections'; none.hidden = true;
+    none.setAttribute('role', 'status');
+    input.addEventListener('input', function () {
+      var q = input.value.trim().toLowerCase(), shown = 0;
+      Array.prototype.forEach.call(links, function (a) {
+        var hit = !q || a.textContent.toLowerCase().indexOf(q) !== -1;
+        a.style.display = hit ? '' : 'none';
+        if (hit) shown++;
+      });
+      none.hidden = shown > 0;
+    });
+    input.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') {   // jump to the first match
+        var first = Array.prototype.filter.call(links, function (a) { return a.style.display !== 'none'; })[0];
+        if (first) { e.preventDefault(); first.click(); }
+      } else if (e.key === 'Escape') { input.value = ''; input.dispatchEvent(new Event('input')); }
+    });
+    list.parentNode.insertBefore(input, list);
+    list.parentNode.insertBefore(none, list);
   }
 
   // a table wider than the column (many columns of sample data) scrolls sideways on its own
@@ -1491,6 +1524,10 @@ def guide_css(t):
     #mt-toc a {{ color: #2f2619; }}
     #mt-toc a:hover {{ color: #a9471f; }}
     #mt-toc a.mt-active {{ color: #a9471f; font-weight: 700; }}
+    .mt-toc-filter {{ display: block; width: 100%; box-sizing: border-box; margin: 0 0 12px; padding: 8px 12px; font: 500 14px 'DM Sans', sans-serif; color: #2f2619; background: #fff; border: 1.5px solid #e3d3bd; border-radius: 10px; }}
+    .mt-toc-filter:focus {{ outline: none; border-color: #a9471f; box-shadow: 0 0 0 3px rgba(169,71,31,.15); }}
+    .mt-toc-none {{ font-size: 13.5px; color: #66594a; padding: 4px 8px; }}
+    @media print {{ .mt-toc-filter, .mt-toc-none {{ display: none; }} }}
     .mt-code {{ position: relative; }}
     .mt-copy {{ position: absolute; right: 12px; z-index: 2; font: 700 11px 'DM Sans', sans-serif; letter-spacing: .1em; text-transform: uppercase; color: #fcf8f1; background: #2b2117; box-shadow: 0 0 0 6px #2b2117; border: 1px solid rgba(252,248,241,.35); border-radius: 999px; padding: 5px 12px; cursor: pointer; transition: opacity .15s; }}
     .mt-copy:hover, .mt-copy:focus-visible {{ border-color: #fcf8f1; }}
