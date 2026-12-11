@@ -387,6 +387,20 @@ MODULES = [
 
 # chapter (module slug, chapter slug) -> content module in tools/courses/data-architecture/ and its status
 CONTENT = {
+    ('real-time-cdc', 'transaction-monitoring-case-study'): ('ch_txn_monitoring', 'review'),
+    ('real-time-cdc', 'local-kafka-pyflink-mongodb-lab'): ('ch_local_stack_lab', 'review'),
+    ('real-time-cdc', 'batch-microbatch-continuous'): ('ch_batch_microbatch', 'review'),
+    ('real-time-cdc', 'streaming-joins-monitoring'): ('ch_streaming_joins', 'review'),
+    ('real-time-cdc', 'backpressure-dlq-replay'): ('ch_backpressure_dlq', 'review'),
+    ('real-time-cdc', 'exactly-once-idempotency'): ('ch_exactly_once', 'review'),
+    ('real-time-cdc', 'state-checkpoints-savepoints'): ('ch_stream_state', 'review'),
+    ('real-time-cdc', 'event-time-windows-watermarks'): ('ch_event_time_watermarks', 'review'),
+    ('real-time-cdc', 'flink-pyflink'): ('ch_flink_pyflink', 'review'),
+    ('real-time-cdc', 'structured-streaming'): ('ch_structured_streaming', 'review'),
+    ('real-time-cdc', 'cdc-debezium'): ('ch_cdc_debezium', 'review'),
+    ('real-time-cdc', 'kafka-connect-schema-registry'): ('ch_kafka_connect', 'review'),
+    ('real-time-cdc', 'consumer-groups-delivery'): ('ch_kafka_consumers', 'review'),
+    ('real-time-cdc', 'kafka-architecture-internals'): ('ch_kafka_internals', 'review'),
     ('advanced-spark-pyspark', 'spark-5tb-sla-case-study'): ('ch_spark_case_5tb', 'review'),
     ('advanced-spark-pyspark', 'benchmarking-cost-optimisation'): ('ch_spark_benchmark', 'review'),
     ('advanced-spark-pyspark', 'failures-corrupt-missing-files'): ('ch_spark_failures', 'review'),

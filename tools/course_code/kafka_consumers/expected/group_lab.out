@@ -1,0 +1,39 @@
+== 1. Assigning 2 topics x 6 partitions to a group ==
+range, 4 consumers (per topic: 6 = 2+2+1+1)
+  c1:  4 partitions  orders-0 orders-1 payments-0 payments-1
+  c2:  4 partitions  orders-2 orders-3 payments-2 payments-3
+  c3:  2 partitions  orders-4 payments-4
+  c4:  2 partitions  orders-5 payments-5
+round robin, 4 consumers (across topics)
+  c1:  3 partitions  orders-0 orders-4 payments-2
+  c2:  3 partitions  orders-1 orders-5 payments-3
+  c3:  3 partitions  orders-2 payments-0 payments-4
+  c4:  3 partitions  orders-3 payments-1 payments-5
+range, 7 consumers on 6-partition topics: idle members
+  idle: c7
+
+== 2. Rebalance when a 4th consumer joins (partitions that change owner) ==
+range        moved  2 of 12
+round robin  moved  9 of 12
+sticky       moved  3 of 12
+  c1:  3 partitions  orders-0 orders-3 payments-0
+  c2:  3 partitions  orders-1 orders-4 payments-1
+  c3:  3 partitions  orders-2 orders-5 payments-2
+  c4:  3 partitions  payments-3 payments-4 payments-5
+eager protocol: every member stops all 12 partitions during the rebalance
+cooperative protocol: only the 3 moving partitions are revoked
+
+== 3. Lag = log end offset - committed offset ==
+  partition 0: end  1200  committed  1200  lag 0
+  partition 1: end  1180  committed   900  lag 280
+  partition 2: end  1310  committed  1305  lag 5
+  group lag 285; partition 1 holds 98% of it
+
+== 4. A crash while processing offset 6 of 10 records ==
+  at-most-once   output rows  9  missing ['pay-6']  duplicates 0
+  at-least-once  output rows 11  missing none  duplicates 1
+  idempotent     output rows 10  missing none  duplicates 0
+
+== 5. Producer retry after a lost acknowledgement ==
+  enable.idempotence=false retry: written           log ['pay-0', 'pay-1', 'pay-1']
+  enable.idempotence=true  retry: duplicate ignored log ['pay-0', 'pay-1']

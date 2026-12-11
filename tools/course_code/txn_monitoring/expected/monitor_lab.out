@@ -1,0 +1,28 @@
+== Input: 21 arrivals (14 transactions incl. one duplicate, 7 control changes and heartbeats) ==
+
+== 1. Streaming run: alerts in the order they are emitted ==
+  arrival  12: OVER_LIMIT:T03 card A  event time 10:01:00
+  arrival  13: VELOCITY:T06   card A  event time 10:01:55
+  arrival  15: TRAVEL:T07     card B  event time 10:02:30
+  arrival  15: BLOCKED:T08    card B  event time 10:04:10
+  arrival  18: OVER_LIMIT:T10 card C  event time 10:08:20
+  arrival  18: TRAVEL:T10     card C  event time 10:08:20
+records still buffered before the end-of-input flush: 4
+late table: ['T13'] (T13 at 10:08:00 arrived when the watermark was 10:08:20)
+
+== 2. Without the event-time buffer (rules applied in arrival order) ==
+  alerts not in the reference: ['OVER_LIMIT:T09', 'TRAVEL:T10']
+  reference alerts missed:     ['TRAVEL:T13', 'VELOCITY:T06']
+  T09 was checked before the limit change at 10:06:40 arrived; T06 was checked before T05 arrived;
+  T10 was compared with T04 (GB) because T13 (DE) had not arrived; T13 was then compared with T11 (DE)
+
+== 3. Streaming against the batch reference ==
+  reference: ['BLOCKED:T08', 'OVER_LIMIT:T03', 'OVER_LIMIT:T10', 'TRAVEL:T07', 'TRAVEL:T13', 'VELOCITY:T06']
+  streaming: ['BLOCKED:T08', 'OVER_LIMIT:T03', 'OVER_LIMIT:T10', 'TRAVEL:T07', 'TRAVEL:T10', 'VELOCITY:T06']
+  correction job added ['TRAVEL:T13'], withdrew ['TRAVEL:T10']
+  open alerts now equal the reference: True
+
+== 4. A crash after every arrival in turn (checkpoint every 5 arrivals) ==
+  crash points: 21   distinct final alert stores: 1   same as without a crash: True
+  alert writes repeated by replays, all absorbed by the upsert: 9
+  an append-only alert log would have held 9 duplicate alerts across those runs
