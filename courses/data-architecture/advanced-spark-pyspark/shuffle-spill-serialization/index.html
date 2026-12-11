@@ -1,0 +1,723 @@
+<!doctype html>
+<html lang="en">
+<head>
+<base href="/">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shuffles, Spills and Serialization · MiTechShots</title>
+<meta name="description" content="Measure what a shuffle moves and why: partial aggregation, shuffle width, block counts, forced spills and the JVM-to-Python boundary.">
+<meta name="theme-color" content="#f6ede1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=Fraunces:opsz,wght,SOFT@9..144,600..800,0..100&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/site.css?v=87b7c9714d">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23a9471f'/%3E%3Ctext x='16' y='23' font-family='Georgia' font-weight='700' font-size='19' fill='%23f6ede1' text-anchor='middle'%3EM%3C/text%3E%3C/svg%3E">
+<link rel="canonical" href="https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="MiTechShots">
+<meta property="og:title" content="Shuffles, Spills and Serialization · MiTechShots">
+<meta property="og:description" content="Measure what a shuffle moves and why: partial aggregation, shuffle width, block counts, forced spills and the JVM-to-Python boundary.">
+<meta property="og:url" content="https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/">
+<meta property="og:locale" content="en_GB">
+<meta property="og:image" content="https://mitechshots.com/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="MiTechShots: data engineering, cloud and AI study guides and interview practice">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Shuffles, Spills and Serialization · MiTechShots">
+<meta name="twitter:description" content="Measure what a shuffle moves and why: partial aggregation, shuffle width, block counts, forced spills and the JVM-to-Python boundary.">
+<meta name="twitter:image" content="https://mitechshots.com/assets/og-image.png">
+<meta name="twitter:image:alt" content="MiTechShots: data engineering, cloud and AI study guides and interview practice">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Shuffles, Spills and Serialization", "description": "Measure what a shuffle moves and why: partial aggregation, shuffle width, block counts, forced spills and the JVM-to-Python boundary.", "url": "https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/", "mainEntityOfPage": "https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/", "inLanguage": "en", "datePublished": "2026-12-10", "dateModified": "2026-12-10", "proficiencyLevel": "Advanced", "author": {"@type": "Organization", "name": "MiTechShots", "url": "https://mitechshots.com/"}, "publisher": {"@type": "Organization", "name": "MiTechShots", "url": "https://mitechshots.com/"}, "isPartOf": {"@type": "Course", "name": "Data Architecture, Advanced Data Engineering & Agentic AI Masterclass", "url": "https://mitechshots.com/courses/data-architecture/"}}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://mitechshots.com/"}, {"@type": "ListItem", "position": 2, "name": "Courses", "item": "https://mitechshots.com/courses/"}, {"@type": "ListItem", "position": 3, "name": "Data Architecture Masterclass", "item": "https://mitechshots.com/courses/data-architecture/"}, {"@type": "ListItem", "position": 4, "name": "Advanced Apache Spark and PySpark", "item": "https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/"}, {"@type": "ListItem", "position": 5, "name": "Shuffles, Spills and Serialization", "item": "https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/"}]}</script>
+<meta name="robots" content="noindex">
+<script>window.goatcounter = { endpoint: "https://mitechshots.goatcounter.com/count" };</script>
+<script async src="https://gc.zgo.at/count.js"></script>
+<script>window.MT_AUTH = {"key": "pk_test_aHVtb3JvdXMtamVubmV0LTI5MTEuY2xlcmsuYWNjb3VudHMuZGV2JA", "free": 0};</script><script src="assets/auth.js?v=87b7c9714d" defer></script>
+</head>
+<body data-track="de" class="cr-page" data-chapter="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/" data-title="Shuffles, Spills and Serialization">
+<a class="skip" href="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/#main">Skip to content</a>
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="index.html" aria-label="MiTechShots home"><span class="brand-name">MiTech<b>Shots</b></span><span class="brand-sub">Study guides</span></a>
+    <nav class="mn" id="site-nav" aria-label="Main"><ul class="mn-list"><li class="mn-item" data-sec="learn"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-learn">Learn<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-learn"><ul><li><a href="data-engineering.html">Data Engineering<small>Pipelines, Spark, streaming, lakehouses and warehouses</small></a></li><li><a href="advanced-data-engineering.html">Advanced Data Engineering<small>A complete programme: SQL to GenAI, with tested examples</small></a></li><li><a href="cloud.html">Cloud Platforms<small>AWS and Azure services for data teams</small></a></li><li><a href="data-science.html">Data Science &amp; ML<small>Python, machine learning and deep learning</small></a></li><li><a href="gen-ai.html">Generative AI<small>LLMs, prompting, RAG and AI engineering</small></a></li><li><a href="devops.html">DevOps<small>Git, CI/CD, containers and Kubernetes</small></a></li></ul><a class="mn-all" href="index.html#tracks">All learning tracks <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="courses"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-courses">Courses<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-courses"><ul><li><a href="courses/data-architecture/">Data Architecture, Advanced DE and Agentic AI Masterclass<small>Learn to engineer, think like an architect, build with AI</small></a></li><li><a href="courses/data-architecture/learning-paths/">Learning paths<small>Five role-based paths and a diagnostic</small></a></li><li><a href="courses/data-architecture/practice/">Course practice questions<small>Filter by level, format and topic</small></a></li><li><a href="courses/data-architecture/projects/">Capstone projects<small>Six end-to-end projects</small></a></li><li><a href="courses/data-architecture/progress/">My course progress<small>Saved in this browser</small></a></li></ul><a class="mn-all" href="courses/">All courses <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="roadmaps"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-roadmaps">Roadmaps<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-roadmaps"><ul><li><a href="roadmaps/data-engineer/">Data Engineer</a></li><li><a href="roadmaps/senior-data-engineer/">Senior Data Engineer</a></li><li><a href="roadmaps/lead-data-engineer/">Lead Data Engineer</a></li><li><a href="roadmaps/data-architect/">Data Architect</a></li><li><a href="roadmaps/data-engineering-manager/">Data Engineering Manager</a></li><li><a href="roadmaps/cloud-data-engineer/">Cloud Data Engineer</a></li><li><a href="roadmaps/generative-ai-engineer/">Generative AI Engineer</a></li></ul><a class="mn-all" href="roadmaps/">All 12 roadmaps <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="practice"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-practice">Practice<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-practice"><ul><li><a href="practice/sql-exercises/">SQL playground<small>Write real SQL in the browser, checked against expected results</small></a></li><li><a href="practice/python/exercises/">Python exercises<small>Write functions, run them in the browser against test cases</small></a></li><li><a href="challenges/#archive">Production challenges<small>Debug and design problems from real pipelines</small></a></li><li><a href="challenges/">Daily tech challenge<small>A new problem every day, the same for everyone</small></a></li><li><a href="practice/spark-cluster-sizing/">Spark cluster calculator<small>Size executors and workers from data volume</small></a></li></ul><a class="mn-all" href="practice/">All practice <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="quizzes"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-quizzes">Quizzes<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-quizzes"><ul><li><a href="quizzes/sql/">SQL</a></li><li><a href="quizzes/python/">Python</a></li><li><a href="quizzes/pyspark/">PySpark</a></li><li><a href="quizzes/databricks/">Databricks</a></li><li><a href="quizzes/aws/">AWS</a></li><li><a href="quizzes/kafka/">Kafka</a></li><li><a href="quizzes/airflow/">Airflow</a></li><li><a href="quizzes/data-architecture/">Data architecture</a></li><li><a href="quizzes/generative-ai/">Generative AI</a></li><li><a href="quizzes/mixed/">Mixed technical quiz</a></li></ul><a class="mn-all" href="quizzes/">Quiz centre <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="certifications"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-certifications">Certifications<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-certifications"><ul><li><a href="certifications/aws-solutions-architect-associate/">AWS Solutions Architect Associate<small>SAA-C03</small></a></li><li><a href="certifications/aws-solutions-architect-professional/">AWS Solutions Architect Professional<small>SAP-C03</small></a></li><li><a href="certifications/databricks-data-engineer-associate/">Databricks Data Engineer Associate</a></li><li><a href="certifications/databricks-data-engineer-professional/">Databricks Data Engineer Professional</a></li></ul><a class="mn-all" href="certifications/">Certification centre <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="interview"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-interview">Interview Prep<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-interview"><ul><li><a href="interview-prep.html#technology">By technology</a></li><li><a href="interview-prep.html#roles">By role</a></li><li><a href="interview-prep.html#scenarios">Scenario-based questions</a></li><li><a href="interview-prep.html#troubleshooting">Production troubleshooting</a></li><li><a href="interview-prep.html#design">Architecture and system design</a></li><li><a href="interview-prep.html#mock">Mock interviews</a></li></ul><a class="mn-all" href="interview-prep.html">Interview prep home <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item mn-mob" data-sec="me"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-me">My learning<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-me"><ul><li><a href="my-learning.html">My dashboard</a></li><li><a href="my-learning.html#progress">My learning progress</a></li><li><a href="my-learning.html#bookmarks">My bookmarks</a></li><li><a href="my-learning.html#quizzes">My quiz results</a></li><li><a href="my-learning.html#certifications">My certifications</a></li></ul></div></li></ul></nav>
+    <a class="mn-search" href="index.html#search" aria-label="Search the site" title="Search"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></a><div class="mn-item mn-prof"><button type="button" class="mn-top my-link" aria-expanded="false" aria-controls="mn-profile" aria-label="My learning menu"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/><path d="M9 7h6"/></svg><span>My learning</span><svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-right" id="mn-profile"><ul><li><a href="my-learning.html">My dashboard</a></li><li><a href="my-learning.html#progress">My learning progress</a></li><li><a href="my-learning.html#bookmarks">My bookmarks</a></li><li><a href="my-learning.html#quizzes">My quiz results</a></li><li><a href="my-learning.html#certifications">My certifications</a></li></ul><p class="mn-note">Saved in this browser. Sign in is optional.</p></div></div><button type="button" class="menu-btn mn-burger" aria-expanded="false" aria-controls="site-nav" aria-label="Menu"><svg class="icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+    <div id="mt-user"></div>
+  </div>
+</header>
+
+<main id="main" class="cr cr-chapter">
+  <div class="container">
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="index.html">Home</a><span aria-hidden="true">/</span><a href="courses/">Courses</a><span aria-hidden="true">/</span><a href="courses/data-architecture/">Data Architecture Masterclass</a><span aria-hidden="true">/</span><a href="courses/data-architecture/advanced-spark-pyspark/">Module 2</a></nav>
+    <div class="cr-layout">
+      <aside class="cr-toc" aria-label="On this page"><p class="cr-toc-h">On this page</p><ol><li><a href="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/#overview">Overview</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/#concepts">Concepts</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/#diagrams">Diagrams</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/#lab">Hands-on lab</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/#scenarios">Scenarios</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/#practice">Practice questions</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/#mistakes">Common mistakes</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/#decision">Decision guide</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/#assessment">Assessment</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/#revision">Revision notes</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/#references">References</a></li></ol></aside>
+      <article class="cr-art">
+        <span class="kicker">Module 2 · Advanced Apache Spark and PySpark</span>
+        <h1 class="display cr-h1">Shuffles, Spills and Serialization</h1>
+        <p class="cr-meta"><span class="cr-lv cr-lv-A">Advanced</span><span>About 18 min read</span><span>Lab about 55 min</span>
+        <span>3 scenarios</span><span>15 questions</span><span>Updated 2026-12-10</span></p>
+        <p class="cr-banner" role="note"><strong>In technical review.</strong> This chapter is complete and being reviewed before publication. It is not listed in search engines yet.</p>
+        <div class="cr-actions"><button type="button" class="cr-b" id="cr-complete" aria-pressed="false">Mark chapter complete</button>
+        <button type="button" class="cr-b" id="cr-bookmark" aria-pressed="false">Bookmark chapter</button>
+        <a class="cr-b" href="courses/data-architecture/progress/">My progress</a></div>
+        
+<section id="overview" class="cr-s"><h2 class="display">Overview</h2>
+  <p>Most slow Spark stages are slow because of what they shuffle: too many rows, too wide rows, too many tiny blocks, or more data than fits in memory, which then spills to disk. These are all measurable. In the lab, the same aggregation shuffles 8,000 rows written one way and 1,000,000 written another; dropping two unused columns cuts shuffled bytes from 104 MB to 24 MB.</p><p>This chapter explains the shuffle mechanism and gives you the measurements to reason about it, so tuning becomes a calculation rather than trial and error.</p>
+  <div class="cr-cols">
+    <div><h3>You will be able to</h3><ul class="cr-list"><li>Explain how a shuffle works: map-side files, blocks, fetches, and why it is the most expensive step.</li><li>Reduce shuffle volume with partial aggregation, early projection and sensible partition counts.</li><li>Recognise spills, explain their cause, and decide between more memory and more partitions.</li><li>Know which serialisation applies where: Tungsten rows, Java or Kryo for RDDs, pickle and Arrow for Python.</li><li>Read shuffle and spill metrics in plans and the Spark UI.</li></ul></div>
+    <div><h3>Prerequisites</h3><ul class="cr-list"><li>Spark execution and physical plans (previous two chapters).</li></ul>
+         <h3>Useful for</h3><p>Senior Data Engineer, Big Data Engineer, Data Platform Engineer</p>
+         <h3>What you take away</h3><ul class="cr-list"><li>Measured shuffle records, bytes and blocks for five variations of the same work.</li><li>A forced spill that changes nothing in the result, only where the data went.</li><li>A rule of thumb for each shuffle cost and its fix.</li></ul></div>
+  </div>
+</section><section id="concepts" class="cr-s"><h2 class="display">Concepts</h2><p class="cr-note">Four depths: read as far as you need, or jump to your level.</p><div class="cr-depth" id="concepts-simple"><h3>Simple explanation</h3>
+<p>A <strong>shuffle</strong> moves rows between executors so that rows with the same key end up in the same
+partition. It is needed for groupBy, joins (unless one side is broadcast), distinct, repartition and global sorts.</p>
+<p>It is expensive because every row involved is <strong>serialised</strong> (turned into bytes), written to local
+disk, sent over the network, and read back.</p>
+<p>When an operation needs more memory than it has, Spark <strong>spills</strong>: it writes sorted chunks to local
+disk and merges them later. The result is the same, just slower.</p>
+<p>Three simple habits reduce shuffle cost: aggregate before shuffling where possible, select only the columns you
+need before a wide operation, and use a sensible number of shuffle partitions.</p></div><div class="cr-depth" id="concepts-intermediate"><h3>Intermediate</h3>
+<p><strong>How a shuffle works.</strong> Each map task sorts its output by target partition and writes one data
+file plus an index. Each reduce task fetches its block from every map task's file. Blocks therefore number up to
+map tasks times reduce partitions: 8 x 16 = 128 in the lab, and 1,592 with 200 partitions (empty blocks are not
+fetched). Many tiny blocks mean many small reads and network requests.</p>
+<p><strong>Partial aggregation.</strong> For groupBy with sum, count, min or max, Spark aggregates within each map
+task first and shuffles one row per key per task: 8 x 1,000 = 8,000 rows in the lab. Repartitioning by the key
+before grouping forces every row through the shuffle (1,000,000), with the same result.</p>
+<p><strong>Width matters.</strong> The shuffle carries whole rows. The lab's four-column rows shuffle 104,000,000
+uncompressed bytes; the two needed columns, 24,000,000. Catalyst prunes columns automatically when it can, but a
+cache, a UDF taking whole rows, or a select("*") before the shuffle prevents it.</p>
+<p><strong>Compression.</strong> Shuffle files are compressed by default (<code>spark.shuffle.compress</code>, codec
+from <code>spark.io.compression.codec</code>, lz4 by default), so disk and network bytes are lower than the
+uncompressed size.</p></div><div class="cr-depth" id="concepts-advanced"><h3>Advanced</h3>
+<p><strong>Spills.</strong> Execution memory per task is roughly the executor's execution pool divided by the
+concurrently running tasks. When a sort or aggregation buffer outgrows it, Spark writes the buffer to disk in
+sorted runs and merges them. The Spark UI shows "Spill (memory)" and "Spill (disk)"; the plan's Sort node has a
+spill size metric. The lab forces spills with an internal test setting and shows the output is identical (same row
+count and order checksum): spills cost time, never correctness.</p>
+<p><strong>Fixing spills</strong>: more, smaller shuffle partitions (less data per task); fewer concurrent tasks per
+executor (more memory each); more executor memory; or less data (earlier filters, narrower rows, partial
+aggregation). Skew causes spills in a few tasks only: fix the skew instead (see the data skew chapter).</p>
+<p><strong>Serialisation, by API:</strong></p>
+<ul>
+<li>DataFrames and SQL use Tungsten's binary row format; shuffling them needs no Java object serialisation, so
+<code>spark.serializer</code> matters little.</li>
+<li>RDDs of JVM objects use <code>spark.serializer</code>: Java serialisation by default; Kryo is faster and smaller
+and is recommended for RDD-heavy jobs.</li>
+<li>PySpark RDDs and Python UDFs pickle rows between the JVM and Python workers. The lab's UDF sends all 100,000
+rows to Python; the equivalent built-in sends none. Pandas UDFs move data in Arrow batches, which is far cheaper
+per row.</li>
+</ul></div><div class="cr-depth" id="concepts-architect"><h3>Architect perspective</h3>
+<p><strong>Shuffle storage and resilience.</strong> Shuffle files live on executors' local disks. If an executor
+is lost, its shuffle output is lost and the map stage is recomputed. With dynamic allocation, an external shuffle
+service (YARN, standalone) or shuffle tracking (Kubernetes) keeps shuffle data available when executors are
+removed. Local disks should be fast (local SSD) for shuffle-heavy workloads.</p>
+<p><strong>Design to shuffle less:</strong></p>
+<ul>
+<li>Broadcast small dimensions instead of shuffling both sides (next chapter).</li>
+<li>Bucket or co-partition tables that are repeatedly joined on the same key, so joins avoid re-shuffling.</li>
+<li>Aggregate at the source granularity you need once, and reuse the aggregate.</li>
+<li>Let AQE coalesce small shuffle partitions instead of hand-tuning one number for all data sizes.</li>
+</ul>
+<p><strong>Capacity planning.</strong> Shuffle volume per day is a better predictor of cluster cost than input
+volume. Track shuffle read and write bytes per job over time; a sudden rise usually means a code change removed
+pruning or partial aggregation.</p></div></section><section id="diagrams" class="cr-s"><h2 class="display">Diagrams</h2><figure class="cr-fig" id="diagram-shuffle-mechanics"><div class="cr-svg"><svg viewBox="0 0 640 220" role="img" aria-labelledby="sm-t sm-d" class="dg">
+<title id="sm-t">Shuffle write and read</title>
+<desc id="sm-d">Three map tasks each write a file divided into four blocks, one per reduce partition. Four reduce tasks each fetch one block from each of the three files.</desc>
+<g class="dg-txt"><text x="20" y="20">map tasks write</text><text x="430" y="20">reduce tasks fetch</text></g>
+<g class="dg-box"><rect x="20" y="35" width="200" height="40" rx="4"/><rect x="20" y="95" width="200" height="40" rx="4"/><rect x="20" y="155" width="200" height="40" rx="4"/></g>
+<g class="dg-acc"><rect x="30" y="45" width="40" height="20" rx="2"/><rect x="30" y="105" width="40" height="20" rx="2"/><rect x="30" y="165" width="40" height="20" rx="2"/></g>
+<g class="dg-warn"><rect x="76" y="45" width="40" height="20" rx="2"/><rect x="76" y="105" width="40" height="20" rx="2"/><rect x="76" y="165" width="40" height="20" rx="2"/></g>
+<g class="dg-box"><rect x="122" y="45" width="40" height="20" rx="2"/><rect x="168" y="45" width="40" height="20" rx="2"/><rect x="122" y="105" width="40" height="20" rx="2"/><rect x="168" y="105" width="40" height="20" rx="2"/><rect x="122" y="165" width="40" height="20" rx="2"/><rect x="168" y="165" width="40" height="20" rx="2"/></g>
+<rect class="dg-acc" x="430" y="35" width="180" height="32" rx="4"/><text class="dg-txt" x="440" y="56">reduce 1 (3 blocks)</text>
+<rect class="dg-warn" x="430" y="80" width="180" height="32" rx="4"/><text class="dg-txt" x="440" y="101">reduce 2 (3 blocks)</text>
+<rect class="dg-box" x="430" y="125" width="180" height="32" rx="4"/><text class="dg-txt" x="440" y="146">reduce 3</text>
+<rect class="dg-box" x="430" y="170" width="180" height="32" rx="4"/><text class="dg-txt" x="440" y="191">reduce 4</text>
+<g class="dg-line"><line x1="70" y1="55" x2="430" y2="51"/><line x1="70" y1="115" x2="430" y2="51"/><line x1="70" y1="175" x2="430" y2="51"/><line x1="116" y1="55" x2="430" y2="96"/><line x1="116" y1="115" x2="430" y2="96"/><line x1="116" y1="175" x2="430" y2="96"/></g>
+<text class="dg-mut" x="240" y="215">3 maps x 4 reduces = 12 blocks. The lab: 8 x 16 = 128.</text>
+</svg></div><figcaption><strong>Map files, blocks and fetches.</strong> Each map task writes one file split into one block per reduce partition. Every reduce task fetches its block from every map file: up to maps x reduces fetches.</figcaption></figure><figure class="cr-fig" id="diagram-shuffle-volume"><div class="cr-svg"><svg viewBox="0 0 640 200" role="img" aria-labelledby="sv-t sv-d" class="dg">
+<title id="sv-t">Shuffle records and bytes for equivalent queries</title>
+<desc id="sv-d">groupBy with partial aggregation shuffles 8000 records; repartition then groupBy shuffles 1000000. Shuffling all four columns moves 104 million uncompressed bytes; only the two needed columns, 24 million.</desc>
+<text class="dg-txt" x="20" y="28">records shuffled</text>
+<text class="dg-mut" x="20" y="54">groupBy</text><rect class="dg-acc" x="200" y="42" width="4" height="18" rx="1"/><text class="dg-mut" x="212" y="56">8,000</text>
+<text class="dg-mut" x="20" y="80">repartition, groupBy</text><rect class="dg-warn" x="200" y="68" width="400" height="18" rx="2"/><text class="dg-txt" x="210" y="82">1,000,000</text>
+<text class="dg-txt" x="20" y="120">bytes shuffled (uncompressed)</text>
+<text class="dg-mut" x="20" y="146">two columns</text><rect class="dg-acc" x="200" y="134" width="92" height="18" rx="2"/><text class="dg-mut" x="300" y="148">24 MB</text>
+<text class="dg-mut" x="20" y="172">four columns</text><rect class="dg-warn" x="200" y="160" width="400" height="18" rx="2"/><text class="dg-txt" x="210" y="174">104 MB</text>
+</svg></div><figcaption><strong>Same answer, very different shuffles.</strong> Measured in the lab. Partial aggregation and early projection cut what crosses the network.</figcaption></figure><figure class="cr-fig" id="diagram-spill"><div class="cr-svg"><svg viewBox="0 0 640 170" role="img" aria-labelledby="sp-t sp-d" class="dg">
+<title id="sp-t">Spill to disk during a sort</title>
+<desc id="sp-d">Rows fill an in-memory sort buffer. When the buffer is full it is sorted and written to disk as a run. At the end, the runs on disk and the final buffer are merged into the sorted output.</desc>
+<rect class="dg-box" x="20" y="60" width="120" height="50" rx="4"/><text class="dg-txt" x="80" y="90" text-anchor="middle">input rows</text>
+<rect class="dg-acc" x="180" y="60" width="140" height="50" rx="4"/><text class="dg-txt" x="250" y="82" text-anchor="middle">sort buffer</text><text class="dg-mut" x="250" y="100" text-anchor="middle">execution memory</text>
+<g class="dg-warn"><rect x="360" y="20" width="110" height="30" rx="3"/><rect x="360" y="60" width="110" height="30" rx="3"/><rect x="360" y="100" width="110" height="30" rx="3"/></g>
+<g class="dg-txt"><text x="370" y="40">run 1 on disk</text><text x="370" y="80">run 2 on disk</text><text x="370" y="120">run 3 on disk</text></g>
+<rect class="dg-box" x="510" y="60" width="110" height="50" rx="4"/><text class="dg-txt" x="565" y="90" text-anchor="middle">merge</text>
+<g class="dg-line"><line x1="140" y1="85" x2="180" y2="85"/><line x1="320" y1="85" x2="360" y2="35"/><line x1="320" y1="85" x2="360" y2="75"/><line x1="320" y1="85" x2="360" y2="115"/><line x1="470" y1="35" x2="510" y2="80"/><line x1="470" y1="75" x2="510" y2="85"/><line x1="470" y1="115" x2="510" y2="90"/></g>
+<text class="dg-mut" x="20" y="160">Spill costs disk writes and reads; results are identical.</text>
+</svg></div><figcaption><strong>What a spill is.</strong> A task whose buffer exceeds its memory writes sorted runs to local disk and merges them. In the lab the forced-spill run returns exactly the same rows in the same order.</figcaption></figure></section>
+<section id="lab" class="cr-s"><h2 class="display">Hands-on lab</h2>
+  <p class="cr-lab-meta"><span>About 55 minutes</span><span>Apache Spark 3.5. Lab tested with PySpark 3.5.0, Python 3.10 and Java 8 in local mode.</span></p>
+  <p><strong>Goal:</strong> Measure shuffle records, bytes and blocks for equivalent queries, force a spill and prove the result is unchanged, and count rows crossing into Python.</p>
+  <h3>Setup</h3><p>Python 3.9 or later, <code>pip install pyspark==3.5.0</code>, Java 8, 11 or 17. Local mode; about two minutes. The spill is forced with <code>spark.shuffle.spill.numElementsForceSpillThreshold</code>, an internal setting meant for tests, never for production.</p>
+  <h3>Steps</h3><ol class="cr-list"><li><strong>Read <code>shuffle_experiments</code>.</strong> Each query is executed inside the JVM and its Exchange metrics are read: records, uncompressed bytes and blocks.</li><li><strong>Run it.</strong> <code>python shuffle_lab.py</code>.</li><li><strong>Partial aggregation.</strong> 8,000 versus 1,000,000 records for the same sums.</li><li><strong>Width.</strong> 104,000,000 versus 24,000,000 bytes.</li><li><strong>Blocks.</strong> 128 with 16 partitions; 1,592 with 200.</li><li><strong>Spill.</strong> Same rows and checksum with and without spilling.</li><li><strong>Python.</strong> 0 rows to Python for the built-in, 100,000 for the UDF. Then run the tests.</li></ol>
+  <h3>Code</h3>
+  <p class="cr-note">Labels: <strong>Tested</strong> code is run by the course test suite and the output shown is the
+  recorded output; <strong>Illustrative</strong> code shows a pattern to adapt.</p>
+  <figure class="cr-codefig"><figcaption class="cr-code-h"><span>shuffle_lab.py</span><span class="cr-file">shuffle_lab.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Shuffles, spills and serialization lab.
+
+Measures, from the executed plan&#x27;s metrics (deterministic counts, no timings):
+  1 partial aggregation    groupBy shuffles one row per key per map task, not every row
+  2 shuffle width          the same rows shuffled with all columns or only the needed ones (dataSize)
+  3 shuffle blocks         map tasks x reduce partitions: why too many shuffle partitions hurts
+  4 spill                  a sort forced to spill to disk (spillSize above zero) with identical results
+  5 JVM to Python          rows that cross into a Python worker: none for built-ins, every row for a UDF
+
+Run:  python shuffle_lab.py
+Tested with: Python 3.10, PySpark 3.5.0, Java 8.
+&quot;&quot;&quot;
+from pyspark.sql import functions as F
+from pyspark.sql.types import LongType
+
+from spark_metrics import executed_metrics, metric, spark_session
+
+ROWS = 1_000_000
+MAP_PARTITIONS = 8
+KEYS = 1_000
+UDF_ROWS = 100_000          # rows used for the Python UDF comparison (Python is slow row by row)
+SORT_ROWS = 300_000         # rows in the sort experiment (collected to the driver for a checksum)
+SPILL_THRESHOLD = 20_000      # rows held by a sorter before it is forced to spill (an internal test setting)
+
+
+def data(spark):
+    return (spark.range(0, ROWS, numPartitions=MAP_PARTITIONS)
+            .withColumn(&quot;k&quot;, (F.col(&quot;id&quot;) * 7919) % KEYS)
+            .withColumn(&quot;amount&quot;, (F.col(&quot;id&quot;) % 10_000) / 100.0)
+            .withColumn(&quot;payload&quot;, F.lit(&quot;x&quot; * 60)))
+
+
+def exchange(nodes):
+    return {&#x27;records&#x27;: metric(nodes, &quot;Exchange&quot;, &quot;shuffleRecordsWritten&quot;),
+            &#x27;data_size&#x27;: metric(nodes, &quot;Exchange&quot;, &quot;dataSize&quot;),
+            &#x27;blocks&#x27;: metric(nodes, &quot;Exchange&quot;, &quot;localBlocksFetched&quot;)}
+
+
+def shuffle_experiments(spark) -&gt; dict:
+    df = data(spark)
+    out = {}
+    # 1 partial aggregation: map-side combine before the shuffle
+    out[&#x27;groupBy&#x27;] = exchange(executed_metrics(df.groupBy(&quot;k&quot;).agg(F.sum(&quot;amount&quot;))))
+    out[&#x27;repartition_then_groupBy&#x27;] = exchange(executed_metrics(
+        df.repartition(16, &quot;k&quot;).groupBy(&quot;k&quot;).agg(F.sum(&quot;amount&quot;))))
+    # 2 width: same repartition, all columns versus the two needed
+    out[&#x27;wide&#x27;] = exchange(executed_metrics(df.repartition(16, &quot;k&quot;)))
+    out[&#x27;narrow&#x27;] = exchange(executed_metrics(df.select(&quot;k&quot;, &quot;amount&quot;).repartition(16, &quot;k&quot;)))
+    # 3 blocks: 8 map tasks x N reduce partitions
+    out[&#x27;blocks_16&#x27;] = exchange(executed_metrics(df.select(&quot;k&quot;).repartition(16, &quot;k&quot;)))[&#x27;blocks&#x27;]
+    out[&#x27;blocks_200&#x27;] = exchange(executed_metrics(df.select(&quot;k&quot;).repartition(200, &quot;k&quot;)))[&#x27;blocks&#x27;]
+    # 5 JVM to Python
+    plus_one = F.udf(lambda x: x + 1, LongType())
+    small = df.filter(F.col(&quot;id&quot;) &lt; UDF_ROWS)
+    builtin = small.select((F.col(&quot;id&quot;) + 1).alias(&quot;v&quot;))
+    python = small.select(plus_one(&quot;id&quot;).alias(&quot;v&quot;))
+    b_nodes, p_nodes = executed_metrics(builtin), executed_metrics(python)
+    out[&#x27;python_rows_builtin&#x27;] = metric(b_nodes, &quot;BatchEvalPython&quot;, &quot;pythonNumRowsReceived&quot;)
+    out[&#x27;python_rows_udf&#x27;] = metric(p_nodes, &quot;BatchEvalPython&quot;, &quot;pythonNumRowsReceived&quot;)
+    out[&#x27;same_sum&#x27;] = (builtin.agg(F.sum(&quot;v&quot;)).first()[0] == python.agg(F.sum(&quot;v&quot;)).first()[0])
+    return out
+
+
+def sort_experiment(spark) -&gt; dict:
+    &quot;&quot;&quot;4: sort within 16 partitions; returns whether the sort spilled and a checksum of the order.&quot;&quot;&quot;
+    df = data(spark).filter(F.col(&quot;id&quot;) &lt; SORT_ROWS).select(&quot;id&quot;, &quot;k&quot;)
+    q = df.repartition(16, &quot;k&quot;).sortWithinPartitions(&quot;k&quot;, &quot;id&quot;)
+    rows = q.collect()
+    nodes = executed_metrics(q, run=False)
+    # checksum of the sorted output: position-weighted, so any ordering difference changes it
+    checksum = sum((i % 997) * r[&quot;id&quot;] for i, r in enumerate(rows)) % 1_000_000_007
+    return {&#x27;spilled&#x27;: metric(nodes, &quot;Sort&quot;, &quot;spillSize&quot;) &gt; 0, &#x27;rows&#x27;: len(rows), &#x27;checksum&#x27;: checksum}
+
+
+def run_all() -&gt; dict:
+    spark = spark_session(&quot;spark-shuffle&quot;)
+    out = shuffle_experiments(spark)
+    out[&#x27;sort_default&#x27;] = sort_experiment(spark)
+    spark.stop()
+    # The spill threshold is read when the application starts, so it needs a new session.
+    spark = spark_session(&quot;spark-shuffle-spill&quot;,
+                          spark__shuffle__spill__numElementsForceSpillThreshold=str(SPILL_THRESHOLD))
+    out[&#x27;sort_forced&#x27;] = sort_experiment(spark)
+    spark.stop()
+    return out
+
+
+def main():
+    r = run_all()
+    print(f&quot;{ROWS:,} rows, {MAP_PARTITIONS} map tasks, {KEYS} keys\n&quot;)
+    g, rg = r[&#x27;groupBy&#x27;], r[&#x27;repartition_then_groupBy&#x27;]
+    print(&quot;1 Partial aggregation (shuffle records written)&quot;)
+    print(f&quot;   groupBy(k).sum                 {g[&#x27;records&#x27;]:&gt;9,}   (one per key per map task: {MAP_PARTITIONS} x {KEYS})&quot;)
+    print(f&quot;   repartition(k), then groupBy   {rg[&#x27;records&#x27;]:&gt;9,}   (every row)&quot;)
+    print(&quot;2 Shuffle width (uncompressed row bytes shuffled, dataSize)&quot;)
+    print(f&quot;   all 4 columns                  {r[&#x27;wide&#x27;][&#x27;data_size&#x27;]:&gt;12,}&quot;)
+    print(f&quot;   only k and amount              {r[&#x27;narrow&#x27;][&#x27;data_size&#x27;]:&gt;12,}&quot;)
+    print(&quot;3 Shuffle blocks fetched = map tasks x reduce partitions&quot;)
+    print(f&quot;   16 partitions                  {r[&#x27;blocks_16&#x27;]:&gt;9,}&quot;)
+    print(f&quot;   200 partitions                 {r[&#x27;blocks_200&#x27;]:&gt;9,}&quot;)
+    d, f = r[&#x27;sort_default&#x27;], r[&#x27;sort_forced&#x27;]
+    print(f&quot;4 Spill during sortWithinPartitions ({SORT_ROWS:,} rows)&quot;)
+    print(f&quot;   default settings               spilled {d[&#x27;spilled&#x27;]}   rows {d[&#x27;rows&#x27;]:,}   checksum {d[&#x27;checksum&#x27;]}&quot;)
+    print(f&quot;   forced spill every {SPILL_THRESHOLD:,} rows  spilled {f[&#x27;spilled&#x27;]}   rows {f[&#x27;rows&#x27;]:,}   &quot;
+          f&quot;checksum {f[&#x27;checksum&#x27;]}&quot;)
+    print(f&quot;5 Rows sent to a Python worker ({UDF_ROWS:,}-row input)&quot;)
+    print(f&quot;   built-in expression            {r[&#x27;python_rows_builtin&#x27;]:&gt;9,}&quot;)
+    print(f&quot;   Python UDF                     {r[&#x27;python_rows_udf&#x27;]:&gt;9,}&quot;)
+    print(f&quot;   same result                    {r[&#x27;same_sum&#x27;]}&quot;)
+
+
+if __name__ == &#x27;__main__&#x27;:
+    main()</code></pre></div><div class="cr-out"><div class="cr-code-h"><span>Recorded output</span></div><pre><code>1,000,000 rows, 8 map tasks, 1000 keys
+
+1 Partial aggregation (shuffle records written)
+   groupBy(k).sum                     8,000   (one per key per map task: 8 x 1000)
+   repartition(k), then groupBy   1,000,000   (every row)
+2 Shuffle width (uncompressed row bytes shuffled, dataSize)
+   all 4 columns                   104,000,000
+   only k and amount                24,000,000
+3 Shuffle blocks fetched = map tasks x reduce partitions
+   16 partitions                        128
+   200 partitions                     1,592
+4 Spill during sortWithinPartitions (300,000 rows)
+   default settings               spilled False   rows 300,000   checksum 45590145
+   forced spill every 20,000 rows  spilled True   rows 300,000   checksum 45590145
+5 Rows sent to a Python worker (100,000-row input)
+   built-in expression                    0
+   Python UDF                       100,000
+   same result                    True</code></pre></div></figure><figure class="cr-codefig"><figcaption class="cr-code-h"><span>spark_metrics.py</span><span class="cr-file">spark_metrics.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Small helpers shared by the Spark labs: a deterministic local session, and the metrics Spark records on
+each node of an executed physical plan (rows, shuffle records, files read). Timing and memory metrics vary
+from run to run and are deliberately left out.
+
+Tested with: Python 3.10, PySpark 3.5.0, Java 8.
+&quot;&quot;&quot;
+import os
+import sys
+
+from pyspark.sql import DataFrame, SparkSession
+
+# Python UDF workers must use the same Python version as the driver.
+os.environ[&quot;PYSPARK_PYTHON&quot;] = sys.executable
+
+VARIABLE = (&#x27;time&#x27;, &#x27;memory&#x27;, &#x27;peak&#x27;, &#x27;probe&#x27;, &#x27;bytes&#x27;, &#x27;size&#x27;, &#x27;blocks&#x27;)
+# Kept although their names match VARIABLE: deterministic for a given plan and configuration.
+KEEP = (&#x27;dataSize&#x27;, &#x27;localBlocksFetched&#x27;, &#x27;spillSize&#x27;)
+
+
+def spark_session(app: str, shuffle_partitions: int = 16, **conf: str) -&gt; SparkSession:
+    &quot;&quot;&quot;local[4], UI and progress bar off, AQE and automatic broadcast off unless conf turns them on.&quot;&quot;&quot;
+    builder = (SparkSession.builder.master(&quot;local[4]&quot;).appName(app)
+               .config(&quot;spark.ui.enabled&quot;, &quot;false&quot;)
+               .config(&quot;spark.ui.showConsoleProgress&quot;, &quot;false&quot;)
+               .config(&quot;spark.sql.shuffle.partitions&quot;, str(shuffle_partitions))
+               .config(&quot;spark.sql.adaptive.enabled&quot;, &quot;false&quot;)
+               .config(&quot;spark.sql.autoBroadcastJoinThreshold&quot;, &quot;-1&quot;))
+    for key, value in conf.items():
+        builder = builder.config(key.replace(&#x27;__&#x27;, &#x27;.&#x27;), value)
+    spark = builder.getOrCreate()
+    spark.sparkContext.setLogLevel(&quot;ERROR&quot;)
+    return spark
+
+
+def executed_metrics(df: DataFrame, run: bool = True) -&gt; list:
+    &quot;&quot;&quot;Run df (unless run=False) and return [(node name, {metric: value})] for every executed plan node,
+    keeping only deterministic metrics (counts of rows, records, files, partitions).&quot;&quot;&quot;
+    if run:
+        # Execute the physical plan inside the JVM: the plan&#x27;s metrics are recorded without moving rows
+        # to Python (df.collect() would give the same metrics, much more slowly for large results).
+        df._jdf.queryExecution().toRdd().count()
+    nodes = []
+
+    def walk(plan):
+        values, it = {}, plan.metrics().iterator()
+        while it.hasNext():
+            kv = it.next()
+            name = kv._1()
+            if name in KEEP or not any(v in name.lower() for v in VARIABLE):
+                values[name] = kv._2().value()
+        nodes.append((plan.nodeName().strip(), values))
+        children = plan.children()
+        for i in range(children.size()):
+            walk(children.apply(i))
+
+    walk(df._jdf.queryExecution().executedPlan())
+    return nodes
+
+
+def metric(nodes: list, node_prefix: str, name: str) -&gt; int:
+    &quot;&quot;&quot;Sum of one metric over all nodes whose name starts with node_prefix.&quot;&quot;&quot;
+    return sum(m.get(name, 0) for n, m in nodes if n.startswith(node_prefix))
+
+
+def physical_plan(df: DataFrame) -&gt; str:
+    return df._jdf.queryExecution().executedPlan().toString()
+
+
+def optimized_plan(df: DataFrame) -&gt; str:
+    return df._jdf.queryExecution().optimizedPlan().toString()</code></pre></div></figure><figure class="cr-codefig"><figcaption class="cr-code-h"><span>test_shuffle_lab.py</span><span class="cr-file">test_shuffle_lab.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Tests for shuffle_lab.py.  Run: python -m unittest test_shuffle_lab.py   (needs PySpark and Java)&quot;&quot;&quot;
+import unittest
+
+import shuffle_lab as lab
+
+
+class ShuffleTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.r = lab.run_all()
+
+    def test_partial_aggregation(self):
+        self.assertEqual(self.r[&#x27;groupBy&#x27;][&#x27;records&#x27;], lab.MAP_PARTITIONS * lab.KEYS)
+        self.assertEqual(self.r[&#x27;repartition_then_groupBy&#x27;][&#x27;records&#x27;], lab.ROWS)
+
+    def test_narrow_shuffle_is_smaller(self):
+        self.assertEqual(self.r[&#x27;narrow&#x27;][&#x27;data_size&#x27;], 24_000_000)
+        self.assertGreater(self.r[&#x27;wide&#x27;][&#x27;data_size&#x27;], 4 * self.r[&#x27;narrow&#x27;][&#x27;data_size&#x27;])
+
+    def test_blocks_scale_with_partitions(self):
+        self.assertEqual(self.r[&#x27;blocks_16&#x27;], lab.MAP_PARTITIONS * 16)
+        self.assertLessEqual(self.r[&#x27;blocks_200&#x27;], lab.MAP_PARTITIONS * 200)
+        self.assertGreater(self.r[&#x27;blocks_200&#x27;], 10 * self.r[&#x27;blocks_16&#x27;])
+
+    def test_spill_changes_nothing_but_spilling(self):
+        d, f = self.r[&#x27;sort_default&#x27;], self.r[&#x27;sort_forced&#x27;]
+        self.assertFalse(d[&#x27;spilled&#x27;])
+        self.assertTrue(f[&#x27;spilled&#x27;])
+        self.assertEqual((d[&#x27;rows&#x27;], d[&#x27;checksum&#x27;]), (f[&#x27;rows&#x27;], f[&#x27;checksum&#x27;]))
+
+    def test_python_rows(self):
+        self.assertEqual(self.r[&#x27;python_rows_builtin&#x27;], 0)
+        self.assertEqual(self.r[&#x27;python_rows_udf&#x27;], lab.UDF_ROWS)
+        self.assertTrue(self.r[&#x27;same_sum&#x27;])
+
+
+if __name__ == &#x27;__main__&#x27;:
+    unittest.main()</code></pre></div></figure>
+  <h3>Check your results</h3><ul>
+<li>Shuffle records: 8,000 (groupBy) versus 1,000,000 (repartition first).</li>
+<li>Bytes: 104,000,000 (four columns) versus 24,000,000 (two).</li>
+<li>Blocks: 128 and 1,592.</li>
+<li>Spill: False then True, same 300,000 rows and checksum.</li>
+<li>Rows to Python: 0 and 100,000; same sum.</li>
+</ul>
+  <h3>Go further</h3><ul>
+<li>Replace sum with collect_list in experiment 1. Does partial aggregation still reduce records? Bytes?</li>
+<li>Change the key to 100,000 distinct values. How do partial aggregation savings change, and why?</li>
+<li>Set <code>spark.shuffle.compress</code> to false in a new session and compare shuffle bytes in the Spark UI.</li>
+</ul>
+</section><section id="scenarios" class="cr-s"><h2 class="display">Production scenarios</h2><p class="cr-note">Simulated scenarios: realistic and built from common failure patterns, but not accounts of a specific organisation. Figures in them are illustrative.</p><details class="cr-scn" id="sc-spill-heavy" open><summary><span class="cr-sim">Simulated scenario</span><strong>Terabytes of spill on a nightly aggregation</strong><small>Advertising · Performance</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>A nightly job aggregated impressions by campaign and hour.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Spark on YARN, 200 shuffle partitions, large executors with many cores.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative: billions of rows a night.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>Stages spent most of their time spilling.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>Spill (disk) many times the shuffle read size.</li><li>Task durations long and even (not skew).</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>SLA misses.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Compute shuffle read per task: very large.</li><li>Check concurrent tasks per executor.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>Too few shuffle partitions for the data volume, so each task&#x27;s buffer exceeded its share of execution memory.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Raise shuffle partitions.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Size partitions to about 100 to 200 MB of shuffle data each, or enable AQE with an advisory partition size; review cores per executor.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Measure shuffle bytes.</li><li>Set partitions or AQE.</li><li>Re-measure spill.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Partition count from shuffle size</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-python">shuffle_bytes = 1.2e12             # from the Spark UI, illustrative
+target = 150e6                       # bytes per partition
+spark.conf.set(&quot;spark.sql.shuffle.partitions&quot;, str(int(shuffle_bytes / target)))</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>More memory per task.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>More partitions means more blocks and tasks.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>Spill near zero; stage time down.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Spill per stage.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;Tasks had too much data for their memory share. We sized shuffle partitions from shuffle volume and the spill disappeared.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Shuffles%2C%20Spills%20and%20Serialization%3A%20scenario%20sc-spill-heavy&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/%0AItem%3A%20scenario%20sc-spill-heavy%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details><details class="cr-scn" id="sc-wide-shuffle"><summary><span class="cr-sim">Simulated scenario</span><strong>A join that shuffled 400 columns to use 5</strong><small>Insurance · Performance</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>A policy table with hundreds of columns was cached, then joined to claims.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Cached wide DataFrame reused in several joins.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative: tens of millions of policies.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>Shuffle write far larger than the data the join needed.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>Shuffle bytes close to the full table size.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Slow joins and memory pressure.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Check the Exchange data size.</li><li>See the full schema in the cached relation.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>Caching the wide table fixed its schema; the join shuffled every column.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Select columns before the join.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Cache only the needed columns, or select before each join.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Select needed columns.</li><li>Re-cache.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Narrow before shuffling</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-python">policies_small = policies.select(&quot;policy_id&quot;, &quot;product&quot;, &quot;region&quot;, &quot;start_date&quot;, &quot;premium&quot;)
+claims.join(policies_small, &quot;policy_id&quot;)</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>Broadcast if the narrow table is small enough.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>Separate caches per use.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>Exchange data size drops proportionally.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Shuffle bytes per job.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;The join shuffled every column of a cached wide table. Selecting five columns first cut the shuffle to a fraction.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Shuffles%2C%20Spills%20and%20Serialization%3A%20scenario%20sc-wide-shuffle&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/%0AItem%3A%20scenario%20sc-wide-shuffle%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details><details class="cr-scn" id="sc-lost-shuffle"><summary><span class="cr-sim">Simulated scenario</span><strong>Stages recomputed after executors were scaled down</strong><small>Media · Reliability</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>A Kubernetes cluster used dynamic allocation to save cost.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Spark on Kubernetes without shuffle tracking.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative: long multi-stage jobs.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>Completed map stages re-ran repeatedly.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>FetchFailed errors; stages retried; executors removed while idle.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Jobs took much longer than before.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Correlate executor removals with fetch failures.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>Executors holding shuffle files were removed, losing the files.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Disable dynamic allocation.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Enable shuffle tracking so executors with live shuffle data are kept, or use a remote shuffle storage option your platform supports.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Set shuffle tracking.</li><li>Tune idle timeouts.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Dynamic allocation on Kubernetes (spark-defaults.conf)</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-text">spark.dynamicAllocation.enabled true
+spark.dynamicAllocation.shuffleTracking.enabled true
+spark.dynamicAllocation.executorIdleTimeout 120s</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>Fixed executor counts for critical jobs.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>Executors held longer; less cost saving.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>No FetchFailed errors.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Stage retries.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;Scaling down removed executors holding shuffle files. Shuffle tracking kept them until no longer needed.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Shuffles%2C%20Spills%20and%20Serialization%3A%20scenario%20sc-lost-shuffle&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/%0AItem%3A%20scenario%20sc-lost-shuffle%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details></section><section id="practice" class="cr-s"><h2 class="display">Practice questions</h2><p class="cr-note">15 questions: 4 easy, 4 intermediate, 4 advanced, 3 expert. Try each before revealing the solution.</p><div class="cr-qfilter" role="group" aria-label="Filter by difficulty"><button type="button" class="cr-b" data-lv="" aria-pressed="true">All</button><button type="button" class="cr-b" data-lv="Easy" aria-pressed="false">Easy</button><button type="button" class="cr-b" data-lv="Intermediate" aria-pressed="false">Intermediate</button><button type="button" class="cr-b" data-lv="Advanced" aria-pressed="false">Advanced</button><button type="button" class="cr-b" data-lv="Expert" aria-pressed="false">Expert</button></div><ol class="cr-qs">
+<li class="cr-q" id="q1" data-key="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/#q1" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#shuffle</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Why is a shuffle expensive?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Four costs.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Rows are serialised, written to local disk, sent over the network and read and deserialised again, and the next stage cannot start until map output is complete.</p>
+    <h4>Why this works</h4><p>Disk, network and CPU together.</p>
+    <h4>Alternatives</h4><p>Broadcast joins avoid one side&#x27;s shuffle.</p>
+    <h4>Common mistakes</h4><p>Thinking shuffles are memory-only.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Serialise, write, transfer, read.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Shuffles%2C%20Spills%20and%20Serialization%3A%20question%20q1&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/%0AItem%3A%20question%20q1%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q2" data-key="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/#q2" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Multiple choice</span>
+  <span class="cr-qtags">#spill</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">A spill changes:</p><ol class="cr-opts" type="A"><li>The result</li><li>Where intermediate data is held and how long it takes</li><li>The number of output rows</li><li>The schema</li></ol>
+  <details class="cr-hint"><summary>Hint</summary><p>Lab experiment 4.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p><strong>Answer: B.</strong></p><p>Only performance; results are identical.</p>
+    <h4>Why this works</h4><p>Spills are an implementation detail.</p>
+    <h4>Alternatives</h4><p>None.</p>
+    <h4>Common mistakes</h4><p>Treating spills as errors.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Spills cost time, not correctness.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Shuffles%2C%20Spills%20and%20Serialization%3A%20question%20q2&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/%0AItem%3A%20question%20q2%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q3" data-key="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/#q3" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#partial-agg</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Why does groupBy(&quot;k&quot;).sum shuffle far fewer rows than there are input rows?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Map-side combine.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Each map task aggregates its own rows first and shuffles one row per key: 8 tasks x 1,000 keys = 8,000 in the lab.</p>
+    <h4>Why this works</h4><p>Partial aggregation.</p>
+    <h4>Alternatives</h4><p>collect_list cannot reduce data size much.</p>
+    <h4>Common mistakes</h4><p>Repartitioning by key before aggregating.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Partial then final aggregation.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Shuffles%2C%20Spills%20and%20Serialization%3A%20question%20q3&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/%0AItem%3A%20question%20q3%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q4" data-key="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/#q4" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#width</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">How does selecting fewer columns before a join help?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Shuffle carries whole rows.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Fewer bytes are serialised, written and transferred: 24 MB instead of 104 MB in the lab.</p>
+    <h4>Why this works</h4><p>Shuffle cost scales with bytes.</p>
+    <h4>Alternatives</h4><p>Catalyst prunes automatically when it can.</p>
+    <h4>Common mistakes</h4><p>Caching wide rows before joins.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Narrow before shuffling.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/#diagrams">Diagrams (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Shuffles%2C%20Spills%20and%20Serialization%3A%20question%20q4&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/%0AItem%3A%20question%20q4%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q5" data-key="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/#q5" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Scenario</span>
+  <span class="cr-qtags">#blocks</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">2,000 map tasks shuffle into 2,000 partitions. How many blocks, and why might that hurt?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Maps x reduces.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Up to 4,000,000 blocks. Each is tiny, so reads become many small random disk reads and network requests, and per-block overheads dominate.</p>
+    <h4>Why this works</h4><p>Block count grows multiplicatively.</p>
+    <h4>Alternatives</h4><p>AQE coalescing; fewer, larger partitions.</p>
+    <h4>Common mistakes</h4><p>Raising partitions without considering map count.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Blocks = maps x reduces.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Shuffles%2C%20Spills%20and%20Serialization%3A%20question%20q5&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/%0AItem%3A%20question%20q5%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q6" data-key="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/#q6" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Debugging</span>
+  <span class="cr-qtags">#spill</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">A stage spills heavily, with even task durations. What do you try first?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Data per task.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Increase the number of shuffle partitions (or enable AQE with a target size) so each task processes less data; then consider fewer cores per executor or more memory.</p>
+    <h4>Why this works</h4><p>Even spill means every task has too much data for its memory share.</p>
+    <h4>Alternatives</h4><p>Reduce data with filters or projection.</p>
+    <h4>Common mistakes</h4><p>Only adding memory.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Even spill: more partitions. Uneven: fix skew.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/#scenarios">Scenarios (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Shuffles%2C%20Spills%20and%20Serialization%3A%20question%20q6&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/%0AItem%3A%20question%20q6%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q7" data-key="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/#q7" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Technology selection</span>
+  <span class="cr-qtags">#serialisation</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Does setting spark.serializer to Kryo speed up DataFrame shuffles?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Tungsten rows.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Little, because DataFrame shuffles use Tungsten&#x27;s binary row format. Kryo helps RDD code that shuffles or caches JVM objects.</p>
+    <h4>Why this works</h4><p>Different paths serialise differently.</p>
+    <h4>Alternatives</h4><p>Move RDD code to DataFrames.</p>
+    <h4>Common mistakes</h4><p>Expecting Kryo to fix DataFrame jobs.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Kryo for RDDs; DataFrames use binary rows.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Shuffles%2C%20Spills%20and%20Serialization%3A%20question%20q7&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/%0AItem%3A%20question%20q7%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q8" data-key="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/#q8" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Debugging</span>
+  <span class="cr-qtags">#python</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">A PySpark job is slow in a stage that has BatchEvalPython. What is happening?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Rows to Python.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Every row is pickled, sent to a Python worker, processed one at a time and sent back. Replace the UDF with built-ins or a pandas UDF.</p>
+    <h4>Why this works</h4><p>Row-at-a-time serialisation across processes.</p>
+    <h4>Alternatives</h4><p>Scala UDF.</p>
+    <h4>Common mistakes</h4><p>Adding executors to speed up Python UDFs only.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">UDF rows cross the JVM boundary.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/">Catalyst, Tungsten and reading physical plans</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Shuffles%2C%20Spills%20and%20Serialization%3A%20question%20q8&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/%0AItem%3A%20question%20q8%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q9" data-key="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/#q9" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Architecture design</span>
+  <span class="cr-qtags">#sizing</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">How do you choose spark.sql.shuffle.partitions for a job shuffling 600 GB?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Target bytes per partition.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Aim for roughly 100 to 200 MB of shuffle data per partition: 3,000 to 6,000 partitions; check it is a multiple of total cores for even waves; or enable AQE with an advisory size and a generous initial number.</p>
+    <h4>Why this works</h4><p>Balances memory per task against block overhead.</p>
+    <h4>Alternatives</h4><p>AQE only.</p>
+    <h4>Common mistakes</h4><p>Keeping 200 for all jobs.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Partitions from shuffle bytes.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/">Adaptive Query Execution and partition sizing</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Shuffles%2C%20Spills%20and%20Serialization%3A%20question%20q9&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/%0AItem%3A%20question%20q9%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q10" data-key="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/#q10" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Debugging</span>
+  <span class="cr-qtags">#resilience</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">You see FetchFailed errors and map stages re-running. Causes?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Where do shuffle files live?</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Shuffle files were lost: executors died (often out of memory), nodes were pre-empted, or dynamic allocation removed executors without an external shuffle service or shuffle tracking.</p>
+    <h4>Why this works</h4><p>Reducers cannot fetch missing map output.</p>
+    <h4>Alternatives</h4><p>Decommissioning with shuffle migration where supported.</p>
+    <h4>Common mistakes</h4><p>Only increasing retries.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">FetchFailed means lost shuffle output.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/#scenarios">Scenarios (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Shuffles%2C%20Spills%20and%20Serialization%3A%20question%20q10&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/%0AItem%3A%20question%20q10%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q11" data-key="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/#q11" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Architecture design</span>
+  <span class="cr-qtags">#avoid</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Two large tables are joined on customer_id by many jobs. How can you avoid shuffling both every time?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Pre-partition.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Bucket both tables by customer_id into the same number of buckets (or use a table format&#x27;s equivalent), so joins can read matching buckets without an exchange.</p>
+    <h4>Why this works</h4><p>The layout already satisfies the join distribution.</p>
+    <h4>Alternatives</h4><p>Broadcast if one side becomes small.</p>
+    <h4>Common mistakes</h4><p>Mismatched bucket counts.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Bucketing removes repeated shuffles.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-sql-data-modelling/indexing-partitioning-bucketing/">Indexing, partitioning, bucketing and materialised views</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Shuffles%2C%20Spills%20and%20Serialization%3A%20question%20q11&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/%0AItem%3A%20question%20q11%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q12" data-key="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/#q12" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Conceptual</span>
+  <span class="cr-qtags">#metrics</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Which Spark UI metrics tell you a stage is shuffle-bound?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Read and write columns.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Shuffle read size and records, fetch wait time, shuffle write size and time, and spill (memory and disk), compared with input size and task time.</p>
+    <h4>Why this works</h4><p>They show where time goes.</p>
+    <h4>Alternatives</h4><p>Plan metrics on Exchange nodes.</p>
+    <h4>Common mistakes</h4><p>Looking only at input size.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Shuffle read, fetch wait, spill.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/spark-ui-diagnosis/">Diagnosing jobs from the Spark UI and event logs</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Shuffles%2C%20Spills%20and%20Serialization%3A%20question%20q12&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/%0AItem%3A%20question%20q12%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q13" data-key="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/#q13" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Architecture design</span>
+  <span class="cr-qtags">#capacity</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Why is shuffle volume a better capacity metric than input volume?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Where cost comes from.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Input is often read once and filtered; shuffles move intermediate data through disk and network and drive spill, executor memory and local disk needs. Tracking shuffle bytes per job reveals regressions and predicts cluster size better.</p>
+    <h4>Why this works</h4><p>Cost follows data movement.</p>
+    <h4>Alternatives</h4><p>Track both.</p>
+    <h4>Common mistakes</h4><p>Sizing clusters from input size alone.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Track shuffle bytes per job.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/cluster-sizing-100gb-10tb/">Cluster sizing from 100 GB to 10 TB</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Shuffles%2C%20Spills%20and%20Serialization%3A%20question%20q13&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/%0AItem%3A%20question%20q13%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q14" data-key="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/#q14" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Technology selection</span>
+  <span class="cr-qtags">#disks</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What local storage would you choose for shuffle-heavy Spark clusters?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Random I/O.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Fast local SSD or NVMe for spark.local.dir, sized for peak shuffle and spill per node; avoid network-attached volumes with low throughput for shuffle.</p>
+    <h4>Why this works</h4><p>Shuffle and spill are local disk workloads.</p>
+    <h4>Alternatives</h4><p>Remote shuffle services on some platforms.</p>
+    <h4>Common mistakes</h4><p>Small root disks filling during shuffles.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Local SSD for shuffle.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Shuffles%2C%20Spills%20and%20Serialization%3A%20question%20q14&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/%0AItem%3A%20question%20q14%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q15" data-key="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/#q15" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Open-ended</span>
+  <span class="cr-qtags">#review</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Describe your process for reducing a job&#x27;s shuffle cost.</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Measure, then remove, shrink, size.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Measure shuffle bytes per stage; remove unnecessary shuffles (broadcast, reuse aggregates, bucketing); shrink the remaining ones (filter early, narrow rows, partial aggregation); size partitions (AQE or calculated); fix skew; re-measure.</p>
+    <h4>Why this works</h4><p>Order of impact.</p>
+    <h4>Alternatives</h4><p>Change the data model to avoid the join.</p>
+    <h4>Common mistakes</h4><p>Tuning partition counts before removing shuffles.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Remove, shrink, size, measure.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/benchmarking-cost-optimisation/">Benchmarking Spark jobs and optimising cost</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Shuffles%2C%20Spills%20and%20Serialization%3A%20question%20q15&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/%0AItem%3A%20question%20q15%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li></ol></section><section id="mistakes" class="cr-s"><h2 class="display">Common mistakes</h2><div class="cr-mistakes"><div class="cr-mk"><h3>Repartitioning by key before aggregating</h3><dl><dt>Why it happens</dt><dd>Shuffles every row.</dd><dt>How to detect it</dt><dd>Shuffle records = input rows.</dd><dt>Do this instead</dt><dd>Let groupBy do partial aggregation.</dd><dt>Exception</dt><dd>Useful when the result must be partitioned.</dd></dl></div><div class="cr-mk"><h3>Shuffling wide rows</h3><dl><dt>Why it happens</dt><dd>Bytes scale with width.</dd><dt>How to detect it</dt><dd>Large Exchange data size.</dd><dt>Do this instead</dt><dd>Select needed columns first.</dd><dt>Exception</dt><dd>None.</dd></dl></div><div class="cr-mk"><h3>Ignoring spill</h3><dl><dt>Why it happens</dt><dd>Hidden disk I/O.</dd><dt>How to detect it</dt><dd>Spill columns in the UI.</dd><dt>Do this instead</dt><dd>Smaller partitions or more memory per task.</dd><dt>Exception</dt><dd>Small spills may be acceptable.</dd></dl></div><div class="cr-mk"><h3>Excessive partitions</h3><dl><dt>Why it happens</dt><dd>Block and task overhead.</dd><dt>How to detect it</dt><dd>Tiny tasks, huge block counts.</dd><dt>Do this instead</dt><dd>AQE coalescing or calculated counts.</dd><dt>Exception</dt><dd>None.</dd></dl></div></div></section><section id="decision" class="cr-s"><h2 class="display">Decision guide</h2><p>Match the shuffle problem to its fix.</p><div class="cr-table"><table><thead><tr><th scope="col">Situation</th><th scope="col">Choose</th><th scope="col">Why</th></tr></thead><tbody><tr><td>Shuffle records near input rows</td><td><strong>Aggregate before shuffling</strong></td><td>Partial aggregation.</td></tr><tr><td>Large bytes per row</td><td><strong>Project early</strong></td><td>Narrow rows.</td></tr><tr><td>Even spill across tasks</td><td><strong>More partitions or memory per task</strong></td><td>Less data per task.</td></tr><tr><td>Spill in a few tasks</td><td><strong>Fix skew</strong></td><td>Uneven keys.</td></tr><tr><td>Repeated joins on one key</td><td><strong>Bucketing</strong></td><td>No repeated exchange.</td></tr></tbody></table></div></section>
+<section id="assessment" class="cr-s"><h2 class="display">Assessment</h2>
+  <p class="cr-note">Different from the practice questions. Answer all 6, then check: pass mark 4 of 6.
+  Your best score is saved in this browser.</p>
+  <form class="cr-assess" data-slug="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/" data-pass="4"><fieldset class="cr-aq" data-answer="1" data-topic="Partial aggregation"><legend>1. groupBy(&quot;k&quot;).sum shuffled how many records in the lab?</legend><label><input type="radio" name="a0" value="0"> 1,000</label><label><input type="radio" name="a0" value="1"> 8,000</label><label><input type="radio" name="a0" value="2"> 128</label><label><input type="radio" name="a0" value="3"> 1,000,000</label><p class="cr-aq-ex" hidden>8 tasks x 1,000 keys.</p></fieldset><fieldset class="cr-aq" data-answer="2" data-topic="Blocks"><legend>2. Blocks with 8 map tasks and 16 partitions:</legend><label><input type="radio" name="a1" value="0"> 16</label><label><input type="radio" name="a1" value="1"> 24</label><label><input type="radio" name="a1" value="2"> 128</label><label><input type="radio" name="a1" value="3"> 1,000</label><p class="cr-aq-ex" hidden>8 x 16.</p></fieldset><fieldset class="cr-aq" data-answer="1" data-topic="Spill"><legend>3. The forced-spill run produced:</legend><label><input type="radio" name="a2" value="0"> Different rows</label><label><input type="radio" name="a2" value="1"> The same rows and order</label><label><input type="radio" name="a2" value="2"> An error</label><label><input type="radio" name="a2" value="3"> Fewer rows</label><p class="cr-aq-ex" hidden>Same checksum.</p></fieldset><fieldset class="cr-aq" data-answer="0" data-topic="Serialisation"><legend>4. Rows sent to Python by the built-in expression:</legend><label><input type="radio" name="a3" value="0"> 0</label><label><input type="radio" name="a3" value="1"> 100</label><label><input type="radio" name="a3" value="2"> 100,000</label><label><input type="radio" name="a3" value="3"> All</label><p class="cr-aq-ex" hidden>Built-ins run in the JVM.</p></fieldset><fieldset class="cr-aq" data-answer="1" data-topic="Serialisation"><legend>5. Kryo mainly helps:</legend><label><input type="radio" name="a4" value="0"> DataFrame shuffles</label><label><input type="radio" name="a4" value="1"> RDDs of JVM objects</label><label><input type="radio" name="a4" value="2"> Python UDFs</label><label><input type="radio" name="a4" value="3"> Parquet reads</label><p class="cr-aq-ex" hidden>DataFrames use binary rows.</p></fieldset><fieldset class="cr-aq" data-answer="1" data-topic="Resilience"><legend>6. FetchFailed usually means:</legend><label><input type="radio" name="a5" value="0"> Bad SQL</label><label><input type="radio" name="a5" value="1"> Lost shuffle files</label><label><input type="radio" name="a5" value="2"> Too few columns</label><label><input type="radio" name="a5" value="3"> Slow driver</label><p class="cr-aq-ex" hidden>Map output missing.</p></fieldset>
+    <button type="submit" class="btn btn-rust">Check my answers</button>
+    <div class="cr-assess-out" aria-live="polite"></div>
+  </form>
+  <h3>Assignment</h3><p>Pick a shuffle-heavy job. Record shuffle records, bytes and spill per stage; apply at least two of: removing a shuffle, narrowing rows, partial aggregation, partition sizing; re-measure and explain each change in shuffle metrics.</p>
+  <h3>Scoring</h3><p>Quiz: one point each (6). Assignment: baseline 2, changes 4, measurements 2, explanation 2. Pass: 4 of 6 and 7 of 10.</p>
+</section>
+<section id="revision" class="cr-s"><h2 class="display">Revision notes</h2>
+  <div class="cr-cols"><div><h3>Key points</h3><ul class="cr-list"><li>Shuffle: serialise, write, transfer, read.</li><li>Blocks = maps x reduces.</li><li>Partial aggregation shuffles per key per task.</li><li>Narrow rows before shuffling.</li><li>Spills cost time, not correctness.</li><li>Kryo for RDDs; DataFrames use binary rows; Python UDFs pickle rows.</li></ul>
+  <h3>Best practices</h3><ul class="cr-list"><li>Measure shuffle bytes per stage.</li><li>Remove before tuning.</li><li>Local SSD for shuffle.</li><li>Watch spill columns.</li></ul>
+  <h3>Interview talking points</h3><ul class="cr-list"><li>Shuffle cost follows bytes and blocks.</li><li>Even spill: partitions; uneven: skew.</li><li>Built-ins keep data in the JVM.</li></ul></div>
+  <div><h3>Terms</h3><dl class="cr-terms"><dt>Shuffle</dt><dd>Redistribution of rows by key.</dd><dt>Spill</dt><dd>Writing in-memory buffers to disk.</dd><dt>Partial aggregation</dt><dd>Map-side combine before shuffle.</dd><dt>FetchFailed</dt><dd>Reducer could not get map output.</dd><dt>External shuffle service</dt><dd>Serves shuffle files independently of executors.</dd></dl></div></div>
+  <h3>Quick reference</h3>
+  <div class="cr-table"><table><thead><tr><th scope="col">Item</th><th scope="col">Value</th><th scope="col">Note</th></tr></thead><tbody>
+  <tr><td><code>spark.sql.shuffle.partitions</code></td><td>200 (default)</td><td>Reduce partitions</td></tr><tr><td><code>spark.shuffle.compress</code></td><td>true (default)</td><td>Compress shuffle files</td></tr><tr><td><code>spark.io.compression.codec</code></td><td>lz4 (default)</td><td>Codec</td></tr><tr><td><code>spark.serializer</code></td><td>JavaSerializer (default); Kryo recommended for RDDs</td><td>RDD serialisation</td></tr><tr><td><code>spark.dynamicAllocation.shuffleTracking.enabled</code></td><td>false (default)</td><td>Kubernetes dynamic allocation</td></tr></tbody></table></div>
+</section>
+<section id="references" class="cr-s"><h2 class="display">References</h2>
+  <ul class="cr-reflist"><li><a href="https://spark.apache.org/docs/3.5.0/rdd-programming-guide.html#shuffle-operations" rel="noopener" target="_blank">Apache Spark 3.5: RDD Programming Guide, Shuffle operations</a><small>Spark 3.5.0 · How shuffles work and their costs.</small></li><li><a href="https://spark.apache.org/docs/3.5.0/tuning.html" rel="noopener" target="_blank">Apache Spark 3.5: Tuning Spark (data serialization, memory)</a><small>Spark 3.5.0 · Kryo and memory tuning.</small></li><li><a href="https://spark.apache.org/docs/3.5.0/configuration.html#shuffle-behavior" rel="noopener" target="_blank">Apache Spark 3.5: Configuration (shuffle behaviour)</a><small>Spark 3.5.0 · Compression, service and tracking settings.</small></li><li><a href="https://spark.apache.org/docs/3.5.0/job-scheduling.html" rel="noopener" target="_blank">Apache Spark 3.5: Job Scheduling (dynamic resource allocation)</a><small>Spark 3.5.0 · External shuffle service and shuffle tracking.</small></li></ul>
+  <p class="cr-note">Versions: Apache Spark 3.5. Lab tested with PySpark 3.5.0, Python 3.10 and Java 8 in local mode. Chapter version 1.0, last updated 2026-12-10, technically reviewed 2026-12-10.
+  <a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Shuffles%2C%20Spills%20and%20Serialization%3A%20chapter&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/%0AItem%3A%20chapter%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p>
+</section>
+        <nav class="cr-pn" aria-label="Chapter navigation"><a href="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/"><small>Previous available chapter</small>Catalyst, Tungsten and Reading Physical Plans</a><a class="cr-pn-next" href="courses/data-architecture/advanced-spark-pyspark/join-strategies/"><small>Next available chapter</small>Join Strategies: Broadcast, Sort-Merge and Shuffled Hash Joins</a></nav>
+      </article>
+    </div>
+  </div>
+</main>
+<footer class="site-footer">
+  <div class="container">
+    <div class="grid">
+      <div>
+        <a class="brand" href="index.html"><span class="brand-name">MiTech<b>Shots</b></span><span class="brand-sub">Study guides</span></a>
+        <p>Free, practical study guides for data engineering, cloud, data science, generative AI and DevOps, with tested code and interview questions.</p>
+      </div>
+      <div><h4>Tracks</h4><ul><li><a href="data-engineering.html">Data Engineering</a></li><li><a href="advanced-data-engineering.html">Advanced Data Engineering</a></li><li><a href="cloud.html">Cloud Platforms</a></li><li><a href="data-science.html">Data Science &amp; ML</a></li><li><a href="gen-ai.html">Generative AI</a></li><li><a href="devops.html">DevOps</a></li><li><a href="interview-prep.html">Interview Prep</a></li></ul></div>
+      <div><h4>Popular guides</h4><ul><li><a href="SQL%20Interview%20Questions%20Reference.html">SQL Interview Questions</a></li><li><a href="Spark%20Databricks%20Reference.html">Spark &amp; Databricks</a></li><li><a href="Delta%20Lake%20Reference.html">Delta Lake</a></li><li><a href="Data%20Architect%20Reference.html">Enterprise Data Architect</a></li><li><a href="Generative%20AI%20Reference.html">Generative AI</a></li><li><a href="Kubernetes%20Reference.html">Kubernetes</a></li></ul></div>
+      <div><h4>Start here</h4><ul><li><a href="SQL%20Interview%20Questions%20Reference.html">SQL interview traps</a></li><li><a href="DE%20Interview%20Questions%20Reference.html">DE interview questions</a></li><li><a href="Data%20Modelling%20Reference.html">Data modelling</a></li><li><a href="dbt%20Reference.html">dbt on Databricks</a></li><li><a href="courses/">Courses</a></li><li><a href="roadmaps/">Learning roadmaps</a></li><li><a href="challenges/">Daily tech challenge</a></li><li><a href="certifications/">Certification preparation</a></li><li><a href="quizzes/">Quiz centre</a></li><li><a href="interview-prep.html#hub">Interview prep by category</a></li><li><a href="questions/sql/">SQL question bank</a></li><li><a href="practice/">Practice: quizzes and calculators</a></li></ul></div>
+    </div>
+    <div class="ft-products"><h4>Our products</h4><p><a href="https://www.miresumebuilder.com/?utm_source=mitechshots&utm_medium=referral&utm_campaign=resume_builder&utm_content=footer" target="_blank" rel="noopener">MiResumeBuilder</a> — Create professional resumes and check ATS compatibility.</p></div>
+    <small><span>© 2026 MiTechShots · <a href="privacy/">Privacy</a></span><span>Built for learners preparing for data and AI roles</span></small>
+  </div>
+</footer>
+<script src="assets/progress.js?v=87b7c9714d" defer></script>
+<script src="assets/site.js?v=87b7c9714d" defer></script>
+</body>
+</html>

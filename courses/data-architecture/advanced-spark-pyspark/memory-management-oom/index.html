@@ -1,0 +1,750 @@
+<!doctype html>
+<html lang="en">
+<head>
+<base href="/">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Memory Management, Garbage Collection and Out-of-Memory Errors</title>
+<meta name="description" content="How Spark divides executor and driver memory, why jobs run out of it, and how to tell heap, overhead, Python and driver failures apart, with a calculator.">
+<meta name="theme-color" content="#f6ede1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=Fraunces:opsz,wght,SOFT@9..144,600..800,0..100&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/site.css?v=87b7c9714d">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23a9471f'/%3E%3Ctext x='16' y='23' font-family='Georgia' font-weight='700' font-size='19' fill='%23f6ede1' text-anchor='middle'%3EM%3C/text%3E%3C/svg%3E">
+<link rel="canonical" href="https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/memory-management-oom/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="MiTechShots">
+<meta property="og:title" content="Memory Management, Garbage Collection and Out-of-Memory Errors · MiTechShots">
+<meta property="og:description" content="How Spark divides executor and driver memory, why jobs run out of it, and how to tell heap, overhead, Python and driver failures apart, with a calculator.">
+<meta property="og:url" content="https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/memory-management-oom/">
+<meta property="og:locale" content="en_GB">
+<meta property="og:image" content="https://mitechshots.com/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="MiTechShots: data engineering, cloud and AI study guides and interview practice">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Memory Management, Garbage Collection and Out-of-Memory Errors · MiTechShots">
+<meta name="twitter:description" content="How Spark divides executor and driver memory, why jobs run out of it, and how to tell heap, overhead, Python and driver failures apart, with a calculator.">
+<meta name="twitter:image" content="https://mitechshots.com/assets/og-image.png">
+<meta name="twitter:image:alt" content="MiTechShots: data engineering, cloud and AI study guides and interview practice">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Memory Management, Garbage Collection and Out-of-Memory Errors", "description": "How Spark divides executor and driver memory, why jobs run out of it, and how to tell heap, overhead, Python and driver failures apart, with a calculator.", "url": "https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/memory-management-oom/", "mainEntityOfPage": "https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/memory-management-oom/", "inLanguage": "en", "datePublished": "2026-12-11", "dateModified": "2026-12-11", "proficiencyLevel": "Advanced", "author": {"@type": "Organization", "name": "MiTechShots", "url": "https://mitechshots.com/"}, "publisher": {"@type": "Organization", "name": "MiTechShots", "url": "https://mitechshots.com/"}, "isPartOf": {"@type": "Course", "name": "Data Architecture, Advanced Data Engineering & Agentic AI Masterclass", "url": "https://mitechshots.com/courses/data-architecture/"}}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://mitechshots.com/"}, {"@type": "ListItem", "position": 2, "name": "Courses", "item": "https://mitechshots.com/courses/"}, {"@type": "ListItem", "position": 3, "name": "Data Architecture Masterclass", "item": "https://mitechshots.com/courses/data-architecture/"}, {"@type": "ListItem", "position": 4, "name": "Advanced Apache Spark and PySpark", "item": "https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/"}, {"@type": "ListItem", "position": 5, "name": "Memory Management, Garbage Collection and Out-of-Memory Errors", "item": "https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/memory-management-oom/"}]}</script>
+<meta name="robots" content="noindex">
+<script>window.goatcounter = { endpoint: "https://mitechshots.goatcounter.com/count" };</script>
+<script async src="https://gc.zgo.at/count.js"></script>
+<script>window.MT_AUTH = {"key": "pk_test_aHVtb3JvdXMtamVubmV0LTI5MTEuY2xlcmsuYWNjb3VudHMuZGV2JA", "free": 0};</script><script src="assets/auth.js?v=87b7c9714d" defer></script>
+</head>
+<body data-track="de" class="cr-page" data-chapter="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/" data-title="Memory Management, Garbage Collection and Out-of-Memory Errors">
+<a class="skip" href="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#main">Skip to content</a>
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="index.html" aria-label="MiTechShots home"><span class="brand-name">MiTech<b>Shots</b></span><span class="brand-sub">Study guides</span></a>
+    <nav class="mn" id="site-nav" aria-label="Main"><ul class="mn-list"><li class="mn-item" data-sec="learn"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-learn">Learn<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-learn"><ul><li><a href="data-engineering.html">Data Engineering<small>Pipelines, Spark, streaming, lakehouses and warehouses</small></a></li><li><a href="advanced-data-engineering.html">Advanced Data Engineering<small>A complete programme: SQL to GenAI, with tested examples</small></a></li><li><a href="cloud.html">Cloud Platforms<small>AWS and Azure services for data teams</small></a></li><li><a href="data-science.html">Data Science &amp; ML<small>Python, machine learning and deep learning</small></a></li><li><a href="gen-ai.html">Generative AI<small>LLMs, prompting, RAG and AI engineering</small></a></li><li><a href="devops.html">DevOps<small>Git, CI/CD, containers and Kubernetes</small></a></li></ul><a class="mn-all" href="index.html#tracks">All learning tracks <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="courses"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-courses">Courses<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-courses"><ul><li><a href="courses/data-architecture/">Data Architecture, Advanced DE and Agentic AI Masterclass<small>Learn to engineer, think like an architect, build with AI</small></a></li><li><a href="courses/data-architecture/learning-paths/">Learning paths<small>Five role-based paths and a diagnostic</small></a></li><li><a href="courses/data-architecture/practice/">Course practice questions<small>Filter by level, format and topic</small></a></li><li><a href="courses/data-architecture/projects/">Capstone projects<small>Six end-to-end projects</small></a></li><li><a href="courses/data-architecture/progress/">My course progress<small>Saved in this browser</small></a></li></ul><a class="mn-all" href="courses/">All courses <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="roadmaps"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-roadmaps">Roadmaps<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-roadmaps"><ul><li><a href="roadmaps/data-engineer/">Data Engineer</a></li><li><a href="roadmaps/senior-data-engineer/">Senior Data Engineer</a></li><li><a href="roadmaps/lead-data-engineer/">Lead Data Engineer</a></li><li><a href="roadmaps/data-architect/">Data Architect</a></li><li><a href="roadmaps/data-engineering-manager/">Data Engineering Manager</a></li><li><a href="roadmaps/cloud-data-engineer/">Cloud Data Engineer</a></li><li><a href="roadmaps/generative-ai-engineer/">Generative AI Engineer</a></li></ul><a class="mn-all" href="roadmaps/">All 12 roadmaps <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="practice"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-practice">Practice<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-practice"><ul><li><a href="practice/sql-exercises/">SQL playground<small>Write real SQL in the browser, checked against expected results</small></a></li><li><a href="practice/python/exercises/">Python exercises<small>Write functions, run them in the browser against test cases</small></a></li><li><a href="challenges/#archive">Production challenges<small>Debug and design problems from real pipelines</small></a></li><li><a href="challenges/">Daily tech challenge<small>A new problem every day, the same for everyone</small></a></li><li><a href="practice/spark-cluster-sizing/">Spark cluster calculator<small>Size executors and workers from data volume</small></a></li></ul><a class="mn-all" href="practice/">All practice <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="quizzes"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-quizzes">Quizzes<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-quizzes"><ul><li><a href="quizzes/sql/">SQL</a></li><li><a href="quizzes/python/">Python</a></li><li><a href="quizzes/pyspark/">PySpark</a></li><li><a href="quizzes/databricks/">Databricks</a></li><li><a href="quizzes/aws/">AWS</a></li><li><a href="quizzes/kafka/">Kafka</a></li><li><a href="quizzes/airflow/">Airflow</a></li><li><a href="quizzes/data-architecture/">Data architecture</a></li><li><a href="quizzes/generative-ai/">Generative AI</a></li><li><a href="quizzes/mixed/">Mixed technical quiz</a></li></ul><a class="mn-all" href="quizzes/">Quiz centre <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="certifications"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-certifications">Certifications<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-certifications"><ul><li><a href="certifications/aws-solutions-architect-associate/">AWS Solutions Architect Associate<small>SAA-C03</small></a></li><li><a href="certifications/aws-solutions-architect-professional/">AWS Solutions Architect Professional<small>SAP-C03</small></a></li><li><a href="certifications/databricks-data-engineer-associate/">Databricks Data Engineer Associate</a></li><li><a href="certifications/databricks-data-engineer-professional/">Databricks Data Engineer Professional</a></li></ul><a class="mn-all" href="certifications/">Certification centre <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="interview"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-interview">Interview Prep<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-interview"><ul><li><a href="interview-prep.html#technology">By technology</a></li><li><a href="interview-prep.html#roles">By role</a></li><li><a href="interview-prep.html#scenarios">Scenario-based questions</a></li><li><a href="interview-prep.html#troubleshooting">Production troubleshooting</a></li><li><a href="interview-prep.html#design">Architecture and system design</a></li><li><a href="interview-prep.html#mock">Mock interviews</a></li></ul><a class="mn-all" href="interview-prep.html">Interview prep home <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item mn-mob" data-sec="me"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-me">My learning<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-me"><ul><li><a href="my-learning.html">My dashboard</a></li><li><a href="my-learning.html#progress">My learning progress</a></li><li><a href="my-learning.html#bookmarks">My bookmarks</a></li><li><a href="my-learning.html#quizzes">My quiz results</a></li><li><a href="my-learning.html#certifications">My certifications</a></li></ul></div></li></ul></nav>
+    <a class="mn-search" href="index.html#search" aria-label="Search the site" title="Search"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></a><div class="mn-item mn-prof"><button type="button" class="mn-top my-link" aria-expanded="false" aria-controls="mn-profile" aria-label="My learning menu"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/><path d="M9 7h6"/></svg><span>My learning</span><svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-right" id="mn-profile"><ul><li><a href="my-learning.html">My dashboard</a></li><li><a href="my-learning.html#progress">My learning progress</a></li><li><a href="my-learning.html#bookmarks">My bookmarks</a></li><li><a href="my-learning.html#quizzes">My quiz results</a></li><li><a href="my-learning.html#certifications">My certifications</a></li></ul><p class="mn-note">Saved in this browser. Sign in is optional.</p></div></div><button type="button" class="menu-btn mn-burger" aria-expanded="false" aria-controls="site-nav" aria-label="Menu"><svg class="icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+    <div id="mt-user"></div>
+  </div>
+</header>
+
+<main id="main" class="cr cr-chapter">
+  <div class="container">
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="index.html">Home</a><span aria-hidden="true">/</span><a href="courses/">Courses</a><span aria-hidden="true">/</span><a href="courses/data-architecture/">Data Architecture Masterclass</a><span aria-hidden="true">/</span><a href="courses/data-architecture/advanced-spark-pyspark/">Module 2</a></nav>
+    <div class="cr-layout">
+      <aside class="cr-toc" aria-label="On this page"><p class="cr-toc-h">On this page</p><ol><li><a href="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#overview">Overview</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#concepts">Concepts</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#diagrams">Diagrams</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#lab">Hands-on lab</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#scenarios">Scenarios</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#practice">Practice questions</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#mistakes">Common mistakes</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#decision">Decision guide</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#assessment">Assessment</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#revision">Revision notes</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#references">References</a></li></ol></aside>
+      <article class="cr-art">
+        <span class="kicker">Module 2 · Advanced Apache Spark and PySpark</span>
+        <h1 class="display cr-h1">Memory Management, Garbage Collection and Out-of-Memory Errors</h1>
+        <p class="cr-meta"><span class="cr-lv cr-lv-A">Advanced</span><span>About 17 min read</span><span>Lab about 45 min</span>
+        <span>3 scenarios</span><span>15 questions</span><span>Updated 2026-12-11</span></p>
+        <p class="cr-banner" role="note"><strong>In technical review.</strong> This chapter is complete and being reviewed before publication. It is not listed in search engines yet.</p>
+        <div class="cr-actions"><button type="button" class="cr-b" id="cr-complete" aria-pressed="false">Mark chapter complete</button>
+        <button type="button" class="cr-b" id="cr-bookmark" aria-pressed="false">Bookmark chapter</button>
+        <a class="cr-b" href="courses/data-architecture/progress/">My progress</a></div>
+        
+<section id="overview" class="cr-s"><h2 class="display">Overview</h2>
+  <p>"Out of memory" is not one problem. A container killed by the cluster manager for exceeding its limit, a Java heap error inside a task, a Python worker using memory the JVM knows nothing about, and a driver collecting too much data all look like memory failures, but each has a different cause and fix. Doubling executor memory fixes some of them, wastes money on others, and does nothing for the rest.</p><p>This chapter builds the memory layout from Spark's own formula, checks it against a running Spark, and reproduces a driver result-size failure with the fixes that avoid it.</p>
+  <div class="cr-cols">
+    <div><h3>You will be able to</h3><ul class="cr-list"><li>Calculate an executor&#x27;s container size, unified memory, user memory and per-task execution memory.</li><li>Explain how execution and storage memory borrow from each other.</li><li>Classify an out-of-memory failure by where it happened: heap, overhead, Python worker or driver.</li><li>Choose fixes that reduce memory need before adding memory.</li><li>Use caching deliberately and release it.</li></ul></div>
+    <div><h3>Prerequisites</h3><ul class="cr-list"><li>Shuffles and spills (earlier chapter).</li></ul>
+         <h3>Useful for</h3><p>Senior Data Engineer, Big Data Engineer, Platform Engineer</p>
+         <h3>What you take away</h3><ul class="cr-list"><li>A memory calculator verified against Spark&#x27;s memory manager.</li><li>A classification of memory failures by symptom and location.</li><li>A fix order that starts with reducing memory need.</li></ul></div>
+  </div>
+</section><section id="concepts" class="cr-s"><h2 class="display">Concepts</h2><p class="cr-note">Four depths: read as far as you need, or jump to your level.</p><div class="cr-depth" id="concepts-simple"><h3>Simple explanation</h3>
+<p>An executor's memory has several parts:</p>
+<ul>
+<li><strong>Heap</strong> (<code>spark.executor.memory</code>): the JVM's memory. Spark keeps 300 MB reserved,
+splits the rest into <em>unified memory</em> (60%, for execution and caching) and <em>user memory</em> (40%, for
+your objects, UDF data structures and Spark's internal metadata).</li>
+<li><strong>Overhead</strong> (<code>spark.executor.memoryOverhead</code>): memory outside the heap for the JVM
+itself, network buffers and native libraries. Default: 10% of the heap, at least 384 MB.</li>
+<li><strong>Python memory</strong> (<code>spark.executor.pyspark.memory</code>, unset by default): for Python
+workers running UDFs. If unset, Python workers use overhead memory.</li>
+</ul>
+<p>The cluster manager grants a container of heap plus overhead plus Python and off-heap memory, and kills the
+executor if it uses more.</p></div><div class="cr-depth" id="concepts-intermediate"><h3>Intermediate</h3>
+<p><strong>Unified memory</strong> is shared between <em>execution</em> (sorts, hash tables for joins and
+aggregations, shuffle buffers) and <em>storage</em> (cached data and broadcast variables). Either can borrow from
+the other when it is free. Execution can evict cached blocks to reclaim memory, but not below the protected storage
+region (<code>spark.memory.storageFraction</code>, half of unified memory by default). Storage cannot evict
+execution.</p>
+<p><strong>Per-task memory.</strong> Execution memory is shared among the tasks running at once on an executor.
+With N tasks running, each may use up to 1/N of the execution pool and is guaranteed at least 1/(2N) before it
+must spill. More cores per executor means less memory per task.</p>
+<p><strong>From the lab</strong>, a 16 GB heap with 5 cores: container 18,022 MB (with 1,638 MB overhead),
+unified 9,650 MB, user 6,434 MB, and at most 1,930 MB of execution memory per task (965 MB if cached data fills the
+protected storage region). Adding 2 GB of PySpark memory makes the container 20,070 MB and leaves the JVM regions
+unchanged.</p></div><div class="cr-depth" id="concepts-advanced"><h3>Advanced</h3>
+<p><strong>Where memory failures come from:</strong></p>
+<ul>
+<li><strong>Container killed for exceeding memory limits</strong> (YARN or Kubernetes, exit codes such as 137 or
+"OOMKilled"): memory outside the heap grew beyond overhead: Python workers, Arrow buffers, native libraries, many
+threads. Fix by setting <code>spark.executor.pyspark.memory</code> or raising overhead, and by reducing Python-side
+data (batch sizes, avoiding large objects in UDFs).</li>
+<li><strong>java.lang.OutOfMemoryError: Java heap space in a task</strong>: something held too much on the heap that
+could not spill: a huge single group in <code>collect_list</code>, a very large broadcast hash table, a skewed key in
+a shuffled hash join, user code building large structures. Spilling handles sorts and aggregations; it does not
+handle one value or one group larger than memory.</li>
+<li><strong>GC overhead limit exceeded or long GC pauses</strong>: the heap is nearly full of live objects; often
+too many cores per executor for the memory, or caching more than fits.</li>
+<li><strong>Driver failures</strong>: <code>collect()</code> or <code>toPandas()</code> of large results, large
+broadcasts built on the driver, or very many tasks and files tracked in driver memory.
+<code>spark.driver.maxResultSize</code> (1 GB by default) stops a collect before it exhausts the driver; the lab
+sets it to 1 MB and shows the failure.</li>
+</ul>
+<p><strong>Off-heap memory</strong> (<code>spark.memory.offHeap.enabled</code>) moves execution and storage memory
+outside the JVM heap, reducing GC pressure; it must be added to the container size explicitly.</p></div><div class="cr-depth" id="concepts-architect"><h3>Architect perspective</h3>
+<p><strong>Fix order for memory problems:</strong></p>
+<ol>
+<li>Reduce the data in memory: project only needed columns, filter early, pre-aggregate, avoid
+<code>collect_list</code> of unbounded groups.</li>
+<li>Fix the shape: skewed keys, oversized broadcasts, a few huge partitions (more or better-sized partitions spread
+the same data over more tasks).</li>
+<li>Rebalance the executor: fewer cores per executor gives each task more memory without more hardware.</li>
+<li>Add the right kind of memory: heap for JVM errors, overhead or PySpark memory for container kills, driver memory
+only for legitimate driver needs.</li>
+</ol>
+<p><strong>Executor shape.</strong> A common starting point is 4 to 5 cores per executor and enough heap for each
+task's share of execution memory to suit the workload; very large heaps (tens of gigabytes per executor with many
+cores) tend to have longer GC pauses. Measure with the Spark UI's executor and stage metrics (spill, GC time, peak
+execution memory) rather than guessing.</p>
+<p><strong>Caching policy.</strong> Cache only data reused several times in the same application, cache after
+filtering and projection, use MEMORY_AND_DISK so eviction does not force recomputation, and unpersist when done.
+Caching everything takes execution memory away from sorts and joins and can make jobs slower.</p></div></section><section id="diagrams" class="cr-s"><h2 class="display">Diagrams</h2><figure class="cr-fig" id="diagram-executor-memory"><div class="cr-svg"><svg viewBox="0 0 640 230" role="img" aria-labelledby="em-t em-d" class="dg">
+<title id="em-t">Executor memory regions</title>
+<desc id="em-d">Container of 18022 MB: heap 16384 MB and overhead 1638 MB. The heap holds reserved 300 MB, user memory 6434 MB and unified memory 9650 MB. Unified memory is shared by execution and storage; the protected storage region is 4825 MB.</desc>
+<rect class="dg-box" x="20" y="30" width="600" height="160" rx="6"/>
+<text class="dg-txt" x="30" y="22">container 18,022</text>
+<rect class="dg-box" x="30" y="45" width="480" height="135" rx="4"/><text class="dg-txt" x="40" y="62">JVM heap 16,384</text>
+<rect class="dg-warn" x="520" y="45" width="90" height="135" rx="4"/><text class="dg-txt" x="528" y="66">overhead</text><text class="dg-txt" x="528" y="84">1,638</text>
+<rect class="dg-box" x="40" y="72" width="50" height="100" rx="3"/><text class="dg-mut" x="44" y="126">300</text>
+<rect class="dg-box" x="98" y="72" width="140" height="100" rx="3"/><text class="dg-txt" x="106" y="118">user 6,434</text>
+<rect class="dg-acc" x="246" y="72" width="256" height="100" rx="3"/><text class="dg-txt" x="256" y="92">unified 9,650</text>
+<line class="dg-line" x1="374" y1="100" x2="374" y2="168" stroke-dasharray="4 3"/>
+<text class="dg-mut" x="256" y="130">execution</text><text class="dg-mut" x="382" y="130">storage</text>
+<text class="dg-mut" x="382" y="148">(protected 4,825)</text>
+<text class="dg-mut" x="20" y="214">Per task with 5 tasks running: up to 1,930 of execution memory.</text>
+</svg></div><figcaption><strong>Executor memory layout.</strong> From the lab, a 16 GB heap with 5 cores (MB). The container also includes overhead and any PySpark or off-heap memory.</figcaption></figure><figure class="cr-fig" id="diagram-oom-map"><div class="cr-svg"><svg viewBox="0 0 640 220" role="img" aria-labelledby="om-t om-d" class="dg">
+<title id="om-t">Memory failure classification</title>
+<desc id="om-d">Container killed by the cluster manager: memory outside the heap, fix with overhead or PySpark memory and less Python-side data. Java heap space in a task: unspillable data such as a huge group or broadcast. GC overhead: too much live data per executor. Driver errors: collect, toPandas or large broadcasts.</desc>
+<g class="dg-box"><rect x="20" y="20" width="290" height="80" rx="4"/><rect x="330" y="20" width="290" height="80" rx="4"/><rect x="20" y="120" width="290" height="80" rx="4"/><rect x="330" y="120" width="290" height="80" rx="4"/></g>
+<g class="dg-txt"><text x="30" y="42">Container killed (137, OOMKilled)</text><text x="340" y="42">Java heap space in a task</text><text x="30" y="142">GC overhead, long GC pauses</text><text x="340" y="142">Driver: maxResultSize, driver OOM</text></g>
+<g class="dg-mut"><text x="30" y="64">outside the heap: Python, native</text><text x="30" y="84">fix: overhead, pyspark.memory</text>
+<text x="340" y="64">data that cannot spill</text><text x="340" y="84">fix: skew, broadcast size, groups</text>
+<text x="30" y="164">too much live data per executor</text><text x="30" y="184">fix: fewer cores, less caching</text>
+<text x="340" y="164">collect, toPandas, big broadcasts</text><text x="340" y="184">fix: write or aggregate instead</text></g>
+</svg></div><figcaption><strong>Where a memory failure happened.</strong> Read the error and where it occurred before changing any setting.</figcaption></figure><figure class="cr-fig" id="diagram-cores-vs-memory"><div class="cr-svg"><svg viewBox="0 0 640 170" role="img" aria-labelledby="cm-t cm-d" class="dg">
+<title id="cm-t">Per-task memory by executor shape</title>
+<desc id="cm-d">4 GB heap with 4 cores: 569 MB per task. 16 GB with 5 cores: 1930 MB. 32 GB with 8 cores: 2435 MB.</desc>
+<g class="dg-mut"><text x="20" y="42">4g, 4 cores</text><text x="20" y="82">16g, 5 cores</text><text x="20" y="122">32g, 8 cores</text></g>
+<g class="dg-acc"><rect x="150" y="28" width="57" height="20" rx="3"/><rect x="150" y="68" width="193" height="20" rx="3"/><rect x="150" y="108" width="244" height="20" rx="3"/></g>
+<g class="dg-txt"><text x="215" y="43">569 MB</text><text x="351" y="83">1,930 MB</text><text x="402" y="123">2,435 MB</text></g>
+<text class="dg-mut" x="20" y="158">Doubling the heap while nearly doubling cores adds little per task.</text>
+</svg></div><figcaption><strong>Same heap, more cores, less per task.</strong> Per-task execution memory ceiling with every core busy and no cached data, from the calculator.</figcaption></figure></section>
+<section id="lab" class="cr-s"><h2 class="display">Hands-on lab</h2>
+  <p class="cr-lab-meta"><span>About 45 minutes</span><span>Apache Spark 3.5 (unified memory manager). Lab tested with PySpark 3.5.0, Python 3.10 and Java 8 in local mode.</span></p>
+  <p><strong>Goal:</strong> Compute executor memory layouts, confirm the formula against Spark&#x27;s memory manager, reproduce a driver result-size failure with two fixes, and observe a cache filled and released.</p>
+  <h3>Setup</h3><p>Python 3.9 or later, <code>pip install pyspark==3.5.0</code>, Java 8, 11 or 17. Local mode, under a minute. The lab starts Spark with <code>spark.driver.maxResultSize=1m</code> so the driver limit is reached with a small result.</p>
+  <h3>Steps</h3><ol class="cr-list"><li><strong>Read <code>layout</code>.</strong> Work out the 4 GB, 4-core row by hand first: overhead, unified, user, per task.</li><li><strong>Run it.</strong> <code>python memory_lab.py</code>.</li><li><strong>Check section 2:</strong> the calculator agrees with Spark's UnifiedMemoryManager for this JVM.</li><li><strong>Section 3:</strong> <code>collect()</code> fails; aggregating or streaming succeeds.</li><li><strong>Section 4:</strong> 8 of 8 partitions cached, the plan reads the cache, 0 after <code>unpersist()</code>. Then run the tests.</li></ol>
+  <h3>Code</h3>
+  <p class="cr-note">Labels: <strong>Tested</strong> code is run by the course test suite and the output shown is the
+  recorded output; <strong>Illustrative</strong> code shows a pattern to adapt.</p>
+  <figure class="cr-codefig"><figcaption class="cr-code-h"><span>memory_lab.py</span><span class="cr-file">memory_lab.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Memory lab: Spark&#x27;s unified memory model as a calculator, checked against a running Spark, then two
+memory failures and their fixes, observed rather than described.
+
+  1. Executor memory layout for three executor sizes (pure arithmetic, Spark 3.5 defaults).
+  2. The calculator&#x27;s unified memory matches what Spark&#x27;s own memory manager reports for this JVM.
+  3. collect() of a large result fails on spark.driver.maxResultSize; aggregating first or streaming
+     partition by partition succeeds.
+  4. A cached DataFrame: cached partitions from Spark&#x27;s storage info, InMemoryTableScan in the plan,
+     released by unpersist().
+
+Run:  python memory_lab.py
+Tested with: Python 3.10, PySpark 3.5.0, Java 8.
+&quot;&quot;&quot;
+from pyspark import StorageLevel
+from pyspark.sql import functions as F
+
+from spark_metrics import physical_plan, spark_session
+
+MB = 1024 * 1024
+RESERVED = 300 * MB          # fixed reserved system memory
+MEMORY_FRACTION = 0.6        # spark.memory.fraction
+STORAGE_FRACTION = 0.5       # spark.memory.storageFraction
+OVERHEAD_FACTOR = 0.10       # spark.executor.memoryOverheadFactor
+OVERHEAD_MIN = 384 * MB
+
+ROWS = 300_000
+MAX_RESULT = &quot;1m&quot;            # spark.driver.maxResultSize for this lab (default 1g)
+
+
+def layout(heap_mb: int, cores: int, pyspark_mb: int = 0, offheap_mb: int = 0) -&gt; dict:
+    &quot;&quot;&quot;Memory of one executor, in MB, as Spark 3.5 divides it with default settings.&quot;&quot;&quot;
+    heap = heap_mb * MB
+    overhead = max(OVERHEAD_MIN, int(heap * OVERHEAD_FACTOR))
+    unified = int((heap - RESERVED) * MEMORY_FRACTION)
+    to_mb = lambda b: round(b / MB)
+    return {
+        &#x27;container&#x27;: to_mb(heap + overhead) + pyspark_mb + offheap_mb,   # what the cluster manager must grant
+        &#x27;heap&#x27;: heap_mb, &#x27;overhead&#x27;: to_mb(overhead), &#x27;pyspark&#x27;: pyspark_mb, &#x27;offheap&#x27;: offheap_mb,
+        &#x27;reserved&#x27;: to_mb(RESERVED), &#x27;user&#x27;: to_mb(heap - RESERVED - unified), &#x27;unified&#x27;: to_mb(unified),
+        &#x27;protected_storage&#x27;: to_mb(unified * STORAGE_FRACTION),
+        # with every core running a task, each task may use at most 1/cores of the execution pool;
+        # the pool is the whole unified region with no cache, half of it if cached data fills its protected part
+        &#x27;per_task_max&#x27;: to_mb(unified / cores), &#x27;per_task_cache_full&#x27;: to_mb(unified * (1 - STORAGE_FRACTION) / cores),
+    }
+
+
+def unified_matches_spark(spark) -&gt; bool:
+    &quot;&quot;&quot;Compare the calculator with Spark&#x27;s UnifiedMemoryManager for this (local mode) JVM.&quot;&quot;&quot;
+    jvm, sc = spark._jvm, spark.sparkContext._jsc.sc()
+    system = jvm.java.lang.Runtime.getRuntime().maxMemory()
+    expected = int((system - RESERVED) * MEMORY_FRACTION)
+    mm = sc.env().memoryManager()
+    reported = mm.maxOnHeapStorageMemory() + mm.onHeapExecutionMemoryUsed()   # idle: execution uses nothing
+    return abs(reported - expected) &lt;= 1
+
+
+def driver_results(spark) -&gt; dict:
+    df = spark.range(0, ROWS, numPartitions=64).select(&quot;id&quot;, F.sha2(F.col(&quot;id&quot;).cast(&quot;string&quot;), 256).alias(&quot;h&quot;))
+    out = {}
+    try:
+        df.collect()
+        out[&#x27;collect&#x27;] = &#x27;succeeded&#x27;
+    except Exception as e:                       # SparkException from the driver
+        msg = str(e)
+        out[&#x27;collect&#x27;] = (&#x27;failed: results bigger than spark.driver.maxResultSize&#x27;
+                          if &#x27;bigger than spark.driver.maxResultSize&#x27; in msg else &#x27;failed: &#x27; + msg[:80])
+    out[&#x27;aggregate&#x27;] = df.agg(F.count(&quot;*&quot;).alias(&quot;n&quot;), F.countDistinct(&quot;h&quot;).alias(&quot;distinct&quot;)).first().asDict()
+    out[&#x27;streamed&#x27;] = sum(1 for _ in df.toLocalIterator())        # one partition at a time
+    return out
+
+
+def cache_state(spark) -&gt; dict:
+    df = spark.range(0, ROWS, numPartitions=8).select(&quot;id&quot;, (F.col(&quot;id&quot;) % 97).alias(&quot;g&quot;))
+    df.persist(StorageLevel.MEMORY_AND_DISK)
+    df.count()                                    # persist is lazy: an action fills the cache
+    sc = spark.sparkContext._jsc.sc()
+    infos = sc.getRDDStorageInfo()
+    cached = sum(i.numCachedPartitions() for i in infos)
+    total = sum(i.numPartitions() for i in infos)
+    uses_cache = &#x27;InMemoryTableScan&#x27; in physical_plan(df.groupBy(&quot;g&quot;).count())
+    df.unpersist(blocking=True)
+    after = sum(i.numCachedPartitions() for i in sc.getRDDStorageInfo())
+    return {&#x27;cached&#x27;: cached, &#x27;partitions&#x27;: total, &#x27;plan_reads_cache&#x27;: uses_cache, &#x27;after_unpersist&#x27;: after}
+
+
+EXECUTORS = [
+    (&#x27;4g heap, 4 cores&#x27;, dict(heap_mb=4096, cores=4)),
+    (&#x27;16g heap, 5 cores&#x27;, dict(heap_mb=16384, cores=5)),
+    (&#x27;16g heap, 5 cores, 2g PySpark&#x27;, dict(heap_mb=16384, cores=5, pyspark_mb=2048)),
+    (&#x27;32g heap, 8 cores&#x27;, dict(heap_mb=32768, cores=8)),
+]
+
+
+def main():
+    print(&quot;1. Executor memory layout, MB (Spark 3.5 defaults: fraction 0.6, storageFraction 0.5, overhead 10%)\n&quot;)
+    cols = (&#x27;container&#x27;, &#x27;overhead&#x27;, &#x27;pyspark&#x27;, &#x27;user&#x27;, &#x27;unified&#x27;, &#x27;protected_storage&#x27;, &#x27;per_task_max&#x27;,
+            &#x27;per_task_cache_full&#x27;)
+    heads = (&#x27;container&#x27;, &#x27;overhead&#x27;, &#x27;python&#x27;, &#x27;user&#x27;, &#x27;unified&#x27;, &#x27;protected&#x27;, &#x27;task max&#x27;, &#x27;task, cache full&#x27;)
+    print(f&quot;{&#x27;executor&#x27;:&lt;32}&quot; + &#x27;&#x27;.join(f&quot;{h:&gt;11}&quot; for h in heads[:-1]) + f&quot;{heads[-1]:&gt;17}&quot;)
+    print(&#x27;-&#x27; * 126)
+    for name, kw in EXECUTORS:
+        d = layout(**kw)
+        print(f&quot;{name:&lt;32}&quot; + &#x27;&#x27;.join(f&quot;{d[c]:&gt;11,}&quot; for c in cols[:-1]) + f&quot;{d[cols[-1]]:&gt;17,}&quot;)
+
+    spark = spark_session(&quot;spark-memory&quot;, spark__driver__maxResultSize=MAX_RESULT)
+    print(&quot;\n2. Calculator unified memory equals Spark&#x27;s memory manager for this JVM:&quot;, unified_matches_spark(spark))
+    r = driver_results(spark)
+    print(f&quot;\n3. {ROWS:,} rows with a 64-character hash, spark.driver.maxResultSize = {MAX_RESULT}&quot;)
+    print(&quot;   collect()             :&quot;, r[&#x27;collect&#x27;])
+    print(&quot;   aggregate, then first :&quot;, r[&#x27;aggregate&#x27;])
+    print(f&quot;   toLocalIterator()     : {r[&#x27;streamed&#x27;]:,} rows streamed&quot;)
+    c = cache_state(spark)
+    print(f&quot;\n4. persist(MEMORY_AND_DISK) then count(): {c[&#x27;cached&#x27;]} of {c[&#x27;partitions&#x27;]} partitions cached; &quot;
+          f&quot;later query plan reads the cache: {c[&#x27;plan_reads_cache&#x27;]}; cached partitions after unpersist(): &quot;
+          f&quot;{c[&#x27;after_unpersist&#x27;]}&quot;)
+    spark.stop()
+
+
+if __name__ == &#x27;__main__&#x27;:
+    main()</code></pre></div><div class="cr-out"><div class="cr-code-h"><span>Recorded output</span></div><pre><code>1. Executor memory layout, MB (Spark 3.5 defaults: fraction 0.6, storageFraction 0.5, overhead 10%)
+
+executor                          container   overhead     python       user    unified  protected   task max task, cache full
+------------------------------------------------------------------------------------------------------------------------------
+4g heap, 4 cores                      4,506        410          0      1,518      2,278      1,139        569              285
+16g heap, 5 cores                    18,022      1,638          0      6,434      9,650      4,825      1,930              965
+16g heap, 5 cores, 2g PySpark        20,070      1,638      2,048      6,434      9,650      4,825      1,930              965
+32g heap, 8 cores                    36,045      3,277          0     12,987     19,481      9,740      2,435            1,218
+
+2. Calculator unified memory equals Spark&#x27;s memory manager for this JVM: True
+
+3. 300,000 rows with a 64-character hash, spark.driver.maxResultSize = 1m
+   collect()             : failed: results bigger than spark.driver.maxResultSize
+   aggregate, then first : {&#x27;n&#x27;: 300000, &#x27;distinct&#x27;: 300000}
+   toLocalIterator()     : 300,000 rows streamed
+
+4. persist(MEMORY_AND_DISK) then count(): 8 of 8 partitions cached; later query plan reads the cache: True; cached partitions after unpersist(): 0</code></pre></div></figure><figure class="cr-codefig"><figcaption class="cr-code-h"><span>spark_metrics.py</span><span class="cr-file">spark_metrics.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Small helpers shared by the Spark labs: a deterministic local session, and the metrics Spark records on
+each node of an executed physical plan (rows, shuffle records, files read). Timing and memory metrics vary
+from run to run and are deliberately left out.
+
+Tested with: Python 3.10, PySpark 3.5.0, Java 8.
+&quot;&quot;&quot;
+import os
+import sys
+
+from pyspark.sql import DataFrame, SparkSession
+
+# Python UDF workers must use the same Python version as the driver.
+os.environ[&quot;PYSPARK_PYTHON&quot;] = sys.executable
+
+VARIABLE = (&#x27;time&#x27;, &#x27;memory&#x27;, &#x27;peak&#x27;, &#x27;probe&#x27;, &#x27;bytes&#x27;, &#x27;size&#x27;, &#x27;blocks&#x27;)
+# Kept although their names match VARIABLE: deterministic for a given plan and configuration.
+KEEP = (&#x27;dataSize&#x27;, &#x27;localBlocksFetched&#x27;, &#x27;spillSize&#x27;)
+
+
+def spark_session(app: str, shuffle_partitions: int = 16, **conf: str) -&gt; SparkSession:
+    &quot;&quot;&quot;local[4], UI and progress bar off, AQE and automatic broadcast off unless conf turns them on.&quot;&quot;&quot;
+    builder = (SparkSession.builder.master(&quot;local[4]&quot;).appName(app)
+               .config(&quot;spark.ui.enabled&quot;, &quot;false&quot;)
+               .config(&quot;spark.ui.showConsoleProgress&quot;, &quot;false&quot;)
+               .config(&quot;spark.sql.shuffle.partitions&quot;, str(shuffle_partitions))
+               .config(&quot;spark.sql.adaptive.enabled&quot;, &quot;false&quot;)
+               .config(&quot;spark.sql.autoBroadcastJoinThreshold&quot;, &quot;-1&quot;))
+    for key, value in conf.items():
+        builder = builder.config(key.replace(&#x27;__&#x27;, &#x27;.&#x27;), value)
+    spark = builder.getOrCreate()
+    spark.sparkContext.setLogLevel(&quot;ERROR&quot;)
+    return spark
+
+
+def executed_metrics(df: DataFrame, run: bool = True) -&gt; list:
+    &quot;&quot;&quot;Run df (unless run=False) and return [(node name, {metric: value})] for every executed plan node,
+    keeping only deterministic metrics (counts of rows, records, files, partitions).&quot;&quot;&quot;
+    if run:
+        # Execute the physical plan inside the JVM: the plan&#x27;s metrics are recorded without moving rows
+        # to Python (df.collect() would give the same metrics, much more slowly for large results).
+        df._jdf.queryExecution().toRdd().count()
+    nodes = []
+
+    def walk(plan):
+        values, it = {}, plan.metrics().iterator()
+        while it.hasNext():
+            kv = it.next()
+            name = kv._1()
+            if name in KEEP or not any(v in name.lower() for v in VARIABLE):
+                values[name] = kv._2().value()
+        nodes.append((plan.nodeName().strip(), values))
+        children = plan.children()
+        for i in range(children.size()):
+            walk(children.apply(i))
+
+    walk(df._jdf.queryExecution().executedPlan())
+    return nodes
+
+
+def metric(nodes: list, node_prefix: str, name: str) -&gt; int:
+    &quot;&quot;&quot;Sum of one metric over all nodes whose name starts with node_prefix.&quot;&quot;&quot;
+    return sum(m.get(name, 0) for n, m in nodes if n.startswith(node_prefix))
+
+
+def physical_plan(df: DataFrame) -&gt; str:
+    return df._jdf.queryExecution().executedPlan().toString()
+
+
+def optimized_plan(df: DataFrame) -&gt; str:
+    return df._jdf.queryExecution().optimizedPlan().toString()</code></pre></div></figure><figure class="cr-codefig"><figcaption class="cr-code-h"><span>test_memory_lab.py</span><span class="cr-file">test_memory_lab.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Tests for memory_lab.py.  Run: python -m unittest test_memory_lab.py   (needs PySpark and Java)&quot;&quot;&quot;
+import unittest
+
+import memory_lab as lab
+from spark_metrics import spark_session
+
+
+class LayoutTests(unittest.TestCase):
+    def test_overhead_minimum_and_factor(self):
+        self.assertEqual(lab.layout(2048, 2)[&#x27;overhead&#x27;], 384)          # 10% of 2 GB is below the 384 MB floor
+        self.assertEqual(lab.layout(16384, 5)[&#x27;overhead&#x27;], 1638)
+
+    def test_regions_add_up_to_heap(self):
+        for _, kw in lab.EXECUTORS:
+            d = lab.layout(**kw)
+            self.assertAlmostEqual(d[&#x27;reserved&#x27;] + d[&#x27;user&#x27;] + d[&#x27;unified&#x27;], d[&#x27;heap&#x27;], delta=1)
+
+    def test_container_includes_python_memory(self):
+        a = lab.layout(16384, 5)
+        b = lab.layout(16384, 5, pyspark_mb=2048)
+        self.assertEqual(b[&#x27;container&#x27;] - a[&#x27;container&#x27;], 2048)
+        self.assertEqual(a[&#x27;unified&#x27;], b[&#x27;unified&#x27;])                    # Python memory is outside the JVM heap
+
+    def test_more_cores_less_per_task(self):
+        self.assertGreater(lab.layout(16384, 4)[&#x27;per_task_max&#x27;], lab.layout(16384, 8)[&#x27;per_task_max&#x27;])
+
+
+class SparkTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.spark = spark_session(&quot;spark-memory-test&quot;, spark__driver__maxResultSize=lab.MAX_RESULT)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.spark.stop()
+
+    def test_calculator_matches_spark(self):
+        self.assertTrue(lab.unified_matches_spark(self.spark))
+
+    def test_max_result_size(self):
+        r = lab.driver_results(self.spark)
+        self.assertIn(&#x27;maxResultSize&#x27;, r[&#x27;collect&#x27;])
+        self.assertEqual(r[&#x27;aggregate&#x27;], {&#x27;n&#x27;: lab.ROWS, &#x27;distinct&#x27;: lab.ROWS})
+        self.assertEqual(r[&#x27;streamed&#x27;], lab.ROWS)
+
+    def test_cache(self):
+        c = lab.cache_state(self.spark)
+        self.assertEqual((c[&#x27;cached&#x27;], c[&#x27;partitions&#x27;], c[&#x27;plan_reads_cache&#x27;], c[&#x27;after_unpersist&#x27;]),
+                         (8, 8, True, 0))
+
+
+if __name__ == &#x27;__main__&#x27;:
+    unittest.main()</code></pre></div></figure>
+  <h3>Check your results</h3><ul>
+<li>16g, 5 cores: container 18,022, unified 9,650, per task 1,930 MB.</li>
+<li>2 GB PySpark memory adds exactly 2,048 MB to the container and nothing to unified memory.</li>
+<li>Calculator equals Spark's memory manager: True.</li>
+<li>collect() fails on maxResultSize; the aggregate returns 300,000 rows counted; 300,000 rows streamed.</li>
+<li>8 of 8 partitions cached; 0 after unpersist.</li>
+</ul>
+  <h3>Go further</h3><ul>
+<li>Add a row for an executor with off-heap memory enabled. Which numbers change?</li>
+<li>Change <code>MAX_RESULT</code> to <code>"64m"</code>. Does collect succeed? What would happen with
+10 million rows?</li>
+<li>Persist with <code>MEMORY_ONLY</code> and check <code>getRDDStorageInfo()</code> memory and disk sizes.</li>
+</ul>
+</section><section id="scenarios" class="cr-s"><h2 class="display">Production scenarios</h2><p class="cr-note">Simulated scenarios: realistic and built from common failure patterns, but not accounts of a specific organisation. Figures in them are illustrative.</p><details class="cr-scn" id="sc-container-killed" open><summary><span class="cr-sim">Simulated scenario</span><strong>Executors killed while the heap looked fine</strong><small>Insurance · Production incident</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>A PySpark job scoring policies with a Python UDF that loaded a model per worker.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>YARN, 16 GB heap, 5 cores per executor, default overhead.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative: tens of millions of rows per run.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>Executors lost with &quot;Container killed by YARN for exceeding memory limits&quot;.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>No Java heap errors; GC normal.</li><li>Lost executors and task retries.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Runs doubled in length; occasional failures after retries.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Classify: container kill, so outside the heap.</li><li>Count Python workers: one per core, each holding a model.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>Five Python workers each loading a model exceeded the overhead memory.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Raise overhead.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Set spark.executor.pyspark.memory for the Python workers explicitly; load the model once per worker with a lazily initialised global; consider fewer cores per executor.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Measure Python memory per worker.</li><li>Size pyspark.memory.</li><li>Retest.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>spark-defaults.conf</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-text">spark.executor.memory          16g
+spark.executor.cores           5
+spark.executor.pyspark.memory  6g
+spark.executor.memoryOverhead  2g</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>Score outside Spark in a service.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>Larger containers mean fewer executors per node.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>No container kills over a week.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Lost executors and exit codes.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;It was a container kill, not a heap error: Python workers lived outside the heap. We sized PySpark memory explicitly.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Memory%20Management%2C%20Garbage%20Collection%20and%20Out-of-Memory%20Errors%3A%20scenario%20sc-container-killed&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/memory-management-oom/%0AItem%3A%20scenario%20sc-container-killed%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details><details class="cr-scn" id="sc-collect-list"><summary><span class="cr-sim">Simulated scenario</span><strong>Java heap space from one customer&#x27;s history</strong><small>Telecoms · Production incident</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>A job built a list of all events per customer with collect_list.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Aggregation by customer.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative: a few test accounts had hundreds of millions of events.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>OutOfMemoryError: Java heap space in one task.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>One task failing repeatedly; others fine.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Daily job failed.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Find the key of the failing task.</li><li>Count events per customer.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>One group&#x27;s list was larger than the task&#x27;s memory and cannot spill.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Exclude test accounts.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Cap lists (most recent N events with a window and filter), or store events and query them instead of building lists; filter known test accounts.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Cap list sizes.</li><li>Filter test accounts.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Keep the latest 100 events per customer</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-python">w = Window.partitionBy(&quot;customer_id&quot;).orderBy(F.desc(&quot;event_ts&quot;))
+recent = (events.withColumn(&quot;rn&quot;, F.row_number().over(w)).filter(&quot;rn &lt;= 100&quot;)
+                .groupBy(&quot;customer_id&quot;).agg(F.collect_list(&quot;event_type&quot;).alias(&quot;recent_events&quot;)))</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>Aggregate counts instead of lists.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>Truncated history in the output.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>Max list length bounded.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Largest group size per run.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;Spill handles many rows, not one enormous value. We bounded the group.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Memory%20Management%2C%20Garbage%20Collection%20and%20Out-of-Memory%20Errors%3A%20scenario%20sc-collect-list&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/memory-management-oom/%0AItem%3A%20scenario%20sc-collect-list%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details><details class="cr-scn" id="sc-topandas"><summary><span class="cr-sim">Simulated scenario</span><strong>A notebook that took down the driver</strong><small>Retail · Production incident</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>An analyst raised maxResultSize to 0 (unlimited) to make toPandas() work on a large table.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Shared interactive cluster.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative: tens of gigabytes of results.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>Driver out of memory; all notebooks on the cluster lost their sessions.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>Driver restarts.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Interrupted work for the whole team.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Driver logs show the collect.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>Removing the safety limit let one collect exhaust the driver.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Restore the limit.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Aggregate or sample in Spark before converting; write large results to storage; keep the cluster default limit.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Restore the default.</li><li>Teach aggregate-then-collect.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Aggregate before toPandas</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-python">summary = sales.groupBy(&quot;region&quot;, &quot;month&quot;).agg(F.sum(&quot;amount&quot;).alias(&quot;amount&quot;))
+pdf = summary.toPandas()   # small result</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>toLocalIterator for streaming review.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>Less raw data locally.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>No driver restarts.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Driver memory and result sizes.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;maxResultSize is a safety limit. We moved the work into Spark instead of removing it.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Memory%20Management%2C%20Garbage%20Collection%20and%20Out-of-Memory%20Errors%3A%20scenario%20sc-topandas&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/memory-management-oom/%0AItem%3A%20scenario%20sc-topandas%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details></section><section id="practice" class="cr-s"><h2 class="display">Practice questions</h2><p class="cr-note">15 questions: 4 easy, 4 intermediate, 4 advanced, 3 expert. Try each before revealing the solution.</p><div class="cr-qfilter" role="group" aria-label="Filter by difficulty"><button type="button" class="cr-b" data-lv="" aria-pressed="true">All</button><button type="button" class="cr-b" data-lv="Easy" aria-pressed="false">Easy</button><button type="button" class="cr-b" data-lv="Intermediate" aria-pressed="false">Intermediate</button><button type="button" class="cr-b" data-lv="Advanced" aria-pressed="false">Advanced</button><button type="button" class="cr-b" data-lv="Expert" aria-pressed="false">Expert</button></div><ol class="cr-qs">
+<li class="cr-q" id="q1" data-key="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#q1" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#layout</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What are the main regions of an executor&#x27;s heap?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Reserved, user, unified.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>300 MB reserved; unified memory (spark.memory.fraction, 60% of the rest) for execution and storage; user memory (the remaining 40%) for user objects and metadata.</p>
+    <h4>Why this works</h4><p>Explains where memory goes.</p>
+    <h4>Alternatives</h4><p>Off-heap memory.</p>
+    <h4>Common mistakes</h4><p>Thinking all of the heap is for caching.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Reserved, user, unified.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Memory%20Management%2C%20Garbage%20Collection%20and%20Out-of-Memory%20Errors%3A%20question%20q1&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/memory-management-oom/%0AItem%3A%20question%20q1%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q2" data-key="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#q2" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Multiple choice</span>
+  <span class="cr-qtags">#overhead</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Default executor memory overhead for a 2 GB heap:</p><ol class="cr-opts" type="A"><li>204 MB</li><li>384 MB</li><li>512 MB</li><li>2 GB</li></ol>
+  <details class="cr-hint"><summary>Hint</summary><p>Minimum.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p><strong>Answer: B.</strong></p><p>384 MB, the minimum, because 10% is less.</p>
+    <h4>Why this works</h4><p>JVM and native needs.</p>
+    <h4>Alternatives</h4><p>Set explicitly.</p>
+    <h4>Common mistakes</h4><p>Forgetting the minimum.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">max(384 MB, 10%).</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Memory%20Management%2C%20Garbage%20Collection%20and%20Out-of-Memory%20Errors%3A%20question%20q2&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/memory-management-oom/%0AItem%3A%20question%20q2%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q3" data-key="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#q3" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#driver</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What does spark.driver.maxResultSize protect against?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>collect.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Results sent to the driver (collect, toPandas) larger than the limit fail the job instead of exhausting driver memory.</p>
+    <h4>Why this works</h4><p>Driver failure affects the whole application.</p>
+    <h4>Alternatives</h4><p>Write results out.</p>
+    <h4>Common mistakes</h4><p>Setting it to unlimited.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">A safety limit on results to the driver.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Memory%20Management%2C%20Garbage%20Collection%20and%20Out-of-Memory%20Errors%3A%20question%20q3&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/memory-management-oom/%0AItem%3A%20question%20q3%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q4" data-key="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#q4" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#cache</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Why does persist() alone not cache anything?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Lazy.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Persist marks the plan; data is cached when an action computes it.</p>
+    <h4>Why this works</h4><p>Spark is lazy.</p>
+    <h4>Alternatives</h4><p>count() after persist.</p>
+    <h4>Common mistakes</h4><p>Measuring before an action.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Lazy until an action.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Memory%20Management%2C%20Garbage%20Collection%20and%20Out-of-Memory%20Errors%3A%20question%20q4&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/memory-management-oom/%0AItem%3A%20question%20q4%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q5" data-key="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#q5" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Conceptual</span>
+  <span class="cr-qtags">#unified</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">How do execution and storage memory share the unified region?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Borrow and evict.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Each can borrow free memory from the other. Execution can evict cached blocks down to the protected storage region; storage cannot evict execution.</p>
+    <h4>Why this works</h4><p>Sorts and joins must not fail because of caching.</p>
+    <h4>Alternatives</h4><p>Static memory manager (removed).</p>
+    <h4>Common mistakes</h4><p>Expecting cached data to be permanent.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Execution evicts storage, not vice versa.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Memory%20Management%2C%20Garbage%20Collection%20and%20Out-of-Memory%20Errors%3A%20question%20q5&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/memory-management-oom/%0AItem%3A%20question%20q5%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q6" data-key="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#q6" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Scenario</span>
+  <span class="cr-qtags">#per-task</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">A 16 GB heap with 5 cores: what is the per-task execution memory ceiling?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Unified divided by tasks.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Unified = (16,384 - 300) x 0.6 = 9,650 MB; per task up to 9,650 / 5 = 1,930 MB with no cached data.</p>
+    <h4>Why this works</h4><p>Determines spill.</p>
+    <h4>Alternatives</h4><p>Fewer cores.</p>
+    <h4>Common mistakes</h4><p>Dividing the whole heap.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Unified over concurrent tasks.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Memory%20Management%2C%20Garbage%20Collection%20and%20Out-of-Memory%20Errors%3A%20question%20q6&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/memory-management-oom/%0AItem%3A%20question%20q6%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q7" data-key="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#q7" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Debugging</span>
+  <span class="cr-qtags">#container</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Executors are killed for exceeding container memory but there are no heap errors. What is happening?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Outside the heap.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Memory outside the JVM heap (Python workers, native buffers) exceeded the overhead. Set spark.executor.pyspark.memory or raise overhead, and reduce Python-side memory.</p>
+    <h4>Why this works</h4><p>The cluster manager enforces the whole container.</p>
+    <h4>Alternatives</h4><p>Fewer cores.</p>
+    <h4>Common mistakes</h4><p>Raising heap memory.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Container kill means off-heap usage.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#scenarios">Scenarios (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Memory%20Management%2C%20Garbage%20Collection%20and%20Out-of-Memory%20Errors%3A%20question%20q7&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/memory-management-oom/%0AItem%3A%20question%20q7%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q8" data-key="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#q8" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Conceptual</span>
+  <span class="cr-qtags">#spill</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Why can a task run out of heap even though Spark spills?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Single values.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Spilling works for many records in sorts and aggregation buffers; a single huge group value (collect_list), a broadcast hash table or user data structures cannot be spilled.</p>
+    <h4>Why this works</h4><p>Spill granularity.</p>
+    <h4>Alternatives</h4><p>Bound groups.</p>
+    <h4>Common mistakes</h4><p>Assuming spill prevents all OOM.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Spill handles many rows, not one huge object.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#scenarios">Scenarios (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Memory%20Management%2C%20Garbage%20Collection%20and%20Out-of-Memory%20Errors%3A%20question%20q8&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/memory-management-oom/%0AItem%3A%20question%20q8%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q9" data-key="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#q9" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Debugging</span>
+  <span class="cr-qtags">#gc</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Stage GC time is a large fraction of task time. What do you check?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Live data.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Caching volume, cores per executor relative to heap, large user objects in UDFs, and data formats creating many objects; reduce live data or tasks per executor.</p>
+    <h4>Why this works</h4><p>GC cost scales with live objects.</p>
+    <h4>Alternatives</h4><p>Off-heap memory.</p>
+    <h4>Common mistakes</h4><p>Only raising heap.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Reduce live objects per executor.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Memory%20Management%2C%20Garbage%20Collection%20and%20Out-of-Memory%20Errors%3A%20question%20q9&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/memory-management-oom/%0AItem%3A%20question%20q9%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q10" data-key="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#q10" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Architecture design</span>
+  <span class="cr-qtags">#shape</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Choose between 4 executors of 64 GB and 16 cores, and 16 executors of 16 GB and 4 cores.</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Per task memory, GC, failure blast radius.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Same total cores and memory; per-task memory is similar. Smaller executors usually have shorter GC pauses and lose less work per executor failure; larger ones share broadcasts and cache across more tasks. Start with moderate sizes and measure.</p>
+    <h4>Why this works</h4><p>Shape affects GC and resilience.</p>
+    <h4>Alternatives</h4><p>Workload-specific pools.</p>
+    <h4>Common mistakes</h4><p>Maximal executors by default.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Moderate executors, measured.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/cluster-sizing-100gb-10tb/">Cluster sizing from 100 GB to 10 TB</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Memory%20Management%2C%20Garbage%20Collection%20and%20Out-of-Memory%20Errors%3A%20question%20q10&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/memory-management-oom/%0AItem%3A%20question%20q10%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q11" data-key="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#q11" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Debugging</span>
+  <span class="cr-qtags">#broadcast</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Driver out-of-memory during a join. What could cause it?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Broadcasts go through the driver.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>A broadcast of a large table: the driver collects and serialises the side before sending it. Narrow or stop broadcasting it, or check AQE thresholds.</p>
+    <h4>Why this works</h4><p>Broadcast build happens on the driver.</p>
+    <h4>Alternatives</h4><p>Sort-merge join.</p>
+    <h4>Common mistakes</h4><p>Raising executor memory.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Broadcasts pass through the driver.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/join-strategies/">Join strategies: broadcast, sort-merge and shuffled hash joins</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Memory%20Management%2C%20Garbage%20Collection%20and%20Out-of-Memory%20Errors%3A%20question%20q11&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/memory-management-oom/%0AItem%3A%20question%20q11%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q12" data-key="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#q12" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Configuration</span>
+  <span class="cr-qtags">#python</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What does spark.executor.pyspark.memory change?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Container and limit.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>It reserves memory for Python workers in the container request and limits each executor&#x27;s Python memory, so Python usage is accounted for instead of consuming overhead.</p>
+    <h4>Why this works</h4><p>Python memory is invisible to the JVM.</p>
+    <h4>Alternatives</h4><p>Raise overhead.</p>
+    <h4>Common mistakes</h4><p>Leaving Python memory unaccounted.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Explicit memory for Python workers.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Memory%20Management%2C%20Garbage%20Collection%20and%20Out-of-Memory%20Errors%3A%20question%20q12&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/memory-management-oom/%0AItem%3A%20question%20q12%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q13" data-key="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#q13" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Open-ended</span>
+  <span class="cr-qtags">#triage</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Write a triage guide for memory failures.</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Location first.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Identify where (driver, executor heap, container, Python) from the error and logs; check for skew, large groups or broadcasts; check cores per executor and caching; fix data shape before resizing; resize the right region; verify with spill, GC and peak memory metrics.</p>
+    <h4>Why this works</h4><p>Different failures need different fixes.</p>
+    <h4>Alternatives</h4><p>Automatic retries.</p>
+    <h4>Common mistakes</h4><p>Doubling memory for everything.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Classify, reduce, rebalance, resize.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#diagrams">Diagrams (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Memory%20Management%2C%20Garbage%20Collection%20and%20Out-of-Memory%20Errors%3A%20question%20q13&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/memory-management-oom/%0AItem%3A%20question%20q13%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q14" data-key="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#q14" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Architecture design</span>
+  <span class="cr-qtags">#cache</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">When is caching harmful?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Memory competition.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>When data is used once, when cached before filtering, when it pushes execution memory into spills or evictions, or when it is never released in long-running applications.</p>
+    <h4>Why this works</h4><p>Caching competes with execution.</p>
+    <h4>Alternatives</h4><p>Write intermediate results to storage.</p>
+    <h4>Common mistakes</h4><p>Caching every DataFrame.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Cache reused, filtered data; unpersist.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/">Small files, pruning, pushdown and caching</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Memory%20Management%2C%20Garbage%20Collection%20and%20Out-of-Memory%20Errors%3A%20question%20q14&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/memory-management-oom/%0AItem%3A%20question%20q14%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q15" data-key="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/#q15" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Open-ended</span>
+  <span class="cr-qtags">#cost</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">How do you right-size memory for a recurring job?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Peaks and spill.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Collect peak execution memory, spill and GC metrics across runs; reduce memory when there is no spill and peaks are low; increase per-task memory where spill dominates; account for Python and overhead separately; re-check after data growth.</p>
+    <h4>Why this works</h4><p>Memory is cost.</p>
+    <h4>Alternatives</h4><p>Autoscaling.</p>
+    <h4>Common mistakes</h4><p>Sizing from one run.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Measure peaks and spill over many runs.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/benchmarking-cost-optimisation/">Benchmarking Spark jobs and optimising cost</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Memory%20Management%2C%20Garbage%20Collection%20and%20Out-of-Memory%20Errors%3A%20question%20q15&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/memory-management-oom/%0AItem%3A%20question%20q15%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li></ol></section><section id="mistakes" class="cr-s"><h2 class="display">Common mistakes</h2><div class="cr-mistakes"><div class="cr-mk"><h3>Raising heap for container kills</h3><dl><dt>Why it happens</dt><dd>The excess is outside the heap.</dd><dt>How to detect it</dt><dd>Exit 137 or OOMKilled without heap errors.</dd><dt>Do this instead</dt><dd>Overhead or PySpark memory.</dd><dt>Exception</dt><dd>None.</dd></dl></div><div class="cr-mk"><h3>Unlimited maxResultSize</h3><dl><dt>Why it happens</dt><dd>Driver failure takes down the application.</dd><dt>How to detect it</dt><dd>maxResultSize=0.</dd><dt>Do this instead</dt><dd>Aggregate or write results.</dd><dt>Exception</dt><dd>None.</dd></dl></div><div class="cr-mk"><h3>Many cores per executor with little heap</h3><dl><dt>Why it happens</dt><dd>Little memory per task.</dd><dt>How to detect it</dt><dd>Spill and GC.</dd><dt>Do this instead</dt><dd>Fewer cores or more memory.</dd><dt>Exception</dt><dd>I/O-bound jobs.</dd></dl></div><div class="cr-mk"><h3>Caching without unpersist</h3><dl><dt>Why it happens</dt><dd>Starves execution.</dd><dt>How to detect it</dt><dd>Storage tab full.</dd><dt>Do this instead</dt><dd>Unpersist when done.</dd><dt>Exception</dt><dd>Short applications.</dd></dl></div></div></section><section id="decision" class="cr-s"><h2 class="display">Decision guide</h2><p>Fix memory problems by where they occur.</p><div class="cr-table"><table><thead><tr><th scope="col">Situation</th><th scope="col">Choose</th><th scope="col">Why</th></tr></thead><tbody><tr><td>Container killed, no heap error</td><td><strong>pyspark.memory or overhead</strong></td><td>Memory is outside the heap.</td></tr><tr><td>Heap error in one task</td><td><strong>Fix skew or group size</strong></td><td>Unspillable data.</td></tr><tr><td>Heavy spill everywhere</td><td><strong>Fewer cores or more heap per executor</strong></td><td>More memory per task.</td></tr><tr><td>Driver result failures</td><td><strong>Aggregate, write, or stream</strong></td><td>Keep the safety limit.</td></tr><tr><td>High GC time</td><td><strong>Less caching or smaller executors</strong></td><td>Fewer live objects.</td></tr></tbody></table></div></section>
+<section id="assessment" class="cr-s"><h2 class="display">Assessment</h2>
+  <p class="cr-note">Different from the practice questions. Answer all 6, then check: pass mark 4 of 6.
+  Your best score is saved in this browser.</p>
+  <form class="cr-assess" data-slug="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/" data-pass="4"><fieldset class="cr-aq" data-answer="0" data-topic="Layout"><legend>1. Unified memory for a 4 GB heap (MB):</legend><label><input type="radio" name="a0" value="0"> 2,278</label><label><input type="radio" name="a0" value="1"> 2,458</label><label><input type="radio" name="a0" value="2"> 3,796</label><label><input type="radio" name="a0" value="3"> 4,096</label><p class="cr-aq-ex" hidden>(4,096 - 300) x 0.6.</p></fieldset><fieldset class="cr-aq" data-answer="1" data-topic="Unified"><legend>2. Storage can evict execution memory:</legend><label><input type="radio" name="a1" value="0"> Always</label><label><input type="radio" name="a1" value="1"> Never</label><label><input type="radio" name="a1" value="2"> Below 50%</label><label><input type="radio" name="a1" value="3"> With AQE</label><p class="cr-aq-ex" hidden>Only execution evicts storage.</p></fieldset><fieldset class="cr-aq" data-answer="1" data-topic="Failures"><legend>3. A container kill with no heap error points to:</legend><label><input type="radio" name="a2" value="0"> Heap</label><label><input type="radio" name="a2" value="1"> Outside the heap</label><label><input type="radio" name="a2" value="2"> Driver</label><label><input type="radio" name="a2" value="3"> Disk</label><p class="cr-aq-ex" hidden>Overhead or Python.</p></fieldset><fieldset class="cr-aq" data-answer="1" data-topic="Spill"><legend>4. collect_list of a huge group can fail because:</legend><label><input type="radio" name="a3" value="0"> It spills</label><label><input type="radio" name="a3" value="1"> One value cannot spill</label><label><input type="radio" name="a3" value="2"> AQE</label><label><input type="radio" name="a3" value="3"> Broadcast</label><p class="cr-aq-ex" hidden>Spill granularity.</p></fieldset><fieldset class="cr-aq" data-answer="3" data-topic="Cache"><legend>5. In the lab, cached partitions after unpersist:</legend><label><input type="radio" name="a4" value="0"> 8</label><label><input type="radio" name="a4" value="1"> 4</label><label><input type="radio" name="a4" value="2"> 1</label><label><input type="radio" name="a4" value="3"> 0</label><p class="cr-aq-ex" hidden>Released.</p></fieldset><fieldset class="cr-aq" data-answer="1" data-topic="Per task"><legend>6. More cores on the same heap means:</legend><label><input type="radio" name="a5" value="0"> More memory per task</label><label><input type="radio" name="a5" value="1"> Less memory per task</label><label><input type="radio" name="a5" value="2"> No change</label><label><input type="radio" name="a5" value="3"> Less overhead</label><p class="cr-aq-ex" hidden>Shared pool.</p></fieldset>
+    <button type="submit" class="btn btn-rust">Check my answers</button>
+    <div class="cr-assess-out" aria-live="polite"></div>
+  </form>
+  <h3>Assignment</h3><p>For one production job, compute the executor layout, collect spill, GC time and peak memory per stage, classify any memory failures, and propose a sizing change with expected per-task memory, cost implications and a verification plan.</p>
+  <h3>Scoring</h3><p>Quiz: one point each (6). Assignment: layout 3, classification 3, proposal 4. Pass: 4 of 6 and 7 of 10.</p>
+</section>
+<section id="revision" class="cr-s"><h2 class="display">Revision notes</h2>
+  <div class="cr-cols"><div><h3>Key points</h3><ul class="cr-list"><li>Container = heap + overhead + Python + off-heap.</li><li>Heap = 300 MB + user + unified.</li><li>Unified = (heap - 300 MB) x 0.6.</li><li>Per task: up to 1/N of the execution pool.</li><li>Execution evicts storage down to the protected region.</li><li>Classify failures by location.</li><li>Keep maxResultSize.</li></ul>
+  <h3>Best practices</h3><ul class="cr-list"><li>Classify before resizing.</li><li>Bound group sizes.</li><li>Moderate executor shapes.</li><li>Cache deliberately.</li></ul>
+  <h3>Interview talking points</h3><ul class="cr-list"><li>Spill is not a cure for huge values.</li><li>Container kills are outside the heap.</li><li>Driver limits are safety features.</li></ul></div>
+  <div><h3>Terms</h3><dl class="cr-terms"><dt>Unified memory</dt><dd>Shared execution and storage region.</dd><dt>User memory</dt><dd>Heap for user objects.</dd><dt>Overhead</dt><dd>Non-heap container memory.</dd><dt>Protected storage</dt><dd>Cache not evictable by execution.</dd><dt>maxResultSize</dt><dd>Limit on results sent to the driver.</dd></dl></div></div>
+  <h3>Quick reference</h3>
+  <div class="cr-table"><table><thead><tr><th scope="col">Item</th><th scope="col">Value</th><th scope="col">Note</th></tr></thead><tbody>
+  <tr><td><code>spark.executor.memory</code></td><td>1g (default)</td><td>Heap</td></tr><tr><td><code>spark.executor.memoryOverheadFactor</code></td><td>0.10 (default)</td><td>Overhead, min 384 MB</td></tr><tr><td><code>spark.memory.fraction</code></td><td>0.6 (default)</td><td>Unified share</td></tr><tr><td><code>spark.memory.storageFraction</code></td><td>0.5 (default)</td><td>Protected storage</td></tr><tr><td><code>spark.driver.maxResultSize</code></td><td>1g (default)</td><td>Driver result limit</td></tr><tr><td><code>spark.executor.pyspark.memory</code></td><td>unset (default)</td><td>Python worker memory</td></tr></tbody></table></div>
+</section>
+<section id="references" class="cr-s"><h2 class="display">References</h2>
+  <ul class="cr-reflist"><li><a href="https://spark.apache.org/docs/3.5.0/tuning.html" rel="noopener" target="_blank">Apache Spark 3.5: Tuning Spark, memory management overview</a><small>Spark 3.5.0 · Unified memory, fractions, GC tuning.</small></li><li><a href="https://spark.apache.org/docs/3.5.0/configuration.html" rel="noopener" target="_blank">Apache Spark 3.5: Configuration (memory management, application properties)</a><small>Spark 3.5.0 · executor.memory, memoryOverhead, pyspark.memory, driver.maxResultSize defaults.</small></li><li><a href="https://spark.apache.org/docs/3.5.0/api/python/reference/pyspark.sql/api/pyspark.sql.DataFrame.persist.html" rel="noopener" target="_blank">PySpark 3.5 API: DataFrame.persist</a><small>PySpark 3.5.0 · Storage levels.</small></li></ul>
+  <p class="cr-note">Versions: Apache Spark 3.5 (unified memory manager). Lab tested with PySpark 3.5.0, Python 3.10 and Java 8 in local mode. Chapter version 1.0, last updated 2026-12-11, technically reviewed 2026-12-11.
+  <a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Memory%20Management%2C%20Garbage%20Collection%20and%20Out-of-Memory%20Errors%3A%20chapter&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/memory-management-oom/%0AItem%3A%20chapter%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p>
+</section>
+        <nav class="cr-pn" aria-label="Chapter navigation"><a href="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/"><small>Previous available chapter</small>Adaptive Query Execution and Partition Sizing</a><a class="cr-pn-next" href="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/"><small>Next available chapter</small>Small Files, Pruning, Pushdown and Caching</a></nav>
+      </article>
+    </div>
+  </div>
+</main>
+<footer class="site-footer">
+  <div class="container">
+    <div class="grid">
+      <div>
+        <a class="brand" href="index.html"><span class="brand-name">MiTech<b>Shots</b></span><span class="brand-sub">Study guides</span></a>
+        <p>Free, practical study guides for data engineering, cloud, data science, generative AI and DevOps, with tested code and interview questions.</p>
+      </div>
+      <div><h4>Tracks</h4><ul><li><a href="data-engineering.html">Data Engineering</a></li><li><a href="advanced-data-engineering.html">Advanced Data Engineering</a></li><li><a href="cloud.html">Cloud Platforms</a></li><li><a href="data-science.html">Data Science &amp; ML</a></li><li><a href="gen-ai.html">Generative AI</a></li><li><a href="devops.html">DevOps</a></li><li><a href="interview-prep.html">Interview Prep</a></li></ul></div>
+      <div><h4>Popular guides</h4><ul><li><a href="SQL%20Interview%20Questions%20Reference.html">SQL Interview Questions</a></li><li><a href="Spark%20Databricks%20Reference.html">Spark &amp; Databricks</a></li><li><a href="Delta%20Lake%20Reference.html">Delta Lake</a></li><li><a href="Data%20Architect%20Reference.html">Enterprise Data Architect</a></li><li><a href="Generative%20AI%20Reference.html">Generative AI</a></li><li><a href="Kubernetes%20Reference.html">Kubernetes</a></li></ul></div>
+      <div><h4>Start here</h4><ul><li><a href="SQL%20Interview%20Questions%20Reference.html">SQL interview traps</a></li><li><a href="DE%20Interview%20Questions%20Reference.html">DE interview questions</a></li><li><a href="Data%20Modelling%20Reference.html">Data modelling</a></li><li><a href="dbt%20Reference.html">dbt on Databricks</a></li><li><a href="courses/">Courses</a></li><li><a href="roadmaps/">Learning roadmaps</a></li><li><a href="challenges/">Daily tech challenge</a></li><li><a href="certifications/">Certification preparation</a></li><li><a href="quizzes/">Quiz centre</a></li><li><a href="interview-prep.html#hub">Interview prep by category</a></li><li><a href="questions/sql/">SQL question bank</a></li><li><a href="practice/">Practice: quizzes and calculators</a></li></ul></div>
+    </div>
+    <div class="ft-products"><h4>Our products</h4><p><a href="https://www.miresumebuilder.com/?utm_source=mitechshots&utm_medium=referral&utm_campaign=resume_builder&utm_content=footer" target="_blank" rel="noopener">MiResumeBuilder</a> — Create professional resumes and check ATS compatibility.</p></div>
+    <small><span>© 2026 MiTechShots · <a href="privacy/">Privacy</a></span><span>Built for learners preparing for data and AI roles</span></small>
+  </div>
+</footer>
+<script src="assets/progress.js?v=87b7c9714d" defer></script>
+<script src="assets/site.js?v=87b7c9714d" defer></script>
+</body>
+</html>
