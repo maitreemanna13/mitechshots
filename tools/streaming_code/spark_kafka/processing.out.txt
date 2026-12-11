@@ -1,0 +1,60 @@
+# sha256 adb7ac2a6f9abf8a8ebb735f9640365891f753369423ae94d11d5c31c5d6b98b
+== 1. Kafka source columns and headers (a DataFrame with the Kafka source schema) ==
+  key  topic        partition  offset  trace_id  transaction_amount  event_time
+  T1   bank.txn.v1  2          1041    4f1c      250.00              10:00:10  
+
+== 2. Validate, cleanse, enrich (stream-static join) and route bad records ==
+-- batch 0: 3 valid, 2 to the dead-letter topic
+  transaction_id  customer_id  transaction_amount  currency  amount_band  segment   home_branch
+  T1              C-101        250.00              INR       NORMAL       Retail    Kolkata    
+  T2              C-102        900.00              INR       HIGH         Business  Mumbai     
+  T5              C-103        75.50               USD       NORMAL       Retail    Pune       
+  DLQ key=None header dq_error=malformed_json value={"transaction_id": "T3", "customer_id": ...
+  DLQ key=T4 header dq_error=missing_amount value={"transaction_id": "T4", "customer_id": ...
+-- batch 1: 3 valid, 0 to the dead-letter topic
+  transaction_id  customer_id  transaction_amount  currency  amount_band  segment   home_branch
+  T1              C-101        250.00              INR       NORMAL       Retail    Kolkata    
+  T6              C-101        120.00              INR       NORMAL       Retail    Kolkata    
+  T7              C-102        60.00               INR       NORMAL       Business  Mumbai     
+-- batch 2: 2 valid, 0 to the dead-letter topic
+  transaction_id  customer_id  transaction_amount  currency  amount_band  segment  home_branch
+  T8              C-103        40.00               INR       NORMAL       Retail   Pune       
+  T9              C-101        310.00              INR       NORMAL       Retail   Kolkata    
+
+== 3. Deduplicate, then 1-minute tumbling windows with a 1-minute watermark ==
+-- batch 0: 0 window(s) final
+-- batch 1: 0 window(s) final
+-- batch 2: 1 window(s) final
+  window_start  window_end  txns  amount 
+  10:00         10:01       4     1265.50
+-- batch 3: 1 window(s) final
+  window_start  window_end  txns  amount
+  10:01         10:02       1     120.00
+-- progress per micro-batch (from query.recentProgress)
+  batchId  numInputRows  watermark  stateRows
+  0        5             none yet   3        
+  1        3             09:59:55   5        
+  2        2             10:01:30   5        
+  3        0             10:02:05   3        
+
+== 4. Sliding and session windows (same functions, run as a batch query here) ==
+-- sliding: 2-minute windows every minute (a transaction counts in two windows)
+  start  end    txns
+  09:59  10:01  4   
+  10:00  10:02  5   
+  10:01  10:03  2   
+  10:02  10:04  2   
+  10:03  10:05  1   
+-- session: a customer session closes after 90 seconds without a transaction
+  customer_id  start     end       txns  amount
+  C-101        10:00:10  10:02:50  2     370.00
+  C-101        10:03:05  10:04:35  1     310.00
+  C-102        10:00:40  10:02:10  1     900.00
+  C-102        10:02:30  10:04:00  1     60.00 
+  C-103        10:00:20  10:02:25  2     115.50
+
+== 5. Stream-stream join: authorisations to settlements within 5 minutes ==
+  transaction_id  settlement_id  event_time  settle_time
+  T1              S1             10:00:10    10:02:00   
+  T2              S2             10:00:40    10:03:10   
+  T6 is not matched: it settled 7m40s after the authorisation, outside the 5-minute condition.

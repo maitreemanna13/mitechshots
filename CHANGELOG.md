@@ -3,6 +3,28 @@
 Work for the "completely free learning platform" brief happens on the branch `feature/free-learning-platform`.
 Nothing on this branch is live until the owner approves a deploy.
 
+## Unreleased (feature/streaming-reference): Kafka & Kinesis reference, Phase 3
+
+### Added
+- **Eight PySpark-with-Kafka sections:**
+  - local setup: versions verified to work together (Spark 4.1.4, Delta 4.3.1, Iceberg 1.12.0), Docker Compose,
+    a producer and a shared module;
+  - reading topics: every offset and timestamp option;
+  - processing: validation, dead-letter routing, joins, windows, watermarks and deduplication;
+  - 12 destination pipelines, each with a diagram;
+  - a CDC pipeline into Delta Lake with complete SCD Type 1 and Type 2 MERGEs;
+  - writing to several destinations, with failure and recovery;
+  - performance tuning;
+  - a practice set.
+- **Locally tested Spark examples** in `tools/streaming_code/spark_kafka/`: processing, CDC to Delta, and
+  multi-sink recovery. They ran on local Spark with a file source in place of Kafka. `record.py` stores each
+  output with a hash of the code, and the page build fails if the code changes without a re-record.
+- **12 SVG diagrams and 15 practice questions.**
+
+### Not tested
+- The Kafka-facing Spark code and the 12 destination pipelines are static-checked only. No broker or cloud
+  account was used.
+
 ## Unreleased (feature/streaming-reference): Kafka & Kinesis reference, Phase 2
 
 ### Added

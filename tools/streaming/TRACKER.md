@@ -22,7 +22,7 @@ Legend: Done · Partial · Not started. Counts are from the built page, not from
 | Brief section | Status | Where | Notes |
 |---|---|---|---|
 | 1 Scope and coordination | Done | separate worktree | No files of the other agent touched |
-| 2 Research and references | Partial | SOURCES.md | Kafka, Kinesis and Firehose facts verified 10–11 Dec 2026. Spark, Flink, connectors and pricing are still to verify |
+| 2 Research and references | Partial | SOURCES.md | Kafka, Kinesis and Firehose facts verified 10–11 Dec 2026; Spark, Delta, Iceberg and the Spark sink connectors on 11 Dec 2026. Flink and pricing are still to verify |
 | 3.1 Kafka fundamentals | Done | `kafka-fundamentals` | 23 concepts with examples, 2 diagrams, compaction walkthrough, 15 questions |
 | 3.2 Internals | Done | `kafka-internals` | Segments, indexes, page cache, zero-copy, request handling, HW/LEO/LSO, election, KRaft, ZooKeeper migration, 2 diagrams |
 | 3.3 Producer | Done | `kafka-producer` | 12 settings with verified defaults, partitioning, idempotence, transactions, 1 diagram, 2 static-checked clients |
@@ -32,7 +32,7 @@ Legend: Done · Partial · Not started. Counts are from the built page, not from
 | 3.7 Connect and CDC | Done | `kafka-connect`, `kafka-schemas`, `kafka-cdc`, `kafka-connect-practice` | Connect architecture, REST and offsets, errors and DLQ, SMTs, licensing; Schema Registry with tested compatibility checker; Debezium PostgreSQL and MySQL, S3, MongoDB and JDBC sinks (JSON-validated, not deployed); tested CDC applier |
 | 3.8 Security and governance | Done | `kafka-security` | Auth options, secure client config, ACLs, MSK IAM (Java and Python), IAM policy, governance controls, 1 diagram |
 | 3.9 Monitoring and tuning | Done | `kafka-monitoring`, `kafka-ops-practice` | Metrics with MBeans, MSK CloudWatch levels, Prometheus/Grafana, decision tree, tuning levers |
-| 4 PySpark with Kafka | Not started | | Phase 3; needs Docker running |
+| 4 PySpark with Kafka | Done (no broker test) | `spark-kafka-setup`, `-read`, `-processing`, `-sinks`, `-cdc-delta`, `-multisink`, `-tuning`, `-practice` | Versions verified (Spark 4.1.4 chosen for connector support); Docker Compose, producer, shared module; all read variants; processing, CDC to Delta (SCD1 + SCD2) and multi-sink logic run on local Spark 3.5.0 + Delta 3.2.0 with a file source in place of Kafka (recorded output, hash-checked); 12 destination pipelines static-checked; tuning; 15 questions. Kafka source and sink code not run against a broker |
 | 5 Flink and PyFlink | Not started | | Phase 4; link to `PyFlink Reference.html` |
 | 6 Kinesis Data Streams | Partial | `kinesis` corrected | Names, limits and modes corrected; deep dive is Phase 5 |
 | 7 PySpark with Kinesis | Not started | | Phase 5 |
@@ -44,8 +44,8 @@ Legend: Done · Partial · Not started. Counts are from the built page, not from
 | 13 Capacity planning | Partial | `kafka-partitioning` | Kafka sizing done; Kinesis, Spark, Flink and cost are Phase 7 |
 | 14 Practice and interview | Partial | | 60 practice questions (Kafka). Interview sections are Phase 8 |
 | 15 UI | Partial | `build_site.py` GUIDE_JS | Difficulty badges, expandable answers, code status badges, doc links with dates and SVG diagrams. Contents filter added to the shared guide script (approved 2026-12-11; appears on guides with 12+ sections). Copy buttons already existed on every guide. The site has no dark mode |
-| 16 Code quality | Ongoing | `tools/streaming/ui.py` | Python marked tested or static is compiled at build; tested code runs with its unit tests at build |
-| 17 Example repository | Partial | `tools/streaming_code/` | `kafka_semantics/`, `kafka_sizing/`, `cdc_apply/`, `schema_compat/` |
+| 16 Code quality | Ongoing | `tools/streaming/ui.py` | Python marked tested, local or static is compiled at build, static YAML is parsed; tested code runs with its unit tests at build; slow Spark examples are recorded by `spark_kafka/record.py` and the build fails if their code changed since recording |
+| 17 Example repository | Partial | `tools/streaming_code/` | `kafka_semantics/`, `kafka_sizing/`, `cdc_apply/`, `schema_compat/`, `spark_kafka/` (processing, cdc_delta, multisink, record) |
 
 ## Content counts (Phase 1, from the built page on 2026-12-11)
 
@@ -76,6 +76,24 @@ Legend: Done · Partial · Not started. Counts are from the built page, not from
 - **Words:** about 18,400 in generated sections and 21,800 on the page.
 - **HTML file:** 949 KB.
 
+## Content counts (Phase 3, from the built page on 2026-12-11)
+
+| | Phases 1–2 | Phase 3 | Total |
+|---|---|---|---|
+| Generated sections | 14 | 8 | 22 (39 on the page) |
+| SVG diagrams | 7 | 12 | 19 |
+| Practice questions | 60 | 15 | 75 |
+| Tested code blocks (run at build, with unit tests) | 4 (17 tests) | 0 | 4 |
+| Tested locally (recorded Spark output, hash-checked) | 0 | 3 | 3 |
+| Static-checked code blocks | 10 | 22 | 32 |
+| Illustrative code blocks | 24 | 6 | 30 |
+| Documentation link blocks | 11 | 7 | 18 |
+
+- Words: about 13,000 in the Phase 3 sections and 38,600 on the page.
+- HTML file: 1,397 KB, up from 949 KB. This is close to the 1.5 MB point where the plan moves later groups
+  to supporting pages (decision 1).
+- Links: all 31 new documentation links returned 200 on 2026-12-11.
+
 ## Open decisions for the owner
 
 1. **Page size.** Phases 3 to 8 will roughly triple the page. The proposal is supporting pages for projects,
@@ -83,4 +101,7 @@ Legend: Done · Partial · Not started. Counts are from the built page, not from
 2. **Shared UI:** approved 2026-12-11. The contents filter has been added to the guide script in
    `build_site.py`. Copy buttons already existed.
 3. **Description:** approved 2026-12-11 and updated in the `build_site.py` reference list.
-4. **Docker.** Starting Docker Desktop would allow broker-backed tests in Phases 3 and 4.
+4. **Docker or a local broker.** Docker's daemon does not respond. In Phase 3 a Kafka 3.9.1 broker (runs on
+   Java 8) was downloaded to the scratchpad, but starting it as a long-running background process was not
+   permitted in the session. With Docker running, or permission to run that broker, the Kafka-facing Spark code
+   (Phase 3) and Flink code (Phase 4) could be executed end to end.

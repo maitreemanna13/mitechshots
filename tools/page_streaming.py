@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.join(HERE, 'streaming'))
 from docmerge import load, save
 import corrections
 import sec_kafka_fundamentals, sec_kafka_internals, sec_kafka_clients, sec_kafka_semantics, sec_kafka_ops, sec_kafka_connect
+import sec_spark_kafka, sec_spark_sinks
 
 ROOT = os.path.dirname(HERE)
 PAGE = os.path.join(ROOT, 'Streaming Kafka Kinesis Reference.html')
@@ -27,7 +28,10 @@ PLAN = [
               sec_kafka_semantics.partitioning_section, sec_kafka_semantics.practice_section,
               sec_kafka_ops.security_section, sec_kafka_ops.monitoring_section, sec_kafka_ops.practice_section,
               sec_kafka_connect.connect_section, sec_kafka_connect.schema_section, sec_kafka_connect.cdc_section,
-              sec_kafka_connect.practice_section]),
+              sec_kafka_connect.practice_section,
+              sec_spark_kafka.setup_section, sec_spark_kafka.read_section, sec_spark_kafka.processing_section,
+              sec_spark_sinks.sinks_section, sec_spark_sinks.cdc_delta_section, sec_spark_sinks.multisink_section,
+              sec_spark_kafka.tuning_section, sec_spark_kafka.practice_section]),
 ]
 
 

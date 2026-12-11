@@ -243,3 +243,152 @@ Amazon MSK:
 - Python signer: aws_msk_iam_sasl_signer.MSKAuthTokenProvider.generate_auth_token(region); the expiry is in
   milliseconds.
 - Not verified: open-monitoring Prometheus port numbers. The page does not state them.
+
+## Phase 3: PySpark Structured Streaming with Kafka (verified 2026-12-11)
+
+Versions:
+- Spark (spark.apache.org/downloads.html, /news/):
+  - latest 4.3.0, released 30 October 2026;
+  - latest 4.1.x is 4.1.4, released 27 October 2026;
+  - latest 3.5.x is 3.5.10, released 22 November 2026.
+- Spark 4.1.4 docs: "Spark runs on Java 17/21, Scala 2.13, Python 3.10+".
+- Spark 4.3.0 docs: Java 17/21/25, Scala 2.13, Python 3.11+.
+- Downloads page: Spark 4 dropped Scala 2.12.
+- pypi.org/project/pyspark/4.1.4: released 27 October 2026, Python >=3.10.
+- Kafka connector: org.apache.spark:spark-sql-kafka-0-10_2.13:4.1.4. The integration page gives
+  `spark-submit --packages org.apache.spark:spark-sql-kafka-0-10_2.13:4.1.4`, and Maven Central lists 4.1.4.
+  Brokers 0.10.0+.
+- Delta Lake:
+  - releases.html table: 4.3.x for Spark 4.0.x and 4.1.x; 3.x for Spark 3.5.
+  - GitHub release 4.3.1 is built on Spark 4.1.0 and 4.0.1.
+  - Maven io.delta:delta-spark_2.13:4.3.1 exists.
+  - PyPI lists 4.3.1 (8 July 2026), but a later fetch of the PyPI page was blocked by a challenge.
+- Iceberg 1.12.0 (29 September 2026): runtime jars for Spark 4.1 and 4.0 (Scala 2.13) and Spark 3.5. Maven has
+  iceberg-spark-runtime-4.1_2.13:1.12.0. iceberg-aws-bundle:1.12.0.
+- MongoDB Spark connector 11.2.0: Spark 4.0+, Scala 2.13 artifact on Maven. Version 10.7 covers Spark 3.2–3.5.
+- opensearch-spark-40_2.13:2.0.0 is the only version on Maven. The README lists it for Spark 4.x.
+- PostgreSQL JDBC 42.7.15 is the current driver (jdbc.postgresql.org/download).
+- Kafka 4.4.0 is the latest release (quickstart links kafka_2.13-4.4.0.tgz).
+  - Image apache/kafka:4.4.0; JVM images since 3.7.0.
+  - CLI path /opt/kafka/bin (Docker Hub example; Dockerfile extracts to /opt/kafka).
+  - Single-node KRaft environment block copied from the Docker Hub compose example.
+  - Java 17+.
+
+Kafka integration (docs/4.1.4/streaming/structured-streaming-kafka-integration.html):
+- Source schema: key binary, value binary, topic string, partition int, offset long, timestamp timestamp,
+  timestampType int, headers array (optional). includeHeaders defaults to false.
+- startingOffsets:
+  - defaults: latest for streaming, earliest for batch;
+  - "only applies when a new query is started";
+  - in its JSON, -2 means earliest and -1 means latest.
+- Timestamp precedence: startingTimestamp > startingOffsetsByTimestamp > startingOffsets. The same order
+  applies to the ending options.
+- Option defaults:
+  - maxTriggerDelay 15m (only with minOffsetsPerTrigger);
+  - failOnDataLoss true;
+  - groupIdPrefix spark-kafka-source;
+  - kafka.group.id "use with caution".
+- The source "doesn't commit any offset".
+- Settings Spark rejects:
+  - source: group.id, auto.offset.reset, key.deserializer, value.deserializer, enable.auto.commit,
+    interceptor.classes;
+  - sink: key.serializer, value.serializer.
+- Sink:
+  - value is required; key, headers, topic and partition are optional;
+  - the topic option overrides the topic column;
+  - "Apache Kafka only supports at least once write semantics … some records may be duplicated".
+- Source metrics: min/max/avgOffsetsBehindLatest, from KafkaMicroBatchStream.scala on GitHub master. They are
+  not shown in the user guide's example progress output.
+
+Structured Streaming guide (docs/latest/streaming/…):
+- Sink fault tolerance:
+  - file: exactly-once;
+  - Kafka: at-least-once;
+  - foreach: at-least-once;
+  - foreachBatch: depends on the implementation;
+  - console: no;
+  - memory: no.
+- Triggers: once is deprecated in favour of available-now; continuous mode is experimental (real-time mode since
+  4.1.0).
+- Windows: tumbling, sliding and session; session_window.
+- Watermark: "never drop any data that is less than 2 hours delayed"; later data "may or may not get
+  aggregated". multipleWatermarkPolicy defaults to min.
+- Stream-stream joins:
+  - inner, left/right/full outer and left semi;
+  - outer and semi joins require a watermark and a time constraint;
+  - joins require append mode since 2.4.
+- Stream-static joins: inner and left outer.
+- dropDuplicatesWithinWatermark requires a watermark.
+- State store:
+  - RocksDBStateStoreProvider class, since 3.2;
+  - changelogCheckpointing disabled by default.
+- foreachBatch: at-least-once by default; use batchId to deduplicate; persist and unpersist for multiple
+  locations.
+- Recovery after changes:
+  - source number or type: not allowed;
+  - subscribed topics: "generally not allowed";
+  - file to Kafka sink: allowed; Kafka to file sink: not allowed;
+  - stateful operation changes: not allowed;
+  - rate limits: allowed.
+- Not modifiable after the first run: shuffle.partitions, stateStore.providerClass and
+  multipleWatermarkPolicy (performance-tips).
+- Cloud integration: checkpoints need a fast atomic rename. AbortableStreamBasedCheckpointFileManager is for
+  S3A on Hadoop 3.3.1+.
+- Avro (docs/4.1.4/sql-data-sources-avro.html):
+  - spark-avro_2.13:4.1.4;
+  - pyspark.sql.avro.functions.from_avro;
+  - mode defaults to FAILFAST; PERMISSIVE is also supported.
+
+Sinks:
+- Delta (docs.delta.io):
+  - txnAppId and txnVersion identify and skip duplicate writes (2.0.0+);
+  - a MERGE "can fail" when several source rows match one target row;
+  - autoMerge.enabled turns on schema evolution;
+  - the SCD2 example uses a NULL mergeKey union;
+  - session settings DeltaSparkSessionExtension and DeltaCatalog;
+  - streaming writes use append mode by default; complete mode is also supported.
+- Iceberg (github docs/spark-structured-streaming.md, main branch):
+  - append and complete modes;
+  - fanout-enabled;
+  - trigger interval of at least 1 minute;
+  - maintenance procedures expire_snapshots, rewrite_data_files and rewrite_manifests.
+  - The catalog type values and the Glue configuration come from page summaries only. The page shows the
+    hadoop type and refers to the Iceberg AWS docs for Glue.
+- MongoDB streaming write:
+  - format("mongodb");
+  - spark.mongodb.connection.uri, database and collection;
+  - operationType defaults to replace, idFieldList to _id, upsertDocument to true, maxBatchSize to 512.
+- Spark has no streaming JDBC sink: the guide's sink list has none (partly from a page summary), so
+  foreachBatch is used.
+- Redshift:
+  - format io.github.spark_redshift_community.spark.redshift with url, dbtable, tempdir and aws_iam_role;
+  - batch read and write only;
+  - "tempdir … not cleaned up automatically";
+  - supports Spark 3.3–4.1;
+  - native integration on EMR 6.9.0+;
+  - streaming ingestion from MSK and Kinesis goes into materialized views.
+- OpenSearch (USER_GUIDE.md):
+  - format("opensearch") streaming sink;
+  - options opensearch.nodes, opensearch.port, opensearch.net.ssl, opensearch.nodes.wan.only,
+    opensearch.mapping.id, opensearch.write.operation (index, create, update, upsert),
+    opensearch.aws.sigv4.enabled and opensearch.aws.sigv4.region;
+  - SigV4 needs the AWS SDK v2 jars.
+  - OpenSearch Ingestion supports MSK sources.
+- DynamoDB:
+  - no Spark streaming sink (emr-dynamodb-connector is RDD/Hadoop based);
+  - batch_writer resends unprocessed items, with overwrite_by_pkeys;
+  - BatchWriteItem: 25 items or 16 MB, no per-item conditions;
+  - PutItem: ConditionExpression; a failed condition raises ConditionalCheckFailedException.
+- aws-msk-iam-auth: the README Maven snippet shows version 2.4.0.
+
+Local test environment for the "Tested locally" blocks:
+- PySpark 3.5.0, Delta Lake 3.2.0 (jars from the local Ivy cache), Java 1.8, Windows.
+- A file source with maxFilesPerTrigger=1 replaced Kafka.
+- A local Kafka 3.9.1 broker was not started: starting a long-running background process was not permitted in
+  this session.
+
+Not verified, and avoided or hedged on the page:
+- spark.sql.streaming.noDataMicroBatches.enabled. The page does not name it; the no-data batch is shown in
+  recorded output.
+- The version that introduced session_window and dropDuplicatesWithinWatermark (the page does not say).
+- The "metrics" key in Python progress dictionaries. The page code reads it with .get().

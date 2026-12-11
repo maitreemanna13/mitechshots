@@ -17,6 +17,7 @@ INK, MUTED, RUST, RUST_DARK, CARD, BORDER, CODEBG = '#2f2619', '#66594a', '#a947
 
 STATUS = {
     'tested': ('Tested', '#fbe6d4', '#7a2f10', 'Ran while building this page; the output below is real.'),
+    'local': ('Tested locally', '#fbe6d4', '#7a2f10', 'Ran on local Spark 3.5.0 and Delta Lake 3.2.0, with a file source in place of Kafka; the output below is the recorded output.'),
     'static': ('Static-checked', '#e8e1f3', '#4b3a6b', 'Syntax checked at build time; needs a running broker, Connect cluster or cloud account, so it was not executed here.'),
     'illustrative': ('Illustrative', '#efe3d2', '#66594a', 'A sketch or fragment to show the idea.'),
 }
@@ -47,10 +48,13 @@ def _pre(src, lang):
 
 def code(src, status, lang='python', title=''):
     """A labelled code block. Python marked tested or static is compiled here, so syntax errors fail the build."""
-    if lang == 'python' and status in ('tested', 'static'):
+    if lang == 'python' and status in ('tested', 'local', 'static'):
         compile(src, title or '<page code>', 'exec')
     if lang == 'json' and status == 'static':
         json.loads(src)                                     # connector configs must be valid JSON
+    if lang == 'yaml' and status == 'static':
+        import yaml
+        yaml.safe_load(src)                                 # compose files must parse
     label, bg, fg, why = STATUS[status]
     head = (f'<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: {CARD}; '
             f'border-radius: 16px 16px 0 0; padding: 8px 14px; margin-top: 14px; font-size: 13px; color: {MUTED};">'
@@ -77,6 +81,21 @@ def run_tested(rel_dir, script, args=()):
     if r.returncode != 0:
         raise RuntimeError(f'{script} failed:\n{r.stderr[-2000:]}')
     return open(os.path.join(d, script), encoding='utf-8').read(), r.stdout
+
+
+def recorded(rel_dir, script):
+    """Source and recorded output of a slow local Spark example. Fails if the code changed since it was recorded."""
+    d = os.path.join(CODE_DIR, rel_dir)
+    sys.path.insert(0, d)
+    try:
+        from record import fingerprint
+    finally:
+        sys.path.pop(0)
+    with open(os.path.join(d, script[:-3] + '.out.txt'), encoding='utf-8') as f:
+        head, _, output = f.read().partition('\n')
+    if head != f'# sha256 {fingerprint(script)}':
+        raise RuntimeError(f'{rel_dir}/{script} changed since its output was recorded: run python record.py {script}')
+    return open(os.path.join(d, script), encoding='utf-8').read(), output
 
 
 def callout(title, body, tone='info'):
@@ -146,5 +165,5 @@ def text(x, y, s, size=12.5, color=MUTED, anchor='middle', weight='400'):
             f'fill="{color}">{html.escape(s)}</text>')
 
 
-__all__ = ['p', 'h3', 'ul', 'note', 'table', 'code', 'out', 'run_tested', 'callout', 'refs', 'qa', 'figure', 'svg',
+__all__ = ['p', 'h3', 'ul', 'note', 'table', 'code', 'out', 'run_tested', 'recorded', 'callout', 'refs', 'qa', 'figure', 'svg',
            'box', 'arrow', 'text', 'level', 'badge', 'VERIFIED', 'RUST', 'RUST_DARK', 'CARD', 'BORDER', 'INK', 'MUTED']
