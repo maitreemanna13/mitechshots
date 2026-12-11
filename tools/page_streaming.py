@@ -1,0 +1,70 @@
+"""Generator for 'Streaming Kafka Kinesis Reference.html'. Safe to rerun.
+
+1. applies the exact-text corrections in streaming/corrections.py
+2. removes previously generated sections and inserts the current ones at their anchors
+3. renumbers every h2 and rebuilds the contents box
+
+Then run `python tools/build_site.py .` to re-theme the page and regenerate its static copy.
+Plan, tracker and sources: tools/streaming/*.md
+"""
+import os, re, sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, 'streaming'))
+from docmerge import load, save
+import corrections
+import sec_kafka_fundamentals, sec_kafka_internals, sec_kafka_clients, sec_kafka_semantics
+
+ROOT = os.path.dirname(HERE)
+PAGE = os.path.join(ROOT, 'Streaming Kafka Kinesis Reference.html')
+CODE = '<code style="background: #f7e1e8; padding: 2px 7px; border-radius: 6px; overflow-wrap: anywhere;">'
+
+# (insert before this existing h2 id, [section builders])
+PLAN = [
+ ('compare', [sec_kafka_fundamentals.section, sec_kafka_internals.section, sec_kafka_clients.producer_section,
+              sec_kafka_clients.consumer_section, sec_kafka_semantics.semantics_section,
+              sec_kafka_semantics.partitioning_section, sec_kafka_semantics.practice_section]),
+]
+
+
+def render(sid, title, blocks):
+    body = ''.join(f'  {b}\n' for b in blocks).replace('<code>', CODE)
+    return (f'  <h2 id="{sid}" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">0. {title}</h2>\n'
+            f'  <!--gen:{sid}-->\n{body}  <!--/gen:{sid}-->\n\n')
+
+
+def strip_generated(tpl):
+    """Remove sections this script inserted earlier (h2 plus its marked body)."""
+    return re.sub(r'  <h2 id="([\w-]+)"[^>]*>[^<]*</h2>\n  <!--gen:\1-->.*?<!--/gen:\1-->\n\n', '', tpl, flags=re.S)
+
+
+def renumber(tpl):
+    heads = re.findall(r'<h2 id="([\w-]+)"([^>]*)>\d+\. ([^<]*)</h2>', tpl)
+    for i, (sid, attrs, title) in enumerate(heads, 1):
+        tpl = re.sub(rf'<h2 id="{sid}"[^>]*>\d+\. [^<]*</h2>',
+                     lambda _: f'<h2 id="{sid}"{attrs}>{i}. {title}</h2>', tpl, count=1)
+    links = ''.join(f'      <a href="#{sid}" style="text-decoration: none;">{i}. {title}</a>\n'
+                    for i, (sid, _, title) in enumerate(heads, 1))
+    first = tpl.index('      <a href="#')
+    last = tpl.index('    </div>', first)
+    return tpl[:first] + links + tpl[last:], len(heads)
+
+
+def main():
+    s, m, tpl = load(PAGE)
+    tpl = strip_generated(tpl)          # first, so correction anchors are adjacent again
+    tpl = corrections.apply(tpl)
+    added = 0
+    for anchor, builders in PLAN:
+        html = ''.join(render(*b()) for b in builders)
+        i = tpl.index(f'  <h2 id="{anchor}"')
+        tpl = tpl[:i] + html + tpl[i:]
+        added += len(builders)
+    tpl, total = renumber(tpl)
+    save(PAGE, s, m, tpl)
+    print(f'{added} generated sections, {total} sections in total')
+
+
+if __name__ == '__main__':
+    main()

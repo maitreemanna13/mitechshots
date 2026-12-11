@@ -3,6 +3,34 @@
 Work for the "completely free learning platform" brief happens on the branch `feature/free-learning-platform`.
 Nothing on this branch is live until the owner approves a deploy.
 
+## Unreleased (feature/streaming-reference): Kafka & Kinesis reference, Phase 1
+
+Plan, sources and tracker: `tools/streaming/`. Generator: `tools/page_streaming.py`.
+
+### Added
+- **Seven Kafka sections** on the Kafka & Kinesis reference:
+  - fundamentals, with every core concept shown on a banking example;
+  - internals: storage, replication, the high watermark and last stable offset, KRaft, and ZooKeeper migration;
+  - producer and consumer internals, with tables of verified Kafka 4.4 defaults;
+  - delivery semantics, with five failure timelines;
+  - partitioning and sizing;
+  - an advanced practice set.
+- **5 SVG diagrams and 30 practice questions** with expandable answers and difficulty levels.
+- **Code-status badges** (tested, static-checked, illustrative) on every new code block, and an official
+  documentation list with the verification date at the end of each new section.
+- **Tested examples** in `tools/streaming_code/`: a delivery-semantics simulation and a Kafka sizing
+  calculator (9 unit tests). Both run at build time, so the output shown on the page is real.
+
+### Fixed
+- **Outdated AWS names.** "Kinesis Data Firehose" is now Amazon Data Firehose, and "Kinesis Data Analytics" is
+  now Managed Service for Apache Flink. The page notes that the SQL applications were discontinued.
+- **Kinesis limits.** Added the record size, capacity modes and read limits.
+- **Firehose Lambda example.** It wrote the Lambda request id as `processed_at`; it now writes a UTC timestamp
+  and documents the `Dropped` and `ProcessingFailed` results.
+- **Exactly-once.** The explanation now separates Kafka transactions from idempotent sinks.
+- **Labels and licensing.** The educational boto3 and kafka-python samples are labelled as such, and the
+  ksqlDB licence is stated.
+
 ## Unreleased (feature/courses-phase1): Courses section, Phase 1
 
 Course: "Data Architecture, Advanced Data Engineering & Agentic AI Masterclass". Design and status rules: `tools/courses/data-architecture/ARCHITECTURE.md`.
