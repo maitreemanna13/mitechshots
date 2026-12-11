@@ -3,6 +3,35 @@
 Work for the "completely free learning platform" brief happens on the branch `feature/free-learning-platform`.
 Nothing on this branch is live until the owner approves a deploy.
 
+## Unreleased (feature/streaming-reference): Kafka and Kinesis pages split
+
+### Changed
+- **Two pages instead of one:**
+  - `Streaming Kafka Kinesis Reference.html` keeps its URL and is now the Kafka page, titled
+    "Apache Kafka & Stream Processing", with a new heading, subtitle and description.
+  - `AWS Kinesis Reference.html` is now the home of the Kinesis and Firehose material.
+- **What moved:**
+  - The boto3 producer and consumer code moved to a new section, "Python Producers and Consumers with
+    boto3". It is now static-checked and has official doc links.
+  - The Firehose Lambda moved to a new section, "Firehose Lambda Transformation". It is now a tested example:
+    3 unit tests, run at build, showing Ok, Dropped and ProcessingFailed records.
+  - The Kinesis overview on the Kafka page duplicated the Kinesis page, so it was removed. Its three verified
+    corrections were applied to the Kinesis page's tables: shard read calls and record size, the three capacity
+    modes, and the history of Managed Flink and Kinesis Data Analytics for SQL.
+- **Old links keep working:** section `kinesis` on the Kafka page is now a short "Moved" section with links to
+  the new sections, so links to `#kinesis` and `#kinesis-code` still land somewhere useful. The ksqlDB section
+  keeps its `firehose-ksqldb` anchor.
+- **Kinesis page description** updated in the `build_site.py` reference list (a shared file).
+- **Roadmaps:** the streaming step now links to the Kinesis page for the Kinesis family (`tools/roadmaps.py`,
+  a shared file).
+
+### Fixed
+- **Duplicated notes:** the Phase 1 notes under the kafka-python and boto3 code were added again on every
+  rebuild, because the build restyles them and the check no longer matched. They are now detected by their
+  text, and the duplicates are removed.
+- **Firehose failure location:** the text said "error output prefix". It now says the `processing-failed`
+  folder, as the Firehose docs do.
+
 ## Unreleased (feature/streaming-reference): Kafka & Kinesis reference, Phase 3
 
 ### Added

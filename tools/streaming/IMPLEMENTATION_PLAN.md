@@ -76,9 +76,10 @@ questions) move to supporting pages linked from this URL. The URL stays the entr
 | 1 | Kafka fundamentals and internals (3.1–3.6), corrections to existing sections, 30 practice questions, tested simulations and sizing calculator | Done 2026-12-10 (awaiting review) |
 | 2 | Kafka Connect, CDC, Schema Registry, security, monitoring (3.7–3.9), contents filter | Done 2026-12-11 (awaiting review) |
 | 3 | PySpark with Kafka (4.1–4.7) | Done 2026-12-11 (awaiting review). Logic tested on local Spark with a file source; Kafka I/O static-checked (no broker) |
+| 3a | Page split: Kafka on this URL, Kinesis and Firehose on `AWS Kinesis Reference.html` | Done 2026-12-11 (awaiting review) |
 | 4 | Flink and PyFlink (5.x) | Not started: needs Docker and Java 17 for local validation |
-| 5 | Kinesis Data Streams plus Spark and Flink (6–8) | Not started: AWS parts static-checked only |
-| 6 | Amazon Data Firehose (9) | Not started |
+| 5 | Kinesis Data Streams plus Spark and Flink (6–8), on `AWS Kinesis Reference.html` | Not started: AWS parts static-checked only |
+| 6 | Amazon Data Firehose (9), on `AWS Kinesis Reference.html` | Not started |
 | 7 | Projects, scenarios, capacity planning (11–13) | Not started |
 | 8 | Interview and practice questions, UI (14–15) | Not started. UI work touches shared JS and CSS, so report it before starting |
 | 9 | Validation, performance, SEO review | Not started |

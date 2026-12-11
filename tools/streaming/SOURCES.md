@@ -392,3 +392,30 @@ Not verified, and avoided or hedged on the page:
   recorded output.
 - The version that introduced session_window and dropDuplicatesWithinWatermark (the page does not say).
 - The "metrics" key in Python progress dictionaries. The page code reads it with .get().
+
+## Page split: boto3 Kinesis client and Firehose Lambda transformation (verified 2026-12-11)
+
+Sources (all returned 200; the old boto3.amazonaws.com URL redirects 301 to docs.aws.amazon.com/boto3):
+https://docs.aws.amazon.com/boto3/latest/reference/services/kinesis.html ,
+https://docs.aws.amazon.com/boto3/latest/reference/services/kinesis/client/put_records.html ,
+https://docs.aws.amazon.com/boto3/latest/reference/services/kinesis/client/get_shard_iterator.html ,
+https://docs.aws.amazon.com/firehose/latest/dev/data-transformation.html ,
+https://docs.aws.amazon.com/firehose/latest/dev/data-transformation-status-model.html ,
+https://docs.aws.amazon.com/firehose/latest/dev/data-transformation-failure-handling.html
+
+| Fact | Value |
+|---|---|
+| boto3 Kinesis client methods used | put_record, put_records, describe_stream, get_shard_iterator, get_records (list_shards also listed) |
+| put_records | up to 500 records per request; response has FailedRecordCount |
+| ShardIteratorType | AT_SEQUENCE_NUMBER, AFTER_SEQUENCE_NUMBER, AT_TIMESTAMP, TRIM_HORIZON, LATEST |
+| Transformed record fields | recordId (same as the input), result, data (base64-encoded) |
+| result values | Ok, Dropped, ProcessingFailed; Ok and Dropped count as successfully processed |
+| Failed records | delivered to the `processing-failed` folder in the S3 bucket |
+| Lambda payload | 6 MB for request and for response (synchronous invocation) |
+| Lambda invocation time | up to 5 minutes; three retries by default |
+
+Correction made: the earlier text said failed records go to "the error output prefix"; the docs name the
+`processing-failed` folder, and the page now says that.
+
+Not verified on the pages read: that the input `data` field is base64-encoded (implied only by the failed record's
+`rawData`). The example decodes it, as the original page code did; the page makes no separate claim about it.

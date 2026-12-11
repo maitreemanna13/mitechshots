@@ -217,7 +217,7 @@ TOPICS = {
     'streaming': T(
         'Streaming with Kafka and Kinesis', 10,
         'Topics and shards, offsets and delivery guarantees, scaling, lag monitoring and watermarks.',
-        g(STR, 'concepts', 'kafka', 'kinesis', 'compare', 'offsets', 'scaling', 'monitoring', 'watermarks', 'kappa'),
+        g(STR, 'concepts', 'kafka') + g(KIN, 'family') + g(STR, 'compare', 'offsets', 'scaling', 'monitoring', 'watermarks', 'kappa'),
         ask=g(DEQ, 'streaming'),
         prod=g(STR, 'lambda', 'kafka-engineer')),
     'flink': T(

@@ -6,14 +6,25 @@ Resume here in any future session. Branch: `feature/streaming-reference`, in the
 ## How to rebuild
 
 ```
-python tools/page_streaming.py        # applies corrections, regenerates managed sections (idempotent)
-python tools/build_site.py .          # re-themes the page and regenerates its static copy (about 3 minutes)
-git checkout -- . ':!tools' ':!Streaming Kafka Kinesis Reference.html'   # drop the build's unrelated churn
+python tools/page_streaming.py        # Kafka page: corrections, moves, managed sections (idempotent)
+python tools/page_kinesis.py          # Kinesis page: corrections and managed sections (idempotent)
+python tools/build_site.py .          # re-themes the pages and regenerates their static copies (about 3 minutes)
+git checkout -- . ':!tools' ':!Streaming Kafka Kinesis Reference.html' ':!AWS Kinesis Reference.html'
 ```
 
 Before committing, also restore `tools/content_dates.json`, `tools/og_cards.json` and `tools/og_hashes.json`,
-and delete the untracked daily-tech-shot files the build created. Only the page, `tools/page_streaming.py`,
-`tools/streaming/**`, `tools/streaming_code/**` and `CHANGELOG.md` belong in this branch.
+and delete the untracked daily-tech-shot files the build created. Only the two pages, `tools/page_streaming.py`,
+`tools/page_kinesis.py`, `tools/streaming/**`, `tools/streaming_code/**`, `CHANGELOG.md` and the approved
+shared edits to `tools/build_site.py` and `tools/roadmaps.py` belong in this branch.
+
+## Pages (split on 2026-12-11 at the owner's request)
+
+- `Streaming Kafka Kinesis Reference.html`: Kafka and stream processing. The URL is unchanged; the title is now
+  "Apache Kafka & Stream Processing". It keeps the Kinesis-vs-Kafka comparisons (`compare`, `offsets`,
+  `scaling`, `monitoring`). Section `kinesis` is now a short "Moved" section that links to the new home, so old
+  links to `#kinesis` and `#kinesis-code` still land somewhere useful.
+- `AWS Kinesis Reference.html`: Kinesis Data Streams and Amazon Data Firehose. Brief sections 6–9 (Phases 5
+  and 6) are built here by `tools/page_kinesis.py`.
 
 ## Status by section of the brief
 
@@ -34,10 +45,10 @@ Legend: Done · Partial · Not started. Counts are from the built page, not from
 | 3.9 Monitoring and tuning | Done | `kafka-monitoring`, `kafka-ops-practice` | Metrics with MBeans, MSK CloudWatch levels, Prometheus/Grafana, decision tree, tuning levers |
 | 4 PySpark with Kafka | Done (no broker test) | `spark-kafka-setup`, `-read`, `-processing`, `-sinks`, `-cdc-delta`, `-multisink`, `-tuning`, `-practice` | Versions verified (Spark 4.1.4 chosen for connector support); Docker Compose, producer, shared module; all read variants; processing, CDC to Delta (SCD1 + SCD2) and multi-sink logic run on local Spark 3.5.0 + Delta 3.2.0 with a file source in place of Kafka (recorded output, hash-checked); 12 destination pipelines static-checked; tuning; 15 questions. Kafka source and sink code not run against a broker |
 | 5 Flink and PyFlink | Not started | | Phase 4; link to `PyFlink Reference.html` |
-| 6 Kinesis Data Streams | Partial | `kinesis` corrected | Names, limits and modes corrected; deep dive is Phase 5 |
+| 6 Kinesis Data Streams | Partial | `AWS Kinesis Reference.html`: `streams`, `kinesis-boto3` | Moved to the Kinesis page on 2026-12-11. Shard read calls, record size, the three capacity modes and the Managed Flink history corrected there; boto3 basics static-checked. Deep dive is Phase 5 |
 | 7 PySpark with Kinesis | Not started | | Phase 5 |
 | 8 Flink with Kinesis, Managed Flink | Not started | | Phase 5 |
-| 9 Amazon Data Firehose | Partial | `firehose-ksqldb` corrected | Name and Lambda corrected; deep dive is Phase 6 |
+| 9 Amazon Data Firehose | Partial | `AWS Kinesis Reference.html`: `firehose`, `firehose-lambda` | Moved to the Kinesis page on 2026-12-11. The Lambda transform is now a tested example (3 unit tests) with Ok, Dropped and ProcessingFailed records. Deep dive is Phase 6 |
 | 10 Comparisons | Not started | | Phase 7; existing `compare`, `kappa` kept |
 | 11 Projects | Not started | | Phase 7 |
 | 12 Production scenarios | Not started | | Phase 7 |
@@ -45,7 +56,7 @@ Legend: Done · Partial · Not started. Counts are from the built page, not from
 | 14 Practice and interview | Partial | | 60 practice questions (Kafka). Interview sections are Phase 8 |
 | 15 UI | Partial | `build_site.py` GUIDE_JS | Difficulty badges, expandable answers, code status badges, doc links with dates and SVG diagrams. Contents filter added to the shared guide script (approved 2026-12-11; appears on guides with 12+ sections). Copy buttons already existed on every guide. The site has no dark mode |
 | 16 Code quality | Ongoing | `tools/streaming/ui.py` | Python marked tested, local or static is compiled at build, static YAML is parsed; tested code runs with its unit tests at build; slow Spark examples are recorded by `spark_kafka/record.py` and the build fails if their code changed since recording |
-| 17 Example repository | Partial | `tools/streaming_code/` | `kafka_semantics/`, `kafka_sizing/`, `cdc_apply/`, `schema_compat/`, `spark_kafka/` (processing, cdc_delta, multisink, record) |
+| 17 Example repository | Partial | `tools/streaming_code/` | `kafka_semantics/`, `kafka_sizing/`, `cdc_apply/`, `schema_compat/`, `spark_kafka/` (processing, cdc_delta, multisink, record), `firehose_transform/` |
 
 ## Content counts (Phase 1, from the built page on 2026-12-11)
 
@@ -93,6 +104,20 @@ Legend: Done · Partial · Not started. Counts are from the built page, not from
 - HTML file: 1,397 KB, up from 949 KB. This is close to the 1.5 MB point where the plan moves later groups
   to supporting pages (decision 1).
 - Links: all 31 new documentation links returned 200 on 2026-12-11.
+
+## Content counts (page split, from the built pages on 2026-12-11)
+
+| | Kafka page | Kinesis page |
+|---|---|---|
+| Sections | 38 (23 generated) | 7 (2 generated) |
+| Practice questions | 75 | 0 (the page's own interview list is unchanged) |
+| Tested code blocks | 4 | 1 (Firehose Lambda, 3 unit tests) |
+| Tested locally | 3 | 0 |
+| Static-checked code blocks | 32 | 1 (boto3 basics) |
+| Illustrative code blocks | 30 | 0 |
+| Documentation link blocks | 18 | 2 |
+| Words | about 38,200 | about 5,100 |
+| HTML file | 1,385 KB (was 1,397 KB) | 285 KB (was 264 KB) |
 
 ## Open decisions for the owner
 

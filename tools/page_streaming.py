@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.join(HERE, 'streaming'))
 from docmerge import load, save
 import corrections
 import sec_kafka_fundamentals, sec_kafka_internals, sec_kafka_clients, sec_kafka_semantics, sec_kafka_ops, sec_kafka_connect
-import sec_spark_kafka, sec_spark_sinks
+import sec_spark_kafka, sec_spark_sinks, sec_moved
 
 ROOT = os.path.dirname(HERE)
 PAGE = os.path.join(ROOT, 'Streaming Kafka Kinesis Reference.html')
@@ -31,7 +31,8 @@ PLAN = [
               sec_kafka_connect.practice_section,
               sec_spark_kafka.setup_section, sec_spark_kafka.read_section, sec_spark_kafka.processing_section,
               sec_spark_sinks.sinks_section, sec_spark_sinks.cdc_delta_section, sec_spark_sinks.multisink_section,
-              sec_spark_kafka.tuning_section, sec_spark_kafka.practice_section]),
+              sec_spark_kafka.tuning_section, sec_spark_kafka.practice_section,
+              sec_moved.kinesis_section]),
 ]
 
 
@@ -58,9 +59,29 @@ def renumber(tpl):
     return tpl[:first] + links + tpl[last:], len(heads)
 
 
+KIN = 'AWS%20Kinesis%20Reference.html'
+KSQL_INTRO = '<p style="font-size: 16px; line-height: 1.75;">Kafka\'s equivalent'
+
+
+def move_out(tpl):
+    """Remove the Kinesis material that moved to the Amazon Kinesis page on 2026-12-11. A no-op once done."""
+    m = re.search(r'  <h2 id="kinesis"[^>]*>[^<]*</h2>\n(?!  <!--gen:kinesis-->)', tpl)
+    if m:                                     # original sections 2 and 3, up to the Kafka section
+        tpl = tpl[:m.start()] + tpl[tpl.index('  <h2 id="kafka"'):]
+    m = re.search(r'(  <h2 id="firehose-ksqldb"[^>]*>)\d+\. Firehose Transforms &amp; ksqlDB(</h2>\n)(.*?)'
+                  + re.escape(KSQL_INTRO), tpl, re.S)
+    if m:                                     # keep the ksqlDB half under the same id
+        moved = (f'  <p style="font-size: 16px; line-height: 1.75;">Firehose Lambda transformation, which used to open this section, '
+                 f'is now on the <a href="{KIN}#firehose-lambda">Amazon Kinesis page</a>.</p>\n  ')
+        tpl = (tpl[:m.start()] + m.group(1) + '0. ksqlDB: Stream SQL on Kafka' + m.group(2) + moved
+               + tpl[m.end() - len(KSQL_INTRO):])
+    return tpl
+
+
 def main():
     s, m, tpl = load(PAGE)
     tpl = strip_generated(tpl)          # first, so correction anchors are adjacent again
+    tpl = move_out(tpl)
     tpl = corrections.apply(tpl)
     added = 0
     for anchor, builders in PLAN:
