@@ -95,14 +95,14 @@ the bill.</p>''',
             'id': 'work-compare',
             'title': 'Work done by each version, from the lab',
             'caption': 'Counts from executed plans and task metrics. Bars are scaled per metric.',
-            'svg': '''<svg viewBox="0 0 640 220" role="img" aria-labelledby="wc-t wc-d" class="dg">
+            'svg': '''<svg viewBox="0 0 640 245" role="img" aria-labelledby="wc-t wc-d" class="dg">
 <title id="wc-t">Baseline versus optimised work</title>
 <desc id="wc-d">Day partitions read: 30 baseline, 7 optimised. Rows sent to Python: 600000 and 0. Rows shuffled: 142064 and 14. Tasks: 37 and 21.</desc>
 <g class="dg-mut"><text x="20" y="40">partitions read</text><text x="20" y="90">rows to Python</text><text x="20" y="140">rows shuffled</text><text x="20" y="190">tasks</text></g>
 <g class="dg-warn"><rect x="170" y="26" width="300" height="14" rx="2"/><rect x="170" y="76" width="300" height="14" rx="2"/><rect x="170" y="126" width="300" height="14" rx="2"/><rect x="170" y="176" width="300" height="14" rx="2"/></g>
 <g class="dg-acc"><rect x="170" y="44" width="70" height="14" rx="2"/><rect x="170" y="94" width="2" height="14" rx="1"/><rect x="170" y="144" width="2" height="14" rx="1"/><rect x="170" y="194" width="170" height="14" rx="2"/></g>
 <g class="dg-txt"><text x="478" y="38">30</text><text x="248" y="56">7</text><text x="478" y="88">600,000</text><text x="180" y="106">0</text><text x="478" y="138">142,064</text><text x="180" y="156">14</text><text x="478" y="188">37</text><text x="348" y="206">21</text></g>
-<text class="dg-mut" x="520" y="60">baseline (upper)</text><text class="dg-mut" x="520" y="76">optimised (lower)</text>
+<text class="dg-mut" x="20" y="234">Upper bar: baseline. Lower bar: optimised.</text>
 </svg>''',
         },
         {

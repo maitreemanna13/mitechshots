@@ -134,10 +134,10 @@ chapter).</p>''',
             'svg': '''<svg viewBox="0 0 640 230" role="img" aria-labelledby="st-t st-d" class="dg">
 <title id="st-t">Join strategy selection</title>
 <desc id="st-d">First, a valid hint decides. Otherwise, if a valid build side is under the broadcast threshold, broadcast hash join. Otherwise, if sort-merge is not preferred and one side is small per partition, shuffled hash join. Otherwise sort-merge join. Non-equi conditions use broadcast nested loop join or a Cartesian product.</desc>
-<rect class="dg-box" x="20" y="20" width="260" height="34" rx="4"/><text class="dg-txt" x="30" y="42">1 valid hint? use it</text>
-<rect class="dg-acc" x="20" y="70" width="260" height="34" rx="4"/><text class="dg-txt" x="30" y="92">2 side under threshold? broadcast hash</text>
-<rect class="dg-box" x="20" y="120" width="260" height="34" rx="4"/><text class="dg-txt" x="30" y="142">3 hash preferred, side small? shuffled hash</text>
-<rect class="dg-warn" x="20" y="170" width="260" height="34" rx="4"/><text class="dg-txt" x="30" y="192">4 otherwise sort-merge</text>
+<rect class="dg-box" x="20" y="20" width="290" height="34" rx="4"/><text class="dg-txt" x="30" y="42">1 valid hint? use it</text>
+<rect class="dg-acc" x="20" y="70" width="290" height="34" rx="4"/><text class="dg-txt" x="30" y="92">2 side under threshold? broadcast hash</text>
+<rect class="dg-box" x="20" y="120" width="290" height="34" rx="4"/><text class="dg-txt" x="30" y="142">3 hash preferred, side small? shuffled hash</text>
+<rect class="dg-warn" x="20" y="170" width="290" height="34" rx="4"/><text class="dg-txt" x="30" y="192">4 otherwise sort-merge</text>
 <g class="dg-line"><line x1="150" y1="54" x2="150" y2="70"/><line x1="150" y1="104" x2="150" y2="120"/><line x1="150" y1="154" x2="150" y2="170"/></g>
 <rect class="dg-box" x="330" y="70" width="290" height="84" rx="4"/>
 <text class="dg-txt" x="340" y="92">Not an equality condition?</text>

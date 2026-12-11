@@ -122,10 +122,10 @@ the cluster (jobs, stages, tasks) is unchanged.</p>''',
 <g class="dg-mut"><text x="35" y="70">SparkSession</text><text x="35" y="95">Catalyst: plans</text><text x="35" y="120">DAG scheduler: stages</text><text x="35" y="145">Task scheduler: tasks</text><text x="35" y="170">results of collect()</text></g>
 <rect class="dg-box" x="250" y="20" width="140" height="50" rx="4"/><text class="dg-txt" x="320" y="42" text-anchor="middle">Cluster manager</text><text class="dg-mut" x="320" y="60" text-anchor="middle">YARN, K8s, standalone</text>
 <rect class="dg-box" x="420" y="20" width="200" height="85" rx="4"/><text class="dg-txt" x="430" y="40">Executor 1</text>
-<rect class="dg-warn" x="430" y="50" width="40" height="22" rx="3"/><rect class="dg-warn" x="476" y="50" width="40" height="22" rx="3"/><text class="dg-mut" x="525" y="66">2 cores = 2 tasks</text>
+<rect class="dg-warn" x="430" y="50" width="40" height="22" rx="3"/><rect class="dg-warn" x="476" y="50" width="40" height="22" rx="3"/><text class="dg-mut" x="525" y="66">2 cores</text>
 <text class="dg-mut" x="430" y="95">cache blocks, shuffle files</text>
 <rect class="dg-box" x="420" y="125" width="200" height="85" rx="4"/><text class="dg-txt" x="430" y="145">Executor 2</text>
-<rect class="dg-warn" x="430" y="155" width="40" height="22" rx="3"/><rect class="dg-warn" x="476" y="155" width="40" height="22" rx="3"/><text class="dg-mut" x="525" y="171">2 cores = 2 tasks</text>
+<rect class="dg-warn" x="430" y="155" width="40" height="22" rx="3"/><rect class="dg-warn" x="476" y="155" width="40" height="22" rx="3"/><text class="dg-mut" x="525" y="171">2 cores</text>
 <text class="dg-mut" x="430" y="200">cache blocks, shuffle files</text>
 <g class="dg-line"><line x1="220" y1="45" x2="250" y2="45"/><line x1="390" y1="45" x2="420" y2="60"/><line x1="220" y1="140" x2="420" y2="70"/><line x1="220" y1="150" x2="420" y2="170"/></g>
 </svg>''',
