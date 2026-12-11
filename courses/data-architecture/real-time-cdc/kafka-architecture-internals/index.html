@@ -1,0 +1,1032 @@
+<!doctype html>
+<html lang="en">
+<head>
+<base href="/">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kafka Architecture and Internals · MiTechShots</title>
+<meta name="description" content="How Kafka stores and replicates data: partitions, offsets, segments, retention, compaction, ISR, high watermark and leader failover, with a tested model.">
+<meta name="theme-color" content="#f6ede1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=Fraunces:opsz,wght,SOFT@9..144,600..800,0..100&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/site.css?v=87b7c9714d">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23a9471f'/%3E%3Ctext x='16' y='23' font-family='Georgia' font-weight='700' font-size='19' fill='%23f6ede1' text-anchor='middle'%3EM%3C/text%3E%3C/svg%3E">
+<link rel="canonical" href="https://mitechshots.com/courses/data-architecture/real-time-cdc/kafka-architecture-internals/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="MiTechShots">
+<meta property="og:title" content="Kafka Architecture and Internals · MiTechShots">
+<meta property="og:description" content="How Kafka stores and replicates data: partitions, offsets, segments, retention, compaction, ISR, high watermark and leader failover, with a tested model.">
+<meta property="og:url" content="https://mitechshots.com/courses/data-architecture/real-time-cdc/kafka-architecture-internals/">
+<meta property="og:locale" content="en_GB">
+<meta property="og:image" content="https://mitechshots.com/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="MiTechShots: data engineering, cloud and AI study guides and interview practice">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Kafka Architecture and Internals · MiTechShots">
+<meta name="twitter:description" content="How Kafka stores and replicates data: partitions, offsets, segments, retention, compaction, ISR, high watermark and leader failover, with a tested model.">
+<meta name="twitter:image" content="https://mitechshots.com/assets/og-image.png">
+<meta name="twitter:image:alt" content="MiTechShots: data engineering, cloud and AI study guides and interview practice">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Kafka Architecture and Internals", "description": "How Kafka stores and replicates data: partitions, offsets, segments, retention, compaction, ISR, high watermark and leader failover, with a tested model.", "url": "https://mitechshots.com/courses/data-architecture/real-time-cdc/kafka-architecture-internals/", "mainEntityOfPage": "https://mitechshots.com/courses/data-architecture/real-time-cdc/kafka-architecture-internals/", "inLanguage": "en", "datePublished": "2026-12-11", "dateModified": "2026-12-11", "proficiencyLevel": "Intermediate", "author": {"@type": "Organization", "name": "MiTechShots", "url": "https://mitechshots.com/"}, "publisher": {"@type": "Organization", "name": "MiTechShots", "url": "https://mitechshots.com/"}, "isPartOf": {"@type": "Course", "name": "Data Architecture, Advanced Data Engineering & Agentic AI Masterclass", "url": "https://mitechshots.com/courses/data-architecture/"}}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://mitechshots.com/"}, {"@type": "ListItem", "position": 2, "name": "Courses", "item": "https://mitechshots.com/courses/"}, {"@type": "ListItem", "position": 3, "name": "Data Architecture Masterclass", "item": "https://mitechshots.com/courses/data-architecture/"}, {"@type": "ListItem", "position": 4, "name": "Real-Time Data Engineering and CDC", "item": "https://mitechshots.com/courses/data-architecture/real-time-cdc/"}, {"@type": "ListItem", "position": 5, "name": "Kafka Architecture and Internals", "item": "https://mitechshots.com/courses/data-architecture/real-time-cdc/kafka-architecture-internals/"}]}</script>
+<meta name="robots" content="noindex">
+<script>window.goatcounter = { endpoint: "https://mitechshots.goatcounter.com/count" };</script>
+<script async src="https://gc.zgo.at/count.js"></script>
+<script>window.MT_AUTH = {"key": "pk_test_aHVtb3JvdXMtamVubmV0LTI5MTEuY2xlcmsuYWNjb3VudHMuZGV2JA", "free": 0};</script><script src="assets/auth.js?v=87b7c9714d" defer></script>
+</head>
+<body data-track="de" class="cr-page" data-chapter="courses/data-architecture/real-time-cdc/kafka-architecture-internals/" data-title="Kafka Architecture and Internals">
+<a class="skip" href="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#main">Skip to content</a>
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="index.html" aria-label="MiTechShots home"><span class="brand-name">MiTech<b>Shots</b></span><span class="brand-sub">Study guides</span></a>
+    <nav class="mn" id="site-nav" aria-label="Main"><ul class="mn-list"><li class="mn-item" data-sec="learn"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-learn">Learn<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-learn"><ul><li><a href="data-engineering.html">Data Engineering<small>Pipelines, Spark, streaming, lakehouses and warehouses</small></a></li><li><a href="advanced-data-engineering.html">Advanced Data Engineering<small>A complete programme: SQL to GenAI, with tested examples</small></a></li><li><a href="cloud.html">Cloud Platforms<small>AWS and Azure services for data teams</small></a></li><li><a href="data-science.html">Data Science &amp; ML<small>Python, machine learning and deep learning</small></a></li><li><a href="gen-ai.html">Generative AI<small>LLMs, prompting, RAG and AI engineering</small></a></li><li><a href="devops.html">DevOps<small>Git, CI/CD, containers and Kubernetes</small></a></li></ul><a class="mn-all" href="index.html#tracks">All learning tracks <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="courses"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-courses">Courses<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-courses"><ul><li><a href="courses/data-architecture/">Data Architecture, Advanced DE and Agentic AI Masterclass<small>Learn to engineer, think like an architect, build with AI</small></a></li><li><a href="courses/data-architecture/learning-paths/">Learning paths<small>Five role-based paths and a diagnostic</small></a></li><li><a href="courses/data-architecture/practice/">Course practice questions<small>Filter by level, format and topic</small></a></li><li><a href="courses/data-architecture/projects/">Capstone projects<small>Six end-to-end projects</small></a></li><li><a href="courses/data-architecture/progress/">My course progress<small>Saved in this browser</small></a></li></ul><a class="mn-all" href="courses/">All courses <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="roadmaps"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-roadmaps">Roadmaps<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-roadmaps"><ul><li><a href="roadmaps/data-engineer/">Data Engineer</a></li><li><a href="roadmaps/senior-data-engineer/">Senior Data Engineer</a></li><li><a href="roadmaps/lead-data-engineer/">Lead Data Engineer</a></li><li><a href="roadmaps/data-architect/">Data Architect</a></li><li><a href="roadmaps/data-engineering-manager/">Data Engineering Manager</a></li><li><a href="roadmaps/cloud-data-engineer/">Cloud Data Engineer</a></li><li><a href="roadmaps/generative-ai-engineer/">Generative AI Engineer</a></li></ul><a class="mn-all" href="roadmaps/">All 12 roadmaps <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="practice"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-practice">Practice<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-practice"><ul><li><a href="practice/sql-exercises/">SQL playground<small>Write real SQL in the browser, checked against expected results</small></a></li><li><a href="practice/python/exercises/">Python exercises<small>Write functions, run them in the browser against test cases</small></a></li><li><a href="challenges/#archive">Production challenges<small>Debug and design problems from real pipelines</small></a></li><li><a href="challenges/">Daily tech challenge<small>A new problem every day, the same for everyone</small></a></li><li><a href="practice/spark-cluster-sizing/">Spark cluster calculator<small>Size executors and workers from data volume</small></a></li></ul><a class="mn-all" href="practice/">All practice <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="quizzes"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-quizzes">Quizzes<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-quizzes"><ul><li><a href="quizzes/sql/">SQL</a></li><li><a href="quizzes/python/">Python</a></li><li><a href="quizzes/pyspark/">PySpark</a></li><li><a href="quizzes/databricks/">Databricks</a></li><li><a href="quizzes/aws/">AWS</a></li><li><a href="quizzes/kafka/">Kafka</a></li><li><a href="quizzes/airflow/">Airflow</a></li><li><a href="quizzes/data-architecture/">Data architecture</a></li><li><a href="quizzes/generative-ai/">Generative AI</a></li><li><a href="quizzes/mixed/">Mixed technical quiz</a></li></ul><a class="mn-all" href="quizzes/">Quiz centre <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="certifications"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-certifications">Certifications<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-certifications"><ul><li><a href="certifications/aws-solutions-architect-associate/">AWS Solutions Architect Associate<small>SAA-C03</small></a></li><li><a href="certifications/aws-solutions-architect-professional/">AWS Solutions Architect Professional<small>SAP-C03</small></a></li><li><a href="certifications/databricks-data-engineer-associate/">Databricks Data Engineer Associate</a></li><li><a href="certifications/databricks-data-engineer-professional/">Databricks Data Engineer Professional</a></li></ul><a class="mn-all" href="certifications/">Certification centre <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="interview"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-interview">Interview Prep<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-interview"><ul><li><a href="interview-prep.html#technology">By technology</a></li><li><a href="interview-prep.html#roles">By role</a></li><li><a href="interview-prep.html#scenarios">Scenario-based questions</a></li><li><a href="interview-prep.html#troubleshooting">Production troubleshooting</a></li><li><a href="interview-prep.html#design">Architecture and system design</a></li><li><a href="interview-prep.html#mock">Mock interviews</a></li></ul><a class="mn-all" href="interview-prep.html">Interview prep home <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item mn-mob" data-sec="me"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-me">My learning<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-me"><ul><li><a href="my-learning.html">My dashboard</a></li><li><a href="my-learning.html#progress">My learning progress</a></li><li><a href="my-learning.html#bookmarks">My bookmarks</a></li><li><a href="my-learning.html#quizzes">My quiz results</a></li><li><a href="my-learning.html#certifications">My certifications</a></li></ul></div></li></ul></nav>
+    <a class="mn-search" href="index.html#search" aria-label="Search the site" title="Search"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></a><div class="mn-item mn-prof"><button type="button" class="mn-top my-link" aria-expanded="false" aria-controls="mn-profile" aria-label="My learning menu"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/><path d="M9 7h6"/></svg><span>My learning</span><svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-right" id="mn-profile"><ul><li><a href="my-learning.html">My dashboard</a></li><li><a href="my-learning.html#progress">My learning progress</a></li><li><a href="my-learning.html#bookmarks">My bookmarks</a></li><li><a href="my-learning.html#quizzes">My quiz results</a></li><li><a href="my-learning.html#certifications">My certifications</a></li></ul><p class="mn-note">Saved in this browser. Sign in is optional.</p></div></div><button type="button" class="menu-btn mn-burger" aria-expanded="false" aria-controls="site-nav" aria-label="Menu"><svg class="icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+    <div id="mt-user"></div>
+  </div>
+</header>
+
+<main id="main" class="cr cr-chapter">
+  <div class="container">
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="index.html">Home</a><span aria-hidden="true">/</span><a href="courses/">Courses</a><span aria-hidden="true">/</span><a href="courses/data-architecture/">Data Architecture Masterclass</a><span aria-hidden="true">/</span><a href="courses/data-architecture/real-time-cdc/">Module 3</a></nav>
+    <div class="cr-layout">
+      <aside class="cr-toc" aria-label="On this page"><p class="cr-toc-h">On this page</p><ol><li><a href="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#overview">Overview</a></li><li><a href="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#concepts">Concepts</a></li><li><a href="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#diagrams">Diagrams</a></li><li><a href="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#lab">Hands-on lab</a></li><li><a href="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#scenarios">Scenarios</a></li><li><a href="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#practice">Practice questions</a></li><li><a href="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#mistakes">Common mistakes</a></li><li><a href="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#decision">Decision guide</a></li><li><a href="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#assessment">Assessment</a></li><li><a href="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#revision">Revision notes</a></li><li><a href="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#references">References</a></li></ol></aside>
+      <article class="cr-art">
+        <span class="kicker">Module 3 · Real-Time Data Engineering and CDC</span>
+        <h1 class="display cr-h1">Kafka Architecture and Internals</h1>
+        <p class="cr-meta"><span class="cr-lv cr-lv-I">Intermediate</span><span>About 20 min read</span><span>Lab about 45 min</span>
+        <span>3 scenarios</span><span>15 questions</span><span>Updated 2026-12-11</span></p>
+        <p class="cr-banner" role="note"><strong>In technical review.</strong> This chapter is complete and being reviewed before publication. It is not listed in search engines yet.</p>
+        <div class="cr-actions"><button type="button" class="cr-b" id="cr-complete" aria-pressed="false">Mark chapter complete</button>
+        <button type="button" class="cr-b" id="cr-bookmark" aria-pressed="false">Bookmark chapter</button>
+        <a class="cr-b" href="courses/data-architecture/progress/">My progress</a></div>
+        
+<section id="overview" class="cr-s"><h2 class="display">Overview</h2>
+  <p>Most Kafka incidents in data platforms come from a few internal rules: a key always maps to the same partition (until the partition count changes), consumers only see records below the high watermark, retention deletes whole segments, and an acknowledgement means different things for different <code>acks</code> settings.</p><p>This chapter builds those rules into a small Python model you can run and break. The partitioner uses Kafka's own key hash, checked against Kafka's test values, so the partition numbers match a real Java producer.</p>
+  <div class="cr-cols">
+    <div><h3>You will be able to</h3><ul class="cr-list"><li>Explain topics, partitions, offsets and how keys choose partitions.</li><li>Describe how a partition is stored as segments, and how retention and compaction remove data.</li><li>Explain replication, the in-sync replica set and the high watermark.</li><li>Predict which acknowledged records survive a leader failure for acks=1 and acks=all.</li><li>Choose replication, min.insync.replicas and unclean election settings for a durability target.</li></ul></div>
+    <div><h3>Prerequisites</h3><ul class="cr-list"><li>Comfortable with Python.</li><li>Basic idea of a message queue or event log.</li></ul>
+         <h3>Useful for</h3><p>Data Engineer, Streaming Engineer, Data Platform Engineer, Data Architect</p>
+         <h3>What you take away</h3><ul class="cr-list"><li>A tested model of a replicated, segmented partition.</li><li>A failover walkthrough showing exactly which records are lost under acks=1 and kept under acks=all.</li><li>Durability settings you can justify in a design review.</li></ul></div>
+  </div>
+</section><section id="concepts" class="cr-s"><h2 class="display">Concepts</h2><p class="cr-note">Four depths: read as far as you need, or jump to your level.</p><div class="cr-depth" id="concepts-simple"><h3>Simple explanation</h3>
+<p>Kafka is a distributed, append-only log. Producers write records; consumers read them at their own pace.</p>
+<ul>
+<li><strong>Topic</strong>: a named stream, split into <strong>partitions</strong>. Each partition is an ordered log.</li>
+<li><strong>Offset</strong>: a record's position in its partition, assigned on write and never reused. Order is
+guaranteed within a partition, not across partitions.</li>
+<li><strong>Key</strong>: records with the same key go to the same partition (while the partition count stays the
+same), so events for one customer or account stay in order.</li>
+<li><strong>Broker</strong>: a server storing partitions. Each partition has a <strong>leader</strong> replica that
+takes writes and <strong>follower</strong> replicas that copy it.</li>
+<li><strong>Retention</strong>: records are kept for a time or size limit, not deleted when read. Several consumer
+groups can read the same data independently.</li>
+</ul></div><div class="cr-depth" id="concepts-intermediate"><h3>Intermediate</h3>
+<p><strong>Partitioning.</strong> For a record with a key, the Java producer's default partitioner computes
+<code>murmur2(key bytes)</code>, makes it positive and takes it modulo the partition count. Records without a key are
+spread by the sticky partitioner, which fills a batch for one partition before moving on. In the lab, 10,000 keys
+spread almost evenly over 6 partitions (1,633 to 1,707 each), and changing to 8 partitions moves 7,515 of them: adding
+partitions breaks per-key ordering for keys in flight.</p>
+<p><strong>Storage.</strong> A partition is a directory of <strong>segments</strong>. Only the last (active) segment
+is written; when it reaches <code>segment.bytes</code> or <code>segment.ms</code> it is closed and a new one opens.
+Each segment has an offset index and a time index, so a read at an offset or timestamp seeks directly.</p>
+<p><strong>Retention</strong> (<code>cleanup.policy=delete</code>) deletes whole closed segments older than
+<code>retention.ms</code> or beyond <code>retention.bytes</code>. The <strong>log start offset</strong> moves
+forward. A consumer whose committed offset is now below it gets an out-of-range error and restarts according to
+<code>auto.offset.reset</code>: in the lab, a consumer at offset 2 restarts at 4 (earliest) or 10 (latest), skipping
+or missing records either way.</p>
+<p><strong>Compaction</strong> (<code>cleanup.policy=compact</code>) keeps at least the latest record per key in
+closed segments. Offsets are not renumbered, so a compacted log has gaps. A record with a null value is a
+<strong>tombstone</strong>; it is kept for <code>delete.retention.ms</code> so consumers can see the delete, then
+removed.</p></div><div class="cr-depth" id="concepts-advanced"><h3>Advanced</h3>
+<p><strong>Replication.</strong> Each partition has <code>replication.factor</code> replicas. Followers fetch from the
+leader. The <strong>in-sync replica set (ISR)</strong> holds the leader and the followers that have caught up within
+<code>replica.lag.time.max.ms</code>. A follower that stops fetching or falls behind for longer is removed; it rejoins
+once it catches up.</p>
+<p><strong>Log end offset (LEO)</strong> is the next offset a replica will write. The <strong>high watermark
+(HW)</strong> is the lowest LEO in the ISR: every record below it is on every in-sync replica. Consumers read only
+below the HW (with <code>read_committed</code>, only below the last stable offset, which also excludes open
+transactions).</p>
+<p><strong>Acknowledgements.</strong> With <code>acks=0</code> the producer does not wait; with <code>acks=1</code>
+the leader acknowledges after writing its own log; with <code>acks=all</code> it acknowledges once the HW passes the
+record, which is once all ISR members have it. If the ISR has fewer than <code>min.insync.replicas</code> members, an
+<code>acks=all</code> write fails with <code>NotEnoughReplicas</code> instead of being accepted with weaker
+durability.</p>
+<p><strong>Failover.</strong> When a leader fails, the controller chooses a new leader from the ISR and increments
+the <strong>leader epoch</strong>. A returning replica asks the leader where its old epoch ended and truncates
+anything after that (the leader epoch mechanism from KIP-101), so divergent, unreplicated records are discarded. In
+the lab, two <code>acks=1</code> records acknowledged by the old leader are lost; every <code>acks=all</code> record
+survives.</p>
+<p><strong>Unclean leader election</strong> (<code>unclean.leader.election.enable=true</code>) lets an out-of-sync
+replica become leader when no ISR member is available. The partition comes back online, but acknowledged records the
+replica never received are lost: 3 in the lab. With it off (the default), the partition stays offline until an ISR
+member returns.</p></div><div class="cr-depth" id="concepts-architect"><h3>Architect perspective</h3>
+<p><strong>Durability is a set of settings, not one.</strong> A common baseline for data that must not be lost:
+<code>replication.factor=3</code>, <code>min.insync.replicas=2</code>, producer <code>acks=all</code> with idempotence
+on, unclean election off, replicas spread across racks or availability zones (<code>broker.rack</code>). This
+tolerates one broker failure with writes continuing, and two failures without losing acknowledged data (writes stop
+instead).</p>
+<p><strong>Availability against durability.</strong> <code>min.insync.replicas=2</code> with RF=3 means two failed
+replicas stop <code>acks=all</code> writes for that partition. Choosing <code>min.insync.replicas=1</code> keeps
+writes going but allows acknowledged data to exist on one disk only. Unclean election trades data loss for
+availability; enable it only for data that can be lost (some metrics or logs).</p>
+<p><strong>Partition count.</strong> Partitions cap consumer parallelism within a group and spread load across
+brokers, but each adds files, memory, replication traffic and leader elections. Plan the count for expected peak
+throughput and consumers; changing it later remaps keys, so for keyed topics choose it up front or migrate to a new
+topic.</p>
+<p><strong>Metadata.</strong> Kafka 4.0 runs only in KRaft mode: a Raft quorum of controllers stores cluster
+metadata (topics, partitions, ISR, leaders) instead of ZooKeeper. The data path described here is the same.</p>
+<p><strong>Retention as a design choice.</strong> Retention defines how far back you can replay. Set it from recovery
+needs (for example, the longest outage you must recover from by re-reading), and use compacted topics for
+"latest state per key" data such as reference tables and CDC snapshots.</p></div></section><section id="diagrams" class="cr-s"><h2 class="display">Diagrams</h2><figure class="cr-fig" id="diagram-topic-partitions"><div class="cr-svg"><svg viewBox="0 0 640 230" role="img" aria-labelledby="tp-t tp-d" class="dg">
+<title id="tp-t">Topic, partitions and segments</title>
+<desc id="tp-d">A producer sends keyed records. murmur2 of the key modulo the partition count chooses partition 0, 1 or 2. Partition 1 is shown as three segments: two closed segments with base offsets 0 and 4, and an active segment with base offset 8 receiving new writes. The log start offset is at the first segment and the log end offset after the last record.</desc>
+<rect class="dg-box" x="10" y="85" width="100" height="50" rx="4"/>
+<text class="dg-txt" x="22" y="107">producer</text><text class="dg-mut" x="22" y="125">key, value</text>
+<g class="dg-line"><line x1="110" y1="110" x2="160" y2="110"/></g>
+<text class="dg-mut" x="116" y="100">murmur2</text><text class="dg-mut" x="116" y="128">mod N</text>
+<g class="dg-box"><rect x="160" y="30" width="460" height="40" rx="4"/><rect x="160" y="150" width="460" height="40" rx="4"/></g>
+<text class="dg-txt" x="172" y="55">partition 0</text><text class="dg-txt" x="172" y="175">partition 2</text>
+<text class="dg-txt" x="172" y="104">partition 1</text>
+<g class="dg-box"><rect x="260" y="85" width="110" height="40" rx="3"/><rect x="375" y="85" width="110" height="40" rx="3"/></g>
+<rect class="dg-acc" x="490" y="85" width="130" height="40" rx="3"/>
+<g class="dg-mut"><text x="270" y="110">offsets 0-3</text><text x="385" y="110">offsets 4-7</text><text x="500" y="110">8, 9 (active)</text>
+<text x="260" y="142">log start offset</text><text x="520" y="142">LEO = 10</text></g>
+</svg></div><figcaption><strong>A topic, its partitions and segments.</strong> Keys map to partitions; each partition is an ordered log stored as segments. Only the active segment is written; retention deletes the oldest closed segments.</figcaption></figure><figure class="cr-fig" id="diagram-isr-hw"><div class="cr-svg"><svg viewBox="0 0 640 210" role="img" aria-labelledby="ih-t ih-d" class="dg">
+<title id="ih-t">ISR and high watermark</title>
+<desc id="ih-d">Three replicas of one partition. Leader b1 has offsets 0 to 9. Follower b2 has 0 to 7. Follower b3 has 0 to 4 and is outside the ISR. The high watermark is 8, the lowest log end offset among b1 and b2. Offsets 8 and 9 exist only on b1. Consumers read offsets 0 to 7.</desc>
+<g class="dg-txt"><text x="10" y="52">b1 leader</text><text x="10" y="102">b2 follower</text><text x="10" y="152">b3 follower</text></g>
+<g class="dg-acc"><rect x="120" y="35" width="320" height="26" rx="3"/><rect x="120" y="85" width="320" height="26" rx="3"/></g>
+<rect class="dg-warn" x="440" y="35" width="80" height="26" rx="3"/>
+<rect class="dg-box" x="120" y="135" width="200" height="26" rx="3"/>
+<g class="dg-mut"><text x="128" y="53">0-7</text><text x="448" y="53">8-9 acks=1</text><text x="128" y="103">0-7</text>
+<text x="128" y="153">0-4 (out of ISR)</text><text x="530" y="53">LEO 10</text><text x="450" y="103">LEO 8</text>
+<text x="330" y="153">LEO 5</text></g>
+<g class="dg-line"><line x1="440" y1="22" x2="440" y2="175"/></g>
+<text class="dg-txt" x="400" y="195">HW = 8: consumers read 0-7</text>
+</svg></div><figcaption><strong>Replicas, ISR and the high watermark.</strong> From the lab: b3 has fallen out of the ISR, so the HW is the lowest LEO of b1 and b2. The two acks=1 records above the HW are on b1 only.</figcaption></figure><figure class="cr-fig" id="diagram-failover"><div class="cr-svg"><svg viewBox="0 0 640 200" role="img" aria-labelledby="fo-t fo-d" class="dg">
+<title id="fo-t">Records kept after failover</title>
+<desc id="fo-d">Clean election from the ISR: offsets 0 to 7, written with acks all, are kept; offsets 8 and 9, written with acks 1 to the old leader only, are lost. Unclean election to the out-of-sync b3: only offsets 0 to 4 are kept; acknowledged offsets 5 to 7 are lost.</desc>
+<text class="dg-txt" x="10" y="45">clean election (new leader b2)</text>
+<rect class="dg-acc" x="10" y="55" width="400" height="28" rx="3"/><rect class="dg-warn" x="410" y="55" width="100" height="28" rx="3"/>
+<g class="dg-mut"><text x="20" y="74">0-7 kept (acks=all)</text><text x="418" y="74">8-9 lost</text></g>
+<text class="dg-txt" x="10" y="125">unclean election (new leader b3)</text>
+<rect class="dg-acc" x="10" y="135" width="250" height="28" rx="3"/><rect class="dg-warn" x="260" y="135" width="150" height="28" rx="3"/>
+<g class="dg-mut"><text x="20" y="154">0-4 kept</text><text x="268" y="154">5-7 lost, though acked</text></g>
+</svg></div><figcaption><strong>What survives a leader failure.</strong> Clean election keeps every acks=all record. acks=1 records the followers had not fetched are lost. Unclean election can lose acks=all records too.</figcaption></figure></section>
+<section id="lab" class="cr-s"><h2 class="display">Hands-on lab</h2>
+  <p class="cr-lab-meta"><span>About 45 minutes</span><span>Apache Kafka 3.x and 4.x semantics (KRaft metadata; acks=all and idempotence on by default since 3.0). Lab tested with Python 3.10; it models Kafka and does not need a broker.</span></p>
+  <p><strong>Goal:</strong> Run a model of a replicated Kafka partition and observe partitioning, retention, compaction, the high watermark, and what survives a leader failure.</p>
+  <h3>Setup</h3><p>Python 3.9 or later. No Kafka, Docker or Java needed. Three files: <code>murmur2.py</code> (Kafka's key hash), <code>kafka_model.py</code> (the partition model) and <code>log_lab.py</code> (the walkthrough).</p>
+  <h3>Steps</h3><ol class="cr-list"><li><strong>Read <code>kafka_model.py</code>.</strong> Find where offsets are assigned, where segments roll, and how <code>replicate</code> computes the high watermark.</li><li><strong>Run</strong> <code>python log_lab.py</code>.</li><li><strong>Section 1:</strong> note which partition each customer's events go to, and how many keys move when the partition count changes.</li><li><strong>Sections 2 and 3:</strong> explain the new log start offset, and why offsets 6 to 9 survive compaction.</li><li><strong>Sections 4 to 6:</strong> before reading the output, predict which records survive each failure. Then run the tests: <code>python -m unittest test_kafka_model.py</code>.</li></ol>
+  <h3>Code</h3>
+  <p class="cr-note">Labels: <strong>Tested</strong> code is run by the course test suite and the output shown is the
+  recorded output; <strong>Illustrative</strong> code shows a pattern to adapt.</p>
+  <figure class="cr-codefig"><figcaption class="cr-code-h"><span>murmur2.py</span><span class="cr-file">murmur2.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Kafka&#x27;s default partitioner hash (murmur2), ported from org.apache.kafka.common.utils.Utils.murmur2.
+
+partition_for(key) is the partition the Java producer&#x27;s default partitioner chooses for a non-null key:
+toPositive(murmur2(key bytes)) % number of partitions.
+&quot;&quot;&quot;
+
+
+def _i32(x: int) -&gt; int:
+    x &amp;= 0xFFFFFFFF
+    return x - (1 &lt;&lt; 32) if x &amp; 0x80000000 else x
+
+
+def murmur2(data: bytes) -&gt; int:
+    &quot;&quot;&quot;32-bit murmur2 with Kafka&#x27;s seed, as a signed int (same value Java returns).&quot;&quot;&quot;
+    length = len(data)
+    seed = 0x9747B28C
+    m = 0x5BD1E995
+    r = 24
+    h = (seed ^ length) &amp; 0xFFFFFFFF
+    length4 = length // 4
+    for i in range(length4):
+        i4 = i * 4
+        k = (data[i4] &amp; 0xFF) | ((data[i4 + 1] &amp; 0xFF) &lt;&lt; 8) | ((data[i4 + 2] &amp; 0xFF) &lt;&lt; 16) | \
+            ((data[i4 + 3] &amp; 0xFF) &lt;&lt; 24)
+        k = (k * m) &amp; 0xFFFFFFFF
+        k ^= k &gt;&gt; r                      # unsigned shift on a 32-bit value
+        k = (k * m) &amp; 0xFFFFFFFF
+        h = (h * m) &amp; 0xFFFFFFFF
+        h ^= k
+    rest = length % 4
+    tail = length &amp; ~3
+    if rest == 3:
+        h ^= (data[tail + 2] &amp; 0xFF) &lt;&lt; 16
+    if rest &gt;= 2:
+        h ^= (data[tail + 1] &amp; 0xFF) &lt;&lt; 8
+    if rest &gt;= 1:
+        h ^= data[tail] &amp; 0xFF
+        h = (h * m) &amp; 0xFFFFFFFF
+    h ^= h &gt;&gt; 13
+    h = (h * m) &amp; 0xFFFFFFFF
+    h ^= h &gt;&gt; 15
+    return _i32(h)
+
+
+def to_positive(n: int) -&gt; int:
+    return n &amp; 0x7FFFFFFF
+
+
+def partition_for(key: str, partitions: int) -&gt; int:
+    return to_positive(murmur2(key.encode(&quot;utf-8&quot;))) % partitions</code></pre></div></figure><figure class="cr-codefig"><figcaption class="cr-code-h"><span>kafka_model.py</span><span class="cr-file">kafka_model.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;A small, deterministic model of a Kafka topic partition: an append-only log split into segments, retention,
+compaction, and replication with an in-sync replica set (ISR) and a high watermark.
+
+It is a teaching model, not Kafka. It keeps the rules that explain Kafka&#x27;s behaviour (which records a consumer may
+read, which acknowledged records survive a leader failure) and leaves out networking, timing and the file format.
+Segment size is counted in records instead of bytes, and &quot;rounds&quot; stand in for replica.lag.time.max.ms.
+&quot;&quot;&quot;
+from dataclasses import dataclass, field
+from typing import List, Optional
+
+
+@dataclass
+class Record:
+    offset: int
+    key: Optional[str]
+    value: Optional[str]          # None is a tombstone (delete marker) in a compacted topic
+
+
+class OffsetOutOfRange(Exception):
+    pass
+
+
+class NotEnoughReplicas(Exception):
+    pass
+
+
+class Log:
+    &quot;&quot;&quot;One replica&#x27;s copy of a partition. Offsets are assigned on append and never reused.&quot;&quot;&quot;
+
+    def __init__(self, segment_records: int = 4):
+        self.segment_records = segment_records
+        self.segments: List[List[Record]] = [[]]
+        self.next_offset = 0                          # the log end offset (LEO)
+
+    # --- writing -------------------------------------------------------------------------------------------
+    def append(self, key, value) -&gt; int:
+        if len(self.segments[-1]) &gt;= self.segment_records:
+            self.segments.append([])                  # roll: the full segment is closed, a new active one opens
+        off = self.next_offset
+        self.segments[-1].append(Record(off, key, value))
+        self.next_offset += 1
+        return off
+
+    def append_record(self, r: Record):               # followers copy records with the leader&#x27;s offsets
+        if len(self.segments[-1]) &gt;= self.segment_records:
+            self.segments.append([])
+        self.segments[-1].append(Record(r.offset, r.key, r.value))
+        self.next_offset = r.offset + 1
+
+    def truncate_to(self, offset: int):
+        &quot;&quot;&quot;Drop every record at or above offset (a returning replica doing this to match the new leader).&quot;&quot;&quot;
+        self.segments = [[r for r in s if r.offset &lt; offset] for s in self.segments]
+        self.segments = [s for s in self.segments if s] or [[]]
+        self.next_offset = offset
+
+    # --- reading -------------------------------------------------------------------------------------------
+    @property
+    def log_start_offset(self) -&gt; int:
+        for s in self.segments:
+            if s:
+                return s[0].offset
+        return self.next_offset
+
+    def records(self) -&gt; List[Record]:
+        return [r for s in self.segments for r in s]
+
+    def read(self, offset: int, max_records: int = 100, upto: Optional[int] = None) -&gt; List[Record]:
+        if offset &lt; self.log_start_offset or offset &gt; self.next_offset:
+            raise OffsetOutOfRange(f&#x27;offset {offset} outside [{self.log_start_offset}, {self.next_offset}]&#x27;)
+        end = self.next_offset if upto is None else upto
+        return [r for r in self.records() if offset &lt;= r.offset &lt; end][:max_records]
+
+    def segment_bases(self) -&gt; List[int]:
+        return [s[0].offset for s in self.segments if s]
+
+    # --- cleanup -------------------------------------------------------------------------------------------
+    def apply_retention(self, max_segments: int) -&gt; int:
+        &quot;&quot;&quot;Delete whole closed segments, oldest first, until at most max_segments remain. Returns records deleted.&quot;&quot;&quot;
+        deleted = 0
+        while len(self.segments) &gt; max_segments and len(self.segments) &gt; 1:
+            deleted += len(self.segments.pop(0))
+        return deleted
+
+    def compact(self, remove_tombstones: bool = False) -&gt; int:
+        &quot;&quot;&quot;Keep only the latest record per key in closed segments; the active (last) segment is not cleaned.
+        Offsets are kept, so a compacted log has gaps. Returns records removed.&quot;&quot;&quot;
+        latest = {}
+        for r in self.records():
+            latest[r.key] = r.offset
+        removed = 0
+        for i, seg in enumerate(self.segments[:-1]):
+            keep = [r for r in seg if latest[r.key] == r.offset and not (remove_tombstones and r.value is None)]
+            removed += len(seg) - len(keep)
+            self.segments[i] = keep
+        self.segments = [s for s in self.segments[:-1] if s] + [self.segments[-1]]
+        return removed
+
+
+@dataclass
+class Replica:
+    broker: str
+    log: Log = field(default_factory=Log)
+    alive: bool = True
+    fetching: bool = True
+    lag_rounds: int = 0
+    epoch: int = 0                # the leader epoch this replica last followed
+
+
+class Partition:
+    &quot;&quot;&quot;A replicated partition. The leader takes writes; followers fetch; the high watermark (HW) is the lowest
+    log end offset in the ISR, and consumers may only read below it.&quot;&quot;&quot;
+
+    def __init__(self, brokers, min_insync: int = 2, max_lag_rounds: int = 2, unclean_election: bool = False):
+        self.replicas = {b: Replica(b) for b in brokers}
+        self.leader = brokers[0]
+        self.isr = list(brokers)
+        self.min_insync = min_insync
+        self.max_lag_rounds = max_lag_rounds
+        self.unclean_election = unclean_election
+        self.hw = 0
+        self.epoch = 0
+        self.epoch_start = {0: 0}     # leader epoch -&gt; first offset written in it
+
+    def produce(self, records, acks=&#x27;all&#x27;) -&gt; List[int]:
+        if acks == &#x27;all&#x27; and len(self.isr) &lt; self.min_insync:
+            raise NotEnoughReplicas(f&#x27;ISR {self.isr} has {len(self.isr)} replicas, min.insync.replicas is &#x27;
+                                    f&#x27;{self.min_insync}&#x27;)
+        leader = self.replicas[self.leader].log
+        offsets = [leader.append(k, v) for k, v in records]
+        self.hw = min(self.replicas[b].log.next_offset for b in self.isr)
+        if acks == &#x27;all&#x27;:
+            # the producer&#x27;s request waits until the HW covers its records: every ISR member has them, or a
+            # follower that cannot keep up has been removed from the ISR
+            for _ in range(self.max_lag_rounds + 1):
+                self.replicate()
+                if self.hw &gt; offsets[-1]:
+                    break
+            else:
+                raise TimeoutError(&#x27;request timed out before the records were replicated&#x27;)
+        return offsets
+
+    def replicate(self):
+        &quot;&quot;&quot;One fetch round: live, fetching followers copy what they lack; laggards leave the ISR.&quot;&quot;&quot;
+        leader = self.replicas[self.leader]
+        for b, rep in self.replicas.items():
+            if b == self.leader or not rep.alive:
+                continue
+            if rep.fetching:
+                for r in leader.log.read(rep.log.next_offset):
+                    rep.log.append_record(r)
+                rep.lag_rounds = 0
+                if b not in self.isr and rep.log.next_offset == leader.log.next_offset:
+                    self.isr.append(b)               # caught up: rejoins the ISR
+            elif rep.log.next_offset &lt; leader.log.next_offset:
+                rep.lag_rounds += 1
+                if rep.lag_rounds &gt;= self.max_lag_rounds and b in self.isr:
+                    self.isr.remove(b)
+        self.hw = min(self.replicas[b].log.next_offset for b in self.isr)
+
+    def consumer_read(self, offset: int) -&gt; List[Record]:
+        return self.replicas[self.leader].log.read(offset, upto=self.hw)
+
+    def fail(self, broker: str) -&gt; str:
+        &quot;&quot;&quot;Broker crashes. If it led, elect a new leader. Returns the new leader.&quot;&quot;&quot;
+        self.replicas[broker].alive = False
+        if broker in self.isr:
+            self.isr.remove(broker)
+        if broker != self.leader:
+            return self.leader
+        candidates = [b for b in self.isr if self.replicas[b].alive]
+        if not candidates and self.unclean_election:
+            candidates = [b for b, r in self.replicas.items() if r.alive]     # out-of-sync replicas allowed
+        if not candidates:
+            raise RuntimeError(&#x27;partition offline: no eligible replica&#x27;)
+        self.leader = candidates[0]
+        self.epoch += 1
+        self.epoch_start[self.epoch] = self.replicas[self.leader].log.next_offset
+        for r in self.replicas.values():
+            if r.alive:
+                r.epoch = self.epoch
+        if self.leader not in self.isr:
+            self.isr = [self.leader]
+        new_leo = self.replicas[self.leader].log.next_offset
+        for b in self.isr:                            # the ISR now follows the new leader&#x27;s log
+            self.replicas[b].log.truncate_to(min(self.replicas[b].log.next_offset, new_leo))
+        self.hw = min(self.replicas[b].log.next_offset for b in self.isr)
+        return self.leader
+
+    def restart(self, broker: str):
+        &quot;&quot;&quot;A failed broker returns as a follower. It asks the leader where its last epoch ended (the start of the
+        next epoch), truncates anything after that, then fetches from the leader.&quot;&quot;&quot;
+        rep = self.replicas[broker]
+        rep.alive, rep.fetching = True, True
+        if rep.epoch &lt; self.epoch:
+            rep.log.truncate_to(min(rep.log.next_offset, self.epoch_start[rep.epoch + 1]))
+            rep.epoch = self.epoch
+        self.replicate()</code></pre></div></figure><figure class="cr-codefig"><figcaption class="cr-code-h"><span>log_lab.py</span><span class="cr-file">log_lab.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Kafka internals lab: partitioning, offsets, segments, retention, compaction, replication and failover.
+
+    python log_lab.py
+
+Pure Python, no Kafka needed. murmur2.py is Kafka&#x27;s own key hash, ported and checked against Kafka&#x27;s test values;
+kafka_model.py is a small model of one partition (see its docstring for what it leaves out).
+&quot;&quot;&quot;
+from kafka_model import Log, NotEnoughReplicas, OffsetOutOfRange, Partition
+from murmur2 import partition_for
+
+
+def section(title):
+    print(f&#x27;\n== {title} ==&#x27;)
+
+
+def partitioning():
+    section(&#x27;1. Keys to partitions (default partitioner, 6 partitions)&#x27;)
+    events = [(&#x27;customer-17&#x27;, &#x27;login&#x27;), (&#x27;customer-42&#x27;, &#x27;add-card&#x27;), (&#x27;customer-17&#x27;, &#x27;pay 20&#x27;),
+              (&#x27;customer-99&#x27;, &#x27;login&#x27;), (&#x27;customer-42&#x27;, &#x27;pay 75&#x27;), (&#x27;customer-17&#x27;, &#x27;logout&#x27;)]
+    logs = {}
+    for key, value in events:
+        p = partition_for(key, 6)
+        logs.setdefault(p, Log()).append(key, value)
+    for p in sorted(logs):
+        print(f&#x27;partition {p}: &#x27; + &#x27;, &#x27;.join(f&#x27;{r.offset}:{r.key}={r.value}&#x27; for r in logs[p].records()))
+    keys = [f&#x27;customer-{i}&#x27; for i in range(10_000)]
+    sizes = [0] * 6
+    for k in keys:
+        sizes[partition_for(k, 6)] += 1
+    print(f&#x27;10,000 keys over 6 partitions: {sizes}&#x27;)
+    moved = sum(partition_for(k, 6) != partition_for(k, 8) for k in keys)
+    print(f&#x27;keys that change partition when 6 partitions become 8: {moved:,} of 10,000&#x27;)
+
+
+def segments_and_retention():
+    section(&#x27;2. Segments, offsets and retention&#x27;)
+    log = Log(segment_records=4)
+    for i in range(10):
+        log.append(f&#x27;k{i % 3}&#x27;, f&#x27;v{i}&#x27;)
+    print(f&#x27;log end offset {log.next_offset}; segment base offsets {log.segment_bases()}; &#x27;
+          f&#x27;log start offset {log.log_start_offset}&#x27;)
+    deleted = log.apply_retention(max_segments=2)
+    print(f&#x27;retention keeps 2 segments: deleted {deleted} records; log start offset now {log.log_start_offset}&#x27;)
+    try:
+        log.read(2)
+    except OffsetOutOfRange as e:
+        print(f&#x27;consumer at committed offset 2: OffsetOutOfRange ({e})&#x27;)
+        print(f&#x27;  auto.offset.reset=earliest restarts at {log.log_start_offset}; latest at {log.next_offset}&#x27;)
+
+
+def compaction():
+    section(&#x27;3. Compaction (cleanup.policy=compact)&#x27;)
+    log = Log(segment_records=4)
+    for key, value in [(&#x27;acct-1&#x27;, &#x27;open&#x27;), (&#x27;acct-2&#x27;, &#x27;open&#x27;), (&#x27;acct-1&#x27;, &#x27;gold&#x27;), (&#x27;acct-3&#x27;, &#x27;open&#x27;),
+                       (&#x27;acct-2&#x27;, &#x27;frozen&#x27;), (&#x27;acct-1&#x27;, &#x27;platinum&#x27;), (&#x27;acct-3&#x27;, None), (&#x27;acct-2&#x27;, &#x27;open&#x27;),
+                       (&#x27;acct-4&#x27;, &#x27;open&#x27;), (&#x27;acct-1&#x27;, &#x27;closed&#x27;)]:
+        log.append(key, value)
+    show = lambda: &#x27;, &#x27;.join(f&#x27;{r.offset}:{r.key}={r.value or &quot;&lt;tombstone&gt;&quot;}&#x27; for r in log.records())
+    print(f&#x27;before: {show()}&#x27;)
+    removed = log.compact()
+    print(f&#x27;after compaction ({removed} removed): {show()}&#x27;)
+    print(&#x27;  the active segment (offsets 8-9) is not cleaned; offsets keep their gaps&#x27;)
+    removed = log.compact(remove_tombstones=True)
+    print(f&#x27;after delete.retention.ms ({removed} removed): {show()}&#x27;)
+
+
+def replication():
+    section(&#x27;4. Replication, ISR and high watermark (3 replicas, min.insync.replicas=2)&#x27;)
+    p = Partition([&#x27;b1&#x27;, &#x27;b2&#x27;, &#x27;b3&#x27;], min_insync=2)
+    state = lambda: (f&#x27;leader={p.leader} epoch={p.epoch} ISR={p.isr} HW={p.hw} LEO=&#x27; +
+                     str({b: r.log.next_offset for b, r in p.replicas.items() if r.alive}))
+    p.produce([(f&#x27;tx-{i}&#x27;, &#x27;ok&#x27;) for i in range(5)], acks=&#x27;all&#x27;)
+    print(f&#x27;5 records acks=all            {state()}&#x27;)
+    p.replicas[&#x27;b3&#x27;].fetching = False                 # b3 stalls (for example a long GC pause or a slow disk)
+    p.produce([(f&#x27;tx-{i}&#x27;, &#x27;ok&#x27;) for i in range(5, 6)], acks=&#x27;all&#x27;)
+    print(f&#x27;b3 stalls; 1 acks=all waits until b3 leaves the ISR  {state()}&#x27;)
+    p.produce([(f&#x27;tx-{i}&#x27;, &#x27;ok&#x27;) for i in range(6, 8)], acks=&#x27;all&#x27;)
+    print(f&#x27;2 more acks=all               {state()}&#x27;)
+    acked_1 = p.produce([(f&#x27;tx-{i}&#x27;, &#x27;ok&#x27;) for i in range(8, 10)], acks=&#x27;1&#x27;)
+    print(f&#x27;2 records acks=1 (acked at {acked_1})  {state()}&#x27;)
+    print(f&#x27;consumer reads from 0: {len(p.consumer_read(0))} records (only below the HW)&#x27;)
+
+    section(&#x27;5. Leader b1 fails before followers fetch&#x27;)
+    new = p.fail(&#x27;b1&#x27;)
+    print(f&#x27;clean election from ISR -&gt; {new}   {state()}&#x27;)
+    print(&#x27;acks=all records 0-7 survive; acks=1 records 8-9 were acknowledged but are gone&#x27;)
+    try:
+        p.produce([(&#x27;tx-10&#x27;, &#x27;ok&#x27;)], acks=&#x27;all&#x27;)
+    except NotEnoughReplicas as e:
+        print(f&#x27;acks=all now rejected: NotEnoughReplicas ({e})&#x27;)
+    p.produce([(&#x27;tx-10&#x27;, &#x27;ok&#x27;)], acks=&#x27;1&#x27;)
+    print(f&#x27;acks=1 still accepted        {state()}&#x27;)
+    p.replicas[&#x27;b3&#x27;].fetching = True
+    p.replicate()
+    print(f&#x27;b3 catches up and rejoins    {state()}&#x27;)
+    p.restart(&#x27;b1&#x27;)
+    print(f&#x27;b1 returns, truncates, fetches {state()}&#x27;)
+    print(f&#x27;b1 offset 8 now holds {p.replicas[&quot;b1&quot;].log.records()[8].key} (its unreplicated tx-8 and tx-9 were truncated)&#x27;)
+
+
+def unclean():
+    section(&#x27;6. Unclean leader election&#x27;)
+    for allow in (False, True):
+        p = Partition([&#x27;b1&#x27;, &#x27;b2&#x27;, &#x27;b3&#x27;], min_insync=2, unclean_election=allow)
+        p.produce([(f&#x27;tx-{i}&#x27;, &#x27;ok&#x27;) for i in range(5)], acks=&#x27;all&#x27;)
+        p.replicas[&#x27;b3&#x27;].fetching = False
+        p.produce([(f&#x27;tx-{i}&#x27;, &#x27;ok&#x27;) for i in range(5, 8)], acks=&#x27;all&#x27;)
+        acked = p.hw
+        p.fail(&#x27;b2&#x27;)
+        try:
+            p.fail(&#x27;b1&#x27;)
+            print(f&#x27;unclean.leader.election.enable={str(allow).lower()}: leader {p.leader}, &#x27;
+                  f&#x27;LEO {p.replicas[p.leader].log.next_offset}; acknowledged records lost: &#x27;
+                  f&#x27;{acked - p.replicas[p.leader].log.next_offset}&#x27;)
+        except RuntimeError as e:
+            print(f&#x27;unclean.leader.election.enable={str(allow).lower()}: {e} (no acknowledged data lost)&#x27;)
+
+
+if __name__ == &#x27;__main__&#x27;:
+    partitioning()
+    segments_and_retention()
+    compaction()
+    replication()
+    unclean()</code></pre></div><div class="cr-out"><div class="cr-code-h"><span>Recorded output</span></div><pre><code>
+== 1. Keys to partitions (default partitioner, 6 partitions) ==
+partition 3: 0:customer-42=add-card, 1:customer-42=pay 75
+partition 4: 0:customer-17=login, 1:customer-17=pay 20, 2:customer-99=login, 3:customer-17=logout
+10,000 keys over 6 partitions: [1689, 1661, 1633, 1673, 1707, 1637]
+keys that change partition when 6 partitions become 8: 7,515 of 10,000
+
+== 2. Segments, offsets and retention ==
+log end offset 10; segment base offsets [0, 4, 8]; log start offset 0
+retention keeps 2 segments: deleted 4 records; log start offset now 4
+consumer at committed offset 2: OffsetOutOfRange (offset 2 outside [4, 10])
+  auto.offset.reset=earliest restarts at 4; latest at 10
+
+== 3. Compaction (cleanup.policy=compact) ==
+before: 0:acct-1=open, 1:acct-2=open, 2:acct-1=gold, 3:acct-3=open, 4:acct-2=frozen, 5:acct-1=platinum, 6:acct-3=&lt;tombstone&gt;, 7:acct-2=open, 8:acct-4=open, 9:acct-1=closed
+after compaction (6 removed): 6:acct-3=&lt;tombstone&gt;, 7:acct-2=open, 8:acct-4=open, 9:acct-1=closed
+  the active segment (offsets 8-9) is not cleaned; offsets keep their gaps
+after delete.retention.ms (1 removed): 7:acct-2=open, 8:acct-4=open, 9:acct-1=closed
+
+== 4. Replication, ISR and high watermark (3 replicas, min.insync.replicas=2) ==
+5 records acks=all            leader=b1 epoch=0 ISR=[&#x27;b1&#x27;, &#x27;b2&#x27;, &#x27;b3&#x27;] HW=5 LEO={&#x27;b1&#x27;: 5, &#x27;b2&#x27;: 5, &#x27;b3&#x27;: 5}
+b3 stalls; 1 acks=all waits until b3 leaves the ISR  leader=b1 epoch=0 ISR=[&#x27;b1&#x27;, &#x27;b2&#x27;] HW=6 LEO={&#x27;b1&#x27;: 6, &#x27;b2&#x27;: 6, &#x27;b3&#x27;: 5}
+2 more acks=all               leader=b1 epoch=0 ISR=[&#x27;b1&#x27;, &#x27;b2&#x27;] HW=8 LEO={&#x27;b1&#x27;: 8, &#x27;b2&#x27;: 8, &#x27;b3&#x27;: 5}
+2 records acks=1 (acked at [8, 9])  leader=b1 epoch=0 ISR=[&#x27;b1&#x27;, &#x27;b2&#x27;] HW=8 LEO={&#x27;b1&#x27;: 10, &#x27;b2&#x27;: 8, &#x27;b3&#x27;: 5}
+consumer reads from 0: 8 records (only below the HW)
+
+== 5. Leader b1 fails before followers fetch ==
+clean election from ISR -&gt; b2   leader=b2 epoch=1 ISR=[&#x27;b2&#x27;] HW=8 LEO={&#x27;b2&#x27;: 8, &#x27;b3&#x27;: 5}
+acks=all records 0-7 survive; acks=1 records 8-9 were acknowledged but are gone
+acks=all now rejected: NotEnoughReplicas (ISR [&#x27;b2&#x27;] has 1 replicas, min.insync.replicas is 2)
+acks=1 still accepted        leader=b2 epoch=1 ISR=[&#x27;b2&#x27;] HW=9 LEO={&#x27;b2&#x27;: 9, &#x27;b3&#x27;: 5}
+b3 catches up and rejoins    leader=b2 epoch=1 ISR=[&#x27;b2&#x27;, &#x27;b3&#x27;] HW=9 LEO={&#x27;b2&#x27;: 9, &#x27;b3&#x27;: 9}
+b1 returns, truncates, fetches leader=b2 epoch=1 ISR=[&#x27;b2&#x27;, &#x27;b3&#x27;, &#x27;b1&#x27;] HW=9 LEO={&#x27;b1&#x27;: 9, &#x27;b2&#x27;: 9, &#x27;b3&#x27;: 9}
+b1 offset 8 now holds tx-10 (its unreplicated tx-8 and tx-9 were truncated)
+
+== 6. Unclean leader election ==
+unclean.leader.election.enable=false: partition offline: no eligible replica (no acknowledged data lost)
+unclean.leader.election.enable=true: leader b3, LEO 5; acknowledged records lost: 3</code></pre></div></figure><figure class="cr-codefig"><figcaption class="cr-code-h"><span>test_kafka_model.py</span><span class="cr-file">test_kafka_model.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Tests for murmur2.py and kafka_model.py.  Run: python -m unittest test_kafka_model.py&quot;&quot;&quot;
+import unittest
+
+from kafka_model import Log, NotEnoughReplicas, OffsetOutOfRange, Partition
+from murmur2 import murmur2, partition_for
+
+
+class Murmur2Tests(unittest.TestCase):
+    def test_matches_kafka_reference_values(self):
+        # values from Kafka&#x27;s UtilsTest.testMurmur2
+        cases = {&#x27;21&#x27;: -973932308, &#x27;foobar&#x27;: -790332482, &#x27;a-little-bit-long-string&#x27;: -985981536,
+                 &#x27;a-little-bit-longer-string&#x27;: -1486304829,
+                 &#x27;lkjh234lh9fiuh90y23oiuhsafujhadof229phr9h19h89h8&#x27;: -58897971, &#x27;abc&#x27;: 479470107}
+        for k, v in cases.items():
+            self.assertEqual(murmur2(k.encode()), v, k)
+
+    def test_same_key_same_partition(self):
+        self.assertEqual(partition_for(&#x27;customer-17&#x27;, 6), partition_for(&#x27;customer-17&#x27;, 6))
+        self.assertTrue(all(0 &lt;= partition_for(f&#x27;k{i}&#x27;, 6) &lt; 6 for i in range(1000)))
+
+
+class LogTests(unittest.TestCase):
+    def test_offsets_and_segments(self):
+        log = Log(segment_records=4)
+        offs = [log.append(&#x27;k&#x27;, str(i)) for i in range(10)]
+        self.assertEqual(offs, list(range(10)))
+        self.assertEqual(log.segment_bases(), [0, 4, 8])
+
+    def test_retention_moves_log_start(self):
+        log = Log(segment_records=4)
+        for i in range(10):
+            log.append(&#x27;k&#x27;, str(i))
+        self.assertEqual(log.apply_retention(2), 4)
+        self.assertEqual(log.log_start_offset, 4)
+        with self.assertRaises(OffsetOutOfRange):
+            log.read(2)
+
+    def test_compaction_keeps_latest_and_offsets(self):
+        log = Log(segment_records=4)
+        for k, v in [(&#x27;a&#x27;, &#x27;1&#x27;), (&#x27;b&#x27;, &#x27;1&#x27;), (&#x27;a&#x27;, &#x27;2&#x27;), (&#x27;b&#x27;, None), (&#x27;c&#x27;, &#x27;1&#x27;), (&#x27;a&#x27;, &#x27;3&#x27;)]:
+            log.append(k, v)
+        log.append(&#x27;d&#x27;, &#x27;1&#x27;)
+        log.append(&#x27;e&#x27;, &#x27;1&#x27;)                       # segments 0-3 and 4-7 are closed; offset 8 is active
+        log.append(&#x27;f&#x27;, &#x27;1&#x27;)
+        log.compact()
+        kept = {(r.offset, r.key) for r in log.records()}
+        self.assertNotIn((0, &#x27;a&#x27;), kept)
+        self.assertIn((5, &#x27;a&#x27;), kept)
+        self.assertIn((3, &#x27;b&#x27;), kept)              # tombstone kept until delete.retention.ms
+        log.compact(remove_tombstones=True)
+        self.assertNotIn((3, &#x27;b&#x27;), {(r.offset, r.key) for r in log.records()})
+
+
+class ReplicationTests(unittest.TestCase):
+    def setUp(self):
+        self.p = Partition([&#x27;b1&#x27;, &#x27;b2&#x27;, &#x27;b3&#x27;], min_insync=2)
+        self.p.produce([(&#x27;k&#x27;, str(i)) for i in range(5)], acks=&#x27;all&#x27;)
+
+    def test_hw_is_min_isr_leo(self):
+        self.assertEqual(self.p.hw, 5)
+        self.p.replicas[&#x27;b2&#x27;].fetching = False
+        self.p.replicas[&#x27;b3&#x27;].fetching = False
+        self.p.produce([(&#x27;k&#x27;, &#x27;x&#x27;)], acks=&#x27;1&#x27;)
+        self.assertEqual(self.p.hw, 5)
+        self.assertEqual(len(self.p.consumer_read(0)), 5)
+
+    def test_lagging_follower_leaves_isr(self):
+        self.p.replicas[&#x27;b3&#x27;].fetching = False
+        self.p.produce([(&#x27;k&#x27;, &#x27;x&#x27;)], acks=&#x27;all&#x27;)
+        self.assertEqual(self.p.isr, [&#x27;b1&#x27;, &#x27;b2&#x27;])
+        self.assertEqual(self.p.hw, 6)
+
+    def test_acks_all_survives_clean_failover_acks_1_does_not(self):
+        self.p.produce([(&#x27;k&#x27;, &#x27;all&#x27;)], acks=&#x27;all&#x27;)
+        self.p.replicas[&#x27;b2&#x27;].fetching = self.p.replicas[&#x27;b3&#x27;].fetching = False
+        self.p.produce([(&#x27;k&#x27;, &#x27;one&#x27;)], acks=&#x27;1&#x27;)
+        self.p.fail(&#x27;b1&#x27;)
+        values = [r.value for r in self.p.replicas[self.p.leader].log.records()]
+        self.assertIn(&#x27;all&#x27;, values)
+        self.assertNotIn(&#x27;one&#x27;, values)
+
+    def test_min_insync_rejects_acks_all(self):
+        self.p.fail(&#x27;b2&#x27;)
+        self.p.fail(&#x27;b3&#x27;)
+        with self.assertRaises(NotEnoughReplicas):
+            self.p.produce([(&#x27;k&#x27;, &#x27;x&#x27;)], acks=&#x27;all&#x27;)
+
+    def test_returning_leader_truncates_by_epoch(self):
+        self.p.replicas[&#x27;b2&#x27;].fetching = self.p.replicas[&#x27;b3&#x27;].fetching = False
+        self.p.produce([(&#x27;k&#x27;, &#x27;lost&#x27;)], acks=&#x27;1&#x27;)
+        self.p.fail(&#x27;b1&#x27;)
+        self.p.replicas[&#x27;b3&#x27;].fetching = True
+        self.p.produce([(&#x27;k&#x27;, &#x27;new&#x27;)], acks=&#x27;all&#x27;)
+        self.p.restart(&#x27;b1&#x27;)
+        self.assertEqual([r.value for r in self.p.replicas[&#x27;b1&#x27;].log.records()],
+                         [r.value for r in self.p.replicas[self.p.leader].log.records()])
+
+    def test_unclean_election_loses_acknowledged_data(self):
+        for allow in (False, True):
+            p = Partition([&#x27;b1&#x27;, &#x27;b2&#x27;, &#x27;b3&#x27;], unclean_election=allow)
+            p.produce([(&#x27;k&#x27;, str(i)) for i in range(5)], acks=&#x27;all&#x27;)
+            p.replicas[&#x27;b3&#x27;].fetching = False
+            p.produce([(&#x27;k&#x27;, &#x27;x&#x27;)] * 3, acks=&#x27;all&#x27;)
+            p.fail(&#x27;b2&#x27;)
+            if allow:
+                p.fail(&#x27;b1&#x27;)
+                self.assertEqual(p.replicas[p.leader].log.next_offset, 5)
+            else:
+                with self.assertRaises(RuntimeError):
+                    p.fail(&#x27;b1&#x27;)
+
+
+if __name__ == &#x27;__main__&#x27;:
+    unittest.main()</code></pre></div></figure>
+  <h3>Check your results</h3><ul>
+<li>All events for <code>customer-17</code> are in one partition, in order.</li>
+<li>Changing 6 partitions to 8 moves 7,515 of 10,000 keys.</li>
+<li>After retention the log start offset is 4; a consumer at offset 2 is out of range.</li>
+<li>Compaction leaves offsets 6 (a tombstone), 7, 8 and 9; removing tombstones leaves 7, 8 and 9.</li>
+<li>Before the failure the HW is 8 while the leader's LEO is 10; after clean failover, offsets 0 to 7 remain.</li>
+<li>With unclean election, 3 acknowledged records are lost.</li>
+</ul>
+  <h3>Go further</h3><ul>
+<li>Set <code>min_insync=1</code> and repeat section 5: which writes are now accepted, and what is the risk?</li>
+<li>Add <code>acks=0</code>: the producer does not learn the offset at all.</li>
+<li>Add a <code>retention_ms</code> policy using record timestamps instead of a segment count.</li>
+</ul>
+</section><section id="scenarios" class="cr-s"><h2 class="display">Production scenarios</h2><p class="cr-note">Simulated scenarios: realistic and built from common failure patterns, but not accounts of a specific organisation. Figures in them are illustrative.</p><details class="cr-scn" id="sc-acks-one" open><summary><span class="cr-sim">Simulated scenario</span><strong>Payments lost after a broker restart</strong><small>Payments · Incident</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>A payment events topic fed a ledger. After a broker was restarted for patching, the ledger was missing a handful of payments that the producing service had logged as sent successfully.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Three brokers, replication factor 3, producer configured with acks=1 for latency.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative: a few thousand events per second at peak.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>Acknowledged records disappeared.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>Producer logs show success for records the topic does not contain.</li><li>Broker logs show the old leader truncating its log after it rejoined.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Ledger gaps requiring manual reconciliation.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Check producer <code>acks</code>.</li><li>Compare the time of leader change with the missing records' send times.</li><li>Check broker truncation messages.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>With acks=1 the leader acknowledged before followers fetched. The leader stopped, a follower became leader without those records, and the old leader truncated them when it returned.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Replay the missing payments from the source system&#x27;s outbox.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>acks=all with idempotence, min.insync.replicas=2, and controlled shutdown so leadership moves before a broker stops.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Change producer settings.</li><li>Set the topic's min.insync.replicas.</li><li>Add a reconciliation check between source and topic counts.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Producer and topic settings</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-text"># producer
+acks=all
+enable.idempotence=true
+# topic
+replication.factor=3
+min.insync.replicas=2
+unclean.leader.election.enable=false</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>Keep acks=1 and reconcile downstream (only if loss is tolerable).</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>Slightly higher produce latency: the request waits for followers.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>Repeat the restart in a test cluster under load; counts match.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Under-replicated partitions, ISR shrink rate, producer error rate.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;acks=1 is acknowledged by one disk. We moved to acks=all with min.insync.replicas=2, so an acknowledged record is on at least two brokers.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Kafka%20Architecture%20and%20Internals%3A%20scenario%20sc-acks-one&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/kafka-architecture-internals/%0AItem%3A%20scenario%20sc-acks-one%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details><details class="cr-scn" id="sc-repartition"><summary><span class="cr-sim">Simulated scenario</span><strong>Adding partitions broke per-account ordering</strong><small>Banking · Design flaw</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>A team increased an account-events topic from 12 to 24 partitions to add consumers.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Keyed by account ID; consumers apply balance changes in order.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative: millions of accounts.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>Some balances were briefly wrong after the change.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>Events for one account processed out of order around the change.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Incorrect balances shown to customers for a short time.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Check partition numbers of one account's events before and after.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>The partition is hash modulo count; changing the count moves most keys, so old events for a key sat in one partition while new ones went to another, consumed independently.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Pause consumers until old partitions drain, then resume.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Choose partition counts for expected growth up front; when more are needed, create a new topic and migrate with a drain-and-switch.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Create the new topic.</li><li>Stop producers briefly, drain consumers, switch.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Measure key movement before changing</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-python">from murmur2 import partition_for
+keys = load_sample_account_ids()
+moved = sum(partition_for(k, 12) != partition_for(k, 24) for k in keys)
+print(f&quot;{moved / len(keys):.0%} of keys would move&quot;)</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>Consumers that tolerate reordering (version checks per key).</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>Migration effort versus over-provisioning partitions.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>Per-key sequence checks in the consumer.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Out-of-order counts per key.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;Key-to-partition mapping depends on the count, so we size partitions up front and migrate topics rather than resizing keyed ones.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Kafka%20Architecture%20and%20Internals%3A%20scenario%20sc-repartition&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/kafka-architecture-internals/%0AItem%3A%20scenario%20sc-repartition%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details><details class="cr-scn" id="sc-retention"><summary><span class="cr-sim">Simulated scenario</span><strong>A consumer outage longer than retention</strong><small>Retail · Incident</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>A downstream loader was down over a long weekend.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Order events topic with 3-day retention; loader group with auto.offset.reset=latest.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>When the loader restarted, three days of orders were never loaded.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>Consumer logs show the committed offset was out of range and reset.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Missing orders in reports.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Compare the committed offset with the log start offset.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>Retention deleted segments past the committed offset; the reset policy jumped to the end.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Backfill from the source database.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Retention sized to the longest outage to recover from, plus alerting on consumer lag in time; consider auto.offset.reset=none for critical loaders so they fail instead of skipping.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Raise retention.</li><li>Alert on lag.</li><li>Fail on reset.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Settings</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-text"># topic
+retention.ms=604800000      # 7 days
+# critical consumer
+auto.offset.reset=none      # raise an error instead of silently skipping</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>Tiered storage for long retention at lower cost.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>Storage cost.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>Simulate an outage longer than the old retention.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Consumer lag in seconds; alerts before retention is reached.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;Retention is the replay window. We sized it to our recovery objective and made the loader fail rather than skip.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Kafka%20Architecture%20and%20Internals%3A%20scenario%20sc-retention&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/kafka-architecture-internals/%0AItem%3A%20scenario%20sc-retention%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details></section><section id="practice" class="cr-s"><h2 class="display">Practice questions</h2><p class="cr-note">15 questions: 4 easy, 4 intermediate, 4 advanced, 3 expert. Try each before revealing the solution.</p><div class="cr-qfilter" role="group" aria-label="Filter by difficulty"><button type="button" class="cr-b" data-lv="" aria-pressed="true">All</button><button type="button" class="cr-b" data-lv="Easy" aria-pressed="false">Easy</button><button type="button" class="cr-b" data-lv="Intermediate" aria-pressed="false">Intermediate</button><button type="button" class="cr-b" data-lv="Advanced" aria-pressed="false">Advanced</button><button type="button" class="cr-b" data-lv="Expert" aria-pressed="false">Expert</button></div><ol class="cr-qs">
+<li class="cr-q" id="q1" data-key="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#q1" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#ordering</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Where does Kafka guarantee ordering?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Not across the topic.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Within a partition. Records with the same key go to the same partition, so they stay in order as long as the partition count does not change.</p>
+    <h4>Why this works</h4><p>Partitions are independent logs.</p>
+    <h4>Alternatives</h4><p>A single partition for global order.</p>
+    <h4>Common mistakes</h4><p>Expecting topic-wide order.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Per partition, so per key.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Kafka%20Architecture%20and%20Internals%3A%20question%20q1&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/kafka-architecture-internals/%0AItem%3A%20question%20q1%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q2" data-key="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#q2" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Multiple choice</span>
+  <span class="cr-qtags">#offsets</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What is an offset?</p><ol class="cr-opts" type="A"><li>A timestamp</li><li>A record&#x27;s position in its partition</li><li>A byte position in the topic</li><li>A consumer ID</li></ol>
+  <details class="cr-hint"><summary>Hint</summary><p>Per partition.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p><strong>Answer: B.</strong></p><p>A record&#x27;s position in its partition, never reused.</p>
+    <h4>Why this works</h4><p>Consumers track progress with it.</p>
+    <h4>Alternatives</h4><p>Timestamps can be looked up to offsets.</p>
+    <h4>Common mistakes</h4><p>Thinking offsets are global.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Position in a partition.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Kafka%20Architecture%20and%20Internals%3A%20question%20q2&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/kafka-architecture-internals/%0AItem%3A%20question%20q2%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q3" data-key="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#q3" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#retention</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Are Kafka records deleted when a consumer reads them?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Retention.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>No. They are deleted by retention (time or size) or replaced by compaction, independently of consumers.</p>
+    <h4>Why this works</h4><p>Many groups can read the same data.</p>
+    <h4>Alternatives</h4><p>Queues that delete on acknowledgement.</p>
+    <h4>Common mistakes</h4><p>Treating Kafka as a queue.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Retention, not consumption, deletes.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Kafka%20Architecture%20and%20Internals%3A%20question%20q3&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/kafka-architecture-internals/%0AItem%3A%20question%20q3%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q4" data-key="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#q4" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#replication</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What does the leader replica do?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Writes.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>It takes all writes for the partition (and by default serves reads); followers fetch from it.</p>
+    <h4>Why this works</h4><p>One writer keeps the order.</p>
+    <h4>Alternatives</h4><p>Follower fetching for reads (rack-aware).</p>
+    <h4>Common mistakes</h4><p>Assuming all replicas accept writes.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Single leader per partition.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Kafka%20Architecture%20and%20Internals%3A%20question%20q4&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/kafka-architecture-internals/%0AItem%3A%20question%20q4%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q5" data-key="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#q5" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Scenario</span>
+  <span class="cr-qtags">#hw</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">The leader&#x27;s LEO is 10 and the HW is 8. What can a consumer read, and why?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>ISR.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Offsets 0 to 7. Offsets 8 and 9 are not yet on every ISR member, so they could be lost on failover and are hidden.</p>
+    <h4>Why this works</h4><p>Consumers must not see data that may disappear.</p>
+    <h4>Alternatives</h4><p>None.</p>
+    <h4>Common mistakes</h4><p>Assuming consumers read to the LEO.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Below the high watermark only.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#diagrams">Diagrams (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Kafka%20Architecture%20and%20Internals%3A%20question%20q5&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/kafka-architecture-internals/%0AItem%3A%20question%20q5%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q6" data-key="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#q6" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Conceptual</span>
+  <span class="cr-qtags">#acks</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Compare acks=0, acks=1 and acks=all.</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Who has the record when acknowledged?</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>acks=0: no acknowledgement. acks=1: the leader has written it. acks=all: every ISR member has it, and the ISR must have at least min.insync.replicas members.</p>
+    <h4>Why this works</h4><p>Durability.</p>
+    <h4>Alternatives</h4><p>None.</p>
+    <h4>Common mistakes</h4><p>Believing acks=all means all replicas.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">acks=all means all in-sync replicas.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Kafka%20Architecture%20and%20Internals%3A%20question%20q6&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/kafka-architecture-internals/%0AItem%3A%20question%20q6%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q7" data-key="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#q7" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Debugging</span>
+  <span class="cr-qtags">#compaction</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">A compacted topic still has several records for one key. Is compaction broken?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Active segment.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Not necessarily. The active segment is never compacted, the cleaner runs periodically, and min.compaction.lag.ms can delay it. Compaction guarantees at least the latest value, not only the latest.</p>
+    <h4>Why this works</h4><p>Compaction is background work.</p>
+    <h4>Alternatives</h4><p>Smaller segment.ms to close segments sooner.</p>
+    <h4>Common mistakes</h4><p>Expecting exactly one record per key.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">At least the latest per key.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Kafka%20Architecture%20and%20Internals%3A%20question%20q7&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/kafka-architecture-internals/%0AItem%3A%20question%20q7%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q8" data-key="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#q8" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Configuration</span>
+  <span class="cr-qtags">#retention</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">A consumer must be able to recover from a 5-day outage. What do you set?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Retention and reset.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Topic retention.ms above 5 days with margin (for example 7 days), lag alerts well before that, and auto.offset.reset=none or earliest for the consumer so it does not skip.</p>
+    <h4>Why this works</h4><p>Retention is the replay window.</p>
+    <h4>Alternatives</h4><p>Tiered storage.</p>
+    <h4>Common mistakes</h4><p>Leaving latest, which skips silently.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Retention covers the recovery window.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#scenarios">Scenarios (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Kafka%20Architecture%20and%20Internals%3A%20question%20q8&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/kafka-architecture-internals/%0AItem%3A%20question%20q8%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q9" data-key="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#q9" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Scenario</span>
+  <span class="cr-qtags">#failover</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">With RF=3, min.insync.replicas=2 and acks=all, two brokers fail. What happens to writes and data?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>ISR size.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Writes with acks=all fail with NotEnoughReplicas; acknowledged data is kept on the survivor. If the survivor was out of sync and unclean election is off, the partition is offline until an ISR member returns.</p>
+    <h4>Why this works</h4><p>Durability over availability.</p>
+    <h4>Alternatives</h4><p>min.insync.replicas=1 for availability.</p>
+    <h4>Common mistakes</h4><p>Expecting writes to continue.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Writes stop; acknowledged data stays.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Kafka%20Architecture%20and%20Internals%3A%20question%20q9&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/kafka-architecture-internals/%0AItem%3A%20question%20q9%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q10" data-key="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#q10" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Conceptual</span>
+  <span class="cr-qtags">#epoch</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Why does a returning leader truncate its log?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Divergence.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>It may hold records the new leader never received. Using the leader epoch, it finds where its epoch ended on the new leader and drops later records, so all replicas agree.</p>
+    <h4>Why this works</h4><p>Replicas must match.</p>
+    <h4>Alternatives</h4><p>Older HW-based truncation, which had edge cases (KIP-101).</p>
+    <h4>Common mistakes</h4><p>Thinking the old leader&#x27;s extra records are merged back.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Leader epoch truncation.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Kafka%20Architecture%20and%20Internals%3A%20question%20q10&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/kafka-architecture-internals/%0AItem%3A%20question%20q10%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q11" data-key="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#q11" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Architecture design</span>
+  <span class="cr-qtags">#partitions</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">How do you choose a partition count for a keyed topic?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Peak throughput and consumers.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>From peak throughput per partition (measured) and the maximum consumer parallelism needed, with room to grow, because changing it later remaps keys. Avoid very large counts: each costs files, memory and failover time.</p>
+    <h4>Why this works</h4><p>Partitions are the unit of parallelism.</p>
+    <h4>Alternatives</h4><p>New topic and migration later.</p>
+    <h4>Common mistakes</h4><p>Starting tiny and adding partitions to keyed topics.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Size for peak; avoid resizing keyed topics.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#scenarios">Scenarios (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Kafka%20Architecture%20and%20Internals%3A%20question%20q11&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/kafka-architecture-internals/%0AItem%3A%20question%20q11%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q12" data-key="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#q12" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Coding</span>
+  <span class="cr-qtags">#coding</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Using the lab model, show that an acks=1 record can be lost on failover.</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Stop followers fetching, produce acks=1, fail the leader.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <pre class="cr-sol-code"><code>p = Partition([&quot;b1&quot;,&quot;b2&quot;,&quot;b3&quot;]); p.produce([(&quot;k&quot;,&quot;a&quot;)], acks=&quot;all&quot;); p.replicas[&quot;b2&quot;].fetching = p.replicas[&quot;b3&quot;].fetching = False; p.produce([(&quot;k&quot;,&quot;b&quot;)], acks=&quot;1&quot;); p.fail(&quot;b1&quot;); print([r.value for r in p.replicas[p.leader].log.records()])</code></pre><h4>Expected output</h4><pre class="cr-sol-code"><code>[&#x27;a&#x27;]</code></pre>
+    <h4>Why this works</h4><p>The new leader never received &quot;b&quot;.</p>
+    <h4>Alternatives</h4><p>acks=all keeps it.</p>
+    <h4>Common mistakes</h4><p>Letting followers fetch before the failure.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">acks=1 is one copy.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Kafka%20Architecture%20and%20Internals%3A%20question%20q12&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/kafka-architecture-internals/%0AItem%3A%20question%20q12%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q13" data-key="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#q13" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Architecture design</span>
+  <span class="cr-qtags">#durability</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Design topic and producer settings for a payments topic that must survive one zone failure without losing acknowledged data.</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Racks.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>RF=3 across three zones (broker.rack), min.insync.replicas=2, acks=all, idempotent producer, unclean election off, controlled shutdown, monitoring of under-replicated and under-min-ISR partitions.</p>
+    <h4>Why this works</h4><p>One zone loss leaves two in-sync replicas.</p>
+    <h4>Alternatives</h4><p>Cross-cluster replication for region loss.</p>
+    <h4>Common mistakes</h4><p>Two replicas in the same zone.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">RF 3 over 3 zones, min ISR 2, acks all.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Kafka%20Architecture%20and%20Internals%3A%20question%20q13&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/kafka-architecture-internals/%0AItem%3A%20question%20q13%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q14" data-key="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#q14" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Technology selection</span>
+  <span class="cr-qtags">#unclean</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">When is unclean leader election acceptable?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>What may be lost.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>For data where availability matters more than completeness, such as some metrics or debug logs. Never for financial, CDC or audit data, where acknowledged records must not vanish.</p>
+    <h4>Why this works</h4><p>It loses acknowledged writes.</p>
+    <h4>Alternatives</h4><p>Wait for an ISR member.</p>
+    <h4>Common mistakes</h4><p>Enabling it cluster-wide.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Only for loss-tolerant topics.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Kafka%20Architecture%20and%20Internals%3A%20question%20q14&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/kafka-architecture-internals/%0AItem%3A%20question%20q14%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q15" data-key="courses/data-architecture/real-time-cdc/kafka-architecture-internals/#q15" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Open-ended</span>
+  <span class="cr-qtags">#design</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">A team wants global ordering of all events in a topic. How do you respond?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>One partition.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Global order needs one partition, which caps throughput and consumer parallelism at one. Usually ordering is needed per entity, so key by that entity. If global order is truly needed, use one partition with a sequence or timestamp, and accept the limits.</p>
+    <h4>Why this works</h4><p>Order and parallelism trade off.</p>
+    <h4>Alternatives</h4><p>Reorder downstream by sequence.</p>
+    <h4>Common mistakes</h4><p>Promising both.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Order per key, parallelism per partition.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/consumer-groups-delivery/">Consumer groups, rebalancing and delivery guarantees</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Kafka%20Architecture%20and%20Internals%3A%20question%20q15&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/kafka-architecture-internals/%0AItem%3A%20question%20q15%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li></ol></section><section id="mistakes" class="cr-s"><h2 class="display">Common mistakes</h2><div class="cr-mistakes"><div class="cr-mk"><h3>acks=1 for data that must not be lost</h3><dl><dt>Why it happens</dt><dd>One copy at acknowledgement.</dd><dt>How to detect it</dt><dd>Records missing after leader changes.</dd><dt>Do this instead</dt><dd>acks=all with min.insync.replicas=2.</dd><dt>Exception</dt><dd>Acceptable for loss-tolerant telemetry.</dd></dl></div><div class="cr-mk"><h3>Adding partitions to a keyed topic</h3><dl><dt>Why it happens</dt><dd>Keys move; ordering breaks during the change.</dd><dt>How to detect it</dt><dd>Out-of-order events per key.</dd><dt>Do this instead</dt><dd>Size up front or migrate.</dd><dt>Exception</dt><dd>Fine for unkeyed topics.</dd></dl></div><div class="cr-mk"><h3>min.insync.replicas=1 with RF=3</h3><dl><dt>Why it happens</dt><dd>acks=all can still mean one copy.</dd><dt>How to detect it</dt><dd>ISR shrinks to one while writes continue.</dd><dt>Do this instead</dt><dd>min.insync.replicas=2.</dd><dt>Exception</dt><dd>Higher availability, lower durability.</dd></dl></div><div class="cr-mk"><h3>Retention shorter than recovery time</h3><dl><dt>Why it happens</dt><dd>Data deleted before it is read.</dd><dt>How to detect it</dt><dd>Offset reset messages.</dd><dt>Do this instead</dt><dd>Size retention to the recovery objective.</dd><dt>Exception</dt><dd>Storage cost.</dd></dl></div></div></section><section id="decision" class="cr-s"><h2 class="display">Decision guide</h2><p>Common Kafka storage and durability choices.</p><div class="cr-table"><table><thead><tr><th scope="col">Situation</th><th scope="col">Choose</th><th scope="col">Why</th></tr></thead><tbody><tr><td>Data must not be lost</td><td><strong>RF=3, min.insync.replicas=2, acks=all, unclean off</strong></td><td>Two copies on ack.</td></tr><tr><td>Latest state per key</td><td><strong>cleanup.policy=compact</strong></td><td>Keeps current values, small log.</td></tr><tr><td>Event history for replay</td><td><strong>cleanup.policy=delete with retention set to the recovery window</strong></td><td>Replay window.</td></tr><tr><td>Loss-tolerant telemetry</td><td><strong>acks=1, possibly unclean election</strong></td><td>Availability and latency.</td></tr><tr><td>Per-entity ordering</td><td><strong>Key by entity ID; fix the partition count</strong></td><td>Stable mapping.</td></tr></tbody></table></div></section>
+<section id="assessment" class="cr-s"><h2 class="display">Assessment</h2>
+  <p class="cr-note">Different from the practice questions. Answer all 6, then check: pass mark 4 of 6.
+  Your best score is saved in this browser.</p>
+  <form class="cr-assess" data-slug="courses/data-architecture/real-time-cdc/kafka-architecture-internals/" data-pass="4"><fieldset class="cr-aq" data-answer="1" data-topic="Partitioning"><legend>1. Records with the same key land in:</legend><label><input type="radio" name="a0" value="0"> Any partition</label><label><input type="radio" name="a0" value="1"> The same partition, while the count is unchanged</label><label><input type="radio" name="a0" value="2"> Partition 0</label><label><input type="radio" name="a0" value="3"> All partitions</label><p class="cr-aq-ex" hidden>Hash modulo count.</p></fieldset><fieldset class="cr-aq" data-answer="1" data-topic="Replication"><legend>2. The high watermark is:</legend><label><input type="radio" name="a1" value="0"> The leader&#x27;s LEO</label><label><input type="radio" name="a1" value="1"> The lowest LEO in the ISR</label><label><input type="radio" name="a1" value="2"> The log start offset</label><label><input type="radio" name="a1" value="3"> The committed consumer offset</label><p class="cr-aq-ex" hidden>Records below it are on all ISR members.</p></fieldset><fieldset class="cr-aq" data-answer="1" data-topic="Storage"><legend>3. Retention deletes:</legend><label><input type="radio" name="a2" value="0"> Single records</label><label><input type="radio" name="a2" value="1"> Whole closed segments</label><label><input type="radio" name="a2" value="2"> The active segment</label><label><input type="radio" name="a2" value="3"> Consumer offsets</label><p class="cr-aq-ex" hidden>Segments are the unit.</p></fieldset><fieldset class="cr-aq" data-answer="1" data-topic="Durability"><legend>4. With acks=all and an ISR smaller than min.insync.replicas, a write:</legend><label><input type="radio" name="a3" value="0"> Succeeds</label><label><input type="radio" name="a3" value="1"> Fails with NotEnoughReplicas</label><label><input type="radio" name="a3" value="2"> Waits forever</label><label><input type="radio" name="a3" value="3"> Goes to another partition</label><p class="cr-aq-ex" hidden>Refused rather than weakened.</p></fieldset><fieldset class="cr-aq" data-answer="1" data-topic="Compaction"><legend>5. Compaction keeps:</legend><label><input type="radio" name="a4" value="0"> Only the first record per key</label><label><input type="radio" name="a4" value="1"> At least the latest record per key</label><label><input type="radio" name="a4" value="2"> All records</label><label><input type="radio" name="a4" value="3"> Only tombstones</label><p class="cr-aq-ex" hidden>Latest value per key.</p></fieldset><fieldset class="cr-aq" data-answer="0" data-topic="Failover"><legend>6. Unclean leader election can:</legend><label><input type="radio" name="a5" value="0"> Lose acknowledged records</label><label><input type="radio" name="a5" value="1"> Duplicate records</label><label><input type="radio" name="a5" value="2"> Reorder partitions</label><label><input type="radio" name="a5" value="3"> Nothing</label><p class="cr-aq-ex" hidden>An out-of-sync replica leads.</p></fieldset>
+    <button type="submit" class="btn btn-rust">Check my answers</button>
+    <div class="cr-assess-out" aria-live="polite"></div>
+  </form>
+  <h3>Assignment</h3><p>Extend the lab model with <code>acks=0</code> and a time-based retention policy, add tests, and write a one-page durability design for a payments topic, justifying RF, min.insync.replicas, acks and unclean election.</p>
+  <h3>Scoring</h3><p>Quiz: one point each (6). Assignment: model changes 3, tests 2, design 5. Pass: 4 of 6 and 7 of 10.</p>
+</section>
+<section id="revision" class="cr-s"><h2 class="display">Revision notes</h2>
+  <div class="cr-cols"><div><h3>Key points</h3><ul class="cr-list"><li>Order is per partition.</li><li>Key -&gt; murmur2 -&gt; mod partitions.</li><li>Segments: one active, retention deletes closed ones.</li><li>Compaction keeps latest per key; offsets keep gaps.</li><li>HW = lowest LEO in ISR; consumers read below it.</li><li>acks=all = all ISR members.</li><li>Leader epoch truncation removes divergent records.</li></ul>
+  <h3>Best practices</h3><ul class="cr-list"><li>RF 3 and min ISR 2 for important data.</li><li>Spread replicas across racks or zones.</li><li>Fix partition counts for keyed topics.</li><li>Size retention to recovery needs.</li></ul>
+  <h3>Interview talking points</h3><ul class="cr-list"><li>acks=all means all in-sync replicas.</li><li>Consumers never read above the HW.</li><li>Availability and durability trade off in min ISR and unclean election.</li></ul></div>
+  <div><h3>Terms</h3><dl class="cr-terms"><dt>LEO</dt><dd>Log end offset: the next offset a replica will write.</dd><dt>HW</dt><dd>High watermark: lowest LEO in the ISR.</dd><dt>ISR</dt><dd>In-sync replicas: leader plus caught-up followers.</dd><dt>Tombstone</dt><dd>Null-value record marking a key deleted.</dd><dt>Leader epoch</dt><dd>Counter incremented on each leader change.</dd><dt>KRaft</dt><dd>Kafka&#x27;s Raft-based metadata quorum, replacing ZooKeeper.</dd></dl></div></div>
+  <h3>Quick reference</h3>
+  <div class="cr-table"><table><thead><tr><th scope="col">Item</th><th scope="col">Value</th><th scope="col">Note</th></tr></thead><tbody>
+  <tr><td><code>acks</code></td><td>all (default since 3.0)</td><td>Producer durability</td></tr><tr><td><code>min.insync.replicas</code></td><td>1 (default)</td><td>Minimum ISR for acks=all writes</td></tr><tr><td><code>replication.factor</code></td><td>chosen per topic</td><td>Copies of each partition</td></tr><tr><td><code>unclean.leader.election.enable</code></td><td>false (default)</td><td>Allow out-of-sync leaders</td></tr><tr><td><code>replica.lag.time.max.ms</code></td><td>30000 (default)</td><td>When a follower leaves the ISR</td></tr><tr><td><code>retention.ms</code></td><td>604800000 (7 days, default)</td><td>Delete-policy retention</td></tr><tr><td><code>cleanup.policy</code></td><td>delete (default)</td><td>delete or compact</td></tr></tbody></table></div>
+</section>
+<section id="references" class="cr-s"><h2 class="display">References</h2>
+  <ul class="cr-reflist"><li><a href="https://kafka.apache.org/documentation/#design" rel="noopener" target="_blank">Apache Kafka documentation: Design (persistence, replication, log compaction)</a><small>Kafka 4.x · Log storage, ISR, unclean election and compaction guarantees.</small></li><li><a href="https://kafka.apache.org/documentation/#configuration" rel="noopener" target="_blank">Apache Kafka documentation: Producer and topic configuration</a><small>Kafka 4.x · acks, min.insync.replicas, retention and cleanup settings and their defaults.</small></li><li><a href="https://cwiki.apache.org/confluence/display/KAFKA/KIP-101+-+Alter+Replication+Protocol+to+use+Leader+Epoch+rather+than+High+Watermark+for+Truncation" rel="noopener" target="_blank">KIP-101: Alter replication protocol to use leader epoch rather than high watermark for truncation</a><small>Kafka 0.11 onwards · Why returning replicas truncate by leader epoch.</small></li><li><a href="https://cwiki.apache.org/confluence/display/KAFKA/KIP-500%3A+Replace+ZooKeeper+with+a+Self-Managed+Metadata+Quorum" rel="noopener" target="_blank">KIP-500: Replace ZooKeeper with a self-managed metadata quorum</a><small>KRaft · The KRaft controller design.</small></li><li><a href="https://github.com/apache/kafka/blob/trunk/clients/src/main/java/org/apache/kafka/common/utils/Utils.java" rel="noopener" target="_blank">Apache Kafka source: Utils.murmur2</a><small>trunk · The key hash ported in the lab.</small></li></ul>
+  <p class="cr-note">Versions: Apache Kafka 3.x and 4.x semantics (KRaft metadata; acks=all and idempotence on by default since 3.0). Lab tested with Python 3.10; it models Kafka and does not need a broker. Chapter version 1.0, last updated 2026-12-11, technically reviewed 2026-12-11.
+  <a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Kafka%20Architecture%20and%20Internals%3A%20chapter&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/kafka-architecture-internals/%0AItem%3A%20chapter%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p>
+</section>
+        <nav class="cr-pn" aria-label="Chapter navigation"><a href="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/"><small>Previous available chapter</small>Case Study: A 5 TB Pipeline That Misses Its SLA</a><a class="cr-pn-next" href="courses/data-architecture/real-time-cdc/consumer-groups-delivery/"><small>Next available chapter</small>Consumer Groups and Delivery Semantics</a></nav>
+      </article>
+    </div>
+  </div>
+</main>
+<footer class="site-footer">
+  <div class="container">
+    <div class="grid">
+      <div>
+        <a class="brand" href="index.html"><span class="brand-name">MiTech<b>Shots</b></span><span class="brand-sub">Study guides</span></a>
+        <p>Free, practical study guides for data engineering, cloud, data science, generative AI and DevOps, with tested code and interview questions.</p>
+      </div>
+      <div><h4>Tracks</h4><ul><li><a href="data-engineering.html">Data Engineering</a></li><li><a href="advanced-data-engineering.html">Advanced Data Engineering</a></li><li><a href="cloud.html">Cloud Platforms</a></li><li><a href="data-science.html">Data Science &amp; ML</a></li><li><a href="gen-ai.html">Generative AI</a></li><li><a href="devops.html">DevOps</a></li><li><a href="interview-prep.html">Interview Prep</a></li></ul></div>
+      <div><h4>Popular guides</h4><ul><li><a href="SQL%20Interview%20Questions%20Reference.html">SQL Interview Questions</a></li><li><a href="Spark%20Databricks%20Reference.html">Spark &amp; Databricks</a></li><li><a href="Delta%20Lake%20Reference.html">Delta Lake</a></li><li><a href="Data%20Architect%20Reference.html">Enterprise Data Architect</a></li><li><a href="Generative%20AI%20Reference.html">Generative AI</a></li><li><a href="Kubernetes%20Reference.html">Kubernetes</a></li></ul></div>
+      <div><h4>Start here</h4><ul><li><a href="SQL%20Interview%20Questions%20Reference.html">SQL interview traps</a></li><li><a href="DE%20Interview%20Questions%20Reference.html">DE interview questions</a></li><li><a href="Data%20Modelling%20Reference.html">Data modelling</a></li><li><a href="dbt%20Reference.html">dbt on Databricks</a></li><li><a href="courses/">Courses</a></li><li><a href="roadmaps/">Learning roadmaps</a></li><li><a href="challenges/">Daily tech challenge</a></li><li><a href="certifications/">Certification preparation</a></li><li><a href="quizzes/">Quiz centre</a></li><li><a href="interview-prep.html#hub">Interview prep by category</a></li><li><a href="questions/sql/">SQL question bank</a></li><li><a href="practice/">Practice: quizzes and calculators</a></li></ul></div>
+    </div>
+    <div class="ft-products"><h4>Our products</h4><p><a href="https://www.miresumebuilder.com/?utm_source=mitechshots&utm_medium=referral&utm_campaign=resume_builder&utm_content=footer" target="_blank" rel="noopener">MiResumeBuilder</a> — Create professional resumes and check ATS compatibility.</p></div>
+    <small><span>© 2026 MiTechShots · <a href="privacy/">Privacy</a></span><span>Built for learners preparing for data and AI roles</span></small>
+  </div>
+</footer>
+<script src="assets/progress.js?v=87b7c9714d" defer></script>
+<script src="assets/site.js?v=87b7c9714d" defer></script>
+</body>
+</html>

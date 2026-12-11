@@ -1,0 +1,735 @@
+<!doctype html>
+<html lang="en">
+<head>
+<base href="/">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Backpressure, Dead Letter Queues and Replay · MiTechShots</title>
+<meta name="description" content="Keep pipelines healthy under load and bad data: where backlogs should live, retry topics versus blocking retries, per-key ordering, DLQs and safe replay.">
+<meta name="theme-color" content="#f6ede1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=Fraunces:opsz,wght,SOFT@9..144,600..800,0..100&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/site.css?v=87b7c9714d">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23a9471f'/%3E%3Ctext x='16' y='23' font-family='Georgia' font-weight='700' font-size='19' fill='%23f6ede1' text-anchor='middle'%3EM%3C/text%3E%3C/svg%3E">
+<link rel="canonical" href="https://mitechshots.com/courses/data-architecture/real-time-cdc/backpressure-dlq-replay/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="MiTechShots">
+<meta property="og:title" content="Backpressure, Dead Letter Queues and Replay · MiTechShots">
+<meta property="og:description" content="Keep pipelines healthy under load and bad data: where backlogs should live, retry topics versus blocking retries, per-key ordering, DLQs and safe replay.">
+<meta property="og:url" content="https://mitechshots.com/courses/data-architecture/real-time-cdc/backpressure-dlq-replay/">
+<meta property="og:locale" content="en_GB">
+<meta property="og:image" content="https://mitechshots.com/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="MiTechShots: data engineering, cloud and AI study guides and interview practice">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Backpressure, Dead Letter Queues and Replay · MiTechShots">
+<meta name="twitter:description" content="Keep pipelines healthy under load and bad data: where backlogs should live, retry topics versus blocking retries, per-key ordering, DLQs and safe replay.">
+<meta name="twitter:image" content="https://mitechshots.com/assets/og-image.png">
+<meta name="twitter:image:alt" content="MiTechShots: data engineering, cloud and AI study guides and interview practice">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Backpressure, Dead Letter Queues and Replay", "description": "Keep pipelines healthy under load and bad data: where backlogs should live, retry topics versus blocking retries, per-key ordering, DLQs and safe replay.", "url": "https://mitechshots.com/courses/data-architecture/real-time-cdc/backpressure-dlq-replay/", "mainEntityOfPage": "https://mitechshots.com/courses/data-architecture/real-time-cdc/backpressure-dlq-replay/", "inLanguage": "en", "datePublished": "2026-12-11", "dateModified": "2026-12-11", "proficiencyLevel": "Advanced", "author": {"@type": "Organization", "name": "MiTechShots", "url": "https://mitechshots.com/"}, "publisher": {"@type": "Organization", "name": "MiTechShots", "url": "https://mitechshots.com/"}, "isPartOf": {"@type": "Course", "name": "Data Architecture, Advanced Data Engineering & Agentic AI Masterclass", "url": "https://mitechshots.com/courses/data-architecture/"}}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://mitechshots.com/"}, {"@type": "ListItem", "position": 2, "name": "Courses", "item": "https://mitechshots.com/courses/"}, {"@type": "ListItem", "position": 3, "name": "Data Architecture Masterclass", "item": "https://mitechshots.com/courses/data-architecture/"}, {"@type": "ListItem", "position": 4, "name": "Real-Time Data Engineering and CDC", "item": "https://mitechshots.com/courses/data-architecture/real-time-cdc/"}, {"@type": "ListItem", "position": 5, "name": "Backpressure, Dead Letter Queues and Replay", "item": "https://mitechshots.com/courses/data-architecture/real-time-cdc/backpressure-dlq-replay/"}]}</script>
+<meta name="robots" content="noindex">
+<script>window.goatcounter = { endpoint: "https://mitechshots.goatcounter.com/count" };</script>
+<script async src="https://gc.zgo.at/count.js"></script>
+<script>window.MT_AUTH = {"key": "pk_test_aHVtb3JvdXMtamVubmV0LTI5MTEuY2xlcmsuYWNjb3VudHMuZGV2JA", "free": 0};</script><script src="assets/auth.js?v=87b7c9714d" defer></script>
+</head>
+<body data-track="de" class="cr-page" data-chapter="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/" data-title="Backpressure, Dead Letter Queues and Replay">
+<a class="skip" href="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#main">Skip to content</a>
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="index.html" aria-label="MiTechShots home"><span class="brand-name">MiTech<b>Shots</b></span><span class="brand-sub">Study guides</span></a>
+    <nav class="mn" id="site-nav" aria-label="Main"><ul class="mn-list"><li class="mn-item" data-sec="learn"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-learn">Learn<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-learn"><ul><li><a href="data-engineering.html">Data Engineering<small>Pipelines, Spark, streaming, lakehouses and warehouses</small></a></li><li><a href="advanced-data-engineering.html">Advanced Data Engineering<small>A complete programme: SQL to GenAI, with tested examples</small></a></li><li><a href="cloud.html">Cloud Platforms<small>AWS and Azure services for data teams</small></a></li><li><a href="data-science.html">Data Science &amp; ML<small>Python, machine learning and deep learning</small></a></li><li><a href="gen-ai.html">Generative AI<small>LLMs, prompting, RAG and AI engineering</small></a></li><li><a href="devops.html">DevOps<small>Git, CI/CD, containers and Kubernetes</small></a></li></ul><a class="mn-all" href="index.html#tracks">All learning tracks <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="courses"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-courses">Courses<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-courses"><ul><li><a href="courses/data-architecture/">Data Architecture, Advanced DE and Agentic AI Masterclass<small>Learn to engineer, think like an architect, build with AI</small></a></li><li><a href="courses/data-architecture/learning-paths/">Learning paths<small>Five role-based paths and a diagnostic</small></a></li><li><a href="courses/data-architecture/practice/">Course practice questions<small>Filter by level, format and topic</small></a></li><li><a href="courses/data-architecture/projects/">Capstone projects<small>Six end-to-end projects</small></a></li><li><a href="courses/data-architecture/progress/">My course progress<small>Saved in this browser</small></a></li></ul><a class="mn-all" href="courses/">All courses <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="roadmaps"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-roadmaps">Roadmaps<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-roadmaps"><ul><li><a href="roadmaps/data-engineer/">Data Engineer</a></li><li><a href="roadmaps/senior-data-engineer/">Senior Data Engineer</a></li><li><a href="roadmaps/lead-data-engineer/">Lead Data Engineer</a></li><li><a href="roadmaps/data-architect/">Data Architect</a></li><li><a href="roadmaps/data-engineering-manager/">Data Engineering Manager</a></li><li><a href="roadmaps/cloud-data-engineer/">Cloud Data Engineer</a></li><li><a href="roadmaps/generative-ai-engineer/">Generative AI Engineer</a></li></ul><a class="mn-all" href="roadmaps/">All 12 roadmaps <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="practice"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-practice">Practice<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-practice"><ul><li><a href="practice/sql-exercises/">SQL playground<small>Write real SQL in the browser, checked against expected results</small></a></li><li><a href="practice/python/exercises/">Python exercises<small>Write functions, run them in the browser against test cases</small></a></li><li><a href="challenges/#archive">Production challenges<small>Debug and design problems from real pipelines</small></a></li><li><a href="challenges/">Daily tech challenge<small>A new problem every day, the same for everyone</small></a></li><li><a href="practice/spark-cluster-sizing/">Spark cluster calculator<small>Size executors and workers from data volume</small></a></li></ul><a class="mn-all" href="practice/">All practice <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="quizzes"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-quizzes">Quizzes<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-quizzes"><ul><li><a href="quizzes/sql/">SQL</a></li><li><a href="quizzes/python/">Python</a></li><li><a href="quizzes/pyspark/">PySpark</a></li><li><a href="quizzes/databricks/">Databricks</a></li><li><a href="quizzes/aws/">AWS</a></li><li><a href="quizzes/kafka/">Kafka</a></li><li><a href="quizzes/airflow/">Airflow</a></li><li><a href="quizzes/data-architecture/">Data architecture</a></li><li><a href="quizzes/generative-ai/">Generative AI</a></li><li><a href="quizzes/mixed/">Mixed technical quiz</a></li></ul><a class="mn-all" href="quizzes/">Quiz centre <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="certifications"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-certifications">Certifications<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-certifications"><ul><li><a href="certifications/aws-solutions-architect-associate/">AWS Solutions Architect Associate<small>SAA-C03</small></a></li><li><a href="certifications/aws-solutions-architect-professional/">AWS Solutions Architect Professional<small>SAP-C03</small></a></li><li><a href="certifications/databricks-data-engineer-associate/">Databricks Data Engineer Associate</a></li><li><a href="certifications/databricks-data-engineer-professional/">Databricks Data Engineer Professional</a></li></ul><a class="mn-all" href="certifications/">Certification centre <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="interview"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-interview">Interview Prep<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-interview"><ul><li><a href="interview-prep.html#technology">By technology</a></li><li><a href="interview-prep.html#roles">By role</a></li><li><a href="interview-prep.html#scenarios">Scenario-based questions</a></li><li><a href="interview-prep.html#troubleshooting">Production troubleshooting</a></li><li><a href="interview-prep.html#design">Architecture and system design</a></li><li><a href="interview-prep.html#mock">Mock interviews</a></li></ul><a class="mn-all" href="interview-prep.html">Interview prep home <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item mn-mob" data-sec="me"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-me">My learning<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-me"><ul><li><a href="my-learning.html">My dashboard</a></li><li><a href="my-learning.html#progress">My learning progress</a></li><li><a href="my-learning.html#bookmarks">My bookmarks</a></li><li><a href="my-learning.html#quizzes">My quiz results</a></li><li><a href="my-learning.html#certifications">My certifications</a></li></ul></div></li></ul></nav>
+    <a class="mn-search" href="index.html#search" aria-label="Search the site" title="Search"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></a><div class="mn-item mn-prof"><button type="button" class="mn-top my-link" aria-expanded="false" aria-controls="mn-profile" aria-label="My learning menu"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/><path d="M9 7h6"/></svg><span>My learning</span><svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-right" id="mn-profile"><ul><li><a href="my-learning.html">My dashboard</a></li><li><a href="my-learning.html#progress">My learning progress</a></li><li><a href="my-learning.html#bookmarks">My bookmarks</a></li><li><a href="my-learning.html#quizzes">My quiz results</a></li><li><a href="my-learning.html#certifications">My certifications</a></li></ul><p class="mn-note">Saved in this browser. Sign in is optional.</p></div></div><button type="button" class="menu-btn mn-burger" aria-expanded="false" aria-controls="site-nav" aria-label="Menu"><svg class="icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+    <div id="mt-user"></div>
+  </div>
+</header>
+
+<main id="main" class="cr cr-chapter">
+  <div class="container">
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="index.html">Home</a><span aria-hidden="true">/</span><a href="courses/">Courses</a><span aria-hidden="true">/</span><a href="courses/data-architecture/">Data Architecture Masterclass</a><span aria-hidden="true">/</span><a href="courses/data-architecture/real-time-cdc/">Module 3</a></nav>
+    <div class="cr-layout">
+      <aside class="cr-toc" aria-label="On this page"><p class="cr-toc-h">On this page</p><ol><li><a href="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#overview">Overview</a></li><li><a href="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#concepts">Concepts</a></li><li><a href="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#diagrams">Diagrams</a></li><li><a href="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#lab">Hands-on lab</a></li><li><a href="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#scenarios">Scenarios</a></li><li><a href="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#practice">Practice questions</a></li><li><a href="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#mistakes">Common mistakes</a></li><li><a href="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#decision">Decision guide</a></li><li><a href="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#assessment">Assessment</a></li><li><a href="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#revision">Revision notes</a></li><li><a href="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#references">References</a></li></ol></aside>
+      <article class="cr-art">
+        <span class="kicker">Module 3 · Real-Time Data Engineering and CDC</span>
+        <h1 class="display cr-h1">Backpressure, Dead Letter Queues and Replay</h1>
+        <p class="cr-meta"><span class="cr-lv cr-lv-A">Advanced</span><span>About 16 min read</span><span>Lab about 45 min</span>
+        <span>3 scenarios</span><span>15 questions</span><span>Updated 2026-12-11</span></p>
+        <p class="cr-banner" role="note"><strong>In technical review.</strong> This chapter is complete and being reviewed before publication. It is not listed in search engines yet.</p>
+        <div class="cr-actions"><button type="button" class="cr-b" id="cr-complete" aria-pressed="false">Mark chapter complete</button>
+        <button type="button" class="cr-b" id="cr-bookmark" aria-pressed="false">Bookmark chapter</button>
+        <a class="cr-b" href="courses/data-architecture/progress/">My progress</a></div>
+        
+<section id="overview" class="cr-s"><h2 class="display">Overview</h2>
+  <p>Two things eventually happen to every streaming pipeline: traffic arrives faster than it can be processed, and a message arrives that cannot be processed at all. Handled badly, the first runs consumers out of memory and the second blocks a partition for hours or silently reorders a customer's events.</p><p>The lab simulates both minute by minute, so you can see where the backlog sits, how long catch-up takes, and what each retry strategy does to latency and ordering.</p>
+  <div class="cr-cols">
+    <div><h3>You will be able to</h3><ul class="cr-list"><li>Explain backpressure and why a backlog belongs in Kafka, not in consumer memory.</li><li>Calculate catch-up time after a traffic peak.</li><li>Compare blocking retries, retry topics and dead letter queues, including their effect on ordering.</li><li>Keep per-key order with retries by parking keys.</li><li>Replay from a DLQ or a topic range safely.</li></ul></div>
+    <div><h3>Prerequisites</h3><ul class="cr-list"><li>Consumer groups and delivery semantics, and exactly-once processing and idempotency.</li></ul>
+         <h3>Useful for</h3><p>Streaming Engineer, Data Engineer, Site Reliability Engineer, Data Architect</p>
+         <h3>What you take away</h3><ul class="cr-list"><li>A tested simulation of backlogs and retry strategies.</li><li>A catch-up time formula for capacity planning.</li><li>A DLQ and replay runbook.</li></ul></div>
+  </div>
+</section><section id="concepts" class="cr-s"><h2 class="display">Concepts</h2><p class="cr-note">Four depths: read as far as you need, or jump to your level.</p><div class="cr-depth" id="concepts-simple"><h3>Simple explanation</h3>
+<p><strong>Backpressure</strong> is a slow step telling the steps before it to slow down. Without it, a fast
+producer overwhelms a slow consumer, which buffers data until it runs out of memory.</p>
+<p>With Kafka in the middle, the right place for a backlog is the topic: it is durable, replicated and sized for it.
+Consumers should take only what they can process; the rest waits as <strong>lag</strong>.</p>
+<p>A message that fails processing can be retried. If it keeps failing (a <strong>poison message</strong>), it goes
+to a <strong>dead letter queue (DLQ)</strong>: a separate topic where it waits for a fix, so it does not block the
+messages behind it.</p>
+<p><strong>Replay</strong> means processing messages again: from the DLQ after a fix, or from a range of the original
+topic to repair a sink.</p></div><div class="cr-depth" id="concepts-intermediate"><h3>Intermediate</h3>
+<p><strong>Where the backlog goes.</strong> In the lab, traffic peaks at 1,500 per minute for 10 minutes against a
+capacity of 1,000. A consumer that fetches everything holds 5,000 records in memory at the peak and Kafka lag stays
+at 0. A consumer that keeps at most 2,000 in flight holds at most 1,000 in memory and leaves 4,000 as Kafka lag.
+Both clear the backlog at the same minute (44): backpressure does not slow recovery, it only moves the backlog
+somewhere safe.</p>
+<p><strong>Catch-up time</strong> = backlog / (capacity - arrival rate). After the peak the backlog is 5,000 and
+spare capacity is 200 per minute, so catch-up takes 25 minutes. With little spare capacity, catch-up after an outage
+can take far longer than the outage; plan headroom accordingly.</p>
+<p><strong>How engines apply backpressure.</strong> Flink uses credit-based flow control between tasks: a slow
+operator stops granting credits, upstream buffers fill, and sources read more slowly, so lag grows in Kafka. Spark
+Structured Streaming bounds each micro-batch with <code>maxOffsetsPerTrigger</code>. Plain Kafka consumers bound work
+with <code>max.poll.records</code> and can <code>pause()</code> partitions while downstream is busy.</p></div><div class="cr-depth" id="concepts-advanced"><h3>Advanced</h3>
+<p><strong>Retry strategies</strong> (lab: 20 messages over 4 keys; message 5 fails once, 13 twice, 9 always):</p>
+<ul>
+<li><strong>Blocking retries</strong> wait out each back-off in place: all 20 done at minute 54, order kept, but
+everything behind a failing message waits. A poison message blocks its partition for the sum of all back-offs.</li>
+<li><strong>Retry topics</strong> (for example <code>payments.retry-1</code> after 3 minutes,
+<code>payments.retry-2</code> after 10, then <code>payments.dlq</code>): the main consumer moves on, finishing at
+minute 29. But message 17 for key k1 is applied before message 13 for the same key: per-key order is broken.</li>
+<li><strong>Retry topics with parking</strong>: while a key has a message in retry, later messages for that key are
+parked behind it, and processed in order once it succeeds or reaches the DLQ. Finished at minute 39, with no order
+violations. Only the affected key waits.</li>
+</ul>
+<p>Whether order matters depends on the processing: state updates for an account need it; independent enrichment of
+each event does not. Decide per pipeline.</p>
+<p><strong>Classify errors.</strong> Retry transient errors (timeouts, throttling, temporarily unavailable
+dependencies). Send permanent errors (invalid data, schema mismatch, a bug) to the DLQ immediately: retrying them
+only adds delay. Record the error class, the original topic, partition and offset, and the attempt count in headers
+with each DLQ message.</p></div><div class="cr-depth" id="concepts-architect"><h3>Architect perspective</h3>
+<p><strong>DLQ as a product.</strong> A DLQ without an owner is a slow data loss. Give each DLQ an owner, alerting on
+arrivals, a dashboard of error classes, a retention long enough to fix and replay, and a documented replay
+procedure.</p>
+<p><strong>Safe replay needs idempotency.</strong> In the lab, the sink holds 19 of 20 messages after the run; the
+fix plus DLQ replay adds the missing 1; a repair job replaying messages 0 to 11 adds nothing, because the sink is
+keyed by message ID. Without an idempotent sink, every replay is a duplication risk. Replay to the original topic
+only if consumers tolerate it; otherwise replay directly into the processing step.</p>
+<p><strong>Capacity planning.</strong> Size consumers for the peak arrival rate plus catch-up capacity after an
+outage of the length you must recover from. Express the requirement as "recover from a one-hour outage within two
+hours", then compute the capacity it needs.</p>
+<p><strong>Signals.</strong> Lag in time per partition, consumer busy time, backpressure metrics (Flink
+<code>backPressuredTimeMsPerSecond</code>), DLQ arrival rate by error class, retry topic depth, and age of the oldest
+parked message.</p></div></section><section id="diagrams" class="cr-s"><h2 class="display">Diagrams</h2><figure class="cr-fig" id="diagram-backlog"><div class="cr-svg"><svg viewBox="0 0 640 170" role="img" aria-labelledby="bl-t bl-d" class="dg">
+<title id="bl-t">Backlog location</title>
+<desc id="bl-d">Without backpressure: Kafka lag 0, 5,000 records in consumer memory at peak. With backpressure limited to 2,000 in flight: 4,000 records of Kafka lag and at most 1,000 in memory.</desc>
+<g class="dg-txt"><text x="10" y="40">no backpressure</text><text x="10" y="110">backpressure</text></g>
+<rect class="dg-warn" x="170" y="22" width="400" height="28" rx="3"/><text class="dg-txt" x="180" y="41">5,000 in consumer memory (risk of running out)</text>
+<rect class="dg-acc" x="170" y="92" width="320" height="28" rx="3"/><rect class="dg-box" x="490" y="92" width="80" height="28" rx="3"/>
+<text class="dg-txt" x="180" y="111">4,000 as Kafka lag (durable)</text><text class="dg-mut" x="495" y="111">1,000 mem</text>
+<text class="dg-mut" x="10" y="155">catch-up = backlog / (capacity - arrivals) = 5,000 / 200 = 25 minutes</text>
+</svg></div><figcaption><strong>Where the backlog lives.</strong> From the lab: the same 5,000-record backlog, held in memory or in Kafka. Both clear at minute 44.</figcaption></figure><figure class="cr-fig" id="diagram-retry-topics"><div class="cr-svg"><svg viewBox="0 0 640 190" role="img" aria-labelledby="rt-t rt-d" class="dg">
+<title id="rt-t">Retry topic flow</title>
+<desc id="rt-d">Main topic to processor. Failure goes to retry-1 with a 3-minute delay, then retry-2 with a 10-minute delay, then the dead letter queue. Successful processing writes to the sink.</desc>
+<g class="dg-box"><rect x="10" y="30" width="110" height="44" rx="4"/><rect x="160" y="30" width="120" height="44" rx="4"/><rect x="160" y="110" width="120" height="44" rx="4"/><rect x="320" y="110" width="120" height="44" rx="4"/></g>
+<rect class="dg-acc" x="320" y="30" width="120" height="44" rx="4"/><rect class="dg-warn" x="480" y="110" width="140" height="44" rx="4"/>
+<g class="dg-txt"><text x="22" y="57">main topic</text><text x="172" y="57">processor</text><text x="332" y="57">sink</text><text x="172" y="130">retry-1</text><text x="332" y="130">retry-2</text><text x="492" y="137">DLQ</text></g>
+<g class="dg-mut"><text x="172" y="146">after 3 min</text><text x="332" y="146">after 10 min</text></g>
+<g class="dg-line"><line x1="120" y1="52" x2="160" y2="52"/><line x1="280" y1="52" x2="320" y2="52"/><line x1="220" y1="74" x2="220" y2="110"/><line x1="280" y1="132" x2="320" y2="132"/><line x1="440" y1="132" x2="480" y2="132"/></g>
+</svg></div><figcaption><strong>Retry topics and a DLQ.</strong> Failures leave the main path; each retry topic waits longer; the DLQ holds what never succeeds.</figcaption></figure><figure class="cr-fig" id="diagram-retry-results"><div class="cr-svg"><svg viewBox="0 0 640 160" role="img" aria-labelledby="rr-t rr-d" class="dg">
+<title id="rr-t">Retry strategy results</title>
+<desc id="rr-d">Blocking retries: finished at minute 54, order kept. Retry topics: minute 29, one order violation. Retry topics with parked keys: minute 39, order kept.</desc>
+<g class="dg-mut"><text x="10" y="42">blocking</text><text x="10" y="87">retry topics</text><text x="10" y="132">retry + park key</text></g>
+<rect class="dg-box" x="150" y="26" width="378" height="24" rx="3"/>
+<rect class="dg-warn" x="150" y="71" width="203" height="24" rx="3"/>
+<rect class="dg-acc" x="150" y="116" width="273" height="24" rx="3"/>
+<g class="dg-txt"><text x="400" y="43">54 min, ordered</text><text x="363" y="88">29 min, 1 out of order</text><text x="433" y="133">39 min, ordered</text></g>
+</svg></div><figcaption><strong>Three retry strategies.</strong> From the lab: time to finish all 20 messages and per-key order.</figcaption></figure></section>
+<section id="lab" class="cr-s"><h2 class="display">Hands-on lab</h2>
+  <p class="cr-lab-meta"><span>About 45 minutes</span><span>Concepts apply to Kafka 3.x and 4.x consumers, Flink 1.20 and 2.x, and Spark 3.5. The lab is a deterministic simulation tested with Python 3.10.</span></p>
+  <p><strong>Goal:</strong> Simulate a traffic peak with and without backpressure, compare three retry strategies, and replay into an idempotent sink.</p>
+  <h3>Setup</h3><p>Python 3.9 or later. Deterministic: no clocks or randomness.</p>
+  <h3>Steps</h3><ol class="cr-list"><li><strong>Read <code>flow</code></strong> in <code>sim.py</code>: the only difference between the two runs is how much the consumer fetches.</li><li><strong>Read <code>retry_topics</code></strong>: find where a message is parked and where parked messages are released.</li><li><strong>Run</strong> <code>python bp_lab.py</code>.</li><li><strong>Explain</strong> why message 13 is overtaken without parking, and what parking costs.</li><li><strong>Run the tests</strong>: <code>python -m unittest test_sim.py</code>.</li></ol>
+  <h3>Code</h3>
+  <p class="cr-note">Labels: <strong>Tested</strong> code is run by the course test suite and the output shown is the
+  recorded output; <strong>Illustrative</strong> code shows a pattern to adapt.</p>
+  <figure class="cr-codefig"><figcaption class="cr-code-h"><span>sim.py</span><span class="cr-file">sim.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Discrete-time simulations (one tick = one minute) of backpressure, retries, dead letter queues and replay.
+Deterministic: no randomness, no clocks.&quot;&quot;&quot;
+
+
+def flow(arrivals, capacity, max_in_flight=None):
+    &quot;&quot;&quot;A consumer reads from a Kafka topic and processes `capacity` records per minute.
+
+    max_in_flight=None: the consumer fetches everything available into memory (no backpressure).
+    max_in_flight=N:    it fetches only while fewer than N records are in memory (backpressure).
+    Returns per-minute (kafka lag, records in memory) and the minute the backlog is cleared.&quot;&quot;&quot;
+    produced = fetched = processed = 0
+    trace, cleared = [], None
+    for minute, n in enumerate(arrivals):
+        produced += n
+        room = produced - fetched if max_in_flight is None else max(0, max_in_flight - (fetched - processed))
+        fetched += min(room, produced - fetched)
+        processed += min(capacity, fetched - processed)
+        lag, memory = produced - fetched, fetched - processed
+        trace.append((lag, memory))
+        if cleared is None and minute &gt; 0 and lag == 0 and memory == 0 and any(a &gt; capacity for a in arrivals[:minute]):
+            cleared = minute
+    return trace, cleared
+
+
+# --- retries -----------------------------------------------------------------------------------------------------
+RETRY_DELAYS = [3, 10]        # retry-1 topic after 3 minutes, retry-2 after 10 more, then the DLQ
+
+
+def make_messages():
+    &quot;&quot;&quot;20 messages over 4 keys. failures[i] = how many attempts fail before success (&#x27;always&#x27; = poison).&quot;&quot;&quot;
+    msgs = [(i, f&#x27;k{i % 4}&#x27;) for i in range(20)]
+    failures = {5: 1, 9: &#x27;always&#x27;, 13: 2}
+    return msgs, failures
+
+
+def fails(failures, i, attempt):
+    f = failures.get(i, 0)
+    return f == &#x27;always&#x27; or attempt &lt; f
+
+
+def blocking(msgs, failures):
+    &quot;&quot;&quot;Retry in place, waiting out each delay: nothing behind the message moves.&quot;&quot;&quot;
+    t, applied, dlq = 0, [], []
+    for i, key in msgs:
+        attempt = 0
+        while True:
+            t += 1
+            if not fails(failures, i, attempt):
+                applied.append((t, i, key))
+                break
+            if attempt == len(RETRY_DELAYS):
+                dlq.append(i)
+                break
+            t += RETRY_DELAYS[attempt]
+            attempt += 1
+    return t, applied, dlq
+
+
+def retry_topics(msgs, failures, park_keys=False):
+    &quot;&quot;&quot;Failed messages go to retry topics and the main consumer moves on. With park_keys, a message whose key has a
+    message waiting in a retry topic is parked behind it; parked messages are processed, in order, once the retried
+    message succeeds or goes to the DLQ. Each step (process, or route to a retry topic or a parking lot) takes one
+    minute; retried messages are taken as soon as they are due.&quot;&quot;&quot;
+    t, applied, dlq = 0, [], []
+    pending, parked, ready, main = [], {}, [], list(msgs)
+
+    def waiting(key):
+        return sum(1 for p in pending if p[3] == key)
+
+    def release(key):
+        if park_keys and waiting(key) == 0 and parked.get(key):
+            ready[0:0] = parked.pop(key)
+
+    def process(i, key, attempt):
+        if not fails(failures, i, attempt):
+            applied.append((t, i, key))
+            release(key)
+        elif attempt == len(RETRY_DELAYS):
+            dlq.append(i)
+            release(key)
+        else:
+            pending.append((t + RETRY_DELAYS[attempt], attempt + 1, i, key))
+
+    while main or pending or ready or any(parked.values()):
+        t += 1
+        due = sorted(p for p in pending if p[0] &lt;= t)
+        if due:
+            pending.remove(due[0])
+            _, attempt, i, key = due[0]
+            process(i, key, attempt)
+            continue
+        if ready:
+            i, key = ready.pop(0)
+        elif main:
+            i, key = main.pop(0)
+        else:
+            continue                                   # idle: waiting for a retry to fall due
+        if park_keys and waiting(key):
+            parked.setdefault(key, []).append((i, key))
+            continue
+        process(i, key, 0)
+    return t, applied, dlq
+
+
+def overtaken(applied):
+    &quot;&quot;&quot;Messages applied after a later message (higher offset) for the same key.&quot;&quot;&quot;
+    out, seen = [], {}
+    for _, i, key in applied:
+        if any(j &gt; i for j in seen.get(key, [])):
+            out.append(i)
+        seen.setdefault(key, []).append(i)
+    return out
+
+
+def order_violations(applied):
+    &quot;&quot;&quot;Pairs of messages for the same key applied in the opposite order to their offsets.&quot;&quot;&quot;
+    last = {}
+    bad = 0
+    for _, i, key in applied:
+        if key in last and i &lt; last[key]:
+            bad += 1
+        last[key] = max(last.get(key, -1), i)
+    return bad
+
+
+# --- replay ------------------------------------------------------------------------------------------------------
+def replay_into(sink, ids):
+    &quot;&quot;&quot;An idempotent sink keyed by message ID: returns how many replayed IDs were new.&quot;&quot;&quot;
+    before = len(sink)
+    sink.update(ids)
+    return len(sink) - before</code></pre></div></figure><figure class="cr-codefig"><figcaption class="cr-code-h"><span>bp_lab.py</span><span class="cr-file">bp_lab.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Backpressure, retries, dead letter queues and replay.
+
+    python bp_lab.py
+
+Pure Python, deterministic simulation (one tick = one minute).
+&quot;&quot;&quot;
+from sim import blocking, flow, make_messages, order_violations, overtaken, replay_into, retry_topics
+
+ARRIVALS = [800] * 10 + [1500] * 10 + [800] * 40   # records per minute: a 10-minute peak
+CAPACITY = 1000
+
+
+def backpressure():
+    print(f&#x27;== 1. A 10-minute peak of 1,500/min against a capacity of {CAPACITY:,}/min ==&#x27;)
+    for label, limit in ((&#x27;no backpressure (fetch everything)&#x27;, None), (&#x27;backpressure (max 2,000 in flight)&#x27;, 2000)):
+        trace, cleared = flow(ARRIVALS, CAPACITY, limit)
+        peak_lag = max(l for l, _ in trace)
+        peak_mem = max(m for _, m in trace)
+        print(f&#x27;{label:36s} peak Kafka lag {peak_lag:5,d}  peak in memory {peak_mem:5,d}  backlog cleared at &#x27;
+              f&#x27;minute {cleared}&#x27;)
+    backlog = 10 * (1500 - CAPACITY)
+    print(f&#x27;backlog after the peak {backlog:,}; drain rate {CAPACITY - 800}/min -&gt; {backlog // (CAPACITY - 800)} &#x27;
+          f&#x27;minutes to catch up&#x27;)
+
+
+def retries():
+    msgs, failures = make_messages()
+    print(&#x27;\n== 2. 20 messages over 4 keys; #5 fails once, #13 twice, #9 always (poison) ==&#x27;)
+    t, applied, dlq = blocking(msgs, failures)
+    print(f&#x27;blocking retries        finished at minute {t:3d}  DLQ {dlq}  order violations {order_violations(applied)}&#x27;)
+    t, applied, dlq = retry_topics(msgs, failures)
+    print(f&#x27;retry topics            finished at minute {t:3d}  DLQ {dlq}  order violations {order_violations(applied)}&#x27;)
+    print(f&#x27;  messages applied after a later message for the same key: {overtaken(applied)}&#x27;)
+    t, applied, dlq = retry_topics(msgs, failures, park_keys=True)
+    print(f&#x27;retry topics + park key finished at minute {t:3d}  DLQ {dlq}  order violations {order_violations(applied)}&#x27;)
+    k1 = [i for _, i, key in applied if key == &#x27;k1&#x27;]
+    print(f&#x27;  key k1 applied: {k1} (9 is in the DLQ; 13 and 17 waited behind it)&#x27;)
+
+
+def replay():
+    print(&#x27;\n== 3. Replay ==&#x27;)
+    msgs, failures = make_messages()
+    _, applied, dlq = retry_topics(msgs, failures, park_keys=True)
+    sink = {i for _, i, _ in applied}
+    print(f&#x27;sink after the run: {len(sink)} of 20 messages; DLQ holds {dlq}&#x27;)
+    print(f&#x27;bug fixed, DLQ replayed: {replay_into(sink, dlq)} new; sink now {len(sink)}&#x27;)
+    print(f&#x27;repair job replays messages 0-11 again: {replay_into(sink, range(12))} new; sink still {len(sink)}&#x27;)
+
+
+if __name__ == &#x27;__main__&#x27;:
+    backpressure()
+    retries()
+    replay()</code></pre></div><div class="cr-out"><div class="cr-code-h"><span>Recorded output</span></div><pre><code>== 1. A 10-minute peak of 1,500/min against a capacity of 1,000/min ==
+no backpressure (fetch everything)   peak Kafka lag     0  peak in memory 5,000  backlog cleared at minute 44
+backpressure (max 2,000 in flight)   peak Kafka lag 4,000  peak in memory 1,000  backlog cleared at minute 44
+backlog after the peak 5,000; drain rate 200/min -&gt; 25 minutes to catch up
+
+== 2. 20 messages over 4 keys; #5 fails once, #13 twice, #9 always (poison) ==
+blocking retries        finished at minute  54  DLQ [9]  order violations 0
+retry topics            finished at minute  29  DLQ [9]  order violations 1
+  messages applied after a later message for the same key: [13]
+retry topics + park key finished at minute  39  DLQ [9]  order violations 0
+  key k1 applied: [1, 5, 13, 17] (9 is in the DLQ; 13 and 17 waited behind it)
+
+== 3. Replay ==
+sink after the run: 19 of 20 messages; DLQ holds [9]
+bug fixed, DLQ replayed: 1 new; sink now 20
+repair job replays messages 0-11 again: 0 new; sink still 20</code></pre></div></figure><figure class="cr-codefig"><figcaption class="cr-code-h"><span>test_sim.py</span><span class="cr-file">test_sim.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Tests for sim.py.  Run: python -m unittest test_sim.py&quot;&quot;&quot;
+import unittest
+
+from sim import blocking, flow, make_messages, order_violations, overtaken, replay_into, retry_topics
+
+
+class FlowTests(unittest.TestCase):
+    def test_backlog_location_and_drain(self):
+        arrivals = [100] * 2 + [300] * 5 + [100] * 30
+        free, t_free = flow(arrivals, 200)
+        bounded, t_bounded = flow(arrivals, 200, max_in_flight=250)
+        self.assertEqual(max(l for l, _ in free), 0)              # everything pulled into memory
+        self.assertEqual(max(m for _, m in free), 500)
+        self.assertLessEqual(max(m for _, m in bounded), 250)      # memory bounded; backlog stays in Kafka
+        self.assertEqual(t_free, t_bounded)                        # same capacity, same drain time
+        self.assertEqual(t_free, 6 + 500 // 100)
+
+
+class RetryTests(unittest.TestCase):
+    def setUp(self):
+        self.msgs, self.failures = make_messages()
+
+    def check_all_accounted(self, applied, dlq):
+        ids = sorted([i for _, i, _ in applied] + dlq)
+        self.assertEqual(ids, list(range(20)))
+
+    def test_every_strategy_accounts_for_every_message(self):
+        for fn in (lambda: blocking(self.msgs, self.failures), lambda: retry_topics(self.msgs, self.failures),
+                   lambda: retry_topics(self.msgs, self.failures, park_keys=True)):
+            _, applied, dlq = fn()
+            self.check_all_accounted(applied, dlq)
+            self.assertEqual(dlq, [9])
+
+    def test_order(self):
+        self.assertEqual(order_violations(blocking(self.msgs, self.failures)[1]), 0)
+        self.assertGreater(order_violations(retry_topics(self.msgs, self.failures)[1]), 0)
+        self.assertEqual(order_violations(retry_topics(self.msgs, self.failures, park_keys=True)[1]), 0)
+
+    def test_non_blocking_is_faster(self):
+        self.assertLess(retry_topics(self.msgs, self.failures)[0], blocking(self.msgs, self.failures)[0])
+
+    def test_overtaken(self):
+        self.assertEqual(overtaken([(1, 2, &#x27;k&#x27;), (2, 1, &#x27;k&#x27;), (3, 3, &#x27;k&#x27;)]), [1])
+
+
+class ReplayTests(unittest.TestCase):
+    def test_idempotent_replay(self):
+        sink = {1, 2}
+        self.assertEqual(replay_into(sink, [2, 3]), 1)
+        self.assertEqual(replay_into(sink, [1, 2, 3]), 0)
+
+
+if __name__ == &#x27;__main__&#x27;:
+    unittest.main()</code></pre></div></figure>
+  <h3>Check your results</h3><ul>
+<li>No backpressure: 5,000 in memory, 0 lag. Backpressure: 4,000 lag, at most 1,000 in memory. Both clear at minute
+44.</li>
+<li>Catch-up after the peak: 25 minutes.</li>
+<li>Blocking 54 minutes; retry topics 29 minutes with message 13 overtaken; parking 39 minutes in order.</li>
+<li>Replay: DLQ adds 1 message; repair replay of 0 to 11 adds 0.</li>
+</ul>
+  <h3>Go further</h3><ul>
+<li>Add a second consumer to double capacity after minute 20 and find the new clearing minute.</li>
+<li>Add a maximum parking time after which a parked key's messages go to the DLQ.</li>
+<li>Route permanent errors straight to the DLQ and compare total delay.</li>
+</ul>
+</section><section id="scenarios" class="cr-s"><h2 class="display">Production scenarios</h2><p class="cr-note">Simulated scenarios: realistic and built from common failure patterns, but not accounts of a specific organisation. Figures in them are illustrative.</p><details class="cr-scn" id="sc-oom" open><summary><span class="cr-sim">Simulated scenario</span><strong>Consumers crashing during a sale</strong><small>Retail · Incident</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>An order enrichment service fetched records into an unbounded in-memory queue for worker threads.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Kafka consumer with async workers.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative: three times normal traffic during a sale.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>Consumers ran out of memory and restarted repeatedly, making lag worse.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>Out-of-memory errors.</li><li>Rebalances on every restart.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Order confirmations delayed by hours.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Heap usage against queue length.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>No backpressure between fetching and processing.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Reduce max.poll.records.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>A bounded queue; pause partitions when it is full and resume when it drains, so the backlog stays in Kafka.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Bound the queue.</li><li>Pause and resume.</li><li>Load test.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Pause and resume (kafka client pattern)</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-python">while True:
+    records = consumer.poll(timeout_ms=500)
+    for tp, batch in records.items():
+        for r in batch:
+            work_queue.put(r)                 # bounded queue
+    if work_queue.qsize() &gt; HIGH_WATER:
+        consumer.pause(*consumer.assignment())
+    elif work_queue.qsize() &lt; LOW_WATER:
+        consumer.resume(*consumer.paused())</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>Synchronous processing in the poll loop.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>Lag visible instead of hidden.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>Load test at peak rates.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Queue depth, lag in time.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;The backlog belongs in Kafka; we bounded memory and paused fetching.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Backpressure%2C%20Dead%20Letter%20Queues%20and%20Replay%3A%20scenario%20sc-oom&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/backpressure-dlq-replay/%0AItem%3A%20scenario%20sc-oom%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details><details class="cr-scn" id="sc-poison"><summary><span class="cr-sim">Simulated scenario</span><strong>One bad message stops a partition</strong><small>Telecoms · Incident</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>A malformed usage record made the consumer throw on every attempt.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Blocking retries with no limit.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>The partition stopped; lag grew for that partition only.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>Same offset in logs for hours.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Billing delay for one region.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Find the stuck offset.</li><li>Inspect the record.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>No retry limit or DLQ.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Skip the offset manually.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Classify errors; permanent errors to the DLQ immediately; transient errors to retry topics with a limit; alert on DLQ arrivals.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Error classes.</li><li>Retry topics.</li><li>DLQ ownership.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>DLQ record headers</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-text">dlq.original.topic     = usage
+dlq.original.partition = 7
+dlq.original.offset    = 1834221
+dlq.error.class        = SchemaMismatch
+dlq.attempts           = 1</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>Kafka Connect errors.tolerance with a DLQ for connector pipelines.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>DLQ needs operations.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>Inject a poison record in tests.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>DLQ rate, oldest message age.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;Poison messages go to a DLQ; the partition keeps moving.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Backpressure%2C%20Dead%20Letter%20Queues%20and%20Replay%3A%20scenario%20sc-poison&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/backpressure-dlq-replay/%0AItem%3A%20scenario%20sc-poison%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details><details class="cr-scn" id="sc-replay"><summary><span class="cr-sim">Simulated scenario</span><strong>Replaying a day after a bug fix</strong><small>Banking · Operations</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>A bug mis-categorised merchant transactions for a day.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Kafka retained 7 days; sink keyed by transaction ID.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative: one day of transactions.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>Recompute a day without double counting.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>Wrong categories.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Customer spending insights wrong.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Find first and last affected offsets per partition.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>Code bug.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Hide affected insights.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Run a separate replay consumer group from the start offsets (by timestamp) to the end offsets, writing through the same idempotent upsert.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Find offsets by timestamp.</li><li>Run replay group.</li><li>Verify counts.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Set a replay group to a timestamp</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-bash">kafka-consumer-groups.sh --bootstrap-server localhost:9092 --group txn-replay \
+  --topic transactions --reset-offsets --to-datetime 2026-12-01T00:00:00.000 --execute</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>Recompute from the lakehouse bronze table.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>Extra load during replay.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>Category counts match a batch recomputation.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Replay progress.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;Replays are routine because the sink is idempotent.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Backpressure%2C%20Dead%20Letter%20Queues%20and%20Replay%3A%20scenario%20sc-replay&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/backpressure-dlq-replay/%0AItem%3A%20scenario%20sc-replay%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details></section><section id="practice" class="cr-s"><h2 class="display">Practice questions</h2><p class="cr-note">15 questions: 4 easy, 4 intermediate, 4 advanced, 3 expert. Try each before revealing the solution.</p><div class="cr-qfilter" role="group" aria-label="Filter by difficulty"><button type="button" class="cr-b" data-lv="" aria-pressed="true">All</button><button type="button" class="cr-b" data-lv="Easy" aria-pressed="false">Easy</button><button type="button" class="cr-b" data-lv="Intermediate" aria-pressed="false">Intermediate</button><button type="button" class="cr-b" data-lv="Advanced" aria-pressed="false">Advanced</button><button type="button" class="cr-b" data-lv="Expert" aria-pressed="false">Expert</button></div><ol class="cr-qs">
+<li class="cr-q" id="q1" data-key="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#q1" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#backpressure</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What is backpressure?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Slow down upstream.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>A slower stage signalling faster stages to send less, so buffers stay bounded.</p>
+    <h4>Why this works</h4><p>Prevents memory exhaustion.</p>
+    <h4>Alternatives</h4><p>Dropping data (load shedding).</p>
+    <h4>Common mistakes</h4><p>Unbounded queues.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Flow control.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Backpressure%2C%20Dead%20Letter%20Queues%20and%20Replay%3A%20question%20q1&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/backpressure-dlq-replay/%0AItem%3A%20question%20q1%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q2" data-key="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#q2" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#dlq</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What belongs in a dead letter queue?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Cannot process.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Messages that cannot be processed after allowed retries, or that fail with permanent errors, with context about the failure.</p>
+    <h4>Why this works</h4><p>Unblocks the main flow.</p>
+    <h4>Alternatives</h4><p>Blocking.</p>
+    <h4>Common mistakes</h4><p>No context headers.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Failed messages with context.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Backpressure%2C%20Dead%20Letter%20Queues%20and%20Replay%3A%20question%20q2&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/backpressure-dlq-replay/%0AItem%3A%20question%20q2%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q3" data-key="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#q3" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Multiple choice</span>
+  <span class="cr-qtags">#capacity</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Backlog 12,000; capacity 1,000/min; arrivals 800/min. Catch-up time?</p><ol class="cr-opts" type="A"><li>12 minutes</li><li>15 minutes</li><li>60 minutes</li><li>Never</li></ol>
+  <details class="cr-hint"><summary>Hint</summary><p>Spare capacity.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p><strong>Answer: C.</strong></p><p>12,000 / 200 = 60 minutes.</p>
+    <h4>Why this works</h4><p>Only spare capacity drains.</p>
+    <h4>Alternatives</h4><p>Add consumers.</p>
+    <h4>Common mistakes</h4><p>Dividing by capacity.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Backlog / spare.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Backpressure%2C%20Dead%20Letter%20Queues%20and%20Replay%3A%20question%20q3&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/backpressure-dlq-replay/%0AItem%3A%20question%20q3%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q4" data-key="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#q4" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#lag</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Why is Kafka lag a better place for a backlog than consumer memory?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Durability.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>The topic is durable and sized for retention; memory is limited and lost on crash.</p>
+    <h4>Why this works</h4><p>Safe buffering.</p>
+    <h4>Alternatives</h4><p>None.</p>
+    <h4>Common mistakes</h4><p>Pulling everything.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Backlog in the log.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#diagrams">Diagrams (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Backpressure%2C%20Dead%20Letter%20Queues%20and%20Replay%3A%20question%20q4&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/backpressure-dlq-replay/%0AItem%3A%20question%20q4%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q5" data-key="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#q5" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Scenario</span>
+  <span class="cr-qtags">#retries</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Why can retry topics break per-key ordering?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Later messages move on.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>A failed message waits in a retry topic while later messages for the same key are processed from the main topic.</p>
+    <h4>Why this works</h4><p>Lab: 17 applied before 13.</p>
+    <h4>Alternatives</h4><p>Park the key.</p>
+    <h4>Common mistakes</h4><p>Ignoring order needs.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Non-blocking retries reorder.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Backpressure%2C%20Dead%20Letter%20Queues%20and%20Replay%3A%20question%20q5&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/backpressure-dlq-replay/%0AItem%3A%20question%20q5%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q6" data-key="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#q6" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Conceptual</span>
+  <span class="cr-qtags">#errors</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Which errors should be retried, and which sent straight to the DLQ?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Transient or permanent.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Retry transient errors (timeouts, throttling); send permanent ones (invalid data, schema mismatch, bugs) to the DLQ.</p>
+    <h4>Why this works</h4><p>Retries cannot fix permanent errors.</p>
+    <h4>Alternatives</h4><p>One retry for unknown errors.</p>
+    <h4>Common mistakes</h4><p>Retrying everything.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Classify errors.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Backpressure%2C%20Dead%20Letter%20Queues%20and%20Replay%3A%20question%20q6&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/backpressure-dlq-replay/%0AItem%3A%20question%20q6%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q7" data-key="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#q7" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Configuration</span>
+  <span class="cr-qtags">#spark</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">How do you bound how much a Spark Structured Streaming Kafka query takes per batch?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Source option.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>maxOffsetsPerTrigger on the Kafka source.</p>
+    <h4>Why this works</h4><p>Bounded batches after backlogs.</p>
+    <h4>Alternatives</h4><p>Larger clusters.</p>
+    <h4>Common mistakes</h4><p>Using spark.streaming.backpressure.enabled, which is for the legacy DStream API.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">maxOffsetsPerTrigger.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/structured-streaming/">Spark Structured Streaming in production</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Backpressure%2C%20Dead%20Letter%20Queues%20and%20Replay%3A%20question%20q7&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/backpressure-dlq-replay/%0AItem%3A%20question%20q7%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q8" data-key="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#q8" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Coding</span>
+  <span class="cr-qtags">#coding</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Using sim.py, when is the backlog cleared if capacity rises to 1,100?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>flow().</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <pre class="cr-sol-code"><code>from sim import flow; print(flow([800]*10 + [1500]*10 + [800]*40, 1100)[1])</code></pre><h4>Expected output</h4><pre class="cr-sol-code"><code>33</code></pre>
+    <h4>Why this works</h4><p>The backlog peaks at 4,000 and drains at 300 a minute: 14 more minutes after minute 19.</p>
+    <h4>Alternatives</h4><p>Compute by formula.</p>
+    <h4>Common mistakes</h4><p>Ignoring the smaller backlog.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">More headroom, faster recovery.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Backpressure%2C%20Dead%20Letter%20Queues%20and%20Replay%3A%20question%20q8&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/backpressure-dlq-replay/%0AItem%3A%20question%20q8%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q9" data-key="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#q9" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Conceptual</span>
+  <span class="cr-qtags">#flink</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">How does backpressure reach the source in Flink?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Credits.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Credit-based flow control: a slow task grants fewer credits, upstream output buffers fill, upstream tasks block, and sources read more slowly, so lag grows in Kafka.</p>
+    <h4>Why this works</h4><p>Bounded buffers end to end.</p>
+    <h4>Alternatives</h4><p>Buffer debloating tunes buffer sizes.</p>
+    <h4>Common mistakes</h4><p>Looking for backpressure only at the source.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Credits propagate.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/flink-pyflink/">Apache Flink and PyFlink fundamentals</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Backpressure%2C%20Dead%20Letter%20Queues%20and%20Replay%3A%20question%20q9&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/backpressure-dlq-replay/%0AItem%3A%20question%20q9%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q10" data-key="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#q10" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Architecture design</span>
+  <span class="cr-qtags">#parking</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Design retries for account balance updates that must stay in order per account.</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Park keys.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Retry topics with key parking: while an account has a message in retry, later messages for it are parked and processed in order after it succeeds or reaches the DLQ; alert on parked age.</p>
+    <h4>Why this works</h4><p>Order per key, progress for other keys.</p>
+    <h4>Alternatives</h4><p>Blocking retries (stalls partition).</p>
+    <h4>Common mistakes</h4><p>Plain retry topics.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Park the key, not the partition.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Backpressure%2C%20Dead%20Letter%20Queues%20and%20Replay%3A%20question%20q10&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/backpressure-dlq-replay/%0AItem%3A%20question%20q10%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q11" data-key="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#q11" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Debugging</span>
+  <span class="cr-qtags">#replay</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">A replay of yesterday doubled some totals. What was missing?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Sink.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>An idempotent sink: writes were appends or increments rather than upserts by a deterministic ID.</p>
+    <h4>Why this works</h4><p>Replays repeat writes.</p>
+    <h4>Alternatives</h4><p>Rebuild the affected period.</p>
+    <h4>Common mistakes</h4><p>Replaying into additive sinks.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Replay needs idempotency.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/exactly-once-idempotency/">Exactly-once semantics, idempotent sinks and deduplication</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Backpressure%2C%20Dead%20Letter%20Queues%20and%20Replay%3A%20question%20q11&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/backpressure-dlq-replay/%0AItem%3A%20question%20q11%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q12" data-key="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#q12" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Configuration</span>
+  <span class="cr-qtags">#headers</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What context should each DLQ message carry?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Where from, why.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Original topic, partition and offset, error class and message, attempt count, timestamps, and the application version.</p>
+    <h4>Why this works</h4><p>Diagnosis and replay.</p>
+    <h4>Alternatives</h4><p>Kafka Connect context headers.</p>
+    <h4>Common mistakes</h4><p>Payload only.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Enough to replay and debug.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#scenarios">Scenarios (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Backpressure%2C%20Dead%20Letter%20Queues%20and%20Replay%3A%20question%20q12&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/backpressure-dlq-replay/%0AItem%3A%20question%20q12%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q13" data-key="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#q13" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Architecture design</span>
+  <span class="cr-qtags">#capacity</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Size consumers to recover from a one-hour outage within two hours at a steady 5,000 records per minute.</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Backlog and spare.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Backlog 300,000; draining in 120 minutes needs 2,500 spare per minute, so capacity of at least 7,500 per minute (plus margin), with partitions to allow that parallelism.</p>
+    <h4>Why this works</h4><p>Recovery time is a requirement.</p>
+    <h4>Alternatives</h4><p>Autoscaling with partition headroom.</p>
+    <h4>Common mistakes</h4><p>Sizing for steady state only.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Capacity = arrivals + backlog / target.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Backpressure%2C%20Dead%20Letter%20Queues%20and%20Replay%3A%20question%20q13&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/backpressure-dlq-replay/%0AItem%3A%20question%20q13%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q14" data-key="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#q14" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Technology selection</span>
+  <span class="cr-qtags">#shedding</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">When is load shedding (dropping data) better than backpressure?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Freshness.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>When only the latest data matters (live telemetry dashboards) and stale data has no value; never for financial or audit data.</p>
+    <h4>Why this works</h4><p>Some data loses value quickly.</p>
+    <h4>Alternatives</h4><p>Sampling.</p>
+    <h4>Common mistakes</h4><p>Shedding silently.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Shed only value-less stale data.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Backpressure%2C%20Dead%20Letter%20Queues%20and%20Replay%3A%20question%20q14&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/backpressure-dlq-replay/%0AItem%3A%20question%20q14%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q15" data-key="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#q15" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Open-ended</span>
+  <span class="cr-qtags">#ops</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Write the key points of a DLQ runbook.</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Owner to replay.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Owner and alerting; triage by error class; fix and deploy; replay procedure into the idempotent path; verification by counts; retention and deletion rules; post-incident review.</p>
+    <h4>Why this works</h4><p>DLQs rot without process.</p>
+    <h4>Alternatives</h4><p>Automated replay for known transient classes.</p>
+    <h4>Common mistakes</h4><p>No owner.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">A DLQ is a product.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Backpressure%2C%20Dead%20Letter%20Queues%20and%20Replay%3A%20question%20q15&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/backpressure-dlq-replay/%0AItem%3A%20question%20q15%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li></ol></section><section id="mistakes" class="cr-s"><h2 class="display">Common mistakes</h2><div class="cr-mistakes"><div class="cr-mk"><h3>Unbounded in-memory queues</h3><dl><dt>Why it happens</dt><dd>Out of memory under peaks.</dd><dt>How to detect it</dt><dd>Heap growth with lag 0.</dd><dt>Do this instead</dt><dd>Bounded queues and pause.</dd><dt>Exception</dt><dd>None.</dd></dl></div><div class="cr-mk"><h3>Blocking retries without limits</h3><dl><dt>Why it happens</dt><dd>Poison messages stall partitions.</dd><dt>How to detect it</dt><dd>Stuck offsets.</dd><dt>Do this instead</dt><dd>Retry topics and a DLQ.</dd><dt>Exception</dt><dd>Short blocking retries are fine for brief blips.</dd></dl></div><div class="cr-mk"><h3>Retry topics where order matters</h3><dl><dt>Why it happens</dt><dd>Reordering.</dd><dt>How to detect it</dt><dd>Out-of-order applies.</dd><dt>Do this instead</dt><dd>Park keys.</dd><dt>Exception</dt><dd>Not needed for independent events.</dd></dl></div><div class="cr-mk"><h3>Ownerless DLQs</h3><dl><dt>Why it happens</dt><dd>Silent data loss.</dd><dt>How to detect it</dt><dd>Growing DLQ.</dd><dt>Do this instead</dt><dd>Owner, alerts, runbook.</dd><dt>Exception</dt><dd>None.</dd></dl></div></div></section><section id="decision" class="cr-s"><h2 class="display">Decision guide</h2><p>Handling load and failures.</p><div class="cr-table"><table><thead><tr><th scope="col">Situation</th><th scope="col">Choose</th><th scope="col">Why</th></tr></thead><tbody><tr><td>Traffic peaks</td><td><strong>Bounded in-flight, backlog in Kafka</strong></td><td>Safe buffering.</td></tr><tr><td>Transient errors</td><td><strong>Retry topics with back-off</strong></td><td>Main flow continues.</td></tr><tr><td>Permanent errors</td><td><strong>DLQ immediately</strong></td><td>No wasted retries.</td></tr><tr><td>Per-key order needed</td><td><strong>Park keys behind retries</strong></td><td>Order kept.</td></tr><tr><td>Repair after a bug</td><td><strong>Replay into idempotent sink</strong></td><td>No duplicates.</td></tr></tbody></table></div></section>
+<section id="assessment" class="cr-s"><h2 class="display">Assessment</h2>
+  <p class="cr-note">Different from the practice questions. Answer all 6, then check: pass mark 4 of 6.
+  Your best score is saved in this browser.</p>
+  <form class="cr-assess" data-slug="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/" data-pass="4"><fieldset class="cr-aq" data-answer="0" data-topic="Backpressure"><legend>1. Backpressure moves the backlog to:</legend><label><input type="radio" name="a0" value="0"> Kafka (lag)</label><label><input type="radio" name="a0" value="1"> Consumer memory</label><label><input type="radio" name="a0" value="2"> The sink</label><label><input type="radio" name="a0" value="3"> Nowhere</label><p class="cr-aq-ex" hidden>Durable buffer.</p></fieldset><fieldset class="cr-aq" data-answer="0" data-topic="Capacity"><legend>2. Catch-up time is backlog divided by:</legend><label><input type="radio" name="a1" value="0"> Capacity minus arrivals</label><label><input type="radio" name="a1" value="1"> Capacity</label><label><input type="radio" name="a1" value="2"> Arrivals</label><label><input type="radio" name="a1" value="3"> Partitions</label><p class="cr-aq-ex" hidden>Spare capacity.</p></fieldset><fieldset class="cr-aq" data-answer="0" data-topic="Retries"><legend>3. Blocking retries:</legend><label><input type="radio" name="a2" value="0"> Stall everything behind the failure</label><label><input type="radio" name="a2" value="1"> Reorder keys</label><label><input type="radio" name="a2" value="2"> Lose data</label><label><input type="radio" name="a2" value="3"> Speed up processing</label><p class="cr-aq-ex" hidden>Head-of-line blocking.</p></fieldset><fieldset class="cr-aq" data-answer="0" data-topic="Ordering"><legend>4. Parking a key:</legend><label><input type="radio" name="a3" value="0"> Keeps per-key order during retries</label><label><input type="radio" name="a3" value="1"> Drops messages</label><label><input type="radio" name="a3" value="2"> Stops the partition</label><label><input type="radio" name="a3" value="3"> Speeds up retries</label><p class="cr-aq-ex" hidden>Later messages wait.</p></fieldset><fieldset class="cr-aq" data-answer="0" data-topic="Replay"><legend>5. Safe replay requires:</legend><label><input type="radio" name="a4" value="0"> An idempotent sink</label><label><input type="radio" name="a4" value="1"> A larger cluster</label><label><input type="radio" name="a4" value="2"> New topics</label><label><input type="radio" name="a4" value="3"> Stopping producers</label><p class="cr-aq-ex" hidden>Repeats have no effect.</p></fieldset><fieldset class="cr-aq" data-answer="0" data-topic="Errors"><legend>6. Permanent errors should:</legend><label><input type="radio" name="a5" value="0"> Go to the DLQ immediately</label><label><input type="radio" name="a5" value="1"> Be retried forever</label><label><input type="radio" name="a5" value="2"> Be ignored</label><label><input type="radio" name="a5" value="3"> Stop the job</label><p class="cr-aq-ex" hidden>Retries cannot fix them.</p></fieldset>
+    <button type="submit" class="btn btn-rust">Check my answers</button>
+    <div class="cr-assess-out" aria-live="polite"></div>
+  </form>
+  <h3>Assignment</h3><p>Add a maximum parking time and immediate DLQ routing for permanent errors to the simulation, with tests. Then write a DLQ runbook for one pipeline.</p>
+  <h3>Scoring</h3><p>Quiz: one point each (6). Assignment: code 3, tests 2, runbook 5. Pass: 4 of 6 and 7 of 10.</p>
+</section>
+<section id="revision" class="cr-s"><h2 class="display">Revision notes</h2>
+  <div class="cr-cols"><div><h3>Key points</h3><ul class="cr-list"><li>Backlog belongs in Kafka.</li><li>Catch-up = backlog / spare capacity.</li><li>Blocking retries stall partitions.</li><li>Retry topics reorder keys.</li><li>Park keys to keep order.</li><li>Classify errors.</li><li>Replays need idempotent sinks.</li></ul>
+  <h3>Best practices</h3><ul class="cr-list"><li>Bound in-flight work.</li><li>Plan catch-up capacity.</li><li>Retry topics with limits.</li><li>Own every DLQ.</li></ul>
+  <h3>Interview talking points</h3><ul class="cr-list"><li>Backpressure moves the backlog, it does not slow recovery.</li><li>Park the key, not the partition.</li><li>Replay is safe only with idempotent sinks.</li></ul></div>
+  <div><h3>Terms</h3><dl class="cr-terms"><dt>Backpressure</dt><dd>Flow control from slow to fast stages.</dd><dt>Poison message</dt><dd>A message that always fails.</dd><dt>DLQ</dt><dd>Topic for failed messages.</dd><dt>Retry topic</dt><dd>Topic that delays reprocessing.</dd><dt>Parking</dt><dd>Holding a key&#x27;s later messages.</dd></dl></div></div>
+  <h3>Quick reference</h3>
+  <div class="cr-table"><table><thead><tr><th scope="col">Item</th><th scope="col">Value</th><th scope="col">Note</th></tr></thead><tbody>
+  <tr><td><code>max.poll.records</code></td><td>500 (default)</td><td>Records per poll</td></tr><tr><td><code>maxOffsetsPerTrigger</code></td><td>unlimited</td><td>Spark records per batch</td></tr><tr><td><code>errors.deadletterqueue.topic.name</code></td><td>unset</td><td>Kafka Connect sink DLQ</td></tr><tr><td><code>taskmanager.network.memory.buffer-debloat.enabled</code></td><td>false (default)</td><td>Flink buffer debloating</td></tr><tr><td><code>retention.ms (DLQ topic)</code></td><td>set per DLQ</td><td>Time to fix and replay</td></tr></tbody></table></div>
+</section>
+<section id="references" class="cr-s"><h2 class="display">References</h2>
+  <ul class="cr-reflist"><li><a href="https://nightlies.apache.org/flink/flink-docs-stable/docs/ops/monitoring/back_pressure/" rel="noopener" target="_blank">Apache Flink documentation: Monitoring back pressure</a><small>stable · Backpressure and busy time metrics.</small></li><li><a href="https://kafka.apache.org/40/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html" rel="noopener" target="_blank">Apache Kafka: KafkaConsumer pause and resume (Java API)</a><small>Kafka 4.0 · Flow control in consumers.</small></li><li><a href="https://cwiki.apache.org/confluence/display/KAFKA/KIP-298%3A+Error+Handling+in+Connect" rel="noopener" target="_blank">KIP-298: Error handling in Connect</a><small>Kafka 2.0 onwards · Dead letter queues in Kafka Connect.</small></li><li><a href="https://docs.spring.io/spring-kafka/reference/retrytopic.html" rel="noopener" target="_blank">Spring for Apache Kafka: Non-blocking retries</a><small>current · A maintained implementation of retry topics and DLTs.</small></li></ul>
+  <p class="cr-note">Versions: Concepts apply to Kafka 3.x and 4.x consumers, Flink 1.20 and 2.x, and Spark 3.5. The lab is a deterministic simulation tested with Python 3.10. Chapter version 1.0, last updated 2026-12-11, technically reviewed 2026-12-11.
+  <a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Backpressure%2C%20Dead%20Letter%20Queues%20and%20Replay%3A%20chapter&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/backpressure-dlq-replay/%0AItem%3A%20chapter%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p>
+</section>
+        <nav class="cr-pn" aria-label="Chapter navigation"><a href="courses/data-architecture/real-time-cdc/exactly-once-idempotency/"><small>Previous available chapter</small>Exactly-Once Processing and Idempotency</a><a class="cr-pn-next" href="courses/data-architecture/real-time-cdc/streaming-joins-monitoring/"><small>Next available chapter</small>Streaming Joins and Monitoring</a></nav>
+      </article>
+    </div>
+  </div>
+</main>
+<footer class="site-footer">
+  <div class="container">
+    <div class="grid">
+      <div>
+        <a class="brand" href="index.html"><span class="brand-name">MiTech<b>Shots</b></span><span class="brand-sub">Study guides</span></a>
+        <p>Free, practical study guides for data engineering, cloud, data science, generative AI and DevOps, with tested code and interview questions.</p>
+      </div>
+      <div><h4>Tracks</h4><ul><li><a href="data-engineering.html">Data Engineering</a></li><li><a href="advanced-data-engineering.html">Advanced Data Engineering</a></li><li><a href="cloud.html">Cloud Platforms</a></li><li><a href="data-science.html">Data Science &amp; ML</a></li><li><a href="gen-ai.html">Generative AI</a></li><li><a href="devops.html">DevOps</a></li><li><a href="interview-prep.html">Interview Prep</a></li></ul></div>
+      <div><h4>Popular guides</h4><ul><li><a href="SQL%20Interview%20Questions%20Reference.html">SQL Interview Questions</a></li><li><a href="Spark%20Databricks%20Reference.html">Spark &amp; Databricks</a></li><li><a href="Delta%20Lake%20Reference.html">Delta Lake</a></li><li><a href="Data%20Architect%20Reference.html">Enterprise Data Architect</a></li><li><a href="Generative%20AI%20Reference.html">Generative AI</a></li><li><a href="Kubernetes%20Reference.html">Kubernetes</a></li></ul></div>
+      <div><h4>Start here</h4><ul><li><a href="SQL%20Interview%20Questions%20Reference.html">SQL interview traps</a></li><li><a href="DE%20Interview%20Questions%20Reference.html">DE interview questions</a></li><li><a href="Data%20Modelling%20Reference.html">Data modelling</a></li><li><a href="dbt%20Reference.html">dbt on Databricks</a></li><li><a href="courses/">Courses</a></li><li><a href="roadmaps/">Learning roadmaps</a></li><li><a href="challenges/">Daily tech challenge</a></li><li><a href="certifications/">Certification preparation</a></li><li><a href="quizzes/">Quiz centre</a></li><li><a href="interview-prep.html#hub">Interview prep by category</a></li><li><a href="questions/sql/">SQL question bank</a></li><li><a href="practice/">Practice: quizzes and calculators</a></li></ul></div>
+    </div>
+    <div class="ft-products"><h4>Our products</h4><p><a href="https://www.miresumebuilder.com/?utm_source=mitechshots&utm_medium=referral&utm_campaign=resume_builder&utm_content=footer" target="_blank" rel="noopener">MiResumeBuilder</a> — Create professional resumes and check ATS compatibility.</p></div>
+    <small><span>© 2026 MiTechShots · <a href="privacy/">Privacy</a></span><span>Built for learners preparing for data and AI roles</span></small>
+  </div>
+</footer>
+<script src="assets/progress.js?v=87b7c9714d" defer></script>
+<script src="assets/site.js?v=87b7c9714d" defer></script>
+</body>
+</html>
