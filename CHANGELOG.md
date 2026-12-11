@@ -3,6 +3,34 @@
 Work for the "completely free learning platform" brief happens on the branch `feature/free-learning-platform`.
 Nothing on this branch is live until the owner approves a deploy.
 
+## Unreleased (feature/streaming-reference): Flink with Kafka, Phase 4
+
+### Added
+- **Seven Flink sections on `PyFlink Reference.html`** (the owner asked for Flink on its own page; the 11
+  original sections are unchanged):
+  - Flink architecture for Kafka pipelines, with 3 diagrams;
+  - local setup: verified version matrix (Flink 1.20.6 LTS), Docker Compose and run commands;
+  - PyFlink DataStream and Flink SQL with Kafka: validation, dead-letter output, deduplication with TTL, event-time
+    windows, late events and an exactly-once Kafka sink;
+  - eight destinations: Kafka, S3, Iceberg, PostgreSQL (JDBC), MongoDB, Kinesis, Firehose and OpenSearch
+    (no 1.20 connector exists, so alternatives are shown);
+  - advanced use cases: alerts, repeated transactions, a fraud state machine, enrichment and sessions;
+  - Spark Structured Streaming versus Flink (16 dimensions);
+  - 15 practice questions.
+- **Example code** in `tools/streaming_code/flink_kafka/`. The processing logic, use cases and SQL windows ran
+  on a local PyFlink 1.20.6 mini cluster; `record.py` stores their output with a hash, and the build fails if the
+  code changes without a re-record. The job graph and the sink DDLs are plan-checked against the real connector
+  jars.
+- **Two code labels:** "Tested locally" for Flink runs and "Plan-checked" (`tools/streaming/ui.py`).
+- **Kafka page:** a short "Apache Flink with Kafka" section that links to the new sections.
+
+### Changed
+- **PyFlink description** in the `build_site.py` reference list (a shared file).
+
+### Known limits
+- No Kafka broker was available, so no code read from or wrote to Kafka.
+- The S3 Parquet plan failed locally because Hadoop classes were missing; the page says so.
+
 ## Unreleased (feature/streaming-reference): Kafka and Kinesis pages split
 
 ### Changed

@@ -32,6 +32,7 @@ PLAN = [
               sec_spark_kafka.setup_section, sec_spark_kafka.read_section, sec_spark_kafka.processing_section,
               sec_spark_sinks.sinks_section, sec_spark_sinks.cdc_delta_section, sec_spark_sinks.multisink_section,
               sec_spark_kafka.tuning_section, sec_spark_kafka.practice_section,
+              sec_moved.flink_section,
               sec_moved.kinesis_section]),
 ]
 

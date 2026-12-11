@@ -18,6 +18,8 @@ INK, MUTED, RUST, RUST_DARK, CARD, BORDER, CODEBG = '#2f2619', '#66594a', '#a947
 STATUS = {
     'tested': ('Tested', '#fbe6d4', '#7a2f10', 'Ran while building this page; the output below is real.'),
     'local': ('Tested locally', '#fbe6d4', '#7a2f10', 'Ran on local Spark 3.5.0 and Delta Lake 3.2.0, with a file source in place of Kafka; the output below is the recorded output.'),
+    'local-flink': ('Tested locally', '#fbe6d4', '#7a2f10', 'Ran on a local PyFlink 1.20.6 mini cluster, with an in-memory source in place of Kafka; the output below is the recorded output.'),
+    'plan': ('Plan-checked', '#e8e1f3', '#4b3a6b', 'Flink built the execution plan with the real 1.20 connector jars, which validates every connector option; nothing connected to Kafka, a database or AWS.'),
     'static': ('Static-checked', '#e8e1f3', '#4b3a6b', 'Syntax checked at build time; needs a running broker, Connect cluster or cloud account, so it was not executed here.'),
     'illustrative': ('Illustrative', '#efe3d2', '#66594a', 'A sketch or fragment to show the idea.'),
 }
@@ -48,7 +50,7 @@ def _pre(src, lang):
 
 def code(src, status, lang='python', title=''):
     """A labelled code block. Python marked tested or static is compiled here, so syntax errors fail the build."""
-    if lang == 'python' and status in ('tested', 'local', 'static'):
+    if lang == 'python' and status in ('tested', 'local', 'local-flink', 'plan', 'static'):
         compile(src, title or '<page code>', 'exec')
     if lang == 'json' and status == 'static':
         json.loads(src)                                     # connector configs must be valid JSON
@@ -86,11 +88,11 @@ def run_tested(rel_dir, script, args=()):
 def recorded(rel_dir, script):
     """Source and recorded output of a slow local Spark example. Fails if the code changed since it was recorded."""
     d = os.path.join(CODE_DIR, rel_dir)
-    sys.path.insert(0, d)
-    try:
-        from record import fingerprint
-    finally:
-        sys.path.pop(0)
+    import importlib.util                                  # each example folder has its own record.py
+    spec = importlib.util.spec_from_file_location(f'record_{rel_dir}', os.path.join(d, 'record.py'))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    fingerprint = mod.fingerprint
     with open(os.path.join(d, script[:-3] + '.out.txt'), encoding='utf-8') as f:
         head, _, output = f.read().partition('\n')
     if head != f'# sha256 {fingerprint(script)}':

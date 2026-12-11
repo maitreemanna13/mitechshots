@@ -419,3 +419,59 @@ Correction made: the earlier text said failed records go to "the error output pr
 
 Not verified on the pages read: that the input `data` field is base64-encoded (implied only by the failed record's
 `rawData`). The example decodes it, as the original page code did; the page makes no separate claim about it.
+
+## Phase 4: Flink and PyFlink with Kafka (verified 2026-12-11)
+
+Sources: Flink 1.20 docs under https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/ (Kafka connector,
+JDBC, MongoDB, Kinesis, Firehose, filesystem, checkpointing, state backends, savepoints, configuration, CLI,
+restart strategies, Python installation), https://flink.apache.org/downloads/ , Maven Central
+(https://repo1.maven.org/maven2/org/apache/flink/ and org/apache/iceberg/), Docker Hub `flink` tags, the Iceberg
+Flink docs, the Kafka 4.0 upgrade notes, and Spark 4.1.4 Structured Streaming docs
+(https://spark.apache.org/docs/4.1.4/streaming/index.html). The 36 links on the page all returned 200.
+
+| Fact | Value |
+|---|---|
+| Latest Flink | 2.3.1; the page uses 1.20.6 (LTS) because only 1.20 has every connector needed |
+| PyFlink | `apache-flink==1.20.6`, Python 3.8–3.11 |
+| Java | 11 recommended; 8 deprecated since 1.15; 17 experimental since 1.18 (Java 8 ran the local tests) |
+| Docker image | `flink:1.20.6-scala_2.12-java11` exists |
+| Config file | `config.yaml` since 1.19 |
+| Checkpoint keys | `execution.checkpointing.interval`, `.mode` (EXACTLY_ONCE default), `.dir`, `.savepoint-dir`, `.unaligned.enabled`, `.incremental` |
+| State backend | `state.backend.type`: hashmap (default) or rocksdb |
+| Restart default | exponential-delay when checkpointing is on |
+| CLI | `flink run --python`, `flink list`, `flink stop --savepointPath`, `--fromSavepoint` |
+| Kafka source | default offsets initializer earliest; `committed_offsets()` defaults to reset strategy NONE; does not rely on committed offsets for fault tolerance; PyFlink supports value-only deserializers |
+| Kafka connector client | bundles kafka-clients 3.4.0; Kafka 4.0 notes say Java clients 2.1+ work with 4.x brokers |
+| JDBC sink | at-least-once; upsert with a primary key (PostgreSQL `ON CONFLICT DO UPDATE`) |
+| MongoDB sink | at-least-once |
+| Kinesis sink | at-least-once; SQL partition key is the PARTITION BY fields joined with `|` |
+| Firehose sink | no delivery guarantee stated in the docs (the page says so) |
+| Iceberg | commits after each checkpoint |
+| S3 FileSink | part files finalised on checkpoint; `flink-s3-fs-hadoop` is the plugin that supports FileSink |
+| OpenSearch Ingestion | MSK and MSK Serverless supported as sources |
+| Spark comparison | continuous processing experimental, about 1 ms, at-least-once; Kafka sink at-least-once; multiple-watermark policy default min; `spark.sql.shuffle.partitions` fixed after start; `transformWithState` since 4.0 |
+
+Connector versions on Maven Central:
+
+| Connector | Flink 1.20 | Flink 2.2 | Flink 2.3 |
+|---|---|---|---|
+| Kafka | 3.4.0-1.20 | 5.1.0-2.2 | 5.1.0-2.3 |
+| JDBC | 3.4.0-1.20 | 4.1.0-2.2 | none |
+| MongoDB | 2.0.0-1.20.0 | none | none |
+| AWS Kinesis / Firehose | 5.1.0-1.20 | none (6.0.1 is for 2.0 only) | none |
+| OpenSearch | none (last release is for 1.19) | none | none |
+| Iceberg runtime | 1.12.0 | 1.12.0 | 1.12.0 |
+
+The Flink 1.20 docs pages say "no connector (yet) available" for some of these; they are stale, and Maven Central
+was taken as the authority.
+
+Found by running, not stated in the docs (the page labels them as observations):
+- The Parquet format plan failed with `org.apache.hadoop.conf.Configuration` not found; Hadoop classes are needed.
+- Flink starts Python workers with plain `python` from PATH.
+- A typed row `OutputTag` failed to pickle after use; an untyped `OutputTag("late")` works.
+- `on_timer` must be a generator.
+- Misspelled connector options (for example `aws.regionn`) are rejected when the plan is built, so plan checks do
+  validate options.
+
+Not verified, so not claimed on the page: a default Flink Kafka transaction timeout; a "Watermarks" tab in the web
+UI; Spark "real-time mode"; any guarantee for the Firehose sink.

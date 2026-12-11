@@ -18,3 +18,24 @@ def kinesis_section():
      p('The comparisons on this page (Kinesis vs Kafka, offsets, scaling and monitoring) stay here, next to the Kafka detail they compare.'),
     ]
     return ('kinesis', 'Amazon Kinesis and Firehose: Moved', blocks)
+
+
+FLINK = 'PyFlink%20Reference.html'
+
+
+def flink_section():
+    blocks = [
+     p(f'Apache Flink with Kafka has its own page, the <a href="{FLINK}">Apache Flink and PyFlink reference</a>, '
+       'next to the Flink basics:'),
+     ul([f'<a href="{FLINK}#flink-architecture">Architecture for Kafka pipelines</a>: JobManager, slots, chaining, '
+         'state, checkpoints and savepoints.',
+         f'<a href="{FLINK}#flink-setup">Local setup</a>: versions, Docker Compose with Kafka, job submission.',
+         f'<a href="{FLINK}#flink-kafka">PyFlink and Flink SQL with Kafka</a>: KafkaSource and KafkaSink, '
+         'watermarks, windows, deduplication, late data, exactly-once.',
+         f'<a href="{FLINK}#flink-sinks">Destinations</a>: Kafka, S3, Iceberg, PostgreSQL, MongoDB, OpenSearch, '
+         'Kinesis and Firehose.',
+         f'<a href="{FLINK}#flink-use-cases">Use cases</a>: fraud patterns, alerts, enrichment and sessions.',
+         f'<a href="{FLINK}#flink-vs-spark">Spark Structured Streaming versus Flink</a>.']),
+     p('The Lambda and Kappa architecture and watermark comparison sections stay on this page.'),
+    ]
+    return ('flink', 'Apache Flink with Kafka', blocks)

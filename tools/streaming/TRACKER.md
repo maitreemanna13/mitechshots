@@ -8,13 +8,19 @@ Resume here in any future session. Branch: `feature/streaming-reference`, in the
 ```
 python tools/page_streaming.py        # Kafka page: corrections, moves, managed sections (idempotent)
 python tools/page_kinesis.py          # Kinesis page: corrections and managed sections (idempotent)
+python tools/page_pyflink.py          # PyFlink page: Flink-with-Kafka managed sections (idempotent)
 python tools/build_site.py .          # re-themes the pages and regenerates their static copies (about 3 minutes)
 git checkout -- . ':!tools' ':!Streaming Kafka Kinesis Reference.html' ':!AWS Kinesis Reference.html'
 ```
 
+If any file in `tools/streaming_code/flink_kafka/` changes, re-record its outputs first (the build fails on a stale
+hash): `FLINK_PYTHON=<venv python with apache-flink==1.20.6> FLINK_JARS=<;-separated connector jars> python
+tools/streaming_code/flink_kafka/record.py`. The venv's `Scripts` folder must be first on PATH, because Flink starts
+its Python workers with plain `python`.
+
 Before committing, also restore `tools/content_dates.json`, `tools/og_cards.json` and `tools/og_hashes.json`,
 and delete the untracked daily-tech-shot files the build created. Only the two pages, `tools/page_streaming.py`,
-`tools/page_kinesis.py`, `tools/streaming/**`, `tools/streaming_code/**`, `CHANGELOG.md` and the approved
+`tools/page_kinesis.py`, `tools/page_pyflink.py`, `PyFlink Reference.html`, `tools/streaming/**`, `tools/streaming_code/**`, `CHANGELOG.md` and the approved
 shared edits to `tools/build_site.py` and `tools/roadmaps.py` belong in this branch.
 
 ## Pages (split on 2026-12-11 at the owner's request)
@@ -25,6 +31,9 @@ shared edits to `tools/build_site.py` and `tools/roadmaps.py` belong in this bra
   links to `#kinesis` and `#kinesis-code` still land somewhere useful.
 - `AWS Kinesis Reference.html`: Kinesis Data Streams and Amazon Data Firehose. Brief sections 6–9 (Phases 5
   and 6) are built here by `tools/page_kinesis.py`.
+- `PyFlink Reference.html`: brief section 5 (Flink with Kafka, Phase 4), added on 2026-12-11 at the owner's
+  request ("separate the flink in a new page"). Seven generated sections sit beside the page's 11 original
+  sections, which are unchanged. The Kafka page has a short `flink` section that links to them.
 
 ## Status by section of the brief
 
@@ -33,7 +42,7 @@ Legend: Done · Partial · Not started. Counts are from the built page, not from
 | Brief section | Status | Where | Notes |
 |---|---|---|---|
 | 1 Scope and coordination | Done | separate worktree | No files of the other agent touched |
-| 2 Research and references | Partial | SOURCES.md | Kafka, Kinesis and Firehose facts verified 10–11 Dec 2026; Spark, Delta, Iceberg and the Spark sink connectors on 11 Dec 2026. Flink and pricing are still to verify |
+| 2 Research and references | Partial | SOURCES.md | Kafka, Kinesis and Firehose facts verified 10–11 Dec 2026; Spark, Delta, Iceberg and the Spark sink connectors on 11 Dec 2026. Flink and Spark-vs-Flink facts on 11 Dec 2026. Pricing is still to verify |
 | 3.1 Kafka fundamentals | Done | `kafka-fundamentals` | 23 concepts with examples, 2 diagrams, compaction walkthrough, 15 questions |
 | 3.2 Internals | Done | `kafka-internals` | Segments, indexes, page cache, zero-copy, request handling, HW/LEO/LSO, election, KRaft, ZooKeeper migration, 2 diagrams |
 | 3.3 Producer | Done | `kafka-producer` | 12 settings with verified defaults, partitioning, idempotence, transactions, 1 diagram, 2 static-checked clients |
@@ -44,7 +53,7 @@ Legend: Done · Partial · Not started. Counts are from the built page, not from
 | 3.8 Security and governance | Done | `kafka-security` | Auth options, secure client config, ACLs, MSK IAM (Java and Python), IAM policy, governance controls, 1 diagram |
 | 3.9 Monitoring and tuning | Done | `kafka-monitoring`, `kafka-ops-practice` | Metrics with MBeans, MSK CloudWatch levels, Prometheus/Grafana, decision tree, tuning levers |
 | 4 PySpark with Kafka | Done (no broker test) | `spark-kafka-setup`, `-read`, `-processing`, `-sinks`, `-cdc-delta`, `-multisink`, `-tuning`, `-practice` | Versions verified (Spark 4.1.4 chosen for connector support); Docker Compose, producer, shared module; all read variants; processing, CDC to Delta (SCD1 + SCD2) and multi-sink logic run on local Spark 3.5.0 + Delta 3.2.0 with a file source in place of Kafka (recorded output, hash-checked); 12 destination pipelines static-checked; tuning; 15 questions. Kafka source and sink code not run against a broker |
-| 5 Flink and PyFlink | Not started | | Phase 4; link to `PyFlink Reference.html` |
+| 5 Flink and PyFlink | Done (no broker test) | `PyFlink Reference.html`: `flink-architecture`, `-setup`, `-kafka`, `-sinks`, `-use-cases`, `flink-vs-spark`, `flink-practice` | Flink 1.20.6 LTS chosen (only line with Kafka, JDBC, MongoDB, Kinesis and Firehose connectors on Maven Central). DataStream pipeline, use cases and SQL windows run on a local PyFlink mini cluster (recorded, hash-checked); job graph and 8 sink DDLs plan-checked with the real connector jars (S3 Parquet plan failed locally for lack of Hadoop classes, documented); OpenSearch has no 1.20 connector, alternatives given; Spark vs Flink (16 dimensions); 15 questions. Kafka I/O not run against a broker |
 | 6 Kinesis Data Streams | Partial | `AWS Kinesis Reference.html`: `streams`, `kinesis-boto3` | Moved to the Kinesis page on 2026-12-11. Shard read calls, record size, the three capacity modes and the Managed Flink history corrected there; boto3 basics static-checked. Deep dive is Phase 5 |
 | 7 PySpark with Kinesis | Not started | | Phase 5 |
 | 8 Flink with Kinesis, Managed Flink | Not started | | Phase 5 |
@@ -53,10 +62,10 @@ Legend: Done · Partial · Not started. Counts are from the built page, not from
 | 11 Projects | Not started | | Phase 7 |
 | 12 Production scenarios | Not started | | Phase 7 |
 | 13 Capacity planning | Partial | `kafka-partitioning` | Kafka sizing done; Kinesis, Spark, Flink and cost are Phase 7 |
-| 14 Practice and interview | Partial | | 60 practice questions (Kafka). Interview sections are Phase 8 |
+| 14 Practice and interview | Partial | | 75 Kafka practice questions and 15 Flink questions. Interview sections are Phase 8 |
 | 15 UI | Partial | `build_site.py` GUIDE_JS | Difficulty badges, expandable answers, code status badges, doc links with dates and SVG diagrams. Contents filter added to the shared guide script (approved 2026-12-11; appears on guides with 12+ sections). Copy buttons already existed on every guide. The site has no dark mode |
 | 16 Code quality | Ongoing | `tools/streaming/ui.py` | Python marked tested, local or static is compiled at build, static YAML is parsed; tested code runs with its unit tests at build; slow Spark examples are recorded by `spark_kafka/record.py` and the build fails if their code changed since recording |
-| 17 Example repository | Partial | `tools/streaming_code/` | `kafka_semantics/`, `kafka_sizing/`, `cdc_apply/`, `schema_compat/`, `spark_kafka/` (processing, cdc_delta, multisink, record), `firehose_transform/` |
+| 17 Example repository | Partial | `tools/streaming_code/` | `kafka_semantics/`, `kafka_sizing/`, `cdc_apply/`, `schema_compat/`, `spark_kafka/` (processing, cdc_delta, multisink, record), `firehose_transform/`, `flink_kafka/` (pipeline, job, SQL, use cases, plan checks, record) |
 
 ## Content counts (Phase 1, from the built page on 2026-12-11)
 
@@ -119,6 +128,25 @@ Legend: Done · Partial · Not started. Counts are from the built page, not from
 | Words | about 38,200 | about 5,100 |
 | HTML file | 1,385 KB (was 1,397 KB) | 285 KB (was 264 KB) |
 
+## Content counts (Phase 4, from the built pages on 2026-12-11)
+
+Counted in the seven generated Flink sections of `PyFlink Reference.html`.
+
+| | Phase 4 |
+|---|---|
+| Generated sections | 7 (the page now has 18; all 11 originals kept) |
+| Code blocks | 35: 3 tested locally (PyFlink 1.20.6 mini cluster, recorded), 22 plan-checked, 7 static-checked, 3 illustrative |
+| Recorded outputs | 5 (`processing_local`, `usecases_local`, `sql_local`, `check_plans`, `check_job_plan`) |
+| SVG diagrams | 12 |
+| Tables | 22 |
+| Practice questions | 15 (4 beginner, 4 intermediate, 4 advanced, 3 architect) |
+| Documentation link blocks | 6; 36 distinct links, all returned 200 on 2026-12-11 |
+| Words | about 9,900 in the new sections; about 11,900 on the page |
+| HTML file | 684 KB, up from 299 KB |
+
+The Kafka page gained the `flink` pointer section: 39 sections (24 generated), 1,422 KB.
+SEO audit: 6 problems, the same pre-existing SQL question titles as before.
+
 ## Open decisions for the owner
 
 1. **Page size.** Phases 3 to 8 will roughly triple the page. The proposal is supporting pages for projects,
@@ -129,4 +157,5 @@ Legend: Done · Partial · Not started. Counts are from the built page, not from
 4. **Docker or a local broker.** Docker's daemon does not respond. In Phase 3 a Kafka 3.9.1 broker (runs on
    Java 8) was downloaded to the scratchpad, but starting it as a long-running background process was not
    permitted in the session. With Docker running, or permission to run that broker, the Kafka-facing Spark code
-   (Phase 3) and Flink code (Phase 4) could be executed end to end.
+   (Phase 3) and Flink code (Phase 4) could be executed end to end. Phase 4 also needs the PyFlink venv, which
+   currently lives in the session scratchpad and is not durable.
