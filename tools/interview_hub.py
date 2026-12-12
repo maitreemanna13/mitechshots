@@ -5,15 +5,18 @@ Links are 'Guide File.html#anchor' (checked against the guide section index at b
 import html
 
 DEQ = 'DE Interview Questions Reference.html'
+SIQ = 'Streaming Interview Reference.html'
 
 CATEGORIES = [
     ('technology', 'By technology', 'Questions and answers for each tool you will be asked about.', [
         ('SQL question bank (one page per question)', 'questions/sql/'), ('SQL interview questions', 'SQL Interview Questions Reference.html#joins'),
         ('Spark and Databricks', DEQ + '#spark'), ('Delta Lake deep dive', DEQ + '#delta-deep'), ('Kafka and Kinesis', DEQ + '#streaming'),
+        ('Streaming: practice sets with explained answers', SIQ + '#compare-practice'),
         ('AWS and data lakes', DEQ + '#aws'), ('Python for data engineers', DEQ + '#python'), ('Data modelling and warehousing', DEQ + '#modeling'),
         ('Airflow FAQ', 'Apache Airflow Reference.html#faq'), ('Generative AI FAQ', 'Generative AI Reference.html#faq')]),
     ('roles', 'By role', 'What each role is expected to know, and the path to get there.', [
         ('Role-specific preparation', DEQ + '#roles'), ('Behavioural questions', DEQ + '#behavioral'),
+        ('Streaming interviews: 60 questions for six roles', SIQ + '#learning-map'),
         ('Data Engineer roadmap', 'roadmaps/data-engineer/'), ('Senior Data Engineer roadmap', 'roadmaps/senior-data-engineer/'),
         ('Data Architect roadmap', 'roadmaps/data-architect/'), ('Data Engineering Manager roadmap', 'roadmaps/data-engineering-manager/'),
         ('All 12 role roadmaps', 'roadmaps/')]),
@@ -25,6 +28,7 @@ CATEGORIES = [
         ('All production challenges', 'challenges/#archive'), ('Spark performance tuning', 'Spark Databricks Reference.html#tuning'),
         ('Spark memory and out-of-memory errors', 'Spark Databricks Reference.html#memory'),
         ('Kafka monitoring and consumer lag', 'Streaming Kafka Kinesis Reference.html#monitoring'),
+        ('35 streaming incidents with root causes', 'Streaming Troubleshooting Reference.html#find-scenario'),
         ('Airflow reliability', 'Apache Airflow Reference.html#reliability'), ('Data quality checks', 'Data Architect Reference.html#quality')]),
     ('design', 'Architecture and system design', 'Choosing between patterns, and defending the trade-offs.', [
         ('Architecture design questions', 'Data Architect Reference.html#design-questions'), ('Trade-offs', 'Data Architect Reference.html#tradeoffs'),

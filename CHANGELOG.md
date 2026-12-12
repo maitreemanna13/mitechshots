@@ -20,9 +20,19 @@ Nothing on this branch is live until the owner approves a deploy.
 - `tools/build_site.py`: one new entry in the guide list.
 - The other streaming pages link to the interview page.
 
-### Not done yet
-- Syntax highlighting, dark mode, collapsible navigation and question filters need changes to shared files. They wait
-  for the owner's approval.
+### Added for all study guides (approved by the owner on 2026-12-12)
+- Syntax colours in code blocks, without a library. They use the CSS Custom Highlight API, so the page's elements and
+  copied code stay the same. A browser without this API shows plain code, as before.
+- Guides with 12 or more sections: each chapter in the contents can open a list of its subsections, the contents filter
+  also finds subsections, and on small screens the contents can be hidden.
+- Sections with three or more hidden answers: a button that opens or closes all of them, and for question sets a filter
+  by level.
+- `interview-prep.html` links to the streaming interview and troubleshooting pages.
+- New files: `tools/guide_ui.py` and its test `tools/test_guide_ui.mjs`. Small edits in `tools/build_site.py` and
+  `tools/interview_hub.py`.
+
+### Not done
+- Light and dark mode. Colours are written into each page, so this is a separate project for the whole site.
 
 ## Unreleased (feature/streaming-reference): comparisons, projects, scenarios and capacity, Phase 7
 

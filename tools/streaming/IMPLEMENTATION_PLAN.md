@@ -82,7 +82,7 @@ questions) move to supporting pages linked from this URL. The URL stays the entr
 | 5 | Kinesis Data Streams plus Spark and Flink (6–8), on `AWS Kinesis Reference.html` | Done 2026-12-11 (awaiting review). Producer and consumer tested against an in-memory fake Kinesis; Spark processing and Flink SQL run locally and recorded; Flink connectors plan-checked with real jars; nothing run against AWS |
 | 6 | Amazon Data Firehose (9), on `AWS Kinesis Reference.html` | Done 2026-12-12 (awaiting review). Producer and Lambda unit-tested; destination configurations checked against the AWS service model; Spark writer and reader run locally and recorded; Flink job plan-checked; nothing run against AWS |
 | 7 | Comparisons, projects, scenarios, capacity planning (10–13), on two new pages: `Streaming Architecture Reference.html` and `Streaming Troubleshooting Reference.html` | Done 2026-12-12 (awaiting review). Projects run locally, plan-checked or unit-tested; template lint-checked; nothing run against AWS, a Kafka broker or MongoDB |
-| 8 | Interview and practice questions, UI (14–15), on `Streaming Interview Reference.html` and the Kinesis page | Content done 2026-12-12 (awaiting review). Interface changes to shared JS and CSS are proposed and wait for approval |
+| 8 | Interview and practice questions, UI (14–15), on `Streaming Interview Reference.html` and the Kinesis page | Done 2026-12-12 (awaiting review), without light/dark mode, which is a separate site-wide project |
 | 9 | Validation, performance, SEO review | Not started |
 
 ## Local validation environment (found 2026-12-10)

@@ -608,7 +608,7 @@ GUIDE_JS = r'''(function () {
   function tocFilter() {
     var toc = document.getElementById('mt-toc');
     if (!toc || toc.querySelector('.mt-toc-filter')) return;
-    var links = toc.querySelectorAll('a[href^="#"]');
+    var links = Array.prototype.filter.call(toc.querySelectorAll('a[href^="#"]'), function (a) { return a.parentNode.tagName !== 'LI'; });
     if (links.length < 12 || !links[0].parentNode) return;
     var list = links[0].parentNode;
     var input = document.createElement('input');
@@ -622,14 +622,15 @@ GUIDE_JS = r'''(function () {
       var q = input.value.trim().toLowerCase(), shown = 0;
       Array.prototype.forEach.call(links, function (a) {
         var hit = !q || a.textContent.toLowerCase().indexOf(q) !== -1;
-        a.style.display = hit ? '' : 'none';
+        if (a.mtFilter) hit = a.mtFilter(q, hit);   // a chapter also matches by its subsections (guide_ui.py)
+        (a.mtRow || a).style.display = hit ? '' : 'none';
         if (hit) shown++;
       });
       none.hidden = shown > 0;
     });
     input.addEventListener('keydown', function (e) {
       if (e.key === 'Enter') {   // jump to the first match
-        var first = Array.prototype.filter.call(links, function (a) { return a.style.display !== 'none'; })[0];
+        var first = Array.prototype.filter.call(links, function (a) { return (a.mtRow || a).style.display !== 'none'; })[0];
         if (first) { e.preventDefault(); first.click(); }
       } else if (e.key === 'Escape') { input.value = ''; input.dispatchEvent(new Event('input')); }
     });
@@ -729,6 +730,7 @@ GUIDE_JS = r'''(function () {
       links = {}; heads = [];
       if (!toc) return;
       Array.prototype.forEach.call(toc.querySelectorAll('a[href^="#"]'), function (a) {
+        if (a.parentNode.tagName === 'LI') return;   // subsections (guide_ui.py): follow chapters only
         var h = document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1)));
         if (h) { links[h.id] = a; heads.push(h); }
       });
@@ -949,6 +951,8 @@ from progress_assets import PROGRESS_JS, PROGRESS_CSS, SITE_PROGRESS_JS, GUIDE_P
 SITE_CSS += PROGRESS_CSS
 SITE_JS += SITE_PROGRESS_JS
 GUIDE_JS += GUIDE_PROGRESS_JS
+import guide_ui
+GUIDE_JS += guide_ui.JS
 from build_practice import PRACTICE_JS, PRACTICE_CSS
 SITE_CSS += PRACTICE_CSS
 SITE_JS += PRACTICE_JS
@@ -1572,7 +1576,7 @@ def guide_css(t):
   </style>
 """
     i = css.rindex('  </style>')
-    return css[:i] + site_nav.NAV_CSS + share.SHARE_CSS + resume_promo.CSS + css[i:]
+    return css[:i] + site_nav.NAV_CSS + share.SHARE_CSS + resume_promo.CSS + guide_ui.CSS + css[i:]
 
 def guide_nav(t, f=''):
     nav, tools = main_nav()
