@@ -387,6 +387,18 @@ MODULES = [
 
 # chapter (module slug, chapter slug) -> content module in tools/courses/data-architecture/ and its status
 CONTENT = {
+    ('data-architecture-fundamentals', 'greenfield-platform-case-study'): ('ch_greenfield_case', 'review'),
+    ('data-architecture-fundamentals', 'maturity-standards'): ('ch_maturity_standards', 'review'),
+    ('data-architecture-fundamentals', 'quality-attributes'): ('ch_quality_attributes', 'review'),
+    ('data-architecture-fundamentals', 'review-boards-risk'): ('ch_review_risk', 'review'),
+    ('data-architecture-fundamentals', 'architecture-documentation'): ('ch_arch_docs', 'review'),
+    ('data-architecture-fundamentals', 'build-vs-buy-poc'): ('ch_build_buy', 'review'),
+    ('data-architecture-fundamentals', 'architecture-decision-records'): ('ch_adr', 'review'),
+    ('data-architecture-fundamentals', 'principles-reference-architectures'): ('ch_arch_principles', 'review'),
+    ('data-architecture-fundamentals', 'architecture-levels-states'): ('ch_architecture_states', 'review'),
+    ('data-architecture-fundamentals', 'capability-mapping'): ('ch_capability_map', 'review'),
+    ('data-architecture-fundamentals', 'requirements-nfrs'): ('ch_requirements', 'review'),
+    ('data-architecture-fundamentals', 'role-of-data-architect'): ('ch_architect_role', 'review'),
     ('lakehouse-databricks', 'hadoop-lakehouse-case-study'): ('ch_hadoop_case', 'review'),
     ('lakehouse-databricks', 'optimize-vacuum-clustering'): ('ch_delta_maintenance', 'review'),
     ('lakehouse-databricks', 'merge-cdc-scd2'): ('ch_merge_scd2', 'review'),

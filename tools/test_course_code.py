@@ -81,6 +81,18 @@ LABS = {
     'lakehouse_pipeline': [(['ingest_lab.py'], 'ingest_lab', True), (['nightly_lab.py'], 'nightly_lab', True),
                            (['governed_lab.py'], 'governed_lab', True), (['usage_lab.py'], 'usage_lab', True),
                            (['-m', 'unittest', 'test_pipeline.py'], None, True)],
+    'estate_review': [(['review_lab.py'], 'review_lab', False), (['-m', 'unittest', 'test_estate.py'], None, False)],
+    'nfr_checks': [(['nfr_lab.py'], 'nfr_lab', False), (['-m', 'unittest', 'test_nfr.py'], None, False)],
+    'capability_map': [(['capability_lab.py'], 'capability_lab', False), (['-m', 'unittest', 'test_capability.py'], None, False)],
+    'architecture_states': [(['states_lab.py'], 'states_lab', False), (['-m', 'unittest', 'test_arch.py'], None, False)],
+    'arch_principles': [(['principles_lab.py'], 'principles_lab', False), (['-m', 'unittest', 'test_principles.py'], None, False)],
+    'decision_records': [(['adr_lab.py'], 'adr_lab', False), (['-m', 'unittest', 'test_adr.py'], None, False)],
+    'build_buy': [(['buy_lab.py'], 'buy_lab', False), (['-m', 'unittest', 'test_buy.py'], None, False)],
+    'living_docs': [(['docs_lab.py'], 'docs_lab', False), (['-m', 'unittest', 'test_docs.py'], None, False)],
+    'risk_review': [(['risk_lab.py'], 'risk_lab', False), (['-m', 'unittest', 'test_risk.py'], None, False)],
+    'quality_attributes': [(['quality_lab.py'], 'quality_lab', False), (['-m', 'unittest', 'test_quality.py'], None, False)],
+    'standards_check': [(['standards_lab.py'], 'standards_lab', False), (['-m', 'unittest', 'test_standards.py'], None, False)],
+    'greenfield_platform': [(['greenfield_lab.py'], 'greenfield_lab', False), (['-m', 'unittest', 'test_greenfield.py'], None, False)],
     'de_agent': [(['run_demo.py'], 'run_demo', False), (['-m', 'unittest', 'test_agent.py'], None, False)],
 }
 
