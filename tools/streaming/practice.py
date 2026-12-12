@@ -8,7 +8,7 @@ COUNTS collects what was really rendered, for the learning map and the tracker.
 from collections import Counter, defaultdict
 from ui import *
 
-V = '13 December 2026'
+V = '12 December 2026'
 KAF = 'Streaming%20Kafka%20Kinesis%20Reference.html'
 KIN = 'AWS%20Kinesis%20Reference.html'
 PYF = 'PyFlink%20Reference.html'

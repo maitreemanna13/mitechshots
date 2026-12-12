@@ -83,7 +83,7 @@ questions) move to supporting pages linked from this URL. The URL stays the entr
 | 6 | Amazon Data Firehose (9), on `AWS Kinesis Reference.html` | Done 2026-12-12 (awaiting review). Producer and Lambda unit-tested; destination configurations checked against the AWS service model; Spark writer and reader run locally and recorded; Flink job plan-checked; nothing run against AWS |
 | 7 | Comparisons, projects, scenarios, capacity planning (10–13), on two new pages: `Streaming Architecture Reference.html` and `Streaming Troubleshooting Reference.html` | Done 2026-12-12 (awaiting review). Projects run locally, plan-checked or unit-tested; template lint-checked; nothing run against AWS, a Kafka broker or MongoDB |
 | 8 | Interview and practice questions, UI (14–15), on `Streaming Interview Reference.html` and the Kinesis page | Done 2026-12-12 (awaiting review), without light/dark mode, which is a separate site-wide project |
-| 9 | Validation, performance, SEO review | Mostly done 2026-12-12, see `FINAL_REPORT.md`. Open: load speed, accessibility scan, one date |
+| 9 | Validation, performance, SEO review | Done 2026-12-12, see `FINAL_REPORT.md` |
 
 ## Local validation environment (found 2026-12-10)
 

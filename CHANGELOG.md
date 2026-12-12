@@ -10,8 +10,9 @@ Nothing on this branch is live until the owner approves a deploy.
   file. The Architecture and Interview pages link to it.
 - `tools/streaming/FINAL_REPORT.md`: counts, test results, limits and pending work.
 
-### Pending
-- Load speed and accessibility measurements, and the verification date on the Interview page.
+### Known limits
+- Long guides keep a slow phone busy for several seconds after the text appears. Measurements are in the report.
+- Code blocks and tables that scroll sideways cannot be reached with the keyboard, on all guides.
 
 ## Unreleased (feature/streaming-reference): practice and interview questions, Phase 8
 

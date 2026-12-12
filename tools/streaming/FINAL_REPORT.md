@@ -1,7 +1,7 @@
 # Streaming reference: final report
 
 Written on 2026-12-12 for the owner. Branch `feature/streaming-reference`. Counts come from the built pages and from
-test runs, not from plans. Nothing is live: the site changes only when this branch is merged into `main`.
+test runs, not from plans. The owner approved the merge into `main` on 2026-12-12.
 
 ## Result in numbers
 
@@ -57,7 +57,6 @@ in `SOURCES.md`. The connector matrices are on the pages, in the Spark, Flink an
 - **Browsers:** Firefox and Safari were not tried.
 - **Link fragments:** nine links to parts of `kafka.apache.org/documentation/` open the right page, but the exact part could not be
   confirmed, because that page loads with a script.
-- **Load speed and accessibility:** not measured yet. See Pending.
 
 ## Page weight
 
@@ -69,6 +68,27 @@ in `SOURCES.md`. The connector matrices are on the pages, in the Spark, Flink an
 | Troubleshooting | 685 KB | 243 KB |
 | PyFlink | 671 KB | 229 KB |
 | Interview | 644 KB | 226 KB |
+
+Measured in Microsoft Edge with a 390 px screen, processor slowed 4 times, 1.6 Mbit/s and 150 ms delay, from a local server, one run
+per page:
+
+| Page | Main content visible (LCP) | Layout shift (CLS) | Blocking time (TBT) |
+|---|---|---|---|
+| Kafka | 1.4 s | 0.03 | 12.8 s |
+| Kinesis | 1.6 s | 0.05 | 9.9 s |
+| Troubleshooting | 1.5 s | 0.02 | 9.0 s |
+| Architecture | 1.2 s | 0.04 | 6.9 s |
+| Interview | 1.1 s | 0.04 | 5.6 s |
+| PyFlink | 1.6 s | 0.05 | 5.4 s |
+| Before: the Kafka page | 2.1 s | 0.04 | 2.3 s |
+| For comparison: Data Architect | 1.2 s | 0.03 | 11.1 s |
+
+The text appears early, but a slow phone reacts late to taps while a long page is being prepared. A profile of the Kafka page shows
+that most of this time is the page renderer of the site. About 2.3 s is the older Copy-button code, which asks for the layout
+again for every code block. The new reading aids do not appear among the slow functions.
+
+Accessibility scan (axe 4.10.2, WCAG 2 A and AA) on these eight pages: one kind of finding, on old and new guides alike. Code blocks and
+tables that scroll sideways cannot be reached with the keyboard. No contrast, label or structure problems were found.
 
 For comparison, the largest guide before this work, Data Architect, has 1,328 KB (392 KB compressed). The Kafka page is close to the
 1.5 MB limit set in this project, so new Kafka content should go to another page.
@@ -97,9 +117,7 @@ they exist, also without traffic.
 
 ## Pending
 
-1. The Interview page says "last verified 13 December 2026" under Quick Revision. The links were checked on 12 December. The value is
-   `V` in `tools/streaming/practice.py`.
-2. Load speed on a slow phone, and an accessibility scan.
-3. The merge into `main`, then one run of `build_site.py` and a commit of its output.
-4. Live runs with a Kafka broker and with AWS, if the owner wants them.
-5. Light and dark mode, as a separate project for the whole site.
+1. Shared guide script: ask for the layout once for all Copy buttons, and make scrolling code blocks and tables reachable with
+   the keyboard. Both need the owner's approval, because they affect every guide.
+2. Live runs with a Kafka broker and with AWS, if the owner wants them.
+3. Light and dark mode, as a separate project for the whole site.
