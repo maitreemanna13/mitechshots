@@ -1,0 +1,500 @@
+#section oop | Object-Oriented Programming | reference
+#intro Classes as they are used in data platforms: clear contracts for sources and writers, composition over inheritance, and a small metadata-driven framework.
+#env Python 3.14 (works on 3.10+)
+#revise
+- Instance attributes belong in `__init__`. A mutable class attribute is shared by all objects.
+- `@classmethod` gets the class: alternative constructors. `@staticmethod` gets nothing: a helper.
+- `super()` follows the MRO, not simply "the parent".
+- `_name` means internal. `__name` is renamed to `_Class__name`; it is not security.
+- ABC: a contract by inheritance, checked when an object is created. Protocol: a contract by shape, checked by the type checker.
+- Prefer composition ("has a") to inheritance ("is a").
+- `@dataclass(frozen=True)` for records and settings: immutable and hashable.
+#link Python Reference.html#encapsulation | Core guide: the four pillars in detail
+@@ classes-objects | Classes, objects and attributes | Easy
+%what A class is a blueprint; an object is one instance of it. `__init__` sets up instance variables, which belong to one object. Class variables are shared by all instances.
+%why A connection, a source or a job has state (settings, counters) and behaviour (read, close). A class keeps them together.
+%code run
+class LoadJob:
+    default_batch = 500                     # class variable: shared
+    def __init__(self, table, batch=None):
+        self.table = table                  # instance variables: one per object
+        self.batch = batch or self.default_batch
+        self.rows_written = 0
+    def write(self, rows):                  # instance method
+        self.rows_written += len(rows)
+        return self.rows_written
+
+a, b = LoadJob("orders"), LoadJob("customers", batch=50)
+a.write([1, 2, 3])
+print(a.rows_written, b.rows_written, a.batch, b.batch)
+
+LoadJob.default_batch = 1000                # affects objects created later
+print(LoadJob("new").batch, a.batch)
+
+class Bad:
+    errors = []                             # one list for every object
+x, y = Bad(), Bad()
+x.errors.append("boom")
+print("shared by mistake:", y.errors)
+%bad
+- A list or dict as a class variable. Create it in `__init__`.
+- Opening connections in `__init__`. The object is then hard to test; connect on first use or in `__enter__`.
+%q
+- What does `self` refer to? || The instance the method was called on.
+- `a.x = 1` when `x` is a class variable: what happens? || It creates an instance variable that hides the class variable for `a` only.
+%doc
+Classes tutorial | https://docs.python.org/3/tutorial/classes.html
+@@ method-kinds | Instance, class and static methods | Easy
+%what An instance method receives the object (`self`), a class method receives the class (`cls`), a static method receives nothing extra.
+%why `from_config` and `from_env` constructors are class methods, so subclasses build the right type.
+%table
+Kind | First argument | Use it for
+instance method | `self` | Work on one object's state
+`@classmethod` | `cls` | Alternative constructors, class-wide settings
+`@staticmethod` | none | A helper that belongs near the class
+%code run
+from datetime import date
+
+class Partition:
+    def __init__(self, table, day):
+        self.table, self.day = table, day
+
+    @classmethod
+    def from_path(cls, path):                       # alternative constructor
+        table, part = path.strip("/").split("/")[-2:]
+        return cls(table, cls.parse_day(part))
+
+    @staticmethod
+    def parse_day(part):
+        return date.fromisoformat(part.removeprefix("dt="))
+
+    def path(self):
+        return f"{self.table}/dt={self.day:%Y-%m-%d}"
+
+class ArchivePartition(Partition):
+    pass
+
+p = ArchivePartition.from_path("lake/orders/dt=2026-12-01/")
+print(type(p).__name__, p.path())
+%bad
+- Writing `Partition(...)` inside a class method: subclasses then get the wrong type. Use `cls(...)`.
+- A class with only static methods. Use a module with functions.
+%q
+- Can a class method be called on an instance? || Yes. It still receives the class.
+%doc
+classmethod | https://docs.python.org/3/library/functions.html#classmethod
+@@ inheritance-mro | Inheritance, super() and the MRO | Intermediate
+%what A subclass reuses and overrides a parent. Multilevel inheritance is a chain; multiple inheritance has several parents. Python searches classes in the Method Resolution Order (MRO); `super()` calls the next class in that order.
+%why Shared base behaviour (logging, retries) and small mixins. You also need it to read framework code such as Airflow operators.
+%code run
+class Source:
+    def __init__(self, name):
+        self.name = name
+    def read(self):
+        return [f"{self.name}-row"]
+
+class LoggingMixin:
+    def read(self):
+        rows = super().read()               # the next class in the MRO, not "my parent"
+        print(f"{type(self).__name__} read {len(rows)} rows")
+        return rows
+
+class FileSource(Source):                   # single inheritance
+    def read(self):                         # overriding
+        return super().read() + ["footer"]
+
+class LoggedFileSource(LoggingMixin, FileSource):   # multiple inheritance: mixin first
+    pass
+
+print(LoggedFileSource("orders").read())
+print([c.__name__ for c in LoggedFileSource.__mro__])
+%bad
+- Forgetting `super().__init__(...)`: the parent's attributes do not exist.
+- Putting the mixin last: `class X(FileSource, LoggingMixin)` never reaches the mixin.
+- Deep hierarchies. Past two levels, use composition.
+%q
+- What is the diamond problem, and how does Python solve it? || Two parents share one base. The MRO (C3 linearisation) visits every class once, so the base runs once when all classes call `super()`.
+- How do you see the order? || `Cls.__mro__`.
+%doc
+super | https://docs.python.org/3/library/functions.html#super
+The MRO | https://docs.python.org/3/howto/mro.html
+@@ encapsulation | Encapsulation and properties | Easy
+%what Encapsulation keeps state behind methods that protect its rules. `_x` marks internals by convention. A `property` runs code when an attribute is read or set.
+%why A batch counter that cannot go negative, or a setting checked when it is set, fails early instead of at write time.
+%code run
+class Throttle:
+    def __init__(self, per_second):
+        self.per_second = per_second        # goes through the setter
+
+    @property
+    def per_second(self):
+        return self._per_second
+
+    @per_second.setter
+    def per_second(self, value):
+        if value <= 0:
+            raise ValueError("per_second must be positive")
+        self._per_second = value
+
+    @property
+    def delay(self):                        # computed, read-only
+        return 1 / self._per_second
+
+t = Throttle(5)
+t.per_second = 10
+print(t.delay)
+for action in (lambda: setattr(t, "per_second", 0), lambda: setattr(t, "delay", 1)):
+    try:
+        action()
+    except (ValueError, AttributeError) as e:
+        print(type(e).__name__, "-", e)
+%bad
+- Java-style `get_x` and `set_x` methods. Start with a plain attribute; change it to a property when you need a rule.
+- Slow work such as a query inside a property. Readers expect it to be cheap.
+- Treating `__secret` as protection. It is only renamed.
+%q
+- Why is `_per_second` used inside the setter? || Setting `self.per_second` there would call the setter again without end.
+%doc
+property | https://docs.python.org/3/library/functions.html#property
+@@ abstraction-abc | Abstraction: abstract base classes | Intermediate
+%what An abstract base class (ABC) lists the methods every subclass must provide. Python refuses to create an object while any abstract method is missing.
+%why `BaseDataSource` fixes one contract, so the pipeline can read from S3, Kafka, a database or an API in the same way.
+%code run
+from abc import ABC, abstractmethod
+from collections.abc import Iterator
+
+class BaseDataSource(ABC):
+    @abstractmethod
+    def read(self) -> Iterator[dict]:
+        """Yield records one at a time."""
+
+    def read_batches(self, size):           # concrete: shared by every source
+        batch = []
+        for row in self.read():
+            batch.append(row)
+            if len(batch) == size:
+                yield batch
+                batch = []
+        if batch:
+            yield batch
+
+class ListSource(BaseDataSource):
+    def __init__(self, rows):
+        self.rows = rows
+    def read(self):
+        yield from self.rows
+
+class Incomplete(BaseDataSource):
+    pass
+
+print([len(b) for b in ListSource([{"id": i} for i in range(5)]).read_batches(2)])
+try:
+    Incomplete()
+except TypeError as e:
+    print(e)
+%bad
+- Raising `NotImplementedError` in a normal class: the mistake shows only when the method is called. An ABC fails at creation.
+- Abstract methods with different signatures in each subclass. Callers can no longer treat them alike.
+%q
+- Can an ABC have normal methods? || Yes. Shared behaviour belongs there.
+- When is the check made? || When you create an instance, not when the class is defined.
+%doc
+abc | https://docs.python.org/3/library/abc.html
+@@ polymorphism-protocol | Polymorphism, duck typing and Protocols | Intermediate
+%what Polymorphism: one call works on many types. Duck typing: what matters is the method, not the class. A `Protocol` describes that shape for type checkers, without inheritance.
+%why You can pass a fake writer in tests, or a third-party client that knows nothing about your base classes.
+%code run
+from typing import Protocol, runtime_checkable
+
+@runtime_checkable
+class DataWriter(Protocol):
+    def write(self, rows: list[dict]) -> int: ...
+
+class ParquetWriter:                        # no inheritance needed
+    def write(self, rows):
+        return len(rows)
+
+class NullWriter:                           # for dry runs and tests
+    def write(self, rows):
+        return 0
+
+def publish(rows: list[dict], writer: DataWriter) -> str:
+    return f"{type(writer).__name__}: {writer.write(rows)}"
+
+for w in (ParquetWriter(), NullWriter()):
+    print(publish([{"id": 1}], w))
+print(isinstance(ParquetWriter(), DataWriter), isinstance("text", DataWriter))
+%table
+Question | ABC | Protocol
+Link to the class | Must inherit (or register) | Only the methods must match
+Checked | At run time, on creation | By the type checker; `isinstance` only with `runtime_checkable`
+Shared code | Yes | Possible, but rarely used
+Choose for | Your own family of classes | Accepting other people's objects, test doubles
+%bad
+- Long `if isinstance(...)` chains. Give each class the same method instead.
+- Trusting `isinstance` on a Protocol: it checks only that the method names exist, not their signatures.
+%q
+- What is duck typing? || Using an object for the methods it has, without checking its class.
+%doc
+Protocols | https://typing.python.org/en/latest/spec/protocol.html
+@@ dataclasses-dunder | Dataclasses and dunder methods | Intermediate
+%what `@dataclass` writes `__init__`, `__repr__` and `__eq__` from annotated fields. Dunder methods connect your class to Python syntax: `len(x)`, `x + y`, `for i in x`, `with x`.
+%why Typed records, job settings and results with less code, and objects that behave like built-in types.
+%code run
+from dataclasses import dataclass, field, replace, asdict
+from decimal import Decimal
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class TableConfig:
+    name: str
+    keys: tuple[str, ...]
+    mode: str = "append"
+    options: dict = field(default_factory=dict)
+    def __post_init__(self):
+        if self.mode not in {"append", "merge", "overwrite"}:
+            raise ValueError(f"unknown mode {self.mode!r}")
+
+cfg = TableConfig(name="orders", keys=("order_id",))
+print(cfg)
+print(replace(cfg, mode="merge").mode, asdict(cfg)["keys"])
+
+@dataclass(frozen=True, order=True)
+class Money:
+    amount: Decimal
+    currency: str = "INR"
+    def __add__(self, other):
+        if not isinstance(other, Money):
+            return NotImplemented
+        if self.currency != other.currency:
+            raise ValueError("currency mismatch")
+        return Money(self.amount + other.amount, self.currency)
+
+print(Money(Decimal("10.10")) + Money(Decimal("0.20")))
+print(len({Money(Decimal(1)), Money(Decimal(1))}))      # frozen + eq: hashable
+%table
+Dunder | Called by | Dunder | Called by
+`__repr__`, `__str__` | `repr(x)`, `print(x)` | `__enter__`, `__exit__` | `with x`
+`__eq__`, `__hash__` | `==`, dict and set | `__call__` | `x()`
+`__len__`, `__iter__` | `len(x)`, `for` | `__getitem__` | `x[key]`
+`__contains__` | `in` | `__lt__` | `<`, `sorted`
+%bad
+- A mutable default such as `tags: list = []` raises `ValueError`. Use `field(default_factory=list)`.
+- Expecting type checks at run time. Dataclasses do not validate; use `__post_init__` or Pydantic.
+- Keeping passwords in a dataclass: they appear in `repr`. Use `field(repr=False)`.
+%q
+- `__str__` or `__repr__`? || `__repr__` is for developers and logs; `__str__` is for display and falls back to `__repr__`.
+- What does `frozen=True` with `eq=True` give you? || Instances that cannot be changed and can be used as dict keys, if the fields are hashable.
+%doc
+dataclasses | https://docs.python.org/3/library/dataclasses.html
+Special method names | https://docs.python.org/3/reference/datamodel.html#special-method-names
+@@ composition-solid | Composition versus inheritance, and SOLID | Intermediate
+%what Composition builds an object from parts it holds. SOLID is five design rules that keep those parts small and replaceable.
+%why Sources, validators and writers change at different times. With composition you swap one part, without a class for every combination.
+%table
+Principle | Meaning | In a pipeline
+Single responsibility | One reason to change | Reader, validator and writer are separate classes
+Open/closed | Extend without editing | Register a new source class; the executor stays as it is
+Liskov substitution | Subclasses keep the contract | Every `read()` yields dicts, also for an empty source
+Interface segregation | Small interfaces | `Reader` and `Writer`, not one `DataStore` with 20 methods
+Dependency inversion | Depend on contracts | The executor receives a writer; it does not create `S3Writer`
+%code run
+class Pipeline:
+    """Has a source, validators and a writer. It knows only their methods."""
+    def __init__(self, source, validators, writer):
+        self.source, self.validators, self.writer = source, validators, writer
+
+    def run(self):
+        good, bad = [], []
+        for row in self.source.read():
+            reasons = [v.__name__ for v in self.validators if not v(row)]
+            (bad if reasons else good).append(row)
+        return {"written": self.writer.write(good), "rejected": len(bad)}
+
+class Memory:                               # works as a source and as a writer
+    def __init__(self, rows=()):
+        self.rows = list(rows)
+    def read(self):
+        return iter(self.rows)
+    def write(self, rows):
+        self.rows.extend(rows)
+        return len(rows)
+
+def positive_amount(row):
+    return row["amount"] > 0
+
+target = Memory()
+print(Pipeline(Memory([{"amount": 5}, {"amount": -1}]), [positive_amount], target).run(), target.rows)
+%bad
+- Inheriting only to reuse a helper method. Pass the helper in, or call a function.
+- Adding layers before you need them. Two similar classes do not yet need a framework.
+%q
+- How does composition help testing? || You pass in-memory parts instead of patching S3 or a database.
+%doc
+PEP 544 (Protocols) | https://peps.python.org/pep-0544/
+@@ ingestion-framework | A metadata-driven ingestion framework | Advanced
+%what A registry maps the `type` in the metadata to a source class. `PipelineExecutor` joins source, transformer, validator and writer for each table and records the result.
+%why Adding a table becomes a configuration change. Most teams end up with a version of this design.
+%code run
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+
+class BaseDataSource(ABC):
+    registry: dict[str, type] = {}
+    def __init_subclass__(cls, *, kind, **kwargs):      # each subclass registers itself
+        super().__init_subclass__(**kwargs)
+        BaseDataSource.registry[kind] = cls
+    def __init__(self, options, clients):
+        self.options, self.clients = options, clients
+    @abstractmethod
+    def read(self): ...
+
+class S3DataSource(BaseDataSource, kind="s3"):
+    def read(self):
+        yield from self.clients["s3"][self.options["key"]]
+class DatabaseDataSource(BaseDataSource, kind="database"):
+    def read(self):
+        yield from self.clients["db"](self.options["query"])
+class APIDataSource(BaseDataSource, kind="api"):
+    def read(self):
+        page = 1
+        while rows := self.clients["http"](self.options["path"], page):
+            yield from rows
+            page += 1
+class KafkaDataSource(BaseDataSource, kind="kafka"):
+    def read(self):
+        yield from self.clients["kafka"](self.options["topic"])
+
+class DataTransformer:
+    def __init__(self, rename):
+        self.rename = rename
+    def apply(self, row):
+        return {self.rename.get(k, k): v for k, v in row.items()}
+
+class DataValidator:
+    def __init__(self, required):
+        self.required = required
+    def errors(self, row):
+        return [f"{c} is null" for c in self.required if row.get(c) is None]
+
+class DataWriter:                                       # stands in for Parquet or a warehouse
+    def __init__(self):
+        self.tables, self.dead_letter = {}, []
+    def write(self, table, rows):
+        self.tables.setdefault(table, []).extend(rows)
+
+@dataclass
+class PipelineExecutor:
+    clients: dict
+    writer: DataWriter
+    audit: list = field(default_factory=list)
+
+    def run(self, spec):
+        source_cls = BaseDataSource.registry.get(spec["type"])
+        if source_cls is None:
+            raise ValueError(f"unknown source type {spec['type']!r}; known: {sorted(BaseDataSource.registry)}")
+        source = source_cls(spec["options"], self.clients)
+        transformer = DataTransformer(spec.get("rename", {}))
+        validator = DataValidator(spec.get("required", []))
+        read, good = 0, []
+        for raw in source.read():
+            read += 1
+            row = transformer.apply(raw)
+            if errors := validator.errors(row):
+                self.writer.dead_letter.append({"table": spec["table"], "row": row, "errors": errors})
+            else:
+                good.append(row)
+        self.writer.write(spec["table"], good)
+        self.audit.append({"table": spec["table"], "read": read, "written": len(good), "rejected": read - len(good)})
+
+# in-memory stand-ins; production passes a boto3 client, a connection and an HTTP session
+clients = {
+    "s3": {"orders.json": [{"oid": 1, "amt": 250}, {"oid": None, "amt": 10}]},
+    "db": lambda query: [{"id": "C1"}],
+    "http": lambda path, page: {1: [{"id": "P1"}], 2: [{"id": "P2"}]}.get(page, []),
+    "kafka": lambda topic: [],
+}
+metadata = [
+    {"table": "orders", "type": "s3", "options": {"key": "orders.json"}, "rename": {"oid": "order_id"}, "required": ["order_id"]},
+    {"table": "customers", "type": "database", "options": {"query": "SELECT id FROM customers"}, "required": ["id"]},
+    {"table": "products", "type": "api", "options": {"path": "/products"}},
+]
+job = PipelineExecutor(clients, DataWriter())
+for spec in metadata:
+    job.run(spec)
+for line in job.audit:
+    print(line)
+print(job.writer.dead_letter)
+%bad
+- Collecting the whole source in a list, as this short example does. In production, write in batches.
+- Checking metadata late. Validate every spec at start-up, so a typing error fails before the first table loads.
+- Putting credentials into the metadata. Store the name of a secret.
+%tip Keep the metadata in version control and review it like code: one wrong `mode` can overwrite a table.
+%q
+- Which pattern is the registry? || A factory: it picks the class from a value in the configuration.
+- How would you add an SFTP source? || Write one class with `kind="sftp"`. The executor does not change.
+%doc
+object.__init_subclass__ | https://docs.python.org/3/reference/datamodel.html#object.__init_subclass__
+@@ design-patterns | Design patterns in pipelines | Advanced
+%what Short, named solutions to common design problems. In Python, many of them are a dict of functions or an object passed as an argument.
+%why They give a team shared names for structures that appear in every ingestion framework.
+%table
+Pattern | Problem it solves | In Python
+Factory | Choose a class from configuration | `SOURCES[cfg["type"]](cfg)`
+Strategy | Swap an algorithm, such as the load mode | Pass a function or object with one method
+Adapter | Make a foreign client fit your interface | A thin wrapper class
+Builder | Create a complex object step by step | Method chaining, or a dataclass with `replace`
+Dependency injection | Avoid hard-wired clients | Pass them to `__init__`
+Repository | Hide storage behind a collection-like class | `repo.get(id)`, `repo.upsert(rows)`
+%code run
+# Strategy: the load mode is a function
+def append(target, rows, key):
+    return target + rows
+def merge(target, rows, key):
+    return list(({r[key]: r for r in target} | {r[key]: r for r in rows}).values())
+MODES = {"append": append, "merge": merge}
+
+# Adapter: a vendor client with other names becomes our "writer"
+class VendorClient:
+    def push_records(self, payload, batch_name):
+        return {"ok": True, "count": len(payload)}
+class VendorWriter:
+    def __init__(self, client):             # dependency injection: easy to fake in a test
+        self.client = client
+    def write(self, table, rows):
+        return self.client.push_records(rows, batch_name=table)["count"]
+
+# Builder: readable step-by-step construction
+class Query:
+    def __init__(self, table):
+        self.table, self.where, self.params = table, [], []
+    def filter(self, condition, value):
+        self.where.append(f"{condition} ?")
+        self.params.append(value)
+        return self
+    def build(self):
+        clause = " WHERE " + " AND ".join(self.where) if self.where else ""
+        return f"SELECT * FROM {self.table}{clause}", self.params
+
+# Repository: business code never sees SQL or the storage format
+class CustomerRepository:
+    def __init__(self):
+        self._rows = []
+    def upsert(self, rows):
+        self._rows = MODES["merge"](self._rows, rows, "id")
+    def get(self, key):
+        return next((r for r in self._rows if r["id"] == key), None)
+
+repo = CustomerRepository()
+repo.upsert([{"id": 1, "city": "Pune"}])
+repo.upsert([{"id": 1, "city": "Delhi"}, {"id": 2, "city": "Goa"}])
+print(repo.get(1), repo.get(9))
+print(VendorWriter(VendorClient()).write("orders", [1, 2]))
+print(Query("orders").filter("amount >", 100).filter("status =", "OK").build())
+%bad
+- Pattern for its own sake. A dict of functions often replaces a family of strategy classes.
+- A singleton for connections. Create the client at the entry point and pass it down.
+- In a builder, values go into parameters; table and column names must come from your own allowed list.
+%q
+- Factory or strategy? || A factory decides which object to create; a strategy decides which behaviour to use inside an object.
+%doc
+Python design patterns (Brandon Rhodes) | https://python-patterns.guide/

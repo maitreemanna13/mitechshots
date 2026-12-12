@@ -1,0 +1,367 @@
+#section fundamentals | Python Fundamentals | reference
+#intro The language rules behind most pipeline bugs: names and objects, numbers, text, conditions and loops, applied to cleaning raw records.
+#env Python 3.14 (works on 3.10+ unless a topic says otherwise)
+#revise
+- A variable is a name bound to an object; assignment never copies.
+- `==` compares values, `is` compares identity. Use `is` only for `None` and your own sentinel objects.
+- Immutable: `int`, `float`, `bool`, `str`, `bytes`, `tuple`, `frozenset`. Mutable: `list`, `dict`, `set`, most objects.
+- `0`, `0.0`, `""`, `[]`, `{}`, `set()` and `None` are falsy; test `x is None` when zero or empty is valid data.
+- Money needs `Decimal` built from strings, never from floats.
+- `copy()` is shallow; `copy.deepcopy()` copies nested objects too.
+- `s.strip("xyz")` removes characters, not a word; use `removeprefix` and `removesuffix` for words.
+#link Python Reference.html | Core Python guide
+#link practice/python/exercises/ | Python exercises
+@@ names-objects | Variables, constants and dynamic typing | Easy
+%what A variable is a name bound to an object. The object has a type; the name does not, so it can be rebound to another type. Constants are a naming convention (`UPPER_CASE`), not enforced.
+%why Assignment never copies data. Two names for one list is the usual cause of "my source batch changed by itself".
+%syntax
+name: type = value      # annotation is optional and not enforced at run time
+MAX_RETRIES = 3         # constant by convention
+from typing import Final
+BATCH_SIZE: Final = 500 # a type checker reports reassignment
+%code run
+batch = [{"id": 1}, {"id": 2}]
+alias = batch            # second name, same list
+alias.append({"id": 3})
+print(len(batch), alias is batch)
+
+value = "42"
+print(type(value).__name__)
+value = int(value)       # the name now points at another object
+print(type(value).__name__, value)
+%bad
+- Expecting `b = a` to copy a list or dict. Use `a.copy()`, `list(a)` or `copy.deepcopy(a)`.
+- Reusing one name for different types (`rows`, then `rows = len(rows)`); later code breaks far from the cause.
+- Naming variables `list`, `dict`, `id` or `type`, which hides the built-in.
+%tip Annotate function signatures and let `mypy` or `pyright` check them in CI. Annotations cost nothing at run time.
+%q
+- What does `a = b = []` create? || One list with two names. Use `a, b = [], []` for two lists.
+- Does `x: int = "5"` fail at run time? || No. Annotations are not enforced; a type checker reports it.
+%doc
+Python data model | https://docs.python.org/3/reference/datamodel.html
+typing.Final | https://docs.python.org/3/library/typing.html#typing.Final
+@@ mutability | Mutable and immutable objects | Easy
+%what Immutable objects cannot change after creation, so every "change" builds a new object. Mutable objects change in place, and every name that refers to them sees the change.
+%why Only hashable objects can be dict keys or set members, and built-in mutable containers are not hashable. This decides how you build deduplication and join keys.
+%table
+Immutable | Mutable
+`int`, `float`, `Decimal`, `bool`, `None` | `list`
+`str`, `bytes` | `bytearray`
+`tuple` (hashable only if every item is) | `dict`
+`frozenset`; `frozendict` from Python 3.15 | `set`, most class instances
+%code run
+def add_load_date(row, day):
+    row["load_date"] = day          # changes the caller's dict
+    return row
+
+def with_load_date(row, day):
+    return {**row, "load_date": day}  # builds a new dict
+
+source = {"id": 1}
+add_load_date(source, "2026-12-01")
+print("in place:", source)
+
+source = {"id": 1}
+loaded = with_load_date(source, "2026-12-01")
+print("new dict:", source, loaded)
+
+key = ("C001", "2026-12-01")        # tuple of immutables: valid key
+print({key: 250.0}[key])
+%bad
+- Changing a function's input by accident. Return a new object, or say clearly in the name and docstring that it changes in place.
+- Using a list as a dict key: `TypeError: unhashable type: 'list'`. Convert it to a tuple.
+- Believing a tuple is deeply immutable: `([],)` holds a list that can still grow.
+%q
+- Is `(1, [2])` hashable? || No. A tuple is hashable only when all its items are.
+- Why does `s += "x"` in a loop cost so much on a long string? || Strings are immutable, so each step can copy everything. Collect parts and use `"".join(parts)`.
+%doc
+Objects, values and types | https://docs.python.org/3/reference/datamodel.html#objects-values-and-types
+@@ numbers-casting | Numbers, Boolean values and type casting | Easy
+%what `int` has unlimited size, `float` is a 64-bit binary number, `Decimal` is an exact decimal, and `bool` is a subclass of `int`. Casting calls the type: `int("7")`, `float("1.5")`, `str(3)`.
+%why Files and APIs deliver text. Every load casts text to types, and money must not pass through `float`.
+%syntax
+int("1_000")      # 1000
+int("ff", 16)     # 255
+float("1e3")      # 1000.0
+17 // 5, 17 % 5   # 3, 2
+round(x, 2)       # rounds halves to even, on the binary value
+%code run
+from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
+
+print(0.1 + 0.2, 0.1 + 0.2 == 0.3)
+print(Decimal("0.1") + Decimal("0.2") == Decimal("0.3"))
+print(round(2.5), round(3.5))                      # halves go to the even neighbour
+print(Decimal("2.345").quantize(Decimal("0.01"), ROUND_HALF_UP))
+
+def to_amount(text):
+    try:
+        return Decimal(text.replace(",", "").strip())
+    except InvalidOperation:
+        return None                                # the caller decides what a bad value means
+
+print([to_amount(t) for t in ["1,250.50", " 80 ", "N/A"]])
+print(bool("False"), True + True, -7 // 2)
+%bad
+- `bool("False")` is `True`: any non-empty string is true. Compare text: `text.strip().lower() == "true"`.
+- `Decimal(0.1)` copies the float error. Build it from a string: `Decimal("0.1")`.
+- `-7 // 2` is `-4`, because floor division rounds down, not towards zero.
+%tip Keep money as `Decimal` in Python and `DECIMAL(p, s)` in storage, or as integer paise or cents.
+%q
+- Why does `isinstance(True, int)` matter when validating? || Booleans pass an integer check. Exclude them: `isinstance(x, int) and not isinstance(x, bool)`.
+- What does `int("12.0")` do? || Raises `ValueError`. Use `int(Decimal("12.0"))`.
+%doc
+Numeric types | https://docs.python.org/3/library/stdtypes.html#numeric-types-int-float-complex
+decimal | https://docs.python.org/3/library/decimal.html
+@@ operators-identity | Operators, None and identity versus equality | Easy
+%what `==` asks whether two values are equal; `is` asks whether two names refer to the same object. `and` and `or` return one of their operands and stop early; `in` tests membership.
+%why Missing-value handling depends on these rules. `if amount:` silently treats a valid zero as missing.
+%table
+Group | Operators | Note
+Arithmetic | `+ - * / // % **` | `/` always gives a float for two integers
+Comparison | `== != < <= > >=` | Can be chained: `0 <= x < 100`
+Logical | `and or not` | `and` and `or` stop early and return an operand
+Membership | `in`, `not in` | O(1) on sets and dicts, O(n) on lists
+Identity | `is`, `is not` | For `None` and sentinels
+Assignment expression | `:=` | Assign and test in one step
+%code run
+a, b = [1, 2], [1, 2]
+print(a == b, a is b)
+
+amount = 0
+print(amount or "missing")                        # wrong for a real zero
+print(amount if amount is not None else "missing")
+
+row = {"city": "", "fee": None}
+print(row.get("city") or "UNKNOWN", row.get("fee", 0))   # .get default ignores a stored None
+print(0 <= 45 < 100, "INR" in {"INR", "USD"})
+print(float("nan") == float("nan"))               # NaN never equals itself
+%bad
+- `x == None`: an object can override `==`. Use `x is None`.
+- `x is 1000` or `name is "abc"`: depends on interpreter caching, and Python warns about it.
+- `row.get("fee", 0)` still returns `None` when the key exists with a null value.
+%q
+- What is the value of `[] or {} or "x"`? || `"x"`: `or` returns the first truthy operand, or the last one.
+- How do you test for NaN without NumPy? || `math.isnan(x)`, or `x != x`.
+%doc
+Comparisons | https://docs.python.org/3/reference/expressions.html#comparisons
+Truth value testing | https://docs.python.org/3/library/stdtypes.html#truth-value-testing
+@@ strings-fstrings | Strings, slicing and f-strings | Easy
+%what Text is an immutable sequence of Unicode characters. Slices use `[start:stop:step]` with `stop` excluded. An f-string evaluates expressions inside braces and can format them.
+%why Trimming, normalising case, cutting fixed-width fields and building file paths are daily cleaning work.
+%syntax
+s.strip();  s.split(",");  ",".join(parts);  s.replace("a", "b")
+s.startswith(("a", "b"));  s.removeprefix("raw_");  s.casefold()
+f"{value:,.2f}"; f"{n:06d}"; f"{ratio:.1%}"; f"{name=}"; f"{day:%Y%m%d}"
+%code run
+from datetime import date
+
+raw = "  ravi KUMAR  "
+print(repr(raw.strip().title()))
+print("raw_orders.csv".removeprefix("raw_").removesuffix(".csv"))
+
+line = "T0012026-12-01000012550"           # fixed width: id 4, date 10, amount in paise 9
+print(line[:4], line[4:14], int(line[14:]) / 100)
+
+total, ok = 1234567.891, 0.9873
+print(f"{total:,.2f} | {ok:.1%} | {7:06d} | {ok=}")
+print(f"s3://lake/orders/dt={date(2026, 12, 1):%Y-%m-%d}/part-{3:05d}.parquet")
+print("2026-12-01"[::-1], "abc"[-2:])
+%bad
+- `name.strip("raw_")` removes any of those characters from both ends, not the word. Use `removeprefix`.
+- Building SQL with f-strings. Use query parameters (see [Database connectivity](python/databases/)).
+- Comparing user text with `lower()` across languages. `casefold()` is made for matching.
+%tip From Python 3.12, f-strings may reuse the same quote inside the braces. Avoid it while any job runs on 3.11 or older.
+%q
+- What does `"a,b,,c".split(",")` return? || `['a', 'b', '', 'c']`. The empty field is kept.
+- How do you zero-pad 42 to eight digits? || `f"{42:08d}"`, or `str(42).zfill(8)`.
+%doc
+String methods | https://docs.python.org/3/library/stdtypes.html#string-methods
+Format mini-language | https://docs.python.org/3/library/string.html#format-specification-mini-language
+@@ conditions-loops | Conditions, loops, range, enumerate and zip | Easy
+%what `for` iterates over any iterable; `while` repeats until a condition fails. `break` leaves the loop, `continue` skips to the next item, `pass` does nothing. A loop's `else` runs only when no `break` happened.
+%why Validation, polling and batching are loops. `enumerate` gives line numbers for error reports; `zip(strict=True)` catches mismatched columns.
+%syntax
+for i, item in enumerate(items, start=1): ...
+for a, b in zip(xs, ys, strict=True): ...     # strict: Python 3.10+
+range(start, stop, step)                      # stop is excluded
+value = x if condition else y
+%code run
+lines = ["1,120", "", "2,abc", "3,80", "END", "4,10"]
+total = 0
+for number, line in enumerate(lines, start=1):
+    if not line:
+        continue                      # skip blank lines
+    if line == "END":
+        break                         # trailer record
+    key, amount = line.split(",")
+    if not amount.isdigit():
+        print(f"line {number}: bad amount {amount!r}")
+        continue
+    total += int(amount)
+print("total", total)
+
+columns, values = ["id", "city"], ["7", "Pune"]
+print(dict(zip(columns, values, strict=True)))
+
+for attempt in range(1, 4):
+    if attempt == 9:
+        break
+else:                                 # no break happened
+    print("gave up after", attempt, "attempts")
+%bad
+- `zip` without `strict=True` silently drops the extra items of the longer input.
+- Changing a list while looping over it skips items. Build a new list instead.
+- `range(len(rows))` just to get an index. Use `enumerate`.
+%q
+- How many times does `for i in range(2, 10, 3)` run? || Three: 2, 5, 8.
+- When does the `else` of a loop run? || When the loop ends without `break`, also when it had no items.
+%doc
+Control flow tools | https://docs.python.org/3/tutorial/controlflow.html
+@@ regex | Regular expressions | Intermediate
+%what A pattern language for finding and extracting text. The `re` module offers `search`, `fullmatch`, `finditer`, `sub` and `split`. Write patterns as raw strings: `r"\d+"`.
+%why Log parsing, masking personal data and checking formats such as account codes or file names.
+%table
+Pattern | Meaning | Pattern | Meaning
+`\d \w \s` | digit, word character, whitespace | `^ $` | start, end
+`+ * ?` | 1+, 0+, optional | `{4}` `{2,5}` | exact, range
+`[A-Z]` | one character of a set | `(?P<n>...)` | named group
+`+? *?` | as few as possible | `(?:...)` | group without capture
+%code run
+import re
+
+LOG = re.compile(r"(?P<ts>\d{4}-\d{2}-\d{2}T[\d:]+) (?P<level>[A-Z]+) job=(?P<job>\w+) rows=(?P<rows>\d+)")
+m = LOG.search("2026-12-01T06:05:11 INFO job=orders rows=1250")
+print(m.groupdict())
+
+FILE = re.compile(r"sales_(\d{8})_(\d{3})\.csv")
+for name in ["sales_20261201_001.csv", "sales_20261201_001.csv.tmp"]:
+    print(name, bool(FILE.fullmatch(name)))
+
+text = "card 4111111111111111 paid by asha@example.com"
+text = re.sub(r"\b\d{12}(\d{4})\b", r"************\1", text)
+print(re.sub(r"[\w.+-]+@[\w-]+\.[\w.]+", "<email>", text))
+%bad
+- `re.match` only anchors the start, so `data.csv.tmp` passes. Use `fullmatch` to validate.
+- Greedy `.*` runs to the last delimiter. Use `.*?`, or a negated set such as `[^"]*`.
+- Nested repeats such as `(a+)+$` can take exponential time on hostile input.
+%tip Compile patterns used in a loop and name their groups. For plain prefixes or fixed separators, string methods are clearer and faster.
+%q
+- Why use raw strings for patterns? || Otherwise Python handles the backslashes first; for example `"\b"` becomes a backspace.
+- What is the difference between `search` and `fullmatch`? || `search` finds the pattern anywhere; `fullmatch` needs the whole string to match.
+%doc
+re | https://docs.python.org/3/library/re.html
+Regular expression HOWTO | https://docs.python.org/3/howto/regex.html
+@@ pattern-matching | Structural pattern matching | Intermediate
+%what `match` compares a value with patterns and unpacks it at the same time. It matches literals, sequences, mappings, classes and alternatives, with optional `if` guards. Needs Python 3.10+.
+%why It routes mixed event types, such as CDC operations or API response shapes, without nested `if` and `isinstance` checks.
+%code run
+def route(event):
+    match event:
+        case {"op": "c" | "r", "after": {"id": key}}:
+            return f"insert {key}"
+        case {"op": "u", "before": {"id": old}, "after": {"id": new}} if old != new:
+            return f"key change {old}->{new}"
+        case {"op": "u", "after": {"id": key}}:
+            return f"update {key}"
+        case {"op": "d", "before": {"id": key}}:
+            return f"delete {key}"
+        case _:
+            return "dead letter"
+
+events = [
+    {"op": "c", "after": {"id": 1, "amount": 10}, "ts": 1},
+    {"op": "u", "before": {"id": 1}, "after": {"id": 9}},
+    {"op": "d", "before": {"id": 9}, "after": None},
+    {"op": "x"},
+]
+print([route(e) for e in events])
+%bad
+- `case STATUS_OK:` captures the value into a new name instead of comparing. Use a dotted name (`Status.OK`) or a literal.
+- Forgetting `case _`: an unmatched value falls through silently.
+- Expecting mapping patterns to be exact. Extra keys are allowed.
+%q
+- Does `case {"id": x}` match `{"id": 1, "z": 2}`? || Yes. Mapping patterns ignore extra keys.
+- How do you match either 429 or 503? || `case 429 | 503:`
+%doc
+PEP 636 tutorial | https://peps.python.org/pep-0636/
+@@ copying | Shallow copy versus deep copy | Intermediate
+%what A shallow copy makes a new outer container that shares the inner objects. A deep copy also copies everything inside.
+%why Nested JSON records and config templates are shared by accident. One pipeline then edits another pipeline's settings.
+%code run
+import copy
+
+template = {"table": "orders", "options": {"mode": "append"}}
+
+shallow = template.copy()
+shallow["options"]["mode"] = "overwrite"
+print("after shallow:", template["options"])       # the original changed
+
+template["options"]["mode"] = "append"
+deep = copy.deepcopy(template)
+deep["options"]["mode"] = "overwrite"
+print("after deep:   ", template["options"])
+
+grid = [[0] * 2] * 3                                # three names for one row
+grid[0][0] = 1
+print(grid, [[0] * 2 for _ in range(3)])
+%table
+Copy | Depth | Cost
+`b = a` | none, same object | O(1)
+`a.copy()`, `list(a)`, `a[:]`, `{**a}` | outer level | O(n)
+`copy.deepcopy(a)` | all levels | Much slower, and needs copyable contents
+%bad
+- Using `{**config}` and then editing a nested key.
+- `[[]] * n` to build a list of lists.
+- Deep-copying large datasets inside a loop. Build new records instead.
+%q
+- Is `a[:]` deep or shallow? || Shallow.
+- When is a shallow copy enough? || When the items are immutable, or when you only replace top-level items.
+%doc
+copy | https://docs.python.org/3/library/copy.html
+@@ cleaning-raw | Putting it together: clean and validate raw records | Intermediate
+%what A small cleaning function applies these rules in order: trim, treat placeholder text as null, cast, then validate. It returns a clean record or a list of reasons.
+%why This is the bronze-to-silver step in miniature. Good rows continue; bad rows are kept with a reason, never dropped silently.
+%code run
+from datetime import date
+from decimal import Decimal, InvalidOperation
+
+NULLS = {"", "na", "n/a", "null", "none", "-"}
+
+def clean(row):
+    """Return (record, errors); a rejected row has record None."""
+    errors = []
+    row = {k.strip().lower(): (None if v.strip().lower() in NULLS else v.strip()) for k, v in row.items()}
+    if row.get("txn_id") is None:
+        errors.append("txn_id is missing")
+    amount = day = None
+    try:
+        amount = Decimal((row.get("amount") or "").replace(",", ""))
+        if amount <= 0:
+            errors.append(f"amount {amount} is not positive")
+    except InvalidOperation:
+        errors.append(f"amount {row.get('amount')!r} is not a number")
+    try:
+        day = date.fromisoformat(row.get("txn_date") or "")
+    except ValueError:
+        errors.append(f"txn_date {row.get('txn_date')!r} is not a date")
+    if errors:
+        return None, errors
+    return {"txn_id": row["txn_id"], "amount": amount, "txn_date": day, "city": row.get("city")}, []
+
+raw = [
+    {"TXN_ID": "T1", "Amount": " 1,250.50 ", "txn_date": "2026-12-01", "city": " Pune "},
+    {"TXN_ID": "T2", "Amount": "N/A", "txn_date": "2026-02-30", "city": "null"},
+    {"TXN_ID": "", "Amount": "-5", "txn_date": "2026-12-02", "city": "Delhi"},
+]
+for r in raw:
+    record, errors = clean(r)
+    print(record if record else f"REJECTED {errors}")
+%bad
+- Returning a default such as 0 for a bad amount. The total is then wrong and nobody knows.
+- Stopping at the first error. Collect them all, so the source team can fix the file once.
+%tip Count accepted and rejected rows on every run, and check that they add up to the rows read.
+%q
+- Why are null words handled before casting? || So "N/A" becomes a clear missing value instead of a confusing cast error.
+- Why return errors instead of raising? || A single bad row should not stop the batch. Raise when the share of bad rows breaks a threshold.
+%doc
+date.fromisoformat | https://docs.python.org/3/library/datetime.html#datetime.date.fromisoformat

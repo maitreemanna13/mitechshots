@@ -1,0 +1,317 @@
+#section functions | Functions and Functional Programming | reference
+#intro Function signatures, scope, closures and the functional tools behind reusable, testable transformations.
+#env Python 3.14 (works on 3.10+)
+#revise
+- Default values are created once, when the function is defined. Use `None` for mutable defaults.
+- Order of parameters: positional-only `/`, normal, `*args`, keyword-only, `**kwargs`.
+- Name lookup follows LEGB: local, enclosing, global, built-in.
+- Closures capture variables, not values. Bind a loop variable with a default argument or `partial`.
+- `map` and `filter` are lazy and can be used once.
+- `lru_cache` needs hashable arguments and never expires.
+- A pure function depends only on its inputs and changes nothing outside: the easiest kind to test.
+#link Python for Data Engineers Reference.html#py-functional | Worked examples: functional programming
+@@ signatures | Arguments: positional, keyword, defaults and markers | Easy
+%what Arguments bind by position or by name. A `/` makes the parameters before it positional-only; a `*` makes the ones after it keyword-only. A function without `return` returns `None`.
+%why Keyword-only options keep loader calls readable and safe: `load(df, mode="merge", dry_run=True)`.
+%syntax
+def f(pos_only, /, normal, *, kw_only, optional=None) -> int: ...
+%code run
+def load(rows, table, /, *, mode="append", batch_size=500, dry_run=False):
+    """Positional-only data, keyword-only options."""
+    return f"{len(rows)} rows -> {table} [{mode}, {batch_size}, dry_run={dry_run}]"
+
+print(load([1, 2], "silver.orders", mode="merge"))
+
+try:
+    load([1, 2], "silver.orders", "merge")
+except TypeError as e:
+    print("TypeError:", e)
+
+options = {"mode": "overwrite", "dry_run": True}
+print(load([], "t", **options))            # settings from a config dict
+
+def min_max(values):
+    return min(values), max(values)        # several values as one tuple
+low, high = min_max([3, 9, 1])
+print(low, high)
+%bad
+- A row of Booleans: `load(df, "t", True, False)`. Make them keyword-only.
+- A function that returns a value on some paths and `None` on others without saying so.
+%q
+- What does `def f(a, *, b)` mean? || `b` must be passed by name: `f(1, b=2)`.
+- Why make a parameter positional-only? || You can rename it later without breaking callers.
+%doc
+Defining functions | https://docs.python.org/3/tutorial/controlflow.html#more-on-defining-functions
+@@ args-kwargs | *args and **kwargs | Easy
+%what `*args` collects extra positional arguments in a tuple; `**kwargs` collects extra keyword arguments in a dict. In a call, `*` and `**` unpack them again.
+%why Wrappers, decorators and client factories forward arguments they do not need to understand.
+%code run
+def log_call(fn, *args, **kwargs):
+    print(f"{fn.__name__} args={args} kwargs={kwargs}")
+    return fn(*args, **kwargs)
+
+def extract(table, since=None, limit=100):
+    return f"{table} since {since} limit {limit}"
+
+print(log_call(extract, "orders", since="2026-12-01"))
+
+def union(*batches):
+    return [row for batch in batches for row in batch]
+print(union([1, 2], [3], []))
+%bad
+- Accepting `**kwargs` and ignoring unknown keys: a typing error such as `btach_size=10` passes silently. Reject what you do not know.
+- Passing the same parameter twice: by position and again inside `**kwargs` raises `TypeError`.
+%q
+- What type is `args` inside the function? || A tuple.
+- How do you type-hint `*args: int`? || The annotation describes one item; `args` is then `tuple[int, ...]`.
+%doc
+Arbitrary argument lists | https://docs.python.org/3/tutorial/controlflow.html#arbitrary-argument-lists
+@@ mutable-default | The mutable default argument problem | Easy
+%what Default values are evaluated once, at definition time. A list or dict default is shared by every call that does not pass its own.
+%why Records from one batch leak into the next, and only in long-running processes, so tests rarely catch it.
+%code run
+def collect(row, batch=[]):              # one list for the life of the function
+    batch.append(row)
+    return batch
+print(collect("a"), collect("b"))
+
+def collect_ok(row, batch=None):
+    batch = [] if batch is None else batch
+    batch.append(row)
+    return batch
+print(collect_ok("a"), collect_ok("b"))
+print("stored default:", collect.__defaults__)
+%bad
+- `def run(day=date.today())`: the date is fixed when the module is imported. A scheduler that runs for days uses the old date.
+- `batch = batch or []`: replaces an empty list that the caller passed on purpose.
+%tip Ruff rules `B006` and `B008` find both problems.
+%q
+- Where are the defaults stored? || On the function object, in `__defaults__` and `__kwdefaults__`.
+- Is a tuple safe as a default? || Yes, if its items are immutable.
+%doc
+Default argument values | https://docs.python.org/3/tutorial/controlflow.html#default-argument-values
+@@ scope-closures | Scope, LEGB and closures | Intermediate
+%what Python looks up a name in the local scope, then enclosing functions, then the module, then built-ins. A closure is an inner function that remembers variables of the function around it.
+%why Closures build configured validators and transformations from metadata, without a class.
+%code run
+def min_length(n):
+    def check(value):
+        return len(value) >= n           # n comes from the enclosing scope
+    return check
+
+rules = {"pan": min_length(10), "city": min_length(2)}
+print(rules["pan"]("ABCDE1234F"), rules["city"]("X"))
+
+def counter():
+    count = 0
+    def add(n=1):
+        nonlocal count                   # rebind the enclosing variable
+        count += n
+        return count
+    return add
+rejected = counter()
+rejected(); rejected(4)
+print("rejected:", rejected(0))
+
+late = [lambda: i for i in range(3)]          # all read the same i, after the loop
+bound = [lambda i=i: i for i in range(3)]     # the value is fixed for each function
+print([f() for f in late], [f() for f in bound])
+%bad
+- Assigning to a global inside a function makes it local: `UnboundLocalError`. Pass values in and return results instead of using `global`.
+- Creating functions in a loop without binding the loop variable.
+%q
+- What does LEGB stand for? || Local, Enclosing, Global, Built-in.
+- `global` or `nonlocal`? || `global` rebinds a module name; `nonlocal` rebinds a name of the enclosing function.
+%doc
+Scopes and namespaces | https://docs.python.org/3/tutorial/classes.html#python-scopes-and-namespaces
+@@ lambda-hof | Lambda and higher-order functions | Easy
+%what A higher-order function takes or returns functions. `lambda` writes a one-expression function in place: `lambda r: r["amount"]`.
+%why Sort keys, Spark and pandas calls, and registries of transformation steps all pass functions as values.
+%code run
+from functools import reduce
+
+rows = ["120.5", "80", "bad", "45"]
+
+def to_float(text):
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+values = list(filter(lambda v: v is not None, map(to_float, rows)))
+print(values, reduce(lambda a, b: a + b, values, 0.0))
+print([v for v in map(to_float, rows) if v is not None])   # the same, easier to read
+
+checks = {
+    "has_rows": lambda rs: len(rs) > 0,
+    "all_positive": lambda rs: all(v > 0 for v in rs),
+    "any_large": lambda rs: any(v > 100 for v in rs),
+}
+print({name: check(values) for name, check in checks.items()})
+print(all([]), any([]))                                    # empty input
+%bad
+- `all([])` is `True`: an empty batch passes every rule. Check for emptiness first.
+- Assigning a lambda to a name. Use `def`, which also gives a useful name in stack traces.
+- Using a `map` or `filter` result twice. It is empty the second time.
+%q
+- What does `reduce` need for empty input? || An initial value; without it, `TypeError`.
+- When is `map` better than a comprehension? || When you already have a named function: `map(str.strip, cells)`.
+%doc
+Functional programming HOWTO | https://docs.python.org/3/howto/functional.html
+@@ pure-composition | Pure functions and composition | Intermediate
+%what A pure function returns the same output for the same input and has no side effects. Composition chains small functions into a pipeline.
+%why A transformation built from pure steps can be unit-tested without a database, retried safely and run in parallel.
+%code run
+from functools import reduce
+
+def compose(*steps):
+    """compose(f, g, h)(x) == h(g(f(x)))"""
+    return lambda data: reduce(lambda acc, step: step(acc), steps, data)
+
+def drop_nulls(column):
+    return lambda rows: [r for r in rows if r.get(column) is not None]
+
+def rename(mapping):
+    return lambda rows: [{mapping.get(k, k): v for k, v in r.items()} for r in rows]
+
+def derive(column, fn):
+    return lambda rows: [{**r, column: fn(r)} for r in rows]
+
+to_silver = compose(
+    drop_nulls("amt"),
+    rename({"amt": "amount"}),
+    derive("tax", lambda r: round(r["amount"] * 0.18, 2)),
+)
+raw = [{"id": 1, "amt": 100}, {"id": 2, "amt": None}]
+print(to_silver(raw))
+print(raw)                                # the input is unchanged
+%bad
+- Reading the clock, the environment or a global inside a transformation. Pass the run date as an argument.
+- Changing the input rows in one step. Every later step, and any retry, sees the change.
+%tip Keep reading and writing at the edges and the logic in pure functions. This "functional core" needs no mocks in tests.
+%q
+- Is `random.shuffle(xs)` pure? || No. It changes its argument and depends on hidden state.
+- Why do pure steps make retries safe? || Running them again gives the same output and changes nothing else.
+%doc
+functools.reduce | https://docs.python.org/3/library/functools.html#functools.reduce
+@@ functools-tools | partial, lru_cache and wraps | Intermediate
+%what `partial` fixes some arguments of a function. `lru_cache` stores results by argument. `wraps` copies the name and docstring onto a wrapper.
+%why Pre-configured writers, cached reference lookups and decorators that still show the right function name in logs.
+%code run
+from functools import partial, lru_cache, wraps
+
+def write(rows, *, fmt, path):
+    return f"{len(rows)} rows as {fmt} to {path}"
+to_bronze = partial(write, fmt="parquet", path="lake/bronze")
+print(to_bronze([1, 2, 3]))
+
+@lru_cache(maxsize=1024)
+def branch_name(code):
+    print("  lookup", code)                 # runs only on a cache miss
+    return {"MUM": "Mumbai"}.get(code, "UNKNOWN")
+print([branch_name(c) for c in ["MUM", "MUM", "XXX"]])
+print(branch_name.cache_info())
+
+def traced(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        return fn(*args, **kwargs)
+    return wrapper
+@traced
+def transform():
+    """Clean the batch."""
+print(transform.__name__, "|", transform.__doc__)
+%bad
+- Caching values that change, such as exchange rates or tokens. `lru_cache` has no expiry.
+- `@lru_cache` on a method keeps every `self` alive. Cache a module-level function, or use `cached_property`.
+- Passing a list or dict to a cached function: `TypeError: unhashable type`.
+%q
+- What does `maxsize=None` do? || The cache grows without limit. `functools.cache` is the short form.
+- What breaks without `wraps`? || The wrapper shows its own name and docstring in logs, docs and test output.
+%doc
+functools | https://docs.python.org/3/library/functools.html
+@@ recursion | Recursion | Intermediate
+%what A function that calls itself on a smaller part of the problem until it reaches a base case. CPython stops at about 1,000 nested calls by default.
+%why Nested JSON, folder trees, organisation hierarchies and table lineage are recursive data.
+%code run
+import sys
+
+def walk(value, path="$"):
+    """Yield (path, leaf) for every value inside nested JSON."""
+    if isinstance(value, dict):
+        for k, v in value.items():
+            yield from walk(v, f"{path}.{k}")
+    elif isinstance(value, list):
+        for i, v in enumerate(value):
+            yield from walk(v, f"{path}[{i}]")
+    else:
+        yield path, value                  # base case
+
+doc = {"id": 1, "items": [{"sku": "A"}, {"sku": None}]}
+print(list(walk(doc)))
+print("null fields:", [p for p, v in walk(doc) if v is None])
+
+def depth(node, parents):                   # the same idea with a loop: no depth limit
+    n = 0
+    while (node := parents.get(node)) is not None:
+        n += 1
+    return n
+print(depth("clerk", {"clerk": "manager", "manager": "director"}))
+print("default limit:", sys.getrecursionlimit())
+%bad
+- No base case, or a cycle in the data (A reports to B, B to A). Keep a set of visited nodes.
+- Raising the recursion limit to hide the problem. Use a loop with your own stack.
+%q
+- Why is naive recursive Fibonacci slow? || It solves the same subproblems again and again: exponential time. A cache makes it O(n).
+- Does CPython optimise tail calls? || No. Each call keeps its frame.
+%doc
+sys.setrecursionlimit | https://docs.python.org/3/library/sys.html#sys.setrecursionlimit
+@@ etl-functions | Reusable ETL transformation functions | Intermediate
+%what Small, configurable functions that take rows and return rows. A step list, which can come from metadata, decides which run.
+%why One tested library of steps serves every table, and a new table needs configuration instead of code.
+%code run
+STEPS = {}
+
+def step(name):
+    """Register a transformation under a name that metadata can use."""
+    def register(fn):
+        STEPS[name] = fn
+        return fn
+    return register
+
+@step("trim")
+def trim(rows, *, columns):
+    return [{**r, **{c: r[c].strip() for c in columns}} for r in rows]
+
+@step("cast")
+def cast(rows, *, types):
+    casts = {"int": int, "float": float, "str": str}
+    return [{**r, **{c: casts[t](r[c]) for c, t in types.items()}} for r in rows]
+
+@step("filter_min")
+def filter_min(rows, *, column, minimum):
+    return [r for r in rows if r[column] >= minimum]
+
+def run_steps(rows, config):
+    for item in config:
+        options = {k: v for k, v in item.items() if k != "step"}
+        before = len(rows)
+        rows = STEPS[item["step"]](rows, **options)
+        print(f"{item['step']:<10} {before} -> {len(rows)} rows")
+    return rows
+
+config = [
+    {"step": "trim", "columns": ["city"]},
+    {"step": "cast", "types": {"amount": "float"}},
+    {"step": "filter_min", "column": "amount", "minimum": 100},
+]
+rows = [{"city": " Pune ", "amount": "250"}, {"city": "Delhi", "amount": "40"}]
+print(run_steps(rows, config))
+%bad
+- Using `eval` on expressions from metadata. Map allowed names to functions, as above.
+- Steps that depend on hidden state, so the order of tables changes the result.
+%tip Log the row count before and after each step. It is the cheapest way to find where rows disappear.
+%q
+- Why use a registry instead of `if`/`elif`? || New steps are added without touching the runner, and unknown names fail clearly.
+%doc
+Glossary: decorator | https://docs.python.org/3/glossary.html#term-decorator

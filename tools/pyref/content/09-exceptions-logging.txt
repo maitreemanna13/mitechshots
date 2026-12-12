@@ -1,0 +1,313 @@
+#section exceptions-logging | Exceptions, Logging and Debugging | reference
+#intro Fail loudly, keep the cause, retry only what can recover, and leave logs that explain a 3 a.m. failure.
+#env Python 3.14 (exception groups and `add_note` need 3.11+)
+#revise
+- Catch the narrowest exception you can handle; let the rest rise.
+- `else` runs when nothing failed; `finally` always runs.
+- `raise X from e` keeps the original cause. A bare `raise` re-raises the same error.
+- Retry timeouts, resets, 429 and 5xx. Do not retry 400, 401, 403 or bad data.
+- Back off exponentially with random jitter and a maximum.
+- Use `log.exception(...)` inside `except`: it adds the stack trace.
+- `assert` disappears with `python -O`. Never use it to validate data.
+@@ try-basics | try, except, else and finally | Easy
+%what `try` holds the risky code, `except` handles named errors, `else` runs without an error, `finally` runs in every case.
+%why The handler decides between skipping a row, quarantining a file and stopping the job.
+%code run
+import json
+
+def parse(text):
+    try:
+        record = json.loads(text)
+        amount = float(record["amount"])
+    except json.JSONDecodeError as e:                 # most specific first: it is a ValueError
+        return f"corrupt: {e.msg}"
+    except KeyError as e:
+        return f"missing field {e}"
+    except (TypeError, ValueError) as e:              # several types, one handler
+        return f"bad value: {e}"
+    else:
+        return f"ok {amount}"
+    finally:
+        parse.calls += 1
+parse.calls = 0
+
+for text in ['{"amount": "5"}', '{"amount": "x"}', '{"amount": null}', "{}", "{oops"]:
+    print(parse(text))
+print(parse.calls)
+%bad
+- `except:` or `except Exception: pass`. The job is green and the data is gone.
+- A `try` around fifty lines. You can no longer tell which line failed.
+- `return` inside `finally` swallows the exception. Python 3.14 warns about it.
+%q
+- What does a bare `except:` also catch? || `KeyboardInterrupt` and `SystemExit`, so the job cannot be stopped.
+- In which order are the handlers checked? || From top to bottom; put subclasses before their parents.
+%doc
+Errors and exceptions | https://docs.python.org/3/tutorial/errors.html
+@@ raise-custom | Custom exceptions and chaining | Intermediate
+%what Subclass `Exception` to give your errors names and data. `raise New(...) from original` links them; `add_note` adds context.
+%why The scheduler, the alert and the retry logic react to the type: a config error needs a person, a timeout needs a retry.
+%code run
+class PipelineError(Exception):
+    """Base class of this project: callers can catch all our errors at once."""
+    retryable = False
+
+class SourceUnavailable(PipelineError):
+    retryable = True
+
+class DataQualityError(PipelineError):
+    def __init__(self, table, failed, total):
+        super().__init__(f"{table}: {failed} of {total} rows failed validation")
+        self.table, self.failed, self.total = table, failed, total
+
+def read_source(host):
+    try:
+        raise TimeoutError("no answer in 30 s")            # what a driver would raise
+    except TimeoutError as e:
+        raise SourceUnavailable(f"cannot read from {host}") from e
+
+try:
+    read_source("core-bank-db")
+except PipelineError as e:
+    e.add_note("table=transactions run=2026-12-01")
+    print(type(e).__name__, "|", e, "| cause:", repr(e.__cause__), "| retry:", e.retryable, "|", e.__notes__)
+
+try:
+    raise DataQualityError("orders", 12, 1000)
+except DataQualityError as e:
+    print(e, "| share", e.failed / e.total)
+
+try:
+    raise ExceptionGroup("two tables failed", [ValueError("orders"), TimeoutError("customers")])
+except* TimeoutError as group:                             # handles part of a group
+    print("retry later:", [str(x) for x in group.exceptions])
+except* ValueError as group:
+    print("needs a fix:", [str(x) for x in group.exceptions])
+%bad
+- `raise NewError(str(e))` outside the `except` block, or `from None` without a reason: the cause is lost.
+- Raising plain `Exception("...")`. Callers can only tell errors apart by their text.
+%q
+- What is the difference between `raise` and `raise e`? || Both re-raise; a bare `raise` keeps the traceback clean and shows your intent.
+%doc
+Exception chaining | https://docs.python.org/3/tutorial/errors.html#exception-chaining
+Exception groups | https://docs.python.org/3/tutorial/errors.html#raising-and-handling-multiple-unrelated-exceptions
+@@ retries | Retry, backoff and retryable errors | Intermediate
+%what Try again after a growing, random pause, for a limited number of times, and only for errors that can go away.
+%why Networks, APIs and databases fail for seconds. Without backoff, all workers retry together and keep the service down.
+%table
+Retry | Do not retry
+Timeout, connection reset, DNS failure | Wrong password, access denied (401, 403)
+HTTP 429, 500, 502, 503, 504 | Bad request, not found (400, 404, 422)
+Deadlock, serialisation failure | Constraint violation, syntax error
+AWS throttling errors | Missing configuration, failed validation
+%code run
+import random
+
+class RetryExhausted(Exception): ...
+
+def backoff(attempt, base=1.0, cap=60.0, rng=random):
+    """Full jitter: a random wait between 0 and min(cap, base * 2^attempt)."""
+    return rng.uniform(0, min(cap, base * 2 ** attempt))
+
+def call_with_retry(fn, is_retryable, attempts=5, sleep=lambda s: None):
+    for attempt in range(attempts):
+        try:
+            return fn()
+        except Exception as e:
+            if not is_retryable(e):
+                raise                                   # permanent: fail now
+            if attempt == attempts - 1:
+                raise RetryExhausted(f"gave up after {attempts} attempts") from e
+            sleep(backoff(attempt))
+
+class HttpError(Exception):
+    def __init__(self, status):
+        super().__init__(f"HTTP {status}")
+        self.status = status
+def retryable(e):
+    return isinstance(e, (ConnectionError, TimeoutError)) or getattr(e, "status", 0) in {429, 500, 502, 503, 504}
+
+answers = iter([HttpError(503), TimeoutError("slow"), "200 OK"])
+def flaky():
+    a = next(answers)
+    if isinstance(a, Exception):
+        raise a
+    return a
+def forbidden():
+    raise HttpError(403)
+
+print(call_with_retry(flaky, retryable))
+try:
+    call_with_retry(forbidden, retryable)
+except HttpError as e:
+    print("not retried:", e)
+print([min(60, 2 ** n) for n in range(8)], "maximum waits")
+%bad
+- Catching `Exception` here is only right because the filter re-raises everything permanent.
+- Retrying at three levels (client, function, scheduler): 3 × 3 × 3 = 27 calls. Choose one level.
+- Ignoring a `Retry-After` header that tells you how long to wait.
+%tip Make the step idempotent before you add retries: a timeout does not tell you whether the write happened.
+%q
+- Why add jitter? || To spread the retries of many workers, so they do not all hit the service at the same moment.
+%doc
+AWS: exponential backoff and jitter | https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/
+tenacity (library) | https://tenacity.readthedocs.io/en/latest/
+@@ logging-setup | Logging: levels, rotation and structured logs | Intermediate
+%what Loggers create records with a level, handlers send them somewhere, formatters shape them. Structured logging writes one JSON object per line.
+%why A log platform can filter JSON by run id, table and level. Free text cannot be queried.
+%table
+Level | Use it for | Example
+DEBUG | Details while developing | Query text, page number
+INFO | Normal progress | Started, rows read and written
+WARNING | Unusual, but the job continues | 12 rows rejected, retry 2 of 5
+ERROR | This step failed | Table could not be loaded
+CRITICAL | The whole job cannot go on | Target database is not reachable
+%code run
+import json, logging, sys
+from datetime import UTC, datetime
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+
+class JsonFormatter(logging.Formatter):
+    def format(self, record):
+        entry = {"level": record.levelname, "logger": record.name, "msg": record.getMessage()}
+        entry |= getattr(record, "ctx", {})
+        if record.exc_info:
+            entry["error"] = repr(record.exc_info[1])
+        return json.dumps(entry)      # production also adds datetime.fromtimestamp(record.created, UTC).isoformat()
+
+console = logging.StreamHandler(sys.stdout)
+console.setFormatter(JsonFormatter())
+file = RotatingFileHandler("job.log", maxBytes=1_000_000, backupCount=5, encoding="utf-8")   # job.log.1 ... .5
+file.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
+
+root = logging.getLogger()
+root.setLevel(logging.INFO)
+root.handlers = [console, file]                       # configure once, at the entry point
+
+log = logging.getLogger("ingest.orders")              # in every module: getLogger(__name__)
+log.info("loaded %d rows", 1200, extra={"ctx": {"table": "orders", "run_id": "r-17"}})
+log.debug("not shown at INFO")
+try:
+    1 / 0
+except ZeroDivisionError:
+    log.exception("transform failed", extra={"ctx": {"table": "orders"}})
+logging.shutdown()
+print("stack trace in the file:", "Traceback" in Path("job.log").read_text(encoding="utf-8"))
+%bad
+- `print` in jobs: no level, no time, no module name.
+- f-strings in log calls. `log.debug("x %s", x)` formats only when the level is on.
+- `basicConfig` inside a library. Only the application configures logging.
+- Logging tokens, passwords or personal data.
+%tip In containers, log to stdout and let the platform store and rotate the files.
+%q
+- Why does my log line appear twice? || Two handlers: one on the logger and one on its parent. Attach handlers to the root only.
+%doc
+Logging HOWTO | https://docs.python.org/3/howto/logging.html
+logging.handlers | https://docs.python.org/3/library/logging.handlers.html
+@@ debugging | Stack traces, the debugger and assertions | Intermediate
+%what Read a stack trace from the bottom: error first, then the last line of your own code. `breakpoint()` opens the debugger. `assert` states what the programmer believes is always true.
+%why Finding the row that breaks a job is faster with a conditional breakpoint than with a hundred prints.
+%table
+pdb command | Action | pdb command | Action
+`n` / `s` | next line / step into | `p x`, `pp x` | print a value
+`c` | continue | `l`, `ll` | show the code
+`b file:12, amount < 0` | conditional breakpoint | `w`, `u`, `d` | stack, up, down
+%code run
+import traceback
+
+def to_cents(row):
+    return int(row["amount"] * 100)
+def transform(rows):
+    return [to_cents(r) for r in rows]
+
+try:
+    transform([{"amount": 1.5}, {"amount": None}])
+except TypeError as e:
+    last = traceback.extract_tb(e.__traceback__)[-1]
+    print(f"{type(e).__name__} in {last.name}: {last.line}")
+    print(e)
+
+def average(values):
+    assert values, "caller must not pass an empty list"     # a programming rule, not a data check
+    return sum(values) / len(values)
+try:
+    average([])
+except AssertionError as e:
+    print("assertion:", e)
+
+# python -m pdb job.py          run under the debugger
+# python -m pdb -p 4242         attach to a running process (Python 3.14+)
+# PYTHONBREAKPOINT=0            switch off every breakpoint()
+%bad
+- `assert amount > 0` on input data: `python -O` removes it. Raise `ValueError` or a quality error.
+- Leaving `breakpoint()` in code that runs on a schedule. Ruff rule `T100` finds it.
+%q
+- How do you inspect a crash after it happened? || `python -m pdb job.py` stops at the error; in a shell, `import pdb; pdb.pm()`.
+%doc
+pdb | https://docs.python.org/3/library/pdb.html
+assert | https://docs.python.org/3/reference/simple_stmts.html#the-assert-statement
+@@ production-failures | Production failures: what to catch and what to do | Advanced
+%what A map from common failures to the exception you see and the right reaction, followed by a loader that applies it.
+%why Decide the reaction before the incident: retry, quarantine, skip with an alert, or stop.
+%table
+Failure | Typical exception | Reaction
+API request fails | `httpx.TimeoutException`, `HTTPStatusError` | Retry 429 and 5xx with backoff; stop on 4xx
+Database connection lost | `OperationalError` | Roll back, reconnect, retry the whole transaction
+Corrupt input file | `JSONDecodeError`, `UnicodeDecodeError`, `ArrowInvalid` | Move to quarantine, go on with the next file
+Missing configuration | `KeyError` | Stop at start-up and name the setting
+S3 access denied | `ClientError`, code `AccessDenied` | Stop: fix the IAM policy
+S3 object missing | `ClientError`, code `NoSuchKey` or `404` | Wait for the sender, or alert
+Bad record | Your own validation error | Dead letter with the reason; stop above a threshold
+%code run
+import json, os, shutil
+from pathlib import Path
+
+class ConfigError(Exception): ...
+class TooManyBadRows(Exception): ...
+
+def setting(name):
+    try:
+        return os.environ[name]
+    except KeyError:
+        raise ConfigError(f"environment variable {name} is not set") from None
+
+def load_file(path, dead_letter, max_bad_share=0.5):
+    good, bad = [], []
+    for number, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
+        try:
+            row = json.loads(line)
+            if row["amount"] <= 0:
+                raise ValueError("amount must be positive")
+            good.append(row)
+        except (json.JSONDecodeError, KeyError, TypeError, ValueError) as e:
+            bad.append({"file": Path(path).name, "line": number, "error": repr(e), "raw": line})
+    with open(dead_letter, "a", encoding="utf-8") as f:             # never drop a record
+        f.writelines(json.dumps(b) + "\n" for b in bad)
+    if bad and len(bad) / (len(good) + len(bad)) > max_bad_share:
+        raise TooManyBadRows(f"{len(bad)} bad rows in {Path(path).name}")
+    return good
+
+Path("landing").mkdir(); Path("quarantine").mkdir()
+Path("landing/a.jsonl").write_text('{"amount": 5}\n{"amount": -1}\n', encoding="utf-8")
+Path("landing/b.jsonl").write_text("<html>error</html>\n", encoding="utf-8")
+
+summary = {"loaded": 0, "failed_files": []}
+for path in sorted(Path("landing").glob("*.jsonl")):
+    try:
+        summary["loaded"] += len(load_file(path, "dead_letter.jsonl"))
+    except TooManyBadRows as e:                                     # one bad file does not stop the others
+        shutil.move(path, f"quarantine/{path.name}")
+        summary["failed_files"].append(str(e))
+print(summary)
+print(len(Path("dead_letter.jsonl").read_text().splitlines()), "dead letters,", os.listdir("quarantine"))
+try:
+    setting("WAREHOUSE_DSN")
+except ConfigError as e:
+    print(e)
+%bad
+- Finishing with exit code 0 after files failed. Process all files, then raise at the end.
+- A dead letter file that nobody reads. Alert on its size, and build a way to replay it.
+%q
+- What belongs in a dead letter record? || The raw input, the error, the source (file and line, or topic, partition and offset), the time and the run id.
+%doc
+Built-in exceptions | https://docs.python.org/3/library/exceptions.html

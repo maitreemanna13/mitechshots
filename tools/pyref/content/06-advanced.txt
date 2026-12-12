@@ -1,0 +1,336 @@
+#section advanced | Advanced Python | reference
+#intro Generators, decorators, context managers and modern typing: the features that make pipelines memory-efficient, reliable and easy to check.
+#env Python 3.14 (generic syntax `def f[T]` needs 3.12+)
+#revise
+- An iterable can give an iterator; an iterator gives values once, then is empty.
+- `yield` makes a generator: nothing runs until you iterate.
+- A decorator with arguments needs three levels: options, function, wrapper.
+- `with` calls `__exit__` also when an exception is raised. In `@contextmanager`, put the cleanup in `finally`.
+- Type hints are for tools and readers; they do not check values at run time.
+- `__slots__` saves memory when you create millions of small objects.
+#link Python for Data Engineers Reference.html#py-functional | Worked examples: generators and decorators
+@@ iterators | Iterables and iterators | Intermediate
+%what An iterable has `__iter__` and can be looped over again. An iterator also has `__next__`, remembers its position and raises `StopIteration` at the end.
+%why Files, database cursors and API pages are iterators: one pass, one record at a time.
+%code run
+class Pages:
+    """Iterable: every loop starts again from the first page."""
+    def __init__(self, data):
+        self.data = data
+    def __iter__(self):
+        for number, page in enumerate(self.data, 1):
+            yield number, page
+
+pages = Pages([["a", "b"], ["c"]])
+print(len(list(pages)), len(list(pages)))      # iterable: can be used twice
+
+it = iter([10, 20])
+print(next(it), next(it), next(it, "end"))
+
+cursor = (n for n in range(3))                 # iterator: single use
+print(sum(cursor), sum(cursor))
+%bad
+- Counting an iterator with `len(list(it))`, then looping: nothing is left.
+- Putting `__next__` on the container itself, so two loops disturb each other.
+%q
+- Is a list an iterator? || No, it is an iterable. `iter(list)` gives an iterator.
+- How do you detect an exhausted iterator safely? || `next(it, sentinel)`.
+%doc
+Iterator types | https://docs.python.org/3/library/stdtypes.html#iterator-types
+@@ generators | Generators, yield and lazy evaluation | Intermediate
+%what A function with `yield` returns a generator. It runs until the next `yield`, hands over a value and pauses. `yield from` passes on every value of another iterable.
+%why Chained generators process a 10 GB file with the memory of one line.
+%code run
+from pathlib import Path
+
+Path("big.csv").write_text("id,amount\n" + "".join(f"{i},{i * 10}\n" for i in range(1, 100_001)), encoding="utf-8")
+
+def read_lines(path):
+    with open(path, encoding="utf-8") as f:        # the file closes when the generator ends
+        next(f)                                    # header
+        yield from f
+
+def parse(lines):
+    for line in lines:
+        key, amount = line.rstrip("\n").split(",")
+        yield int(key), int(amount)
+
+def batches(items, size):
+    batch = []
+    for item in items:
+        batch.append(item)
+        if len(batch) == size:
+            yield batch
+            batch = []
+    if batch:                                      # the last, smaller batch
+        yield batch
+
+rows = parse(read_lines("big.csv"))                # nothing has been read yet
+large = (r for r in rows if r[1] > 999_900)        # generator expression
+print(type(rows).__name__, [len(b) for b in batches(large, 4)])
+
+import tracemalloc
+tracemalloc.start()
+total = sum(amount for _, amount in parse(read_lines("big.csv")))
+print(total, "peak under 1 MB:", tracemalloc.get_traced_memory()[1] < 1_000_000)
+%bad
+- Returning a generator from inside `with`: the file is already closed when it is read. `yield` inside the `with` instead.
+- Forgetting the last partial batch.
+- An error appears where the generator is consumed, not where it is created. Validate arguments in a normal function first.
+%tip For a 10 GB file: stream lines, write each output batch, and store progress. Then a failure restarts from the last batch.
+%q
+- What does calling a generator function do? || It creates the generator object; no code in the body runs yet.
+- List or generator? || A list when you need length, indexing or several passes; a generator for one pass over large data.
+%doc
+Yield expressions | https://docs.python.org/3/reference/expressions.html#yield-expressions
+@@ decorators | Decorators: retry, timing and audit logging | Intermediate
+%what A decorator takes a function and returns a new one around it. `@timed` above `def f` means `f = timed(f)`. A decorator with options is a function that returns a decorator.
+%why Retries, timing and audit records stay out of the business logic and are the same everywhere.
+%code run
+import functools, time
+
+def timed(fn):                                         # plain decorator
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        start = time.perf_counter()
+        try:
+            return fn(*args, **kwargs)
+        finally:                                       # also measured when it fails
+            wrapper.last_seconds = time.perf_counter() - start
+    return wrapper
+
+def retry(times=3, delay=0.5, on=(ConnectionError, TimeoutError), sleep=time.sleep):   # with options
+    def decorator(fn):
+        @functools.wraps(fn)
+        def wrapper(*args, **kwargs):
+            for attempt in range(1, times + 1):
+                try:
+                    return fn(*args, **kwargs)
+                except on as e:
+                    if attempt == times:
+                        raise                          # give up: keep the real error
+                    wait = delay * 2 ** (attempt - 1)
+                    print(f"attempt {attempt} failed: {e}; waiting {wait}s")
+                    sleep(wait)
+        return wrapper
+    return decorator
+
+AUDIT = []
+def audited(step):
+    def decorator(fn):
+        @functools.wraps(fn)
+        def wrapper(rows):
+            record = {"step": step, "rows_in": len(rows), "status": "FAILED"}
+            AUDIT.append(record)
+            result = fn(rows)
+            record.update(rows_out=len(result), status="OK")
+            return result
+        return wrapper
+    return decorator
+
+calls = iter([ConnectionError("reset"), TimeoutError("slow"), [5, -1, 7]])
+@timed
+@retry(times=3, sleep=lambda s: None)                  # no real waiting in the example
+def extract():
+    result = next(calls)
+    if isinstance(result, Exception):
+        raise result
+    return result
+
+@audited("drop_negative")
+def drop_negative(rows):
+    return [r for r in rows if r >= 0]
+
+print(drop_negative(extract()), extract.__name__, extract.last_seconds < 1)
+print(AUDIT)
+%bad
+- Leaving out `functools.wraps`.
+- Catching `Exception` in a retry. A wrong password is tried again and locks the account. List only temporary errors.
+- Retrying a step that is not idempotent: the rows are written twice.
+%tip Decorators apply from the bottom up. Here `timed` is outside, so it measures all attempts and waits.
+%q
+- What is `@retry(times=5)` short for? || `f = retry(times=5)(f)`.
+- Where does a decorator's outer code run? || Once, when the function is defined, normally at import.
+%doc
+Function definitions and decorators | https://docs.python.org/3/reference/compound_stmts.html#function-definitions
+@@ context-managers | Context managers and contextlib | Intermediate
+%what `with` guarantees a clean end. A context manager is a class with `__enter__` and `__exit__`, or a generator with `@contextmanager` that yields once.
+%why Connections, transactions, temporary folders and locks must be released, also when the load fails.
+%code run
+import sqlite3
+from contextlib import contextmanager, closing, suppress
+from pathlib import Path
+
+@contextmanager
+def transaction(conn):
+    """Commit on success, roll back on any error, and let the error continue."""
+    try:
+        yield conn
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+
+with closing(sqlite3.connect(":memory:")) as conn:          # closes the connection
+    conn.execute("CREATE TABLE t (id INTEGER PRIMARY KEY)")
+    with transaction(conn):
+        conn.execute("INSERT INTO t VALUES (1)")
+    try:
+        with transaction(conn):
+            conn.execute("INSERT INTO t VALUES (2)")
+            conn.execute("INSERT INTO t VALUES (1)")        # duplicate key: both rows are undone
+    except sqlite3.IntegrityError as e:
+        print("rolled back:", e)
+    print(conn.execute("SELECT count(*) FROM t").fetchone())
+
+class Stage:                                                # class form, when you need state
+    def __init__(self, name):
+        self.name = name
+    def __enter__(self):
+        print("start", self.name)
+        return self
+    def __exit__(self, exc_type, exc, tb):
+        print("end", self.name, "FAILED" if exc_type else "OK")
+        return False                                        # False: do not hide the exception
+with Stage("load"):
+    pass
+
+with suppress(FileNotFoundError):                           # ignore one expected error only
+    Path("old.tmp").unlink()
+%bad
+- In `@contextmanager`, code after `yield` without `try`/`finally` is skipped when the block raises.
+- Returning `True` from `__exit__` hides the exception.
+- `with sqlite3.connect(...) as conn:` manages the transaction but does not close the connection. Use `closing` as well.
+%q
+- What does `__exit__` receive? || The exception type, value and traceback, or three `None` values.
+- How do you open several resources? || `with open(a) as x, open(b) as y:`. They close in reverse order.
+%doc
+contextlib | https://docs.python.org/3/library/contextlib.html
+@@ typing-modern | Type annotations, generics, TypedDict and enums | Intermediate
+%what Annotations describe types for tools. Generics keep the link between input and output types. `TypedDict` describes the keys of a dict. An `Enum` fixes a set of allowed values.
+%why Most pipeline errors are a wrong column, a `None` or a wrong status word. A type checker finds them before the job runs.
+%syntax
+def f(rows: list[dict[str, int]], limit: int | None = None) -> dict[str, float]: ...
+def first[T](items: Iterable[T]) -> T | None: ...     # Python 3.12+
+type Row = dict[str, str | int | None]                # Python 3.12+ type alias
+Literal["append", "merge"];  Callable[[Row], bool];  Iterator[Row]
+%code run
+from collections.abc import Callable, Iterable, Iterator
+from enum import StrEnum                                   # Python 3.11+
+from typing import Literal, NotRequired, TypedDict
+
+class Txn(TypedDict):
+    txn_id: str
+    amount: float
+    channel: NotRequired[str]
+
+class Status(StrEnum):
+    OK = "ok"
+    FAILED = "failed"
+
+def keep[T](items: Iterable[T], rule: Callable[[T], bool]) -> Iterator[T]:
+    return (i for i in items if rule(i))                   # T links input and output types
+
+def load(rows: Iterable[Txn], mode: Literal["append", "merge"] = "append") -> Status:
+    print(mode, [r["txn_id"] for r in rows])
+    return Status.OK
+
+rows: list[Txn] = [{"txn_id": "T1", "amount": 250.0}, {"txn_id": "T2", "amount": -5.0}]
+result = load(keep(rows, lambda r: r["amount"] > 0))
+print(result, result == "ok", Status("failed").name)
+try:
+    Status("unknown")
+except ValueError as e:
+    print(e)
+%bad
+- Believing that annotations validate input. Use Pydantic at the borders of the system, where data arrives.
+- `Optional[X]` does not mean "optional argument"; it means `X | None`.
+- `Any` everywhere: the checker then finds nothing.
+%q
+- `TypedDict`, dataclass or Pydantic? || `TypedDict` describes dicts with no run-time cost, a dataclass holds internal records, Pydantic validates outside input.
+- Why `StrEnum` for statuses? || Its members are strings, so they compare with, and serialise as, plain text.
+%doc
+typing | https://docs.python.org/3/library/typing.html
+enum | https://docs.python.org/3/library/enum.html
+@@ descriptors-slots | Descriptors and __slots__ | Advanced
+%what A descriptor is an object with `__get__` or `__set__` that controls an attribute of another class; properties and methods work this way. `__slots__` replaces the per-object `__dict__` with fixed fields.
+%why One descriptor can validate many columns. ORMs use this. Slots reduce the memory of millions of records.
+%code run
+import sys
+
+class Positive:
+    """Reusable rule for any numeric column."""
+    def __set_name__(self, owner, name):
+        self.name = "_" + name
+    def __get__(self, obj, owner=None):
+        return self if obj is None else getattr(obj, self.name)
+    def __set__(self, obj, value):
+        if value <= 0:
+            raise ValueError(f"{self.name[1:]} must be positive, got {value}")
+        setattr(obj, self.name, value)
+
+class Line:
+    qty = Positive()
+    price = Positive()
+    def __init__(self, qty, price):
+        self.qty, self.price = qty, price
+
+print(Line(2, 9.5).price)
+try:
+    Line(0, 9.5)
+except ValueError as e:
+    print(e)
+
+class Plain:
+    def __init__(self):
+        self.a, self.b = 1, 2
+class Slotted:
+    __slots__ = ("a", "b")
+    def __init__(self):
+        self.a, self.b = 1, 2
+p, s = Plain(), Slotted()
+print("slotted is smaller:", sys.getsizeof(s) < sys.getsizeof(p) + sys.getsizeof(p.__dict__), "| has __dict__:", hasattr(s, "__dict__"))
+%bad
+- Storing the value on the descriptor itself: all objects then share it. Store it on `obj`.
+- Expecting slots to save memory when a parent class has no `__slots__`. The `__dict__` is back.
+%tip In a dataclass, write `@dataclass(slots=True)`. For millions of rows, columns in Arrow or NumPy save far more.
+%q
+- Name a built-in descriptor. || `property`, `classmethod`, `staticmethod`, and every function.
+%doc
+Descriptor guide | https://docs.python.org/3/howto/descriptor.html
+@@ introspection-metaclasses | Introspection and metaclasses | Expert
+%what Introspection reads objects at run time: `type`, `isinstance`, `getattr`, `dir`, `inspect.signature`. A metaclass is the class of a class and controls how classes are created.
+%why Plugin discovery, command-line tools and dependency injection read signatures. ORMs and ABCs use metaclasses. You will read such code more often than write it.
+%code run
+import inspect
+
+def load(table: str, *, mode: str = "append", batch: int = 500) -> int:
+    """Load one table."""
+
+sig = inspect.signature(load)
+for name, p in sig.parameters.items():
+    default = "required" if p.default is p.empty else p.default
+    print(f"{name}: {p.annotation.__name__} = {default}")
+
+config = {"table": "orders", "mode": "merge", "bach": 10}
+print("unknown options:", sorted(config.keys() - sig.parameters.keys()))
+
+class Registry(type):                                  # metaclass: runs when a class is defined
+    plugins = {}
+    def __new__(mcls, name, bases, namespace):
+        cls = super().__new__(mcls, name, bases, namespace)
+        if bases:
+            mcls.plugins[name] = cls
+        return cls
+class Plugin(metaclass=Registry): ...
+class CsvPlugin(Plugin): ...
+print(Registry.plugins, type(CsvPlugin).__name__, type(int).__name__)
+%bad
+- Writing a metaclass when `__init_subclass__` or a class decorator is enough. They do registration with less magic.
+- `type(x) == list` rejects subclasses. Use `isinstance(x, list)`.
+%q
+- What is the type of a normal class? || `type`.
+- Name a simpler alternative to a registry metaclass. || `__init_subclass__`.
+%doc
+inspect | https://docs.python.org/3/library/inspect.html
+Metaclasses | https://docs.python.org/3/reference/datamodel.html#metaclasses
