@@ -117,7 +117,6 @@ they exist, also without traffic.
 
 ## Pending
 
-1. Shared guide script: the two fixes for Copy buttons and keyboard scrolling are approved and tested, see `CHANGELOG.md`. They wait
-   for the owner's approval to publish.
+1. Done on 2026-12-12: the two fixes for Copy buttons and keyboard scrolling in the shared guide script, see `CHANGELOG.md`.
 2. Live runs with a Kafka broker and with AWS, if the owner wants them.
 3. Light and dark mode, as a separate project for the whole site.
