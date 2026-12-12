@@ -1,9 +1,11 @@
-"""Generator for the two Phase 7 pages of the streaming reference. Safe to rerun.
+"""Generator for the three cross-technology pages of the streaming reference. Safe to rerun. Run it after the Kafka, Kinesis
+and PyFlink generators, because the learning map counts the questions on those pages.
 
   Streaming Architecture Reference.html     comparisons, six projects, capacity planning (brief sections 10, 11, 13)
   Streaming Troubleshooting Reference.html  35 simulated production scenarios (brief section 12)
+  Streaming Interview Reference.html        learning map, interview and practice questions, revision (brief sections 14, 15)
 
-Both pages are fully generated. A missing page starts as a copy of 'AWS MSK Reference.html', of which only the shell
+The pages are fully generated. A missing page starts as a copy of 'AWS MSK Reference.html', of which only the shell
 (head, navigation, fonts) is kept. Then run `python tools/build_site.py .`, which reads the GUIDES list for the title,
 the description and the track. Code and recorded output: tools/streaming_code/{capacity,project_*}.
 """
@@ -18,8 +20,10 @@ sys.path.insert(0, os.path.join(HERE, 'streaming'))
 from docmerge import load, save
 from page_streaming import render, renumber
 from ui import *
+from ui import INTERVIEW
 import scenario
 import sec_compare_a, sec_compare_b, sec_projects, sec_capacity
+import practice, sec_interview, sec_practice_arch, sec_coding, sec_revision
 import sec_scen_kafka, sec_scen_spark, sec_scen_flink_aws
 
 ROOT = os.path.dirname(HERE)
@@ -42,12 +46,15 @@ def intro_section():
                       '<strong>Reconcile before you close.</strong> Compare counts and totals between source and target. "The job is green" does not prove that the data is right.']),
          '<span id="scenario-index"></span>' + h3('All 35 scenarios'),
          table(['No.', 'Scenario', 'Area', 'First symptom'], rows),
-         note(f'Comparison tables, six complete projects and the capacity planner are on the <a href="{ARCH}">Streaming Architecture page</a>.')]
+         note(f'Comparison tables, six complete projects and the capacity planner are on the <a href="{ARCH}">Streaming Architecture page</a>. Short troubleshooting questions are in the <a href="{INTERVIEW}#trouble-practice">practice set</a>.')]
     return ('find-scenario', 'Find Your Incident', b)
 
 
 def arch_sections():
-    return [f() for mod in (sec_compare_a, sec_compare_b, sec_projects, sec_capacity) for f in mod.SECTIONS]
+    secs = [f() for mod in (sec_compare_a, sec_compare_b, sec_projects, sec_capacity) for f in mod.SECTIONS]
+    secs[0][2].append(note(f'Test yourself: practice questions on <a href="{INTERVIEW}#compare-practice">comparisons</a>, <a href="{INTERVIEW}#project-practice">projects</a> and '
+                           f'<a href="{INTERVIEW}#capacity-practice">capacity</a>, and <a href="{INTERVIEW}">interview questions for six roles</a>.'))
+    return secs
 
 
 def trouble_sections():
@@ -57,11 +64,32 @@ def trouble_sections():
     return [intro_section()] + secs                # the index needs the finished list
 
 
+
+def questions_on(name):
+    """{section id: number of questions} on a built page, so the learning map shows real counts."""
+    _, _, tpl = load(os.path.join(ROOT, name))
+    parts = re.split(r'<h2 id="([\w-]+)"', tpl)
+    return {sid: len(re.findall(r'>Q\d+</strong>', body)) for sid, body in zip(parts[1::2], parts[2::2])}
+
+
+def interview_sections():
+    practice.COUNTS.clear()
+    practice.KINDS.clear()
+    secs = [f() for f in sec_interview.SECTIONS + sec_practice_arch.SECTIONS + [sec_coding.coding_section, sec_revision.revision_section]]
+    counts = {sid: sum(c.values()) for sid, c in practice.COUNTS.items()}
+    for name in ('Streaming Kafka Kinesis Reference.html', 'AWS Kinesis Reference.html', 'PyFlink Reference.html', 'Streaming Architecture Reference.html'):
+        counts.update(questions_on(name))
+    counts['capacity-exercises'] = counts['capacity-results']
+    return [sec_revision.map_section(counts)] + secs
+
+
 PAGES = [
  ('Streaming Architecture Reference.html', 'Streaming Architecture: Choose, Build and Size',
   'Comparisons of Kafka, Kinesis, Firehose, Spark and Flink, six end-to-end projects with code, and a capacity planner with AWS prices for Mumbai.', arch_sections),
  ('Streaming Troubleshooting Reference.html', 'Streaming Troubleshooting: 35 Production Scenarios',
   'Simulated incidents for Kafka, Spark, Flink, Kinesis and Firehose, from the first symptom to the root cause, the fix and the prevention.', trouble_sections),
+ ('Streaming Interview Reference.html', 'Streaming Interview Questions and Practice',
+  'Sixty interview questions for six roles, practice sets with explained answers, coding exercises with tested solutions, and quick revision notes.', interview_sections),
 ]
 
 

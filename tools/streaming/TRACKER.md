@@ -9,7 +9,7 @@ Resume here in any future session. Branch: `feature/streaming-reference`, in the
 python tools/page_streaming.py        # Kafka page: corrections, moves, managed sections (idempotent)
 python tools/page_kinesis.py          # Kinesis page: corrections and managed sections (idempotent)
 python tools/page_pyflink.py          # PyFlink page: Flink-with-Kafka managed sections (idempotent)
-python tools/page_streaming_arch.py   # Architecture and Troubleshooting pages: fully generated (idempotent)
+python tools/page_streaming_arch.py   # Architecture, Troubleshooting and Interview pages. Run last: it counts the questions on the other pages
 python tools/build_site.py .          # re-themes the pages and regenerates their static copies (about 3 minutes)
 git checkout -- . ':!tools' ':!Streaming Kafka Kinesis Reference.html' ':!AWS Kinesis Reference.html'
 ```
@@ -89,8 +89,8 @@ Legend: Done · Partial · Not started. Counts are from the built page, not from
 | 11 Projects | Done (no AWS, no broker) | `Streaming Architecture Reference.html`: `project-bank`, `-fraud`, `-aws`, `-cdc`, `-fanout`, `-iot` | Banking and CDC run on local Spark; fraud, AWS-native and IoT run on a local Flink cluster with in-memory or file sources, and their production jobs are plan-checked; fan-out logic is unit-tested, its Spark job is static-checked; CloudFormation template is lint-checked, not deployed |
 | 12 Production scenarios | Done | `Streaming Troubleshooting Reference.html` | All 35, with every field of the brief, labelled as simulated; index table by symptom; disaster-recovery pattern table |
 | 13 Capacity planning | Done | `Streaming Architecture Reference.html`: `capacity`, `capacity-results`; `kafka-partitioning` | Tested planner (9 unit tests) for six workloads: brokers, partitions, shards, executors, KPUs, state, storage and monthly cost in ap-south-1; 5 exercises |
-| 14 Practice and interview | Partial | | 75 Kafka practice questions, 15 Flink questions, 15 Kinesis questions and 12 Firehose questions. Interview sections are Phase 8 |
-| 15 UI | Partial | `build_site.py` GUIDE_JS | Difficulty badges, expandable answers, code status badges, doc links with dates and SVG diagrams. Contents filter added to the shared guide script (approved 2026-12-11; appears on guides with 12+ sections). Copy buttons already existed on every guide. The site has no dark mode |
+| 14 Practice and interview | Done | `Streaming Interview Reference.html`; practice sections on each page | 217 practice questions and exercises over the six pages, 4/4/4/3 by level in every full set; 60 interview questions for six roles with a short answer and an expandable detail; 6 coding exercises with tested solutions |
+| 15 UI | Partial | `build_site.py` GUIDE_JS | Difficulty badges, expandable answers, code status badges, doc links with dates and SVG diagrams. Contents filter added to the shared guide script (approved 2026-12-11; appears on guides with 12+ sections). Copy buttons already existed on every guide. The site has no dark mode. Phase 8 added the learning map of the 16 parts and the quick revision. Not built, because they need shared files and the owner's approval: syntax highlighting, light/dark mode, collapsible chapter navigation, filter by level and expand all |
 | 16 Code quality | Ongoing | `tools/streaming/ui.py` (labels `local-spark-kinesis` and `local-flink-kinesis` added in Phase 5; `local-spark-firehose`, `recorded` and `schema` in Phase 6) | Python marked tested, local or static is compiled at build, static YAML is parsed; tested code runs with its unit tests at build; slow Spark examples are recorded by `spark_kafka/record.py` and the build fails if their code changed since recording |
 | 17 Example repository | Partial | `tools/streaming_code/` | `kafka_semantics/`, `kafka_sizing/`, `cdc_apply/`, `schema_compat/`, `spark_kafka/` (processing, cdc_delta, multisink, record), `firehose_client/`, `firehose_transform/`, `firehose_config/`, `spark_firehose/`, `flink_firehose/`, `flink_kafka/` (pipeline, job, SQL, use cases, plan checks, record), `kinesis_client/` (fake Kinesis, producer, consumer, tests), `spark_kinesis/` (decode, local run, record), `flink_kinesis/` (SQL pipelines, local run, plan checks, DataStream job, record) |
 
@@ -252,3 +252,21 @@ SEO audit: 6 problems, the same pre-existing SQL question titles as before.
 - A review of the numbers in all 35 scenarios corrected nine of them (1, 2, 5, 12, 14, 16, 25, 26, 27).
 - Two bugs found by running the projects: the banking totals added different currencies, and a very late reading
   could mark a silent IoT device as online. Both are fixed and covered by the recorded runs.
+
+## Content counts (Phase 8, from the built pages on 2026-12-12)
+
+| | Added in Phase 8 | Total on the six pages |
+|---|---|---|
+| Practice questions | 89 | 211 |
+| Coding exercises with tested solutions | 6 | 6 |
+| Interview questions (six roles, ten each) | 60 | 60 |
+| Revision cards | 11, and a table of numbers | 11 |
+
+- Practice questions by page: Kafka 75, Kinesis 61, PyFlink 15, Architecture 5, Interview 55.
+- `Streaming Interview Reference.html`: 13 sections, 640 KB. `AWS Kinesis Reference.html`: 23 sections, 1,142 KB.
+- Unit tests: 10 for the coding exercises, all passing. They need only Python.
+- Links: the five new external links returned 200. The `#configuration` part of the Kafka documentation link could not
+  be checked, because that page loads with a script. All internal links and anchors resolve.
+- Copy buttons measured on four pages (214 code blocks, 12 of them in closed sections): all in the right place.
+- No horizontal page overflow at 1280 px and 390 px. SEO audit unchanged (6 known problems).
+- The answers were written from the facts in SOURCES.md. Nothing ran on AWS, a Kafka broker or MongoDB.

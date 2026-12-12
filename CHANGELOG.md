@@ -3,6 +3,27 @@
 Work for the "completely free learning platform" brief happens on the branch `feature/free-learning-platform`.
 Nothing on this branch is live until the owner approves a deploy.
 
+## Unreleased (feature/streaming-reference): practice and interview questions, Phase 8
+
+### Added
+- **`Streaming Interview Reference.html` (new page):**
+  - a learning map of the 16 parts of the streaming reference;
+  - 60 interview questions for six roles, each with a short answer and an expandable detail;
+  - 55 practice questions on comparisons, projects, troubleshooting and capacity;
+  - six coding exercises with hints and tested solutions;
+  - quick revision cards and a table of important numbers.
+- **`AWS Kinesis Reference.html`:** 15 practice questions on PySpark with Kinesis and 15 on Flink with Kinesis. The
+  Firehose set grew from 12 to 15, and the Kinesis set from 15 to 16.
+- **Example code:** `tools/streaming_code/exercises/`.
+
+### Changed
+- `tools/build_site.py`: one new entry in the guide list.
+- The other streaming pages link to the interview page.
+
+### Not done yet
+- Syntax highlighting, dark mode, collapsible navigation and question filters need changes to shared files. They wait
+  for the owner's approval.
+
 ## Unreleased (feature/streaming-reference): comparisons, projects, scenarios and capacity, Phase 7
 
 ### Added

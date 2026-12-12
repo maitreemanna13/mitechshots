@@ -19,6 +19,7 @@ from page_streaming import render, strip_generated, renumber
 from ui import p, note, code, refs
 import kinesis_moved
 import sec_firehose
+import sec_practice_kinesis
 from sec_kinesis_streams import fundamentals_section, producers_section, consumers_section
 from sec_kinesis_spark import spark_section
 from sec_kinesis_flink import flink_section, managed_flink_section, practice_section
@@ -71,7 +72,8 @@ PLAN = [
  ('firehose', [fundamentals_section, boto3_section, producers_section, consumers_section,
                spark_section, flink_section, managed_flink_section]),
  ('ops', sec_firehose.SECTIONS),
- ('faq', [practice_section, sec_firehose.practice_section]),
+ ('faq', [practice_section, sec_practice_kinesis.spark_practice_section, sec_practice_kinesis.flink_practice_section,
+          sec_firehose.practice_section]),
 ]
 
 

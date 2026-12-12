@@ -27,6 +27,7 @@ STATUS = {
     'recorded': ('Tested', '#fbe6d4', '#7a2f10', 'Ran offline with botocore 1.44.23; the output below is the recorded output.'),
     'schema': ('Schema-checked', '#e8e1f3', '#4b3a6b', 'Fields, types and allowed values checked against the AWS API model (botocore 1.44.23); not sent to AWS.'),
     'plan': ('Plan-checked', '#e8e1f3', '#4b3a6b', 'Flink built the execution plan with the real 1.20 connector jars, which validates every connector option; nothing connected to Kafka, a database or AWS.'),
+    'starter': ('Starter', '#e8e1f3', '#4b3a6b', 'Only the signature. You write the body.'),
     'static': ('Static-checked', '#e8e1f3', '#4b3a6b', 'Syntax checked at build time; needs a running broker, Connect cluster or cloud account, so it was not executed here.'),
     'illustrative': ('Illustrative', '#efe3d2', '#66594a', 'A sketch or fragment to show the idea.'),
 }
@@ -62,7 +63,7 @@ def _pre(src, lang):
 
 def code(src, status, lang='python', title=''):
     """A labelled code block. Python marked tested or static is compiled here, so syntax errors fail the build."""
-    if lang == 'python' and status in ('tested', 'local', 'local-flink', 'local-spark-kinesis', 'local-flink-kinesis', 'local-flink-iot', 'local-spark-firehose', 'recorded', 'plan', 'static'):
+    if lang == 'python' and status in ('tested', 'local', 'local-flink', 'local-spark-kinesis', 'local-flink-kinesis', 'local-flink-iot', 'local-spark-firehose', 'recorded', 'plan', 'static', 'starter'):
         compile(src, title or '<page code>', 'exec')
     if lang == 'json' and status in ('static', 'schema'):
         json.loads(src)                                     # connector configs must be valid JSON
@@ -181,12 +182,13 @@ def text(x, y, s, size=12.5, color=MUTED, anchor='middle', weight='400'):
 
 ARCH = 'Streaming%20Architecture%20Reference.html'
 TROUBLE = 'Streaming%20Troubleshooting%20Reference.html'
+INTERVIEW = 'Streaming%20Interview%20Reference.html'
 
 
 def go_further(compare_id, compare_label, scenario_id, scenario_label):
     """Links from a technology page to the two cross-technology pages."""
     return callout('Go further', f'Compare: <a href="{ARCH}#{compare_id}">{compare_label}</a>. Build: <a href="{ARCH}#project-bank">six end-to-end projects</a>. '
-                   f'Size: <a href="{ARCH}#capacity">capacity planning and cost</a>. Fix: <a href="{TROUBLE}#{scenario_id}">{scenario_label}</a>.', 'key')
+                   f'Size: <a href="{ARCH}#capacity">capacity planning and cost</a>. Fix: <a href="{TROUBLE}#{scenario_id}">{scenario_label}</a>. Prepare: <a href="{INTERVIEW}">interview questions and practice</a>.', 'key')
 
 
 __all__ = ['go_further', 'p', 'h3', 'ul', 'note', 'table', 'code', 'out', 'run_tested', 'recorded', 'callout', 'refs', 'qa', 'figure', 'svg',

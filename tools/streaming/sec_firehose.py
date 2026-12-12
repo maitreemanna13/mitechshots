@@ -718,8 +718,10 @@ PRACTICE = [
 
 
 def practice_section():
-    blocks = [p('Twelve questions on Amazon Data Firehose, from beginner to architect level.'),
-              *[qa(i, l, k, q, a) for i, (l, k, q, a) in enumerate(PRACTICE, 1)],
+    from practice import questions
+    from sec_practice_kinesis import FIREHOSE_EXTRA
+    blocks = [p('Fifteen questions on Amazon Data Firehose, from beginner to architect level.'),
+              *questions('firehose-practice', PRACTICE + FIREHOSE_EXTRA),
               go_further('compare-brokers', 'Kafka, MSK, Kinesis and Firehose', 'kinesis-scenarios', 'Kinesis and Firehose production scenarios')]
     return ('firehose-practice', 'Practice: Amazon Data Firehose', blocks)
 

@@ -580,7 +580,9 @@ PRACTICE = [
 
 
 def practice_section():
-    blocks = [p('Fifteen questions on this page\'s material, from beginner to architect level. Open an answer after '
-                'you have thought about it.'),
-              *[qa(i, l, k, q, a) for i, (l, k, q, a) in enumerate(PRACTICE, 1)]]
-    return ('kinesis-practice', 'Practice: Kinesis, Spark and Flink', blocks)
+    from practice import questions
+    from sec_practice_kinesis import KINESIS_EXTRA
+    blocks = [p('Sixteen questions, mostly on Kinesis Data Streams, from beginner to architect level. Open an answer after '
+                'you have thought about it. Spark and Flink have their own sets below.'),
+              *questions('kinesis-practice', PRACTICE + [KINESIS_EXTRA])]
+    return ('kinesis-practice', 'Practice: Kinesis Data Streams', blocks)
