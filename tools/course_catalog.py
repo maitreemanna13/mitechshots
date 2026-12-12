@@ -387,6 +387,20 @@ MODULES = [
 
 # chapter (module slug, chapter slug) -> content module in tools/courses/data-architecture/ and its status
 CONTENT = {
+    ('enterprise-architecture-togaf', 'bank-modernisation-adm-case-study'): ('ch_bank_adm_case', 'review'),
+    ('enterprise-architecture-togaf', 'togaf-templates'): ('ch_togaf_templates', 'review'),
+    ('enterprise-architecture-togaf', 'togaf-agile-cloud-ai'): ('ch_togaf_agile', 'review'),
+    ('enterprise-architecture-togaf', 'archimate-zachman-dmbok'): ('ch_archimate', 'review'),
+    ('enterprise-architecture-togaf', 'architecture-governance-compliance'): ('ch_ea_governance', 'review'),
+    ('enterprise-architecture-togaf', 'gap-analysis-roadmaps'): ('ch_gap_roadmap', 'review'),
+    ('enterprise-architecture-togaf', 'stakeholders-viewpoints'): ('ch_viewpoints', 'review'),
+    ('enterprise-architecture-togaf', 'continuum-repository-capability'): ('ch_continuum', 'review'),
+    ('enterprise-architecture-togaf', 'content-framework-building-blocks'): ('ch_building_blocks', 'review'),
+    ('enterprise-architecture-togaf', 'adm-migration-governance-change'): ('ch_adm_change', 'review'),
+    ('enterprise-architecture-togaf', 'adm-technology-opportunities'): ('ch_adm_tech_opps', 'review'),
+    ('enterprise-architecture-togaf', 'adm-business-information-systems'): ('ch_adm_business_is', 'review'),
+    ('enterprise-architecture-togaf', 'adm-preliminary-vision'): ('ch_adm_vision', 'review'),
+    ('enterprise-architecture-togaf', 'enterprise-architecture-fundamentals'): ('ch_ea_fundamentals', 'review'),
     ('data-architecture-fundamentals', 'greenfield-platform-case-study'): ('ch_greenfield_case', 'review'),
     ('data-architecture-fundamentals', 'maturity-standards'): ('ch_maturity_standards', 'review'),
     ('data-architecture-fundamentals', 'quality-attributes'): ('ch_quality_attributes', 'review'),
