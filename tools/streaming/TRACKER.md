@@ -9,6 +9,7 @@ Resume here in any future session. Branch: `feature/streaming-reference`, in the
 python tools/page_streaming.py        # Kafka page: corrections, moves, managed sections (idempotent)
 python tools/page_kinesis.py          # Kinesis page: corrections and managed sections (idempotent)
 python tools/page_pyflink.py          # PyFlink page: Flink-with-Kafka managed sections (idempotent)
+python tools/page_streaming_arch.py   # Architecture and Troubleshooting pages: fully generated (idempotent)
 python tools/build_site.py .          # re-themes the pages and regenerates their static copies (about 3 minutes)
 git checkout -- . ':!tools' ':!Streaming Kafka Kinesis Reference.html' ':!AWS Kinesis Reference.html'
 ```
@@ -31,6 +32,16 @@ Phase 6 example folders. `firehose_client/` and `firehose_transform/` run with t
 recorded with `FLINK_PYTHON` and `FLINK_JARS` as for `flink_kinesis/`. `firehose_config/` is recorded with
 `PYTHONPATH=<folder with botocore 1.44+> python record.py`, because older service models lack the Iceberg destination.
 
+Phase 7 example folders. `capacity/` and `project_fanout/` run with their unit tests at every build. `project_bank/`
+and `project_cdc/` are recorded with `python record.py` (local PySpark 3.5.0, Delta 3.2.0). `project_fraud/`,
+`project_aws/` and `project_iot/` are recorded with `FLINK_PYTHON` and `FLINK_JARS` (Kinesis and Firehose 5.1.0-1.20,
+Kafka 3.4.0-1.20). Give all these paths in their short 8.3 form (`C:/Users/MAITRE~1/...`): a space in the path stops
+the PyFlink Python worker with "Process died with exit code 0". `project_aws/stack.yaml` is checked with
+`cfn-lint -t stack.yaml -r ap-south-1` (1.60.1).
+
+After this branch is merged into `main`, run `build_site.py` once and commit its output. The track page, the sitemap
+and the navigation link to the two new pages only after that run, because this branch does not commit those files.
+
 Before committing, also restore `tools/content_dates.json`, `tools/og_cards.json` and `tools/og_hashes.json`,
 and delete the untracked daily-tech-shot files the build created. Only the two pages, `tools/page_streaming.py`,
 `tools/page_kinesis.py`, `tools/page_pyflink.py`, `PyFlink Reference.html`, `tools/streaming/**`, `tools/streaming_code/**`, `CHANGELOG.md` and the approved
@@ -48,6 +59,9 @@ shared edits to `tools/build_site.py` and `tools/roadmaps.py` belong in this bra
   request ("separate the flink in a new page"). Seven generated sections sit beside the page's 11 original
   sections, which are unchanged. The Kafka page has a short `flink` section that links to them.
 
+- `Streaming Architecture Reference.html` and `Streaming Troubleshooting Reference.html`: brief sections 10, 11 and 13,
+  and brief section 12 (Phase 7), added on 2026-12-12. Both are new pages, registered in `GUIDES` in `build_site.py`.
+
 ## Status by section of the brief
 
 Legend: Done · Partial · Not started. Counts are from the built page, not from plans.
@@ -55,7 +69,7 @@ Legend: Done · Partial · Not started. Counts are from the built page, not from
 | Brief section | Status | Where | Notes |
 |---|---|---|---|
 | 1 Scope and coordination | Done | separate worktree | No files of the other agent touched |
-| 2 Research and references | Partial | SOURCES.md | Kafka, Kinesis and Firehose facts verified 10–11 Dec 2026; Spark, Delta, Iceberg and the Spark sink connectors on 11 Dec 2026. Flink and Spark-vs-Flink facts on 11 Dec 2026. Pricing is still to verify |
+| 2 Research and references | Partial | SOURCES.md | Kafka, Kinesis and Firehose facts verified 10–11 Dec 2026; Spark, Delta, Iceberg and the Spark sink connectors on 11 Dec 2026. Flink and Spark-vs-Flink facts on 11 Dec 2026. AWS prices for ap-south-1 from the Price List API on 12 Dec 2026 |
 | 3.1 Kafka fundamentals | Done | `kafka-fundamentals` | 23 concepts with examples, 2 diagrams, compaction walkthrough, 15 questions |
 | 3.2 Internals | Done | `kafka-internals` | Segments, indexes, page cache, zero-copy, request handling, HW/LEO/LSO, election, KRaft, ZooKeeper migration, 2 diagrams |
 | 3.3 Producer | Done | `kafka-producer` | 12 settings with verified defaults, partitioning, idempotence, transactions, 1 diagram, 2 static-checked clients |
@@ -71,10 +85,10 @@ Legend: Done · Partial · Not started. Counts are from the built page, not from
 | 7 PySpark with Kinesis | Done (no AWS) | `spark-kinesis` | Platform matrix for EMR (awslabs connector), Glue, Databricks and open-source Spark (14 aspects); reader per platform; IAM; processing, dedup and restart-from-checkpoint run on local Spark 3.5.0 with connector-shaped rows (recorded); 10 pipelines static-checked; Kafka offsets vs sequence numbers |
 | 8 Flink with Kinesis, Managed Flink | Done (no AWS) | `flink-kinesis`, `managed-flink`, `kinesis-practice` | Connector matrix; SQL source, dedup and window run locally (recorded); 7 sink pipelines plan-checked with real jars; legacy DataStream job plan-checked; Java source illustrative; EFO known issues. Managed Flink: architecture, runtimes, Python packaging, properties, IAM (trust + permissions, VPC), create-application JSON, CLI deploy, checkpoints and snapshots, scaling and KPUs, metrics, cost example, 9-step guide. 15 practice questions |
 | 9 Amazon Data Firehose | Done (no AWS) | `AWS Kinesis Reference.html`: `firehose`, `firehose-architecture`, `-destinations`, `-producers`, `-lambda`, `-spark`, `-flink`, `-readers`, `-practice` | Producer tested against an in-memory fake (13 unit tests); Lambda transform tested (9 unit tests); 7 CreateDeliveryStream requests checked against the botocore 1.44.23 service model; PySpark foreachBatch writer (failure, restart, duplicates) and S3 reader (Bronze, Silver) run on local Spark and recorded; PyFlink job plan-checked with the real connector jars; Auto Loader, EMR job, alarms and IAM policies static-checked; 12 practice questions |
-| 10 Comparisons | Not started | | Phase 7; existing `compare`, `kappa` kept |
-| 11 Projects | Not started | | Phase 7 |
-| 12 Production scenarios | Not started | | Phase 7 |
-| 13 Capacity planning | Partial | `kafka-partitioning` | Kafka sizing done; Kinesis, Spark, Flink and cost are Phase 7 |
+| 10 Comparisons | Done | `Streaming Architecture Reference.html`: `choose`, `compare-brokers`, `compare-messaging`, `compare-delivery`, `compare-engines`, `compare-guarantees` | All 14 matrices, each with 14 dimensions and selection criteria |
+| 11 Projects | Done (no AWS, no broker) | `Streaming Architecture Reference.html`: `project-bank`, `-fraud`, `-aws`, `-cdc`, `-fanout`, `-iot` | Banking and CDC run on local Spark; fraud, AWS-native and IoT run on a local Flink cluster with in-memory or file sources, and their production jobs are plan-checked; fan-out logic is unit-tested, its Spark job is static-checked; CloudFormation template is lint-checked, not deployed |
+| 12 Production scenarios | Done | `Streaming Troubleshooting Reference.html` | All 35, with every field of the brief, labelled as simulated; index table by symptom; disaster-recovery pattern table |
+| 13 Capacity planning | Done | `Streaming Architecture Reference.html`: `capacity`, `capacity-results`; `kafka-partitioning` | Tested planner (9 unit tests) for six workloads: brokers, partitions, shards, executors, KPUs, state, storage and monthly cost in ap-south-1; 5 exercises |
 | 14 Practice and interview | Partial | | 75 Kafka practice questions, 15 Flink questions, 15 Kinesis questions and 12 Firehose questions. Interview sections are Phase 8 |
 | 15 UI | Partial | `build_site.py` GUIDE_JS | Difficulty badges, expandable answers, code status badges, doc links with dates and SVG diagrams. Contents filter added to the shared guide script (approved 2026-12-11; appears on guides with 12+ sections). Copy buttons already existed on every guide. The site has no dark mode |
 | 16 Code quality | Ongoing | `tools/streaming/ui.py` (labels `local-spark-kinesis` and `local-flink-kinesis` added in Phase 5; `local-spark-firehose`, `recorded` and `schema` in Phase 6) | Python marked tested, local or static is compiled at build, static YAML is parsed; tested code runs with its unit tests at build; slow Spark examples are recorded by `spark_kafka/record.py` and the build fails if their code changed since recording |
@@ -215,3 +229,26 @@ SEO audit: 6 problems, the same pre-existing SQL question titles as before.
 - HTML file: 1,044 KB, up from 757 KB.
 - Checks: no missing internal anchors, no horizontal page overflow at 1280 px and 390 px, SEO audit unchanged (6 known problems).
 - Fixed in this phase: the Phase 5 Spark-to-DynamoDB example did not catch `ConditionalCheckFailedException`.
+
+## Content counts (Phase 7, from the built pages on 2026-12-12)
+
+| | Architecture page | Troubleshooting page |
+|---|---|---|
+| Sections | 14 | 10 |
+| Main content | 14 comparison matrices, 6 projects, 6 sized workloads | 35 scenarios, 1 disaster-recovery table |
+| Code blocks | 24: 4 tested at build, 9 tested locally, 3 plan-checked, 1 lint-checked, 4 static-checked, 3 illustrative | 51: 19 static-checked, 32 illustrative |
+| SVG diagrams | 8 | 0 |
+| Tables | 46 | 2 |
+| Exercises | 5 | an interview-ready answer in each scenario |
+| Distinct external links | 52 | 29 |
+| Words (code included) | about 24,100 | about 17,700 |
+| HTML file | 989 KB | 683 KB |
+
+- Unit tests: 19 (planner 9, alert application 2, fan-out 4, IoT partitioning 4), all passing.
+- Links: all pages behind the 265 distinct external links of the five streaming pages returned 200 on 2026-12-12.
+  The `kafka.apache.org/documentation/#...` fragments could not be checked, because that page loads with a script.
+- Internal links and anchors across the five pages all resolve. SEO audit: 0 broken links, 0 orphans, the same 6
+  known SQL question titles. No horizontal page overflow at 1280 px and 390 px.
+- A review of the numbers in all 35 scenarios corrected nine of them (1, 2, 5, 12, 14, 16, 25, 26, 27).
+- Two bugs found by running the projects: the banking totals added different currencies, and a very late reading
+  could mark a silent IoT device as online. Both are fixed and covered by the recorded runs.

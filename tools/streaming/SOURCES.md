@@ -561,3 +561,30 @@ Conflicts between official pages:
 
 Not verified, so not claimed on the page: default retry durations for Splunk and HTTP endpoints; ingestion prices
 beyond the 5 KB rounding; the rename date; behaviour of any example against a real AWS account.
+
+## Phase 7: comparisons, projects, scenarios and capacity (verified 2026-12-12)
+
+Sources: the AWS service guides already listed, plus SQS, SNS and EventBridge quotas, MSK Express and Serverless limits,
+MSK best practices and Replicator, Glue streaming and Schema Registry, EMR Serverless, Managed Flink scaling, and the
+pricing pages. The pages link each one next to the section that uses it.
+
+Prices come from the AWS Price List API for ap-south-1 (Mumbai), fetched on 2026-12-12, and are kept in
+`tools/streaming_code/capacity/plan.py` (`PRICE`). Publication dates of the price files: Kinesis, Firehose, EMR and S3
+2026-12-10; MSK 2026-12-07; Managed Flink 2026-09-11; Glue 2026-12-11. Fetch them again before relying on a cost table.
+
+| Fact | Value |
+|---|---|
+| Kinesis on-demand ingest | each record rounded up to 1 KB; reads are not rounded |
+| Kinesis On-demand Advantage | account minimum of 25 MiB/s in and 25 MiB/s out |
+| Firehose billing | 5 KB steps for Direct PUT and Kinesis sources; no rounding for MSK sources |
+| MSK Express | charge for data in; the AWS example bills stored data once, not once per replica; replication traffic is free |
+| Glue Schema Registry | no additional charge |
+| Direct PUT quota in Mumbai | 1 MiB/s, 1,000 requests/s, 100,000 records/s by default |
+| Flink Kinesis source 5.1.0 | contains no code to unpack KPL aggregated records (found by reading the jar) |
+| PyFlink 1.20 | has no async I/O operator; has `DataStream.set_uid_hash` (found by importing it) |
+| Error texts in the scenarios | Delta 3.2.0, Spark 3.5.0 and Flink 1.20.6 jars; Firehose error-code page |
+
+Assumptions, not facts: events per core and per slot, MB/s per partition, compression ratio and state bytes per key. The
+page marks them as inputs to replace with measurements.
+
+Not verified, so not claimed: behaviour of any project on AWS, with a Kafka broker or with MongoDB; real throughput.

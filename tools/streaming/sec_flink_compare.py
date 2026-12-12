@@ -69,6 +69,7 @@ def compare_section():
              'decisions, enrichment back to Kafka) and Spark for the lakehouse path (bronze, silver and gold tables, '
              'backfills, ML features). Kafka sits between them, so each engine reads the same topics at its own pace.',
              'key'),
+     go_further('compare-engines', 'Spark, Flink, Kafka Streams and the managed services', 'flink-scenarios', 'Flink production scenarios'),
      note('Latency numbers depend on configuration and sink; treat the ranges above as typical, not guaranteed. '
           'Measure with your own data before choosing on latency alone.'),
      refs([('Spark Structured Streaming programming guide', SPARK_DOCS + 'index.html'),

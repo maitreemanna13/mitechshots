@@ -2,7 +2,7 @@
 
 It keeps the old #kinesis and #kinesis-code links working: they land here and point to the new home.
 """
-from ui import p, ul
+from ui import go_further, p, ul
 
 KIN = 'AWS%20Kinesis%20Reference.html'
 
@@ -36,6 +36,7 @@ def flink_section():
          'Kinesis and Firehose.',
          f'<a href="{FLINK}#flink-use-cases">Use cases</a>: fraud patterns, alerts, enrichment and sessions.',
          f'<a href="{FLINK}#flink-vs-spark">Spark Structured Streaming versus Flink</a>.']),
+     go_further('compare-brokers', 'Kafka, MSK, Kinesis and Firehose', 'kafka-consumers', 'Kafka production scenarios'),
      p('The Lambda and Kappa architecture and watermark comparison sections stay on this page.'),
     ]
     return ('flink', 'Apache Flink with Kafka', blocks)

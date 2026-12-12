@@ -22,6 +22,8 @@ STATUS = {
     'local-spark-kinesis': ('Tested locally', '#fbe6d4', '#7a2f10', "Ran on local Spark 3.5.0 with a file source that has the Kinesis connector's columns in place of a Kinesis stream; the output below is the recorded output."),
     'local-flink-kinesis': ('Tested locally', '#fbe6d4', '#7a2f10', 'Ran on a local PyFlink 1.20.6 mini cluster with a JSON file in place of the Kinesis stream; the output below is the recorded output.'),
     'local-spark-firehose': ('Tested locally', '#fbe6d4', '#7a2f10', 'Ran on local Spark 3.5.0 with local files in place of Kafka, Firehose and S3; the output below is the recorded output.'),
+    'local-flink-iot': ('Tested locally', '#fbe6d4', '#7a2f10', 'Ran on a local PyFlink 1.20.6 mini cluster, with an in-memory source in place of the Kinesis stream; the output below is the recorded output.'),
+    'lint': ('Lint-checked', '#e8e1f3', '#4b3a6b', 'Checked with cfn-lint 1.60.1 for ap-south-1, which validates resource types, properties and values; not deployed.'),
     'recorded': ('Tested', '#fbe6d4', '#7a2f10', 'Ran offline with botocore 1.44.23; the output below is the recorded output.'),
     'schema': ('Schema-checked', '#e8e1f3', '#4b3a6b', 'Fields, types and allowed values checked against the AWS API model (botocore 1.44.23); not sent to AWS.'),
     'plan': ('Plan-checked', '#e8e1f3', '#4b3a6b', 'Flink built the execution plan with the real 1.20 connector jars, which validates every connector option; nothing connected to Kafka, a database or AWS.'),
@@ -47,15 +49,20 @@ def level(name):
     return badge(name, bg, fg)
 
 
+def _tighten(src):
+    """docmerge.tighten, but a line that is only a comment keeps its indentation."""
+    return '\n'.join(l if l.lstrip().startswith('#') else tighten(l) for l in src.split('\n'))
+
+
 def _pre(src, lang):
     return (f'<pre data-lang="{lang}" style="background: {CODEBG}; color: #fcf8f1; padding: 18px 22px; border-radius: 0 0 16px 16px; '
             'font-size: 14px; overflow-x: auto; line-height: 1.7; margin-top: 0;">'
-            + nobind(html.escape(tighten(src.strip('\n')))) + '</pre>')
+            + nobind(html.escape(_tighten(src.strip('\n')))) + '</pre>')
 
 
 def code(src, status, lang='python', title=''):
     """A labelled code block. Python marked tested or static is compiled here, so syntax errors fail the build."""
-    if lang == 'python' and status in ('tested', 'local', 'local-flink', 'local-spark-kinesis', 'local-flink-kinesis', 'local-spark-firehose', 'recorded', 'plan', 'static'):
+    if lang == 'python' and status in ('tested', 'local', 'local-flink', 'local-spark-kinesis', 'local-flink-kinesis', 'local-flink-iot', 'local-spark-firehose', 'recorded', 'plan', 'static'):
         compile(src, title or '<page code>', 'exec')
     if lang == 'json' and status in ('static', 'schema'):
         json.loads(src)                                     # connector configs must be valid JSON
@@ -172,5 +179,15 @@ def text(x, y, s, size=12.5, color=MUTED, anchor='middle', weight='400'):
             f'fill="{color}">{html.escape(s)}</text>')
 
 
-__all__ = ['p', 'h3', 'ul', 'note', 'table', 'code', 'out', 'run_tested', 'recorded', 'callout', 'refs', 'qa', 'figure', 'svg',
+ARCH = 'Streaming%20Architecture%20Reference.html'
+TROUBLE = 'Streaming%20Troubleshooting%20Reference.html'
+
+
+def go_further(compare_id, compare_label, scenario_id, scenario_label):
+    """Links from a technology page to the two cross-technology pages."""
+    return callout('Go further', f'Compare: <a href="{ARCH}#{compare_id}">{compare_label}</a>. Build: <a href="{ARCH}#project-bank">six end-to-end projects</a>. '
+                   f'Size: <a href="{ARCH}#capacity">capacity planning and cost</a>. Fix: <a href="{TROUBLE}#{scenario_id}">{scenario_label}</a>.', 'key')
+
+
+__all__ = ['go_further', 'p', 'h3', 'ul', 'note', 'table', 'code', 'out', 'run_tested', 'recorded', 'callout', 'refs', 'qa', 'figure', 'svg',
            'box', 'arrow', 'text', 'level', 'badge', 'VERIFIED', 'RUST', 'RUST_DARK', 'CARD', 'BORDER', 'INK', 'MUTED']

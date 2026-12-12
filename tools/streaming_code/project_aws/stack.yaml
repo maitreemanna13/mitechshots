@@ -1,0 +1,232 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Orders analytics - Kinesis Data Streams, Managed Flink, Firehose, S3, Glue Data Catalog and Athena.
+Parameters:
+  CodeBucket: {Type: String, Description: Bucket that already holds the Flink application zip}
+  CodeKey: {Type: String, Default: flink/orders-app.zip}
+  OrderShards: {Type: Number, Default: 4, Description: From the shard calculation in this project}
+  AlarmTopicArn: {Type: String}
+Resources:
+  Lake:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption: {ServerSideEncryptionConfiguration: [{ServerSideEncryptionByDefault: {SSEAlgorithm: 'aws:kms'}, BucketKeyEnabled: true}]}
+      PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
+      LifecycleConfiguration:
+        Rules:
+          - {Id: errors, Status: Enabled, Prefix: errors/, ExpirationInDays: 30}
+          - {Id: athena, Status: Enabled, Prefix: athena-results/, ExpirationInDays: 7}
+  Orders:
+    Type: AWS::Kinesis::Stream
+    Properties:
+      Name: orders
+      ShardCount: !Ref OrderShards
+      RetentionPeriodHours: 72
+      StreamEncryption: {EncryptionType: KMS, KeyId: alias/aws/kinesis}
+  Profiles:
+    Type: AWS::Kinesis::Stream
+    Properties:
+      Name: customer-profiles
+      ShardCount: 1
+      RetentionPeriodHours: 168
+      StreamEncryption: {EncryptionType: KMS, KeyId: alias/aws/kinesis}
+  Database:
+    Type: AWS::Glue::Database
+    Properties: {CatalogId: !Ref 'AWS::AccountId', DatabaseInput: {Name: retail}}
+  OrdersTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref Database
+      TableInput:
+        Name: orders_enriched
+        TableType: EXTERNAL_TABLE
+        PartitionKeys: [{Name: region, Type: string}, {Name: dt, Type: string}]
+        Parameters:
+          classification: parquet
+          projection.enabled: 'true'
+          projection.region.type: enum
+          projection.region.values: east,west,north,south,unknown
+          projection.dt.type: date
+          projection.dt.format: yyyy-MM-dd
+          projection.dt.range: 2026-12-01,NOW
+          storage.location.template: !Sub 's3://${Lake}/orders/region=${!region}/dt=${!dt}/'
+        StorageDescriptor:
+          Location: !Sub s3://${Lake}/orders/
+          InputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat
+          SerdeInfo: {SerializationLibrary: org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe}
+          Columns:
+            - {Name: order_id, Type: string}
+            - {Name: customer_id, Type: string}
+            - {Name: sku, Type: string}
+            - {Name: quantity, Type: int}
+            - {Name: unit_price, Type: 'decimal(12,2)'}
+            - {Name: amount, Type: 'decimal(23,2)'}
+            - {Name: tier, Type: string}
+            - {Name: event_ts, Type: string}
+  DeliveryLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: /aws/kinesisfirehose/orders, RetentionInDays: 30}
+  EnrichedLog:
+    Type: AWS::Logs::LogStream
+    Properties: {LogGroupName: !Ref DeliveryLogs, LogStreamName: enriched}
+  RejectedLog:
+    Type: AWS::Logs::LogStream
+    Properties: {LogGroupName: !Ref DeliveryLogs, LogStreamName: rejected}
+  FirehoseRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: firehose.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition: {StringEquals: {'sts:ExternalId': !Ref 'AWS::AccountId'}}
+      Policies:
+        - PolicyName: deliver
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - {Effect: Allow, Action: ['s3:AbortMultipartUpload', 's3:GetBucketLocation', 's3:GetObject', 's3:ListBucket', 's3:ListBucketMultipartUploads', 's3:PutObject'], Resource: [!GetAtt Lake.Arn, !Sub '${Lake.Arn}/*']}
+              - Effect: Allow
+                Action: ['glue:GetTable', 'glue:GetTableVersion', 'glue:GetTableVersions']
+                Resource:
+                  - !Sub arn:aws:glue:${AWS::Region}:${AWS::AccountId}:catalog
+                  - !Sub arn:aws:glue:${AWS::Region}:${AWS::AccountId}:database/retail
+                  - !Sub arn:aws:glue:${AWS::Region}:${AWS::AccountId}:table/retail/orders_enriched
+              - {Effect: Allow, Action: 'logs:PutLogEvents', Resource: !GetAtt DeliveryLogs.Arn}
+  EnrichedDelivery:
+    Type: AWS::KinesisFirehose::DeliveryStream
+    Properties:
+      DeliveryStreamName: orders-enriched
+      DeliveryStreamType: DirectPut
+      DeliveryStreamEncryptionConfigurationInput: {KeyType: AWS_OWNED_CMK}
+      ExtendedS3DestinationConfiguration:
+        BucketARN: !GetAtt Lake.Arn
+        RoleARN: !GetAtt FirehoseRole.Arn
+        Prefix: orders/region=!{partitionKeyFromQuery:region}/dt=!{partitionKeyFromQuery:dt}/
+        ErrorOutputPrefix: errors/orders/!{firehose:error-output-type}/dt=!{timestamp:yyyy-MM-dd}/
+        BufferingHints: {SizeInMBs: 128, IntervalInSeconds: 300}
+        CompressionFormat: UNCOMPRESSED
+        CloudWatchLoggingOptions: {Enabled: true, LogGroupName: !Ref DeliveryLogs, LogStreamName: !Ref EnrichedLog}
+        DynamicPartitioningConfiguration: {Enabled: true, RetryOptions: {DurationInSeconds: 300}}
+        ProcessingConfiguration:
+          Enabled: true
+          Processors:
+            - Type: MetadataExtraction
+              Parameters:
+                - {ParameterName: MetadataExtractionQuery, ParameterValue: '{region:.region,dt:.dt}'}
+                - {ParameterName: JsonParsingEngine, ParameterValue: JQ-1.6}
+        DataFormatConversionConfiguration:
+          Enabled: true
+          InputFormatConfiguration: {Deserializer: {OpenXJsonSerDe: {}}}
+          OutputFormatConfiguration: {Serializer: {ParquetSerDe: {Compression: SNAPPY}}}
+          SchemaConfiguration:
+            DatabaseName: !Ref Database
+            TableName: !Ref OrdersTable
+            Region: !Ref AWS::Region
+            RoleARN: !GetAtt FirehoseRole.Arn
+            VersionId: LATEST
+  RejectedDelivery:
+    Type: AWS::KinesisFirehose::DeliveryStream
+    Properties:
+      DeliveryStreamName: orders-rejected
+      DeliveryStreamType: DirectPut
+      ExtendedS3DestinationConfiguration:
+        BucketARN: !GetAtt Lake.Arn
+        RoleARN: !GetAtt FirehoseRole.Arn
+        Prefix: errors/rejected/dt=!{timestamp:yyyy-MM-dd}/
+        ErrorOutputPrefix: errors/rejected-failed/!{firehose:error-output-type}/
+        BufferingHints: {SizeInMBs: 5, IntervalInSeconds: 300}
+        CompressionFormat: GZIP
+        CloudWatchLoggingOptions: {Enabled: true, LogGroupName: !Ref DeliveryLogs, LogStreamName: !Ref RejectedLog}
+  FlinkLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {RetentionInDays: 30}
+  FlinkRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{Effect: Allow, Principal: {Service: kinesisanalytics.amazonaws.com}, Action: 'sts:AssumeRole'}]
+      Policies:
+        - PolicyName: run
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - {Effect: Allow, Action: ['s3:GetObject', 's3:GetObjectVersion'], Resource: !Sub 'arn:aws:s3:::${CodeBucket}/${CodeKey}'}
+              - {Effect: Allow, Action: ['kinesis:DescribeStream', 'kinesis:DescribeStreamSummary', 'kinesis:GetRecords', 'kinesis:GetShardIterator', 'kinesis:ListShards'], Resource: [!GetAtt Orders.Arn, !GetAtt Profiles.Arn]}
+              - {Effect: Allow, Action: 'firehose:PutRecordBatch', Resource: [!GetAtt EnrichedDelivery.Arn, !GetAtt RejectedDelivery.Arn]}
+              - {Effect: Allow, Action: ['logs:DescribeLogGroups', 'logs:DescribeLogStreams', 'logs:PutLogEvents'], Resource: !Sub 'arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:*'}
+  App:
+    Type: AWS::KinesisAnalyticsV2::Application
+    Properties:
+      ApplicationName: orders-enrichment
+      ApplicationMode: STREAMING
+      RuntimeEnvironment: FLINK-1_20
+      ServiceExecutionRole: !GetAtt FlinkRole.Arn
+      ApplicationConfiguration:
+        ApplicationCodeConfiguration:
+          CodeContentType: ZIPFILE
+          CodeContent: {S3ContentLocation: {BucketARN: !Sub 'arn:aws:s3:::${CodeBucket}', FileKey: !Ref CodeKey}}
+        ApplicationSnapshotConfiguration: {SnapshotsEnabled: true}
+        EnvironmentProperties:
+          PropertyGroups:
+            - PropertyGroupId: kinesis.analytics.flink.run.options
+              PropertyMap: {python: main.py, jarfile: lib/connectors.jar, pyFiles: orders_sql.py}
+        FlinkApplicationConfiguration:
+          CheckpointConfiguration: {ConfigurationType: CUSTOM, CheckpointingEnabled: true, CheckpointInterval: 60000, MinPauseBetweenCheckpoints: 5000}
+          MonitoringConfiguration: {ConfigurationType: CUSTOM, LogLevel: INFO, MetricsLevel: APPLICATION}
+          ParallelismConfiguration: {ConfigurationType: CUSTOM, Parallelism: 4, ParallelismPerKPU: 1, AutoScalingEnabled: true}
+  ConsumerBehind:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Flink is more than 5 minutes behind the orders stream
+      Namespace: AWS/Kinesis
+      MetricName: GetRecords.IteratorAgeMilliseconds
+      Dimensions: [{Name: StreamName, Value: !Ref Orders}]
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 5
+      Threshold: 300000
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopicArn]
+  ProducerThrottled:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Orders are being throttled
+      Namespace: AWS/Kinesis
+      MetricName: WriteProvisionedThroughputExceeded
+      Dimensions: [{Name: StreamName, Value: !Ref Orders}]
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 3
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopicArn]
+  DeliveryStale:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The oldest undelivered record in Firehose is over 15 minutes old
+      Namespace: AWS/Firehose
+      MetricName: DeliveryToS3.DataFreshness
+      Dimensions: [{Name: DeliveryStreamName, Value: !Ref EnrichedDelivery}]
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 900
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions: [!Ref AlarmTopicArn]
+  Analysts:
+    Type: AWS::Athena::WorkGroup
+    Properties:
+      Name: retail-analysts
+      WorkGroupConfiguration:
+        EnforceWorkGroupConfiguration: true
+        BytesScannedCutoffPerQuery: 107374182400
+        ResultConfiguration: {OutputLocation: !Sub 's3://${Lake}/athena-results/'}

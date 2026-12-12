@@ -3,6 +3,31 @@
 Work for the "completely free learning platform" brief happens on the branch `feature/free-learning-platform`.
 Nothing on this branch is live until the owner approves a deploy.
 
+## Unreleased (feature/streaming-reference): comparisons, projects, scenarios and capacity, Phase 7
+
+### Added
+- **`Streaming Architecture Reference.html` (new page):**
+  - 14 comparison tables, such as Kafka vs Kinesis, Kinesis vs Firehose and Spark vs Flink, each with the questions
+    that decide the choice;
+  - six end-to-end projects: banking, fraud detection, AWS-native analytics, database CDC, multi-destination delivery
+    and IoT, with code, tests or recorded runs, failure handling, security and cost;
+  - capacity planning for 10,000, 100,000 and 1 million events/s and for 1, 5 and 10 TB a day, with AWS list prices
+    for Mumbai of 12 December 2026.
+- **`Streaming Troubleshooting Reference.html` (new page):** 35 simulated production incidents, from the first symptom
+  to the root cause, the fix, the prevention and an interview-ready answer.
+- **Example code:** `tools/streaming_code/capacity/` and `project_bank/`, `project_fraud/`, `project_aws/`,
+  `project_cdc/`, `project_fanout/`, `project_iot/`.
+- **Generator:** `tools/page_streaming_arch.py`.
+
+### Changed
+- `tools/build_site.py`: two new entries in the guide list.
+- The Kafka, Kinesis and PyFlink pages link to the new pages.
+- Comment lines in code blocks keep their indentation.
+
+### Known limits
+- Nothing ran against AWS, a Kafka broker or MongoDB. Cost and size figures are estimates from stated assumptions.
+- The new pages appear in the navigation, track page and sitemap after the merge and one site build.
+
 ## Unreleased (feature/streaming-reference): Amazon Data Firehose, Phase 6
 
 ### Added
