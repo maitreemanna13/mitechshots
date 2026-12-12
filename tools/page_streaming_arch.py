@@ -21,6 +21,7 @@ from docmerge import load, save
 from page_streaming import render, renumber
 from ui import *
 from ui import INTERVIEW
+import bundle
 import scenario
 import sec_compare_a, sec_compare_b, sec_projects, sec_capacity
 import practice, sec_interview, sec_practice_arch, sec_coding, sec_revision
@@ -50,10 +51,17 @@ def intro_section():
     return ('find-scenario', 'Find Your Incident', b)
 
 
+def download_note():
+    n, kb = bundle.build()
+    return callout('Download the examples', f'<a href="{bundle.URL}" download>streaming-examples.zip</a> ({n} files, {kb} KB) holds the tested examples, projects and job files of these pages, '
+                   'with a README that says what each folder needs. Many run with Python alone. Nothing in it has run against a Kafka broker or an AWS account.', 'key')
+
+
 def arch_sections():
     secs = [f() for mod in (sec_compare_a, sec_compare_b, sec_projects, sec_capacity) for f in mod.SECTIONS]
     secs[0][2].append(note(f'Test yourself: practice questions on <a href="{INTERVIEW}#compare-practice">comparisons</a>, <a href="{INTERVIEW}#project-practice">projects</a> and '
                            f'<a href="{INTERVIEW}#capacity-practice">capacity</a>, and <a href="{INTERVIEW}">interview questions for six roles</a>.'))
+    secs[0][2].append(download_note())
     return secs
 
 
@@ -76,6 +84,7 @@ def interview_sections():
     practice.COUNTS.clear()
     practice.KINDS.clear()
     secs = [f() for f in sec_interview.SECTIONS + sec_practice_arch.SECTIONS + [sec_coding.coding_section, sec_revision.revision_section]]
+    next(x for x in secs if x[0] == 'coding-practice')[2].append(download_note())
     counts = {sid: sum(c.values()) for sid, c in practice.COUNTS.items()}
     for name in ('Streaming Kafka Kinesis Reference.html', 'AWS Kinesis Reference.html', 'PyFlink Reference.html', 'Streaming Architecture Reference.html'):
         counts.update(questions_on(name))
