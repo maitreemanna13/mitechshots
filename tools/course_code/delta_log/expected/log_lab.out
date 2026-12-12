@@ -1,0 +1,23 @@
+== 1. What a commit looks like ==
+version 0: metaData, commitInfo  (CREATE)
+version 1: add, commitInfo  (WRITE)
+version 2: add, commitInfo  (WRITE)
+live files: ['d1/part-0.parquet', 'd2/part-0.parquet']
+
+== 2. Two writers start from the same version ==
+(first transaction commits, then the second tries; isolation is WriteSerializable, the Databricks
+ default, unless marked Serializable, the open-source Delta Lake 3.2 default)
+append d1, then append d1                    v3; second commits as version 4
+append d2, then DELETE d1                    v3; second commits as version 4
+append d1, then DELETE d1                    v3; second commits as version 4
+append d1, then DELETE d1 (Serializable)     v3; second fails: ConcurrentAppendException
+UPDATE d1, then DELETE d1                    v3; second fails: ConcurrentAppendException
+DELETE d1, then DELETE d1                    v3; second fails: ConcurrentDeleteReadException
+OPTIMIZE d1, then UPDATE d1                  v3; second fails: ConcurrentDeleteReadException
+UPDATE d2, then OPTIMIZE d1                  v3; second commits as version 4
+append d1, then OPTIMIZE d1 (Serializable)   v3; second commits as version 4
+
+== 3. Checkpoints: how many JSON commits a reader replays ==
+latest version 22, checkpoints at [10, 20], _last_checkpoint {"version": 20}
+reader loads checkpoint 20 and replays 2 JSON commits; live files 22
+time travel to version 5 replays 6 JSON commits (no checkpoint at or below 5)

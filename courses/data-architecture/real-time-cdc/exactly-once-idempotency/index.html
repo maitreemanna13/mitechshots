@@ -1,0 +1,698 @@
+<!doctype html>
+<html lang="en">
+<head>
+<base href="/">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Exactly-Once Processing and Idempotency · MiTechShots</title>
+<meta name="description" content="What exactly-once really guarantees, proved by crashing a pipeline at every point: idempotent sinks, offsets in the same transaction, and two-phase commit.">
+<meta name="theme-color" content="#f6ede1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=Fraunces:opsz,wght,SOFT@9..144,600..800,0..100&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/site.css?v=87b7c9714d">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23a9471f'/%3E%3Ctext x='16' y='23' font-family='Georgia' font-weight='700' font-size='19' fill='%23f6ede1' text-anchor='middle'%3EM%3C/text%3E%3C/svg%3E">
+<link rel="canonical" href="https://mitechshots.com/courses/data-architecture/real-time-cdc/exactly-once-idempotency/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="MiTechShots">
+<meta property="og:title" content="Exactly-Once Processing and Idempotency · MiTechShots">
+<meta property="og:description" content="What exactly-once really guarantees, proved by crashing a pipeline at every point: idempotent sinks, offsets in the same transaction, and two-phase commit.">
+<meta property="og:url" content="https://mitechshots.com/courses/data-architecture/real-time-cdc/exactly-once-idempotency/">
+<meta property="og:locale" content="en_GB">
+<meta property="og:image" content="https://mitechshots.com/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="MiTechShots: data engineering, cloud and AI study guides and interview practice">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Exactly-Once Processing and Idempotency · MiTechShots">
+<meta name="twitter:description" content="What exactly-once really guarantees, proved by crashing a pipeline at every point: idempotent sinks, offsets in the same transaction, and two-phase commit.">
+<meta name="twitter:image" content="https://mitechshots.com/assets/og-image.png">
+<meta name="twitter:image:alt" content="MiTechShots: data engineering, cloud and AI study guides and interview practice">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Exactly-Once Processing and Idempotency", "description": "What exactly-once really guarantees, proved by crashing a pipeline at every point: idempotent sinks, offsets in the same transaction, and two-phase commit.", "url": "https://mitechshots.com/courses/data-architecture/real-time-cdc/exactly-once-idempotency/", "mainEntityOfPage": "https://mitechshots.com/courses/data-architecture/real-time-cdc/exactly-once-idempotency/", "inLanguage": "en", "datePublished": "2026-12-11", "dateModified": "2026-12-11", "proficiencyLevel": "Expert / Architect", "author": {"@type": "Organization", "name": "MiTechShots", "url": "https://mitechshots.com/"}, "publisher": {"@type": "Organization", "name": "MiTechShots", "url": "https://mitechshots.com/"}, "isPartOf": {"@type": "Course", "name": "Data Architecture, Advanced Data Engineering & Agentic AI Masterclass", "url": "https://mitechshots.com/courses/data-architecture/"}}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://mitechshots.com/"}, {"@type": "ListItem", "position": 2, "name": "Courses", "item": "https://mitechshots.com/courses/"}, {"@type": "ListItem", "position": 3, "name": "Data Architecture Masterclass", "item": "https://mitechshots.com/courses/data-architecture/"}, {"@type": "ListItem", "position": 4, "name": "Real-Time Data Engineering and CDC", "item": "https://mitechshots.com/courses/data-architecture/real-time-cdc/"}, {"@type": "ListItem", "position": 5, "name": "Exactly-Once Processing and Idempotency", "item": "https://mitechshots.com/courses/data-architecture/real-time-cdc/exactly-once-idempotency/"}]}</script>
+<meta name="robots" content="noindex">
+<script>window.goatcounter = { endpoint: "https://mitechshots.goatcounter.com/count" };</script>
+<script async src="https://gc.zgo.at/count.js"></script>
+<script>window.MT_AUTH = {"key": "pk_test_aHVtb3JvdXMtamVubmV0LTI5MTEuY2xlcmsuYWNjb3VudHMuZGV2JA", "free": 0};</script><script src="assets/auth.js?v=87b7c9714d" defer></script>
+</head>
+<body data-track="de" class="cr-page" data-chapter="courses/data-architecture/real-time-cdc/exactly-once-idempotency/" data-title="Exactly-Once Processing and Idempotency">
+<a class="skip" href="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#main">Skip to content</a>
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="index.html" aria-label="MiTechShots home"><span class="brand-name">MiTech<b>Shots</b></span><span class="brand-sub">Study guides</span></a>
+    <nav class="mn" id="site-nav" aria-label="Main"><ul class="mn-list"><li class="mn-item" data-sec="learn"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-learn">Learn<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-learn"><ul><li><a href="data-engineering.html">Data Engineering<small>Pipelines, Spark, streaming, lakehouses and warehouses</small></a></li><li><a href="advanced-data-engineering.html">Advanced Data Engineering<small>A complete programme: SQL to GenAI, with tested examples</small></a></li><li><a href="cloud.html">Cloud Platforms<small>AWS and Azure services for data teams</small></a></li><li><a href="data-science.html">Data Science &amp; ML<small>Python, machine learning and deep learning</small></a></li><li><a href="gen-ai.html">Generative AI<small>LLMs, prompting, RAG and AI engineering</small></a></li><li><a href="devops.html">DevOps<small>Git, CI/CD, containers and Kubernetes</small></a></li></ul><a class="mn-all" href="index.html#tracks">All learning tracks <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="courses"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-courses">Courses<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-courses"><ul><li><a href="courses/data-architecture/">Data Architecture, Advanced DE and Agentic AI Masterclass<small>Learn to engineer, think like an architect, build with AI</small></a></li><li><a href="courses/data-architecture/learning-paths/">Learning paths<small>Five role-based paths and a diagnostic</small></a></li><li><a href="courses/data-architecture/practice/">Course practice questions<small>Filter by level, format and topic</small></a></li><li><a href="courses/data-architecture/projects/">Capstone projects<small>Six end-to-end projects</small></a></li><li><a href="courses/data-architecture/progress/">My course progress<small>Saved in this browser</small></a></li></ul><a class="mn-all" href="courses/">All courses <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="roadmaps"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-roadmaps">Roadmaps<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-roadmaps"><ul><li><a href="roadmaps/data-engineer/">Data Engineer</a></li><li><a href="roadmaps/senior-data-engineer/">Senior Data Engineer</a></li><li><a href="roadmaps/lead-data-engineer/">Lead Data Engineer</a></li><li><a href="roadmaps/data-architect/">Data Architect</a></li><li><a href="roadmaps/data-engineering-manager/">Data Engineering Manager</a></li><li><a href="roadmaps/cloud-data-engineer/">Cloud Data Engineer</a></li><li><a href="roadmaps/generative-ai-engineer/">Generative AI Engineer</a></li></ul><a class="mn-all" href="roadmaps/">All 12 roadmaps <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="practice"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-practice">Practice<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-practice"><ul><li><a href="practice/sql-exercises/">SQL playground<small>Write real SQL in the browser, checked against expected results</small></a></li><li><a href="practice/python/exercises/">Python exercises<small>Write functions, run them in the browser against test cases</small></a></li><li><a href="challenges/#archive">Production challenges<small>Debug and design problems from real pipelines</small></a></li><li><a href="challenges/">Daily tech challenge<small>A new problem every day, the same for everyone</small></a></li><li><a href="practice/spark-cluster-sizing/">Spark cluster calculator<small>Size executors and workers from data volume</small></a></li></ul><a class="mn-all" href="practice/">All practice <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="quizzes"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-quizzes">Quizzes<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-quizzes"><ul><li><a href="quizzes/sql/">SQL</a></li><li><a href="quizzes/python/">Python</a></li><li><a href="quizzes/pyspark/">PySpark</a></li><li><a href="quizzes/databricks/">Databricks</a></li><li><a href="quizzes/aws/">AWS</a></li><li><a href="quizzes/kafka/">Kafka</a></li><li><a href="quizzes/airflow/">Airflow</a></li><li><a href="quizzes/data-architecture/">Data architecture</a></li><li><a href="quizzes/generative-ai/">Generative AI</a></li><li><a href="quizzes/mixed/">Mixed technical quiz</a></li></ul><a class="mn-all" href="quizzes/">Quiz centre <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="certifications"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-certifications">Certifications<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-certifications"><ul><li><a href="certifications/aws-solutions-architect-associate/">AWS Solutions Architect Associate<small>SAA-C03</small></a></li><li><a href="certifications/aws-solutions-architect-professional/">AWS Solutions Architect Professional<small>SAP-C03</small></a></li><li><a href="certifications/databricks-data-engineer-associate/">Databricks Data Engineer Associate</a></li><li><a href="certifications/databricks-data-engineer-professional/">Databricks Data Engineer Professional</a></li></ul><a class="mn-all" href="certifications/">Certification centre <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="interview"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-interview">Interview Prep<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-interview"><ul><li><a href="interview-prep.html#technology">By technology</a></li><li><a href="interview-prep.html#roles">By role</a></li><li><a href="interview-prep.html#scenarios">Scenario-based questions</a></li><li><a href="interview-prep.html#troubleshooting">Production troubleshooting</a></li><li><a href="interview-prep.html#design">Architecture and system design</a></li><li><a href="interview-prep.html#mock">Mock interviews</a></li></ul><a class="mn-all" href="interview-prep.html">Interview prep home <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item mn-mob" data-sec="me"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-me">My learning<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-me"><ul><li><a href="my-learning.html">My dashboard</a></li><li><a href="my-learning.html#progress">My learning progress</a></li><li><a href="my-learning.html#bookmarks">My bookmarks</a></li><li><a href="my-learning.html#quizzes">My quiz results</a></li><li><a href="my-learning.html#certifications">My certifications</a></li></ul></div></li></ul></nav>
+    <a class="mn-search" href="index.html#search" aria-label="Search the site" title="Search"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></a><div class="mn-item mn-prof"><button type="button" class="mn-top my-link" aria-expanded="false" aria-controls="mn-profile" aria-label="My learning menu"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/><path d="M9 7h6"/></svg><span>My learning</span><svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-right" id="mn-profile"><ul><li><a href="my-learning.html">My dashboard</a></li><li><a href="my-learning.html#progress">My learning progress</a></li><li><a href="my-learning.html#bookmarks">My bookmarks</a></li><li><a href="my-learning.html#quizzes">My quiz results</a></li><li><a href="my-learning.html#certifications">My certifications</a></li></ul><p class="mn-note">Saved in this browser. Sign in is optional.</p></div></div><button type="button" class="menu-btn mn-burger" aria-expanded="false" aria-controls="site-nav" aria-label="Menu"><svg class="icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+    <div id="mt-user"></div>
+  </div>
+</header>
+
+<main id="main" class="cr cr-chapter">
+  <div class="container">
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="index.html">Home</a><span aria-hidden="true">/</span><a href="courses/">Courses</a><span aria-hidden="true">/</span><a href="courses/data-architecture/">Data Architecture Masterclass</a><span aria-hidden="true">/</span><a href="courses/data-architecture/real-time-cdc/">Module 3</a></nav>
+    <div class="cr-layout">
+      <aside class="cr-toc" aria-label="On this page"><p class="cr-toc-h">On this page</p><ol><li><a href="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#overview">Overview</a></li><li><a href="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#concepts">Concepts</a></li><li><a href="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#diagrams">Diagrams</a></li><li><a href="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#lab">Hands-on lab</a></li><li><a href="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#scenarios">Scenarios</a></li><li><a href="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#practice">Practice questions</a></li><li><a href="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#mistakes">Common mistakes</a></li><li><a href="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#decision">Decision guide</a></li><li><a href="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#assessment">Assessment</a></li><li><a href="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#revision">Revision notes</a></li><li><a href="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#references">References</a></li></ol></aside>
+      <article class="cr-art">
+        <span class="kicker">Module 3 · Real-Time Data Engineering and CDC</span>
+        <h1 class="display cr-h1">Exactly-Once Processing and Idempotency</h1>
+        <p class="cr-meta"><span class="cr-lv cr-lv-E">Expert / Architect</span><span>About 16 min read</span><span>Lab about 45 min</span>
+        <span>3 scenarios</span><span>15 questions</span><span>Updated 2026-12-11</span></p>
+        <p class="cr-banner" role="note"><strong>In technical review.</strong> This chapter is complete and being reviewed before publication. It is not listed in search engines yet.</p>
+        <div class="cr-actions"><button type="button" class="cr-b" id="cr-complete" aria-pressed="false">Mark chapter complete</button>
+        <button type="button" class="cr-b" id="cr-bookmark" aria-pressed="false">Bookmark chapter</button>
+        <a class="cr-b" href="courses/data-architecture/progress/">My progress</a></div>
+        
+<section id="overview" class="cr-s"><h2 class="display">Overview</h2>
+  <p>Vendors say "exactly once"; engineers inherit duplicates. The phrase is only true for a whole pipeline when three things hold together: the source can be replayed from a recorded position, processing gives the same output for the same input, and the sink either ignores repeats or commits output and position atomically.</p><p>Instead of arguing, the lab tests it: for each strategy it crashes the pipeline after every single durable action, restarts, and checks the output. Seven strategies, every crash point, one table.</p>
+  <div class="cr-cols">
+    <div><h3>You will be able to</h3><ul class="cr-list"><li>State precisely what &quot;exactly once&quot; means end to end, and what it does not.</li><li>Prove a pipeline&#x27;s guarantee by crashing it after every durable action.</li><li>Build idempotent sinks with deterministic IDs, and explain why generated IDs break them.</li><li>Explain two-phase commit sinks and the role of the recovery commit.</li><li>Choose a strategy for each kind of sink.</li></ul></div>
+    <div><h3>Prerequisites</h3><ul class="cr-list"><li>Consumer groups and delivery semantics, Spark Structured Streaming, and state, checkpoints and savepoints.</li></ul>
+         <h3>Useful for</h3><p>Streaming Engineer, Data Engineer, Data Architect, Lead Data Engineer</p>
+         <h3>What you take away</h3><ul class="cr-list"><li>A crash-everywhere test harness you can adapt to real pipelines.</li><li>Idempotent and transactional sink patterns.</li><li>A delivery-guarantee statement per pipeline hop.</li></ul></div>
+  </div>
+</section><section id="concepts" class="cr-s"><h2 class="display">Concepts</h2><p class="cr-note">Four depths: read as far as you need, or jump to your level.</p><div class="cr-depth" id="concepts-simple"><h3>Simple explanation</h3>
+<p>After a failure, a pipeline restarts from its last recorded position and processes some records again. There is
+no way to avoid processing twice; what you can control is whether the second processing has a visible effect.</p>
+<ul>
+<li><strong>At most once</strong>: may lose records, never duplicates.</li>
+<li><strong>At least once</strong>: never loses, may duplicate.</li>
+<li><strong>Exactly once</strong> (better: <strong>effectively once</strong>): every record's effect appears once in
+the output, although it may have been processed more than once.</li>
+</ul>
+<p>Two ways to get there: make the write <strong>idempotent</strong> (writing the same thing twice leaves one
+result), or make the output and the position commit <strong>atomically</strong> (both or neither).</p></div><div class="cr-depth" id="concepts-intermediate"><h3>Intermediate</h3>
+<p><strong>The lab's results</strong> (7 records, crash after every durable action, then restart):</p>
+<ul>
+<li><strong>commit-first</strong>: 14 crash points, 7 lose a record. A crash between commit and write skips it.</li>
+<li><strong>write-first</strong>: 7 duplicate a record. A crash between write and commit writes it again.</li>
+<li><strong>idempotent</strong> (upsert by an ID derived from the input): correct at all 14 points.</li>
+<li><strong>random-id</strong> (upsert by an ID generated while processing): 7 duplicate. The replay generates a new
+ID, so the sink sees a new row. Idempotency needs deterministic IDs.</li>
+<li><strong>same-txn</strong> (row and offset in one database transaction): correct at all 7 points.</li>
+<li><strong>two-phase</strong>: correct at all 19 points.</li>
+<li><strong>two-phase without the recovery commit</strong>: 3 losses, one per batch.</li>
+</ul>
+<p><strong>Deterministic IDs</strong> come from the input: the source event ID, or a hash of the business key and
+event time, or (topic, partition, offset) for Kafka sources. Never a UUID generated during processing, a wall-clock
+timestamp, or a sequence from the sink.</p></div><div class="cr-depth" id="concepts-advanced"><h3>Advanced</h3>
+<p><strong>Two-phase commit sinks.</strong> Flink's transactional sinks (for example the Kafka sink with
+<code>DeliveryGuarantee.EXACTLY_ONCE</code>) work like the lab's two-phase strategy:</p>
+<ol>
+<li>Records are written into an open sink transaction: present, but invisible to <code>read_committed</code>
+readers.</li>
+<li>When a checkpoint starts, the sink <em>pre-commits</em>: flushes and prepares the transaction.</li>
+<li>The checkpoint completes, recording the source offsets <em>and</em> the prepared transaction's ID.</li>
+<li>When notified that the checkpoint completed, the sink commits the transaction; output becomes visible.</li>
+<li>On recovery, the job restores the checkpoint, <em>commits the transaction it names</em> (it may already be
+committed: commit must be idempotent), aborts any other open transactions, and resumes from the offsets.</li>
+</ol>
+<p>Step 5 is the subtle one. A crash after step 3 and before step 4 leaves a prepared transaction whose records the
+checkpoint says are done. The lab's variant that aborts it instead loses three batches of output.</p>
+<p><strong>Consequences.</strong> Output becomes visible only at checkpoint completion, so latency is at least the
+checkpoint interval. A transaction that stays open longer than the broker's transaction timeout is aborted by Kafka;
+if that happens before recovery commits it, data is lost. Set the producer's <code>transaction.timeout.ms</code>
+above the longest expected checkpoint interval plus restart time, and no higher than the broker's
+<code>transaction.max.timeout.ms</code> (15 minutes by default).</p>
+<p><strong>Kafka Streams</strong> uses Kafka transactions internally
+(<code>processing.guarantee=exactly_once_v2</code>), committing outputs, state changelogs and input offsets
+together.</p></div><div class="cr-depth" id="concepts-architect"><h3>Architect perspective</h3>
+<p><strong>A guarantee per hop.</strong> State the guarantee for each hop: producer to Kafka (idempotent producer),
+Kafka to processor (replayable, checkpointed offsets), processor to sink (idempotent or transactional), sink to its
+readers (read_committed, or readers that tolerate provisional data). The weakest hop sets the end-to-end
+guarantee.</p>
+<p><strong>Choose by sink.</strong></p>
+<ul>
+<li>Kafka: transactions (Flink Kafka sink exactly-once, Kafka Streams EOS), readers with read_committed.</li>
+<li>Relational databases: offsets in the same transaction, or upserts by deterministic key.</li>
+<li>Lakehouse tables: Delta and Iceberg streaming sinks record batch or checkpoint IDs; in Spark
+<code>foreachBatch</code> use Delta's <code>txnAppId</code> and <code>txnVersion</code> options or a MERGE by key.</li>
+<li>External APIs: idempotency keys if the API supports them; otherwise a deduplication store before the call, and an
+explicit, accepted residual risk.</li>
+</ul>
+<p><strong>Side effects inside processing</strong> (calling an API, sending an email) are not covered by any engine's
+exactly-once guarantee: they run again on replay. Move them to a sink with its own idempotency, or record them in
+state before doing them.</p>
+<p><strong>Test it.</strong> The crash-everywhere approach scales: wrap each durable action of a real pipeline (a
+database commit, a produce, an offset commit) with a fault-injection hook in tests, and run the matrix in CI.</p></div></section><section id="diagrams" class="cr-s"><h2 class="display">Diagrams</h2><figure class="cr-fig" id="diagram-eo-table"><div class="cr-svg"><svg viewBox="0 0 640 260" role="img" aria-labelledby="eo-t eo-d" class="dg">
+<title id="eo-t">Strategy results</title>
+<desc id="eo-d">commit-first: 7 of 14 crash points lose a record. write-first: 7 of 14 duplicate. idempotent: 14 of 14 correct. random-id: 7 of 14 duplicate. same-txn: 7 of 7 correct. two-phase: 19 of 19 correct. two-phase without recovery commit: 3 of 19 lose records.</desc>
+<g class="dg-mut"><text x="10" y="35">commit-first</text><text x="10" y="68">write-first</text><text x="10" y="101">idempotent</text><text x="10" y="134">random-id</text><text x="10" y="167">same-txn</text><text x="10" y="200">two-phase</text><text x="10" y="233">2PC, no recovery commit</text></g>
+<g class="dg-acc"><rect x="180" y="20" width="175" height="22" rx="2"/><rect x="180" y="53" width="175" height="22" rx="2"/><rect x="180" y="86" width="350" height="22" rx="2"/>
+<rect x="180" y="119" width="175" height="22" rx="2"/><rect x="180" y="152" width="350" height="22" rx="2"/><rect x="180" y="185" width="350" height="22" rx="2"/><rect x="180" y="218" width="295" height="22" rx="2"/></g>
+<g class="dg-warn"><rect x="355" y="20" width="175" height="22" rx="2"/><rect x="355" y="53" width="175" height="22" rx="2"/><rect x="355" y="119" width="175" height="22" rx="2"/><rect x="475" y="218" width="55" height="22" rx="2"/></g>
+<g class="dg-txt"><text x="540" y="36">7 lost</text><text x="540" y="69">7 dup</text><text x="540" y="102">all ok</text><text x="540" y="135">7 dup</text><text x="540" y="168">all ok</text><text x="540" y="201">all ok</text><text x="540" y="234">3 lost</text></g>
+</svg></div><figcaption><strong>Crash after every action: results.</strong> From the lab. Only idempotent, same-transaction and two-phase strategies are correct at every crash point.</figcaption></figure><figure class="cr-fig" id="diagram-two-phase"><div class="cr-svg"><svg viewBox="0 0 640 200" role="img" aria-labelledby="tp-t tp-d" class="dg">
+<title id="tp-t">Two-phase commit sink</title>
+<desc id="tp-d">Write records into an open transaction, invisible. Pre-commit when the checkpoint starts. Checkpoint completes with offsets and transaction ID. Commit makes records visible. A crash between checkpoint and commit is resolved on recovery by committing the transaction named in the checkpoint.</desc>
+<g class="dg-box"><rect x="10" y="40" width="130" height="56" rx="4"/><rect x="160" y="40" width="130" height="56" rx="4"/></g>
+<rect class="dg-warn" x="310" y="40" width="150" height="56" rx="4"/>
+<rect class="dg-acc" x="480" y="40" width="150" height="56" rx="4"/>
+<g class="dg-txt"><text x="20" y="64">1. write</text><text x="170" y="64">2. pre-commit</text><text x="320" y="64">3. checkpoint</text><text x="490" y="64">4. commit</text></g>
+<g class="dg-mut"><text x="20" y="84">invisible</text><text x="170" y="84">flush, prepare</text><text x="320" y="84">offsets + txn ID</text><text x="490" y="84">now visible</text></g>
+<g class="dg-line"><line x1="140" y1="68" x2="160" y2="68"/><line x1="290" y1="68" x2="310" y2="68"/><line x1="460" y1="68" x2="480" y2="68"/></g>
+<text class="dg-txt" x="10" y="140">crash between 3 and 4: recovery commits the transaction named in the checkpoint</text>
+<text class="dg-mut" x="10" y="165">skip that step and the batch is lost; leave it open too long and Kafka aborts it</text>
+</svg></div><figcaption><strong>Two-phase commit with checkpoints.</strong> The checkpoint records the prepared transaction; recovery must commit it.</figcaption></figure><figure class="cr-fig" id="diagram-three-legs"><div class="cr-svg"><svg viewBox="0 0 640 150" role="img" aria-labelledby="tl-t tl-d" class="dg">
+<title id="tl-t">Requirements for exactly-once</title>
+<desc id="tl-d">A replayable source with recorded positions, deterministic processing or deterministic IDs, and an idempotent or transactional sink.</desc>
+<g class="dg-acc"><rect x="10" y="30" width="200" height="80" rx="4"/><rect x="220" y="30" width="200" height="80" rx="4"/><rect x="430" y="30" width="200" height="80" rx="4"/></g>
+<g class="dg-txt"><text x="22" y="58">replayable source</text><text x="232" y="58">deterministic</text><text x="442" y="58">idempotent or</text></g>
+<g class="dg-mut"><text x="22" y="80">positions recorded</text><text x="232" y="80">same input, same output</text><text x="442" y="80">transactional sink</text>
+<text x="22" y="98">with the state</text><text x="232" y="98">and same IDs</text><text x="442" y="98">repeats have no effect</text></g>
+</svg></div><figcaption><strong>The three legs of exactly-once.</strong> Remove any one and the guarantee is gone.</figcaption></figure></section>
+<section id="lab" class="cr-s"><h2 class="display">Hands-on lab</h2>
+  <p class="cr-lab-meta"><span>About 45 minutes</span><span>Kafka 3.x and 4.x transactions; Flink 1.20 and 2.x two-phase commit sinks; Spark 3.5 and Delta Lake idempotent writes. The lab is a pure-Python model tested with Python 3.10.</span></p>
+  <p><strong>Goal:</strong> Crash a pipeline after every durable action under seven strategies, restart it, and classify each outcome as correct, duplicated or lost.</p>
+  <h3>Setup</h3><p>Python 3.9 or later. No Kafka, Flink or Spark needed.</p>
+  <h3>Steps</h3><ol class="cr-list"><li><strong>Read <code>pipeline.py</code>:</strong> each <code>act(...)</code> is one durable action; a crash can happen after any of them.</li><li><strong>Predict</strong> the results table before running.</li><li><strong>Run</strong> <code>python eo_lab.py</code>.</li><li><strong>Find</strong> the three crash points that break the no-recovery-commit variant.</li><li><strong>Run the tests</strong>: <code>python -m unittest test_pipeline.py</code>.</li></ol>
+  <h3>Code</h3>
+  <p class="cr-note">Labels: <strong>Tested</strong> code is run by the course test suite and the output shown is the
+  recorded output; <strong>Illustrative</strong> code shows a pattern to adapt.</p>
+  <figure class="cr-codefig"><figcaption class="cr-code-h"><span>pipeline.py</span><span class="cr-file">pipeline.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;An end-to-end pipeline (replayable source -&gt; processing -&gt; sink) run under different delivery strategies, with
+a crash injected after any single durable action, followed by a restart that runs to the end.
+
+Durable state survives a crash: the sink&#x27;s visible rows, the committed source offset, open and prepared
+transactions, and the last completed checkpoint. Anything else is lost.
+
+Strategies:
+  commit-first     commit the offset, then write the row                  -&gt; at most once
+  write-first      write the row, then commit the offset                  -&gt; at least once
+  idempotent       upsert by an ID derived from the input, then commit    -&gt; exactly-once effect
+  random-id        upsert by an ID generated at processing time           -&gt; duplicates on replay
+  same-txn         write the row and the offset in one transaction        -&gt; exactly once
+  two-phase        write into a sink transaction; every 3 records: pre-commit, checkpoint (offset + transaction
+                   ID), then commit; on restart, commit the checkpointed transaction and abort the others
+                                                                           -&gt; exactly once (Flink/Kafka style)
+  two-phase-no-recovery-commit   the same, but a restart aborts every pending transaction instead of committing
+                   the one named in the checkpoint                         -&gt; losses
+&quot;&quot;&quot;
+
+STRATEGIES = [&#x27;commit-first&#x27;, &#x27;write-first&#x27;, &#x27;idempotent&#x27;, &#x27;random-id&#x27;, &#x27;same-txn&#x27;, &#x27;two-phase&#x27;,
+              &#x27;two-phase-no-recovery-commit&#x27;]
+BATCH = 3
+
+
+class Crash(Exception):
+    pass
+
+
+class Durable:
+    def __init__(self):
+        self.rows = {}              # visible sink rows: id -&gt; value
+        self.appended = []          # visible sink rows for append-only sinks
+        self.offset = 0             # committed source offset
+        self.txns = {}              # transaction id -&gt; {&#x27;rows&#x27;: [...], &#x27;state&#x27;: &#x27;open&#x27; | &#x27;prepared&#x27; | &#x27;done&#x27;}
+        self.checkpoint = None      # {&#x27;offset&#x27;: n, &#x27;txn&#x27;: id}
+
+
+def process(record):
+    return {&#x27;payment&#x27;: record, &#x27;fee&#x27;: len(record)}            # deterministic processing
+
+
+def run(strategy, records, durable, crash_after=None, attempt=0):
+    &quot;&quot;&quot;Runs from the durable state to the end. Raises Crash after `crash_after` durable actions.&quot;&quot;&quot;
+    count = [0]
+
+    def act(fn):
+        fn()
+        count[0] += 1
+        if crash_after is not None and count[0] == crash_after:
+            raise Crash()
+
+    if strategy.startswith(&#x27;two-phase&#x27;):
+        run_two_phase(records, durable, act, attempt, recover=strategy == &#x27;two-phase&#x27;)
+        return count[0]
+    for off in range(durable.offset, len(records)):
+        rec = records[off]
+        row = process(rec)
+        if strategy == &#x27;commit-first&#x27;:
+            act(lambda: setattr(durable, &#x27;offset&#x27;, off + 1))
+            act(lambda: durable.appended.append(rec))
+        elif strategy == &#x27;write-first&#x27;:
+            act(lambda: durable.appended.append(rec))
+            act(lambda: setattr(durable, &#x27;offset&#x27;, off + 1))
+        elif strategy == &#x27;idempotent&#x27;:
+            act(lambda: durable.rows.__setitem__(f&#x27;id-{rec}&#x27;, row))
+            act(lambda: setattr(durable, &#x27;offset&#x27;, off + 1))
+        elif strategy == &#x27;random-id&#x27;:
+            act(lambda: durable.rows.__setitem__(f&#x27;run{attempt}-{off}&#x27;, row))   # a new ID on every attempt
+            act(lambda: setattr(durable, &#x27;offset&#x27;, off + 1))
+        elif strategy == &#x27;same-txn&#x27;:
+            def txn():
+                durable.appended.append(rec)
+                durable.offset = off + 1
+            act(txn)
+    return count[0]
+
+
+def run_two_phase(records, durable, act, attempt, recover=True):
+    if durable.checkpoint:                                     # recovery
+        cp = durable.checkpoint
+        t = durable.txns.get(cp[&#x27;txn&#x27;])
+        if recover and t and t[&#x27;state&#x27;] == &#x27;prepared&#x27;:
+            act(lambda: commit(durable, cp[&#x27;txn&#x27;]))
+        for tid, t in list(durable.txns.items()):
+            if t[&#x27;state&#x27;] in (&#x27;open&#x27;, &#x27;prepared&#x27;) and (tid != cp[&#x27;txn&#x27;] or not recover):
+                act(lambda tid=tid: durable.txns[tid].update(state=&#x27;aborted&#x27;))
+        start = cp[&#x27;offset&#x27;]
+    else:
+        for tid, t in list(durable.txns.items()):
+            if t[&#x27;state&#x27;] in (&#x27;open&#x27;, &#x27;prepared&#x27;):
+                act(lambda tid=tid: durable.txns[tid].update(state=&#x27;aborted&#x27;))
+        start = 0
+    off = start
+    while off &lt; len(records):
+        tid = f&#x27;txn-a{attempt}-{off}&#x27;
+        act(lambda: durable.txns.__setitem__(tid, {&#x27;rows&#x27;: [], &#x27;state&#x27;: &#x27;open&#x27;}))
+        end = min(off + BATCH, len(records))
+        for i in range(off, end):
+            act(lambda i=i: durable.txns[tid][&#x27;rows&#x27;].append(records[i]))  # written, invisible until commit
+        act(lambda: durable.txns[tid].update(state=&#x27;prepared&#x27;))           # pre-commit (flush)
+        act(lambda: setattr(durable, &#x27;checkpoint&#x27;, {&#x27;offset&#x27;: end, &#x27;txn&#x27;: tid}))   # checkpoint completes
+        act(lambda: commit(durable, tid))                                 # notify: commit the transaction
+        off = end
+
+
+def commit(durable, tid):
+    t = durable.txns[tid]
+    if t[&#x27;state&#x27;] == &#x27;prepared&#x27;:
+        durable.appended.extend(t[&#x27;rows&#x27;])
+        t[&#x27;state&#x27;] = &#x27;done&#x27;
+
+
+def output(strategy, durable):
+    if strategy in (&#x27;idempotent&#x27;, &#x27;random-id&#x27;):
+        return sorted(v[&#x27;payment&#x27;] for v in durable.rows.values())
+    return sorted(durable.appended)
+
+
+def crash_everywhere(strategy, records):
+    &quot;&quot;&quot;Crash after every possible durable action, restart, and classify the final output.&quot;&quot;&quot;
+    total = run(strategy, records, Durable())
+    expected = sorted(records)
+    result = {&#x27;crash points&#x27;: total, &#x27;correct&#x27;: 0, &#x27;duplicates&#x27;: 0, &#x27;losses&#x27;: 0}
+    for k in range(1, total + 1):
+        d = Durable()
+        try:
+            run(strategy, records, d, crash_after=k, attempt=0)
+        except Crash:
+            pass
+        run(strategy, records, d, attempt=1)
+        out = output(strategy, d)
+        if out == expected:
+            result[&#x27;correct&#x27;] += 1
+        elif len(out) &gt; len(expected) or len(set(out)) &lt; len(out):
+            result[&#x27;duplicates&#x27;] += 1
+        else:
+            result[&#x27;losses&#x27;] += 1
+    return result</code></pre></div></figure><figure class="cr-codefig"><figcaption class="cr-code-h"><span>eo_lab.py</span><span class="cr-file">eo_lab.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Exactly-once lab: crash an end-to-end pipeline after every possible action and check the output.
+
+    python eo_lab.py
+
+Pure Python. See pipeline.py for the strategies and what counts as durable.
+&quot;&quot;&quot;
+from pipeline import STRATEGIES, crash_everywhere
+
+RECORDS = [f&#x27;pay-{i}&#x27; for i in range(7)]
+
+
+def main():
+    print(f&#x27;{len(RECORDS)} records; crash after each durable action, then restart and run to the end\n&#x27;)
+    print(f&#x27;{&quot;strategy&quot;:29s} {&quot;crash points&quot;:&gt;12s} {&quot;correct&quot;:&gt;8s} {&quot;duplicates&quot;:&gt;11s} {&quot;losses&quot;:&gt;7s}&#x27;)
+    for s in STRATEGIES:
+        r = crash_everywhere(s, RECORDS)
+        print(f&#x27;{s:29s} {r[&quot;crash points&quot;]:&gt;12d} {r[&quot;correct&quot;]:&gt;8d} {r[&quot;duplicates&quot;]:&gt;11d} {r[&quot;losses&quot;]:&gt;7d}&#x27;)
+
+
+if __name__ == &#x27;__main__&#x27;:
+    main()</code></pre></div><div class="cr-out"><div class="cr-code-h"><span>Recorded output</span></div><pre><code>7 records; crash after each durable action, then restart and run to the end
+
+strategy                      crash points  correct  duplicates  losses
+commit-first                            14        7           0       7
+write-first                             14        7           7       0
+idempotent                              14       14           0       0
+random-id                               14        7           7       0
+same-txn                                 7        7           0       0
+two-phase                               19       19           0       0
+two-phase-no-recovery-commit            19       16           0       3</code></pre></div></figure><figure class="cr-codefig"><figcaption class="cr-code-h"><span>test_pipeline.py</span><span class="cr-file">test_pipeline.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Tests for pipeline.py.  Run: python -m unittest test_pipeline.py&quot;&quot;&quot;
+import unittest
+
+from pipeline import Crash, Durable, crash_everywhere, output, run
+
+RECORDS = [f&#x27;r{i}&#x27; for i in range(5)]
+
+
+class NoCrashTests(unittest.TestCase):
+    def test_every_strategy_correct_without_failure(self):
+        for s in (&#x27;commit-first&#x27;, &#x27;write-first&#x27;, &#x27;idempotent&#x27;, &#x27;random-id&#x27;, &#x27;same-txn&#x27;, &#x27;two-phase&#x27;):
+            d = Durable()
+            run(s, RECORDS, d)
+            self.assertEqual(output(s, d), sorted(RECORDS), s)
+
+
+class CrashTests(unittest.TestCase):
+    def test_guarantees(self):
+        exact = (&#x27;idempotent&#x27;, &#x27;same-txn&#x27;, &#x27;two-phase&#x27;)
+        for s in exact:
+            r = crash_everywhere(s, RECORDS)
+            self.assertEqual(r[&#x27;correct&#x27;], r[&#x27;crash points&#x27;], s)
+        self.assertGreater(crash_everywhere(&#x27;commit-first&#x27;, RECORDS)[&#x27;losses&#x27;], 0)
+        self.assertEqual(crash_everywhere(&#x27;commit-first&#x27;, RECORDS)[&#x27;duplicates&#x27;], 0)
+        self.assertGreater(crash_everywhere(&#x27;write-first&#x27;, RECORDS)[&#x27;duplicates&#x27;], 0)
+        self.assertEqual(crash_everywhere(&#x27;write-first&#x27;, RECORDS)[&#x27;losses&#x27;], 0)
+        self.assertGreater(crash_everywhere(&#x27;random-id&#x27;, RECORDS)[&#x27;duplicates&#x27;], 0)
+        self.assertGreater(crash_everywhere(&#x27;two-phase-no-recovery-commit&#x27;, RECORDS)[&#x27;losses&#x27;], 0)
+
+    def test_two_phase_output_invisible_until_commit(self):
+        d = Durable()
+        try:
+            run(&#x27;two-phase&#x27;, RECORDS, d, crash_after=4)      # open + 3 rows written, not committed
+        except Crash:
+            pass
+        self.assertEqual(output(&#x27;two-phase&#x27;, d), [])
+
+
+if __name__ == &#x27;__main__&#x27;:
+    unittest.main()</code></pre></div></figure>
+  <h3>Check your results</h3><ul>
+<li>commit-first: 7 of 14 crash points lose a record; write-first: 7 of 14 duplicate.</li>
+<li>idempotent 14 of 14, same-txn 7 of 7 and two-phase 19 of 19 correct.</li>
+<li>random-id: 7 duplicates despite upserts.</li>
+<li>Two-phase without the recovery commit: 3 losses.</li>
+</ul>
+  <h3>Go further</h3><ul>
+<li>Add a broker transaction timeout: transactions older than N actions are aborted. Find when two-phase loses
+data.</li>
+<li>Add a side effect (an "email sent" list) inside processing and show it repeats in every strategy.</li>
+<li>Apply the harness to the CDC apply code from the CDC chapter.</li>
+</ul>
+</section><section id="scenarios" class="cr-s"><h2 class="display">Production scenarios</h2><p class="cr-note">Simulated scenarios: realistic and built from common failure patterns, but not accounts of a specific organisation. Figures in them are illustrative.</p><details class="cr-scn" id="sc-uuid" open><summary><span class="cr-sim">Simulated scenario</span><strong>Upserts that still duplicated</strong><small>Insurance · Incident</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>A stream job assigned each claim event a UUID and upserted by it into the warehouse.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Spark foreachBatch MERGE by generated ID.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>Duplicates appeared after restarts despite MERGE.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>Same claim event with two IDs.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Double-counted claims.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Compare duplicated rows: same content, different IDs.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>IDs generated during processing differ on replay.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Deduplicate by business columns.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Derive IDs from input: source event ID, or a hash of claim ID and event time.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Change ID derivation.</li><li>Backfill.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Deterministic ID</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-python">events = events.withColumn(
+    &quot;event_key&quot;, F.sha2(F.concat_ws(&quot;|&quot;, &quot;claim_id&quot;, &quot;event_type&quot;, &quot;event_ts&quot;), 256))</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>Kafka coordinates (topic, partition, offset) as the ID.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>Hash inputs must be stable and complete.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>Crash tests.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Duplicate-key checks.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;Idempotency needs the same ID on replay; we derive it from the input.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Exactly-Once%20Processing%20and%20Idempotency%3A%20scenario%20sc-uuid&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/exactly-once-idempotency/%0AItem%3A%20scenario%20sc-uuid%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details><details class="cr-scn" id="sc-txn-timeout"><summary><span class="cr-sim">Simulated scenario</span><strong>Exactly-once Kafka sink that lost data</strong><small>Logistics · Incident</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>A Flink job with an exactly-once Kafka sink was down for 20 minutes after a node failure.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Checkpoints every 5 minutes; producer transaction timeout 15 minutes.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>After recovery, one batch of output was missing.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>Logs: committing a transaction that the broker had already aborted.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Missing shipment events downstream.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Compare outage length with transaction timeout.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>The prepared transaction timed out and was aborted before recovery could commit it.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Replay the range from source.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Raise transaction timeouts within the broker maximum, alert on long outages, keep recovery times short.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Tune timeouts.</li><li>Alert.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Settings</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-text"># Flink Kafka sink producer property
+transaction.timeout.ms=900000
+# Kafka broker
+transaction.max.timeout.ms=3600000</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>At-least-once sink with idempotent consumers.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>Long-open transactions hold back read_committed readers.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>Outage drills.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Transaction aborts, restart duration.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;Two-phase commit is only safe if recovery happens before the transaction times out.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Exactly-Once%20Processing%20and%20Idempotency%3A%20scenario%20sc-txn-timeout&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/exactly-once-idempotency/%0AItem%3A%20scenario%20sc-txn-timeout%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details><details class="cr-scn" id="sc-offsets-in-db"><summary><span class="cr-sim">Simulated scenario</span><strong>Loading a ledger with offsets in the same transaction</strong><small>Banking · Design</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>A consumer loads payment events into a PostgreSQL ledger.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Plain Kafka consumer.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>Exactly-once into a database without Kafka transactions.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>Not applicable.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Not applicable.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Not applicable.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>Not applicable.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Not applicable.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Store each partition&#x27;s next offset in a table updated in the same transaction as the ledger rows; on start, seek to the stored offsets.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Offsets table.</li><li>One transaction per batch.</li><li>Seek on assignment.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>One transaction</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-sql">BEGIN;
+INSERT INTO ledger (payment_id, amount) VALUES ($1, $2);
+UPDATE consumer_offsets SET next_offset = $3 WHERE topic = &#x27;payments&#x27; AND partition = $4;
+COMMIT;</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>Upsert by payment ID with Kafka-committed offsets.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>Consumer manages its own offsets.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>Crash tests.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Offset table versus Kafka end offsets.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;Data and position commit together, so there is nothing to reconcile.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Exactly-Once%20Processing%20and%20Idempotency%3A%20scenario%20sc-offsets-in-db&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/exactly-once-idempotency/%0AItem%3A%20scenario%20sc-offsets-in-db%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details></section><section id="practice" class="cr-s"><h2 class="display">Practice questions</h2><p class="cr-note">15 questions: 4 easy, 4 intermediate, 4 advanced, 3 expert. Try each before revealing the solution.</p><div class="cr-qfilter" role="group" aria-label="Filter by difficulty"><button type="button" class="cr-b" data-lv="" aria-pressed="true">All</button><button type="button" class="cr-b" data-lv="Easy" aria-pressed="false">Easy</button><button type="button" class="cr-b" data-lv="Intermediate" aria-pressed="false">Intermediate</button><button type="button" class="cr-b" data-lv="Advanced" aria-pressed="false">Advanced</button><button type="button" class="cr-b" data-lv="Expert" aria-pressed="false">Expert</button></div><ol class="cr-qs">
+<li class="cr-q" id="q1" data-key="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#q1" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#semantics</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Does exactly-once mean each record is processed once?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Effect.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>No. Records may be processed more than once; exactly-once means their effect on the output appears once.</p>
+    <h4>Why this works</h4><p>Replays are unavoidable.</p>
+    <h4>Alternatives</h4><p>The term effectively once.</p>
+    <h4>Common mistakes</h4><p>Promising single processing.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Effect once, not processing once.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Exactly-Once%20Processing%20and%20Idempotency%3A%20question%20q1&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/exactly-once-idempotency/%0AItem%3A%20question%20q1%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q2" data-key="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#q2" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#idempotent</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What is an idempotent write?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Twice.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>A write that leaves the same result whether it happens once or many times, such as an upsert by a fixed key.</p>
+    <h4>Why this works</h4><p>Replays become harmless.</p>
+    <h4>Alternatives</h4><p>Transactions.</p>
+    <h4>Common mistakes</h4><p>Appends.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Same result on repeat.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Exactly-Once%20Processing%20and%20Idempotency%3A%20question%20q2&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/exactly-once-idempotency/%0AItem%3A%20question%20q2%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q3" data-key="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#q3" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Multiple choice</span>
+  <span class="cr-qtags">#order</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Write, then commit the offset gives:</p><ol class="cr-opts" type="A"><li>At most once</li><li>Exactly once</li><li>No guarantee</li><li>At least once</li></ol>
+  <details class="cr-hint"><summary>Hint</summary><p>Crash between.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p><strong>Answer: D.</strong></p><p>At least once.</p>
+    <h4>Why this works</h4><p>The write repeats after restart.</p>
+    <h4>Alternatives</h4><p>Idempotent write.</p>
+    <h4>Common mistakes</h4><p>Calling it exactly once.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Duplicates possible.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Exactly-Once%20Processing%20and%20Idempotency%3A%20question%20q3&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/exactly-once-idempotency/%0AItem%3A%20question%20q3%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q4" data-key="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#q4" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#legs</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Name the three requirements for end-to-end exactly-once.</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Source, processing, sink.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Replayable source with recorded positions, deterministic processing, idempotent or transactional sink.</p>
+    <h4>Why this works</h4><p>Each covers one failure.</p>
+    <h4>Alternatives</h4><p>None.</p>
+    <h4>Common mistakes</h4><p>Ignoring processing determinism.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Replay, determinism, sink.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#diagrams">Diagrams (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Exactly-Once%20Processing%20and%20Idempotency%3A%20question%20q4&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/exactly-once-idempotency/%0AItem%3A%20question%20q4%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q5" data-key="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#q5" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Debugging</span>
+  <span class="cr-qtags">#ids</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">A MERGE-based sink still has duplicates after restarts. What do you check first?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Key.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Whether the merge key is derived from the input or generated during processing (UUID, timestamp); generated keys change on replay.</p>
+    <h4>Why this works</h4><p>Lab: random-id duplicates 7 times.</p>
+    <h4>Alternatives</h4><p>Kafka coordinates as key.</p>
+    <h4>Common mistakes</h4><p>Blaming the engine.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Deterministic keys.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Exactly-Once%20Processing%20and%20Idempotency%3A%20question%20q5&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/exactly-once-idempotency/%0AItem%3A%20question%20q5%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q6" data-key="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#q6" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Conceptual</span>
+  <span class="cr-qtags">#2pc</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">When do records written by an exactly-once Flink Kafka sink become visible to read_committed consumers?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Checkpoint.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>When the checkpoint that includes them completes and the transaction is committed.</p>
+    <h4>Why this works</h4><p>Commit follows checkpoint.</p>
+    <h4>Alternatives</h4><p>at-least-once sink for lower latency.</p>
+    <h4>Common mistakes</h4><p>Expecting immediate visibility.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Visibility at checkpoint completion.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Exactly-Once%20Processing%20and%20Idempotency%3A%20question%20q6&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/exactly-once-idempotency/%0AItem%3A%20question%20q6%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q7" data-key="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#q7" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>SQL</span>
+  <span class="cr-qtags">#db</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Write the statements that load a row and advance the stored offset atomically.</p>
+  <details class="cr-hint"><summary>Hint</summary><p>One transaction.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <pre class="cr-sol-code"><code>BEGIN; INSERT INTO ledger ...; UPDATE consumer_offsets SET next_offset = ... WHERE topic = ... AND partition = ...; COMMIT;</code></pre><h4>Expected output</h4><pre class="cr-sol-code"><code>After any crash, the ledger and the stored offset agree; restart resumes at next_offset.</code></pre>
+    <h4>Why this works</h4><p>Atomic data and position.</p>
+    <h4>Alternatives</h4><p>Upsert by key.</p>
+    <h4>Common mistakes</h4><p>Committing Kafka offsets separately.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Same transaction.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#scenarios">Scenarios (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Exactly-Once%20Processing%20and%20Idempotency%3A%20question%20q7&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/exactly-once-idempotency/%0AItem%3A%20question%20q7%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q8" data-key="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#q8" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Scenario</span>
+  <span class="cr-qtags">#side-effects</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">A Flink job with exactly-once checkpoints calls an SMS API in a map function. Are messages sent once?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Replay.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>No. The map runs again on replay after a failure; the call is outside any transaction. Use an idempotency key with the API or a sink with deduplication.</p>
+    <h4>Why this works</h4><p>Engines guarantee state and sinks, not side effects.</p>
+    <h4>Alternatives</h4><p>Async sink with dedup store.</p>
+    <h4>Common mistakes</h4><p>Assuming the guarantee covers everything.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Side effects repeat.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Exactly-Once%20Processing%20and%20Idempotency%3A%20question%20q8&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/exactly-once-idempotency/%0AItem%3A%20question%20q8%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q9" data-key="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#q9" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Debugging</span>
+  <span class="cr-qtags">#recovery</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">A custom two-phase sink loses a batch after some crashes. Where is the bug likely?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Recovery.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>In recovery: it must commit the transaction recorded in the restored checkpoint (idempotently) rather than abort it.</p>
+    <h4>Why this works</h4><p>Crash between checkpoint and commit.</p>
+    <h4>Alternatives</h4><p>None.</p>
+    <h4>Common mistakes</h4><p>Aborting all pending transactions on start.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Recovery commits.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Exactly-Once%20Processing%20and%20Idempotency%3A%20question%20q9&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/exactly-once-idempotency/%0AItem%3A%20question%20q9%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q10" data-key="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#q10" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Configuration</span>
+  <span class="cr-qtags">#timeouts</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">How do you set transaction timeouts for an exactly-once Flink Kafka sink?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Outage length.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Producer transaction.timeout.ms above the checkpoint interval plus the longest expected recovery time, and within the broker&#x27;s transaction.max.timeout.ms (raise that if needed).</p>
+    <h4>Why this works</h4><p>Aborted transactions lose data.</p>
+    <h4>Alternatives</h4><p>At-least-once with idempotent readers.</p>
+    <h4>Common mistakes</h4><p>Defaults with long checkpoints.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Timeout outlives recovery.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#scenarios">Scenarios (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Exactly-Once%20Processing%20and%20Idempotency%3A%20question%20q10&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/exactly-once-idempotency/%0AItem%3A%20question%20q10%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q11" data-key="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#q11" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>PySpark</span>
+  <span class="cr-qtags">#delta</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">How do you make a Delta write inside foreachBatch idempotent without MERGE?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Writer options.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <pre class="cr-sol-code"><code>df.write.format(&quot;delta&quot;).option(&quot;txnAppId&quot;, query_name).option(&quot;txnVersion&quot;, batch_id).mode(&quot;append&quot;).save(path)</code></pre><h4>Expected output</h4><pre class="cr-sol-code"><code>A repeated batch_id for the same txnAppId is skipped by Delta.</code></pre>
+    <h4>Why this works</h4><p>Delta records the application ID and version.</p>
+    <h4>Alternatives</h4><p>MERGE by key.</p>
+    <h4>Common mistakes</h4><p>Changing txnAppId between runs.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">txnAppId and txnVersion.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/structured-streaming/">Spark Structured Streaming in production</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Exactly-Once%20Processing%20and%20Idempotency%3A%20question%20q11&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/exactly-once-idempotency/%0AItem%3A%20question%20q11%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q12" data-key="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#q12" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Coding</span>
+  <span class="cr-qtags">#coding</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Using pipeline.py, how many crash points of write-first with 3 records produce duplicates?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>crash_everywhere.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <pre class="cr-sol-code"><code>from pipeline import crash_everywhere; print(crash_everywhere(&quot;write-first&quot;, [&quot;a&quot;, &quot;b&quot;, &quot;c&quot;])[&quot;duplicates&quot;])</code></pre><h4>Expected output</h4><pre class="cr-sol-code"><code>3</code></pre>
+    <h4>Why this works</h4><p>One per record: after its write, before its commit.</p>
+    <h4>Alternatives</h4><p>None.</p>
+    <h4>Common mistakes</h4><p>Counting 6.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">One window per record.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Exactly-Once%20Processing%20and%20Idempotency%3A%20question%20q12&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/exactly-once-idempotency/%0AItem%3A%20question%20q12%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q13" data-key="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#q13" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Architecture design</span>
+  <span class="cr-qtags">#design</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Design exactly-once from Kafka through Flink into both Kafka and a PostgreSQL table.</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Two sinks.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Flink with exactly-once checkpoints; Kafka sink with transactions and read_committed readers; PostgreSQL sink with upserts by deterministic key (or an XA-capable exactly-once JDBC sink); timeouts sized to recovery; crash tests in CI.</p>
+    <h4>Why this works</h4><p>Each sink needs its own mechanism.</p>
+    <h4>Alternatives</h4><p>Write to Kafka only and load the database from it.</p>
+    <h4>Common mistakes</h4><p>One mechanism assumed to cover both.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Per-sink guarantees.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Exactly-Once%20Processing%20and%20Idempotency%3A%20question%20q13&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/exactly-once-idempotency/%0AItem%3A%20question%20q13%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q14" data-key="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#q14" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Technology selection</span>
+  <span class="cr-qtags">#choice</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Transactions or idempotent upserts for a lakehouse sink?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Latency and simplicity.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Idempotent upserts or the table format&#x27;s streaming sink usually: simpler, no long-open transactions; transactions where many outputs must commit together atomically.</p>
+    <h4>Why this works</h4><p>Operational cost.</p>
+    <h4>Alternatives</h4><p>Both.</p>
+    <h4>Common mistakes</h4><p>Transactions everywhere.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Prefer idempotency when it suffices.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Exactly-Once%20Processing%20and%20Idempotency%3A%20question%20q14&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/exactly-once-idempotency/%0AItem%3A%20question%20q14%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q15" data-key="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#q15" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Open-ended</span>
+  <span class="cr-qtags">#testing</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">How would you prove a production pipeline&#x27;s delivery guarantee?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Fault injection.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Identify every durable action, inject a crash after each in tests (as the lab does), compare outputs with a failure-free run; in staging, kill processes during load and reconcile with source counts; monitor duplicates and gaps in production.</p>
+    <h4>Why this works</h4><p>Claims need evidence.</p>
+    <h4>Alternatives</h4><p>Formal models for critical systems.</p>
+    <h4>Common mistakes</h4><p>Trusting configuration names.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Crash everywhere, compare.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/real-time-cdc/exactly-once-idempotency/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Exactly-Once%20Processing%20and%20Idempotency%3A%20question%20q15&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/exactly-once-idempotency/%0AItem%3A%20question%20q15%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li></ol></section><section id="mistakes" class="cr-s"><h2 class="display">Common mistakes</h2><div class="cr-mistakes"><div class="cr-mk"><h3>Generated IDs for idempotency</h3><dl><dt>Why it happens</dt><dd>Change on replay.</dd><dt>How to detect it</dt><dd>Duplicates with different IDs.</dd><dt>Do this instead</dt><dd>IDs from input.</dd><dt>Exception</dt><dd>None.</dd></dl></div><div class="cr-mk"><h3>Side effects in processing</h3><dl><dt>Why it happens</dt><dd>Repeat on replay.</dd><dt>How to detect it</dt><dd>Duplicate messages or calls.</dd><dt>Do this instead</dt><dd>Idempotency keys or dedup stores.</dd><dt>Exception</dt><dd>Accept and document residual risk.</dd></dl></div><div class="cr-mk"><h3>Aborting the checkpointed transaction on recovery</h3><dl><dt>Why it happens</dt><dd>Loses a batch.</dd><dt>How to detect it</dt><dd>Gaps after crashes.</dd><dt>Do this instead</dt><dd>Commit it idempotently.</dd><dt>Exception</dt><dd>None.</dd></dl></div><div class="cr-mk"><h3>Transaction timeouts shorter than recovery</h3><dl><dt>Why it happens</dt><dd>Broker aborts.</dd><dt>How to detect it</dt><dd>Abort errors on recovery.</dd><dt>Do this instead</dt><dd>Size timeouts to outages.</dd><dt>Exception</dt><dd>Long transactions delay readers.</dd></dl></div></div></section><section id="decision" class="cr-s"><h2 class="display">Decision guide</h2><p>Strategy by sink.</p><div class="cr-table"><table><thead><tr><th scope="col">Situation</th><th scope="col">Choose</th><th scope="col">Why</th></tr></thead><tbody><tr><td>Kafka</td><td><strong>Transactions + read_committed</strong></td><td>Atomic outputs.</td></tr><tr><td>Relational database</td><td><strong>Offsets in same transaction, or upsert by key</strong></td><td>Atomic or idempotent.</td></tr><tr><td>Lakehouse</td><td><strong>Table-format sink or MERGE / txnVersion</strong></td><td>Idempotent.</td></tr><tr><td>External API</td><td><strong>Idempotency keys or dedup store</strong></td><td>Bounded risk.</td></tr><tr><td>Loss-tolerant metrics</td><td><strong>At least once</strong></td><td>Simplicity.</td></tr></tbody></table></div></section>
+<section id="assessment" class="cr-s"><h2 class="display">Assessment</h2>
+  <p class="cr-note">Different from the practice questions. Answer all 6, then check: pass mark 4 of 6.
+  Your best score is saved in this browser.</p>
+  <form class="cr-assess" data-slug="courses/data-architecture/real-time-cdc/exactly-once-idempotency/" data-pass="4"><fieldset class="cr-aq" data-answer="3" data-topic="Ordering"><legend>1. Commit, then write gives:</legend><label><input type="radio" name="a0" value="0"> At least once</label><label><input type="radio" name="a0" value="1"> Exactly once</label><label><input type="radio" name="a0" value="2"> None</label><label><input type="radio" name="a0" value="3"> At most once</label><p class="cr-aq-ex" hidden>Crash between skips.</p></fieldset><fieldset class="cr-aq" data-answer="0" data-topic="Idempotency"><legend>2. Idempotent sinks need IDs that are:</legend><label><input type="radio" name="a1" value="0"> Derived from input</label><label><input type="radio" name="a1" value="1"> Random</label><label><input type="radio" name="a1" value="2"> Time-based</label><label><input type="radio" name="a1" value="3"> Sequential in the sink</label><p class="cr-aq-ex" hidden>Same on replay.</p></fieldset><fieldset class="cr-aq" data-answer="1" data-topic="2PC"><legend>3. A two-phase sink commits when:</legend><label><input type="radio" name="a2" value="0"> Each record arrives</label><label><input type="radio" name="a2" value="1"> The checkpoint completes</label><label><input type="radio" name="a2" value="2"> The job stops</label><label><input type="radio" name="a2" value="3"> Never</label><p class="cr-aq-ex" hidden>Commit follows checkpoint.</p></fieldset><fieldset class="cr-aq" data-answer="2" data-topic="Recovery"><legend>4. On recovery a two-phase sink must:</legend><label><input type="radio" name="a3" value="0"> Abort everything</label><label><input type="radio" name="a3" value="1"> Restart from zero</label><label><input type="radio" name="a3" value="2"> Commit the checkpointed transaction</label><label><input type="radio" name="a3" value="3"> Skip a batch</label><p class="cr-aq-ex" hidden>Otherwise losses.</p></fieldset><fieldset class="cr-aq" data-answer="3" data-topic="Side effects"><legend>5. Side effects in a map function are:</legend><label><input type="radio" name="a4" value="0"> Exactly once</label><label><input type="radio" name="a4" value="1"> Never run</label><label><input type="radio" name="a4" value="2"> Transactional</label><label><input type="radio" name="a4" value="3"> Repeated on replay</label><p class="cr-aq-ex" hidden>Not covered.</p></fieldset><fieldset class="cr-aq" data-answer="1" data-topic="Design"><legend>6. The weakest hop:</legend><label><input type="radio" name="a5" value="0"> Does not matter</label><label><input type="radio" name="a5" value="1"> Sets the end-to-end guarantee</label><label><input type="radio" name="a5" value="2"> Is always Kafka</label><label><input type="radio" name="a5" value="3"> Is the source</label><p class="cr-aq-ex" hidden>Guarantees compose.</p></fieldset>
+    <button type="submit" class="btn btn-rust">Check my answers</button>
+    <div class="cr-assess-out" aria-live="polite"></div>
+  </form>
+  <h3>Assignment</h3><p>Add a broker transaction timeout and a processing side effect to the model, show their effects in the crash-everywhere table, and write the per-hop guarantee statement for one of your pipelines.</p>
+  <h3>Scoring</h3><p>Quiz: one point each (6). Assignment: model 4, analysis 2, statement 4. Pass: 4 of 6 and 7 of 10.</p>
+</section>
+<section id="revision" class="cr-s"><h2 class="display">Revision notes</h2>
+  <div class="cr-cols"><div><h3>Key points</h3><ul class="cr-list"><li>Exactly once = effect once.</li><li>Replayable source + deterministic processing + idempotent or transactional sink.</li><li>Commit-first loses; write-first duplicates.</li><li>Deterministic IDs, never generated ones.</li><li>2PC: write, pre-commit, checkpoint, commit.</li><li>Recovery commits the checkpointed transaction.</li><li>Side effects are not covered.</li></ul>
+  <h3>Best practices</h3><ul class="cr-list"><li>Crash-everywhere tests.</li><li>Deterministic IDs.</li><li>Per-hop guarantees.</li><li>Size timeouts.</li></ul>
+  <h3>Interview talking points</h3><ul class="cr-list"><li>Replays are certain; effects are what we control.</li><li>Deterministic IDs make upserts idempotent.</li><li>Recovery commit is the subtle step of 2PC.</li></ul></div>
+  <div><h3>Terms</h3><dl class="cr-terms"><dt>Idempotent</dt><dd>Same result when repeated.</dd><dt>Two-phase commit</dt><dd>Prepare, then commit.</dd><dt>read_committed</dt><dd>Reader sees committed transactions only.</dd><dt>Effectively once</dt><dd>Effect appears once despite reprocessing.</dd><dt>Deterministic ID</dt><dd>ID computed from the input.</dd></dl></div></div>
+  <h3>Quick reference</h3>
+  <div class="cr-table"><table><thead><tr><th scope="col">Item</th><th scope="col">Value</th><th scope="col">Note</th></tr></thead><tbody>
+  <tr><td><code>enable.idempotence</code></td><td>true (default since 3.0)</td><td>Producer retry deduplication</td></tr><tr><td><code>transactional.id</code></td><td>unset</td><td>Enables Kafka transactions</td></tr><tr><td><code>isolation.level</code></td><td>read_uncommitted (default)</td><td>read_committed for EOS readers</td></tr><tr><td><code>transaction.timeout.ms</code></td><td>60000 (producer default)</td><td>Transaction lifetime</td></tr><tr><td><code>processing.guarantee</code></td><td>at_least_once (Kafka Streams default)</td><td>exactly_once_v2</td></tr></tbody></table></div>
+</section>
+<section id="references" class="cr-s"><h2 class="display">References</h2>
+  <ul class="cr-reflist"><li><a href="https://cwiki.apache.org/confluence/display/KAFKA/KIP-98+-+Exactly+Once+Delivery+and+Transactional+Messaging" rel="noopener" target="_blank">KIP-98: Exactly once delivery and transactional messaging</a><small>Kafka 0.11 onwards · Transactions and idempotence.</small></li><li><a href="https://nightlies.apache.org/flink/flink-docs-stable/docs/connectors/datastream/kafka/" rel="noopener" target="_blank">Apache Flink documentation: Kafka connector (fault tolerance and delivery guarantees)</a><small>stable · Exactly-once Kafka sink, transaction timeouts.</small></li><li><a href="https://spark.apache.org/docs/3.5.0/structured-streaming-programming-guide.html#fault-tolerance-semantics" rel="noopener" target="_blank">Apache Spark 3.5: Structured Streaming guide - fault tolerance semantics</a><small>Spark 3.5.0 · Replayable sources and idempotent sinks.</small></li><li><a href="https://docs.delta.io/latest/delta-streaming.html#idempotent-table-writes-in-foreachbatch" rel="noopener" target="_blank">Delta Lake documentation: Idempotent table writes in foreachBatch</a><small>current · txnAppId and txnVersion.</small></li><li><a href="https://kafka.apache.org/documentation/streams/developer-guide/config-streams.html#processing-guarantee" rel="noopener" target="_blank">Apache Kafka documentation: Kafka Streams processing guarantees</a><small>Kafka 4.x · exactly_once_v2.</small></li></ul>
+  <p class="cr-note">Versions: Kafka 3.x and 4.x transactions; Flink 1.20 and 2.x two-phase commit sinks; Spark 3.5 and Delta Lake idempotent writes. The lab is a pure-Python model tested with Python 3.10. Chapter version 1.0, last updated 2026-12-11, technically reviewed 2026-12-11.
+  <a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Exactly-Once%20Processing%20and%20Idempotency%3A%20chapter&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/real-time-cdc/exactly-once-idempotency/%0AItem%3A%20chapter%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p>
+</section>
+        <nav class="cr-pn" aria-label="Chapter navigation"><a href="courses/data-architecture/real-time-cdc/state-checkpoints-savepoints/"><small>Previous available chapter</small>State, Checkpoints and Savepoints</a><a class="cr-pn-next" href="courses/data-architecture/real-time-cdc/backpressure-dlq-replay/"><small>Next available chapter</small>Backpressure, Dead Letter Queues and Replay</a></nav>
+      </article>
+    </div>
+  </div>
+</main>
+<footer class="site-footer">
+  <div class="container">
+    <div class="grid">
+      <div>
+        <a class="brand" href="index.html"><span class="brand-name">MiTech<b>Shots</b></span><span class="brand-sub">Study guides</span></a>
+        <p>Free, practical study guides for data engineering, cloud, data science, generative AI and DevOps, with tested code and interview questions.</p>
+      </div>
+      <div><h4>Tracks</h4><ul><li><a href="data-engineering.html">Data Engineering</a></li><li><a href="advanced-data-engineering.html">Advanced Data Engineering</a></li><li><a href="cloud.html">Cloud Platforms</a></li><li><a href="data-science.html">Data Science &amp; ML</a></li><li><a href="gen-ai.html">Generative AI</a></li><li><a href="devops.html">DevOps</a></li><li><a href="interview-prep.html">Interview Prep</a></li></ul></div>
+      <div><h4>Popular guides</h4><ul><li><a href="SQL%20Interview%20Questions%20Reference.html">SQL Interview Questions</a></li><li><a href="Spark%20Databricks%20Reference.html">Spark &amp; Databricks</a></li><li><a href="Delta%20Lake%20Reference.html">Delta Lake</a></li><li><a href="Data%20Architect%20Reference.html">Enterprise Data Architect</a></li><li><a href="Generative%20AI%20Reference.html">Generative AI</a></li><li><a href="Kubernetes%20Reference.html">Kubernetes</a></li></ul></div>
+      <div><h4>Start here</h4><ul><li><a href="SQL%20Interview%20Questions%20Reference.html">SQL interview traps</a></li><li><a href="DE%20Interview%20Questions%20Reference.html">DE interview questions</a></li><li><a href="Data%20Modelling%20Reference.html">Data modelling</a></li><li><a href="dbt%20Reference.html">dbt on Databricks</a></li><li><a href="courses/">Courses</a></li><li><a href="roadmaps/">Learning roadmaps</a></li><li><a href="challenges/">Daily tech challenge</a></li><li><a href="certifications/">Certification preparation</a></li><li><a href="quizzes/">Quiz centre</a></li><li><a href="interview-prep.html#hub">Interview prep by category</a></li><li><a href="questions/sql/">SQL question bank</a></li><li><a href="practice/">Practice: quizzes and calculators</a></li></ul></div>
+    </div>
+    <div class="ft-products"><h4>Our products</h4><p><a href="https://www.miresumebuilder.com/?utm_source=mitechshots&utm_medium=referral&utm_campaign=resume_builder&utm_content=footer" target="_blank" rel="noopener">MiResumeBuilder</a> — Create professional resumes and check ATS compatibility.</p></div>
+    <small><span>© 2026 MiTechShots · <a href="privacy/">Privacy</a></span><span>Built for learners preparing for data and AI roles</span></small>
+  </div>
+</footer>
+<script src="assets/progress.js?v=87b7c9714d" defer></script>
+<script src="assets/site.js?v=87b7c9714d" defer></script>
+</body>
+</html>

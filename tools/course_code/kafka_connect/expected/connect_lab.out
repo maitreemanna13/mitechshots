@@ -1,0 +1,26 @@
+== 1. Is each change allowed? (against v1) ==
+change                                  BACKWARD   FORWARD      FULL
+add channel with default                      ok        ok        ok
+add merchant, no default                  REJECT        ok    REJECT
+remove currency (no default)                  ok    REJECT    REJECT
+amount double -> string                   REJECT    REJECT    REJECT
+amount int -> long (from an int v1)           ok    REJECT    REJECT
+
+why "remove currency" fails FORWARD:
+  new data, v1 reader: reader field 'currency' has no default and is missing from the data
+
+== 2. BACKWARD versus BACKWARD_TRANSITIVE ==
+BACKWARD             v3: ok
+BACKWARD_TRANSITIVE  v3: REJECT - v1 data, new reader: reader field 'channel' has no default and is missing from the data
+
+== 3. Wire format: magic byte, schema ID, payload ==
+first 5 bytes: 00 00 00 00 2a  -> schema ID 42
+plain JSON read by a registry deserialiser: unknown magic byte: not written by a schema-registry serialiser
+
+== 4. Sink connector: transforms and error handling ==
+errors.tolerance=none: task FAILED at offset 2: Expecting value: line 1 column 1 (char 0)
+errors.tolerance=all, no DLQ: 3 rows written, 2 records silently dropped
+errors.tolerance=all with DLQ: 3 rows written, 2 in the DLQ
+  DLQ offset 2: JSONDecodeError  'not json'
+  DLQ offset 4: ValueError  '[1, 2]'
+first row: {'payment_id': 'p1', 'amount': 20.0, 'card': '', 'channel': 'pos', 'pipeline': 'payments-v1'}

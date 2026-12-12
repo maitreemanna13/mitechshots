@@ -34,6 +34,65 @@ LABS = {
     'temporal': [(['temporal_lab.py'], 'temporal_lab', False), (['-m', 'unittest', 'test_temporal.py'], None, False)],
     'mdm': [(['mdm_lab.py'], 'mdm_lab', False), (['-m', 'unittest', 'test_mdm.py'], None, False)],
     'bank_case': [(['bank_model.py'], 'bank_model', False), (['-m', 'unittest', 'test_bank_model.py'], None, False)],
+    'spark_exec': [(['exec_lab.py'], 'exec_lab', True), (['-m', 'unittest', 'test_exec.py'], None, True)],
+    'spark_plans': [(['plans_lab.py'], 'plans_lab', True), (['-m', 'unittest', 'test_plans_lab.py'], None, True)],
+    'spark_shuffle': [(['shuffle_lab.py'], 'shuffle_lab', True), (['-m', 'unittest', 'test_shuffle_lab.py'], None, True)],
+    'spark_joins': [(['joins_lab.py'], 'joins_lab', True), (['-m', 'unittest', 'test_joins_lab.py'], None, True)],
+    'spark_aqe': [(['aqe_lab.py'], 'aqe_lab', True), (['-m', 'unittest', 'test_aqe_lab.py'], None, True)],
+    'spark_memory': [(['memory_lab.py'], 'memory_lab', True), (['-m', 'unittest', 'test_memory_lab.py'], None, True)],
+    'spark_files': [(['files_lab.py'], 'files_lab', True), (['-m', 'unittest', 'test_files_lab.py'], None, True)],
+    'spark_sizing': [(['sizing.py'], 'sizing', False), (['-m', 'unittest', 'test_sizing.py'], None, False)],
+    'spark_ui': [(['diagnose_lab.py'], 'diagnose_lab', True), (['-m', 'unittest', 'test_diagnose_lab.py'], None, True)],
+    'spark_failures': [(['failures_lab.py'], 'failures_lab', True), (['-m', 'unittest', 'test_failures_lab.py'], None, True)],
+    'spark_benchmark': [(['benchmark_lab.py'], 'benchmark_lab', True), (['-m', 'unittest', 'test_benchmark_lab.py'], None, True)],
+    'spark_case': [(['case_lab.py'], 'case_lab', True), (['-m', 'unittest', 'test_case_lab.py'], None, True)],
+    'kafka_internals': [(['log_lab.py'], 'log_lab', False), (['-m', 'unittest', 'test_kafka_model.py'], None, False)],
+    'kafka_consumers': [(['group_lab.py'], 'group_lab', False), (['-m', 'unittest', 'test_group_model.py'], None, False)],
+    'kafka_connect': [(['connect_lab.py'], 'connect_lab', False), (['-m', 'unittest', 'test_connect.py'], None, False)],
+    'cdc_apply': [(['cdc_lab.py'], 'cdc_lab', False), (['-m', 'unittest', 'test_cdc.py'], None, False)],
+    'spark_streaming': [(['stream_lab.py'], 'stream_lab', True), (['-m', 'unittest', 'test_stream_lab.py'], None, True)],
+    'flink_model': [(['flink_lab.py'], 'flink_lab', False), (['-m', 'unittest', 'test_flink_model.py'], None, False)],
+    'spark_watermarks': [(['watermark_lab.py'], 'watermark_lab', True), (['-m', 'unittest', 'test_windows.py'], None, False)],
+    'stream_state': [(['state_lab.py'], 'state_lab', False), (['-m', 'unittest', 'test_checkpoint_model.py'], None, False)],
+    'exactly_once': [(['eo_lab.py'], 'eo_lab', False), (['-m', 'unittest', 'test_pipeline.py'], None, False)],
+    'backpressure_dlq': [(['bp_lab.py'], 'bp_lab', False), (['-m', 'unittest', 'test_sim.py'], None, False)],
+    'spark_joins_stream': [(['join_lab.py'], 'join_lab', True), (['-m', 'unittest', 'test_reference.py'], None, False)],
+    'processing_models': [(['spark_modes.py'], 'spark_modes', True), (['models_lab.py'], 'models_lab', False),
+                          (['-m', 'unittest', 'test_models.py'], None, False)],
+    'local_stack': [(['stack_lab.py'], 'stack_lab', False), (['-m', 'unittest', 'test_pipeline.py'], None, False)],
+    'txn_monitoring': [(['monitor_lab.py'], 'monitor_lab', False), (['-m', 'unittest', 'test_monitor.py'], None, False)],
+    'lakehouse_basics': [(['lake_lab.py'], 'lake_lab', True)],
+    'delta_log': [(['log_lab.py'], 'log_lab', False), (['real_log.py'], 'real_log', True),
+                  (['-m', 'unittest', 'test_deltalog.py'], None, False)],
+    'table_formats': [(['rowlevel_lab.py'], 'rowlevel_lab', False), (['iceberg_lab.py'], 'iceberg_lab', True),
+                      (['-m', 'unittest', 'test_rowlevel.py'], None, False)],
+    'delta_schema': [(['schema_lab.py'], 'schema_lab', True)],
+    'delta_merge': [(['merge_lab.py'], 'merge_lab', True)],
+    'delta_maintenance': [(['maint_lab.py'], 'maint_lab', True)],
+    'compute_model': [(['compute_lab.py'], 'compute_lab', False), (['-m', 'unittest', 'test_compute.py'], None, False)],
+    'autoloader_model': [(['autoloader_lab.py'], 'autoloader_lab', False),
+                         (['-m', 'unittest', 'test_autoloader.py'], None, False)],
+    'uc_model': [(['uc_lab.py'], 'uc_lab', False), (['-m', 'unittest', 'test_catalog.py'], None, False)],
+    'ops_model': [(['ops_lab.py'], 'ops_lab', False), (['-m', 'unittest', 'test_ops.py'], None, False)],
+    'billing_model': [(['billing_lab.py'], 'billing_lab', False), (['-m', 'unittest', 'test_billing.py'], None, False)],
+    'platform_decision': [(['decision_lab.py'], 'decision_lab', False),
+                          (['-m', 'unittest', 'test_decision.py'], None, False)],
+    'hadoop_migration': [(['migrate_lab.py'], 'migrate_lab', True)],
+    'lakehouse_pipeline': [(['ingest_lab.py'], 'ingest_lab', True), (['nightly_lab.py'], 'nightly_lab', True),
+                           (['governed_lab.py'], 'governed_lab', True), (['usage_lab.py'], 'usage_lab', True),
+                           (['-m', 'unittest', 'test_pipeline.py'], None, True)],
+    'estate_review': [(['review_lab.py'], 'review_lab', False), (['-m', 'unittest', 'test_estate.py'], None, False)],
+    'nfr_checks': [(['nfr_lab.py'], 'nfr_lab', False), (['-m', 'unittest', 'test_nfr.py'], None, False)],
+    'capability_map': [(['capability_lab.py'], 'capability_lab', False), (['-m', 'unittest', 'test_capability.py'], None, False)],
+    'architecture_states': [(['states_lab.py'], 'states_lab', False), (['-m', 'unittest', 'test_arch.py'], None, False)],
+    'arch_principles': [(['principles_lab.py'], 'principles_lab', False), (['-m', 'unittest', 'test_principles.py'], None, False)],
+    'decision_records': [(['adr_lab.py'], 'adr_lab', False), (['-m', 'unittest', 'test_adr.py'], None, False)],
+    'build_buy': [(['buy_lab.py'], 'buy_lab', False), (['-m', 'unittest', 'test_buy.py'], None, False)],
+    'living_docs': [(['docs_lab.py'], 'docs_lab', False), (['-m', 'unittest', 'test_docs.py'], None, False)],
+    'risk_review': [(['risk_lab.py'], 'risk_lab', False), (['-m', 'unittest', 'test_risk.py'], None, False)],
+    'quality_attributes': [(['quality_lab.py'], 'quality_lab', False), (['-m', 'unittest', 'test_quality.py'], None, False)],
+    'standards_check': [(['standards_lab.py'], 'standards_lab', False), (['-m', 'unittest', 'test_standards.py'], None, False)],
+    'greenfield_platform': [(['greenfield_lab.py'], 'greenfield_lab', False), (['-m', 'unittest', 'test_greenfield.py'], None, False)],
     'de_agent': [(['run_demo.py'], 'run_demo', False), (['-m', 'unittest', 'test_agent.py'], None, False)],
 }
 
@@ -50,7 +109,7 @@ def main(update: bool) -> int:
                 print(f'SKIP  {label} (PySpark is not installed)')
                 skipped += 1
                 continue
-            env = dict(os.environ, PYSPARK_PYTHON=sys.executable, PYTHONIOENCODING='utf-8')
+            env = dict(os.environ, PYSPARK_PYTHON=sys.executable, PYTHONIOENCODING='utf-8', PYTHONUNBUFFERED='1')
             p = subprocess.run([sys.executable] + args, cwd=folder, capture_output=True, text=True,
                                encoding='utf-8', env=env, timeout=900)
             if p.returncode != 0:
@@ -62,7 +121,9 @@ def main(update: bool) -> int:
                 continue
             out = p.stdout.replace('\r\n', '\n')
             # PySpark's shutdown on Windows prints taskkill confirmations to stdout; they are not lab output
-            out = ''.join(l for l in out.splitlines(True) if not l.startswith('SUCCESS: The process with PID'))
+            # spark.jars.packages makes Ivy print its settings path (a local path) to stdout; also not lab output
+            out = ''.join(l for l in out.splitlines(True)
+                          if not l.startswith(('SUCCESS: The process with PID', ':: loading settings ::')))
             path = os.path.join(folder, 'expected', name + '.out')
             if update or not os.path.exists(path):
                 open(path, 'w', encoding='utf-8', newline='\n').write(out)

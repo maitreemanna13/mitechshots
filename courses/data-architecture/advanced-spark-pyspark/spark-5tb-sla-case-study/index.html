@@ -1,0 +1,765 @@
+<!doctype html>
+<html lang="en">
+<head>
+<base href="/">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Case Study: A 5 TB Pipeline That Misses Its SLA · MiTechShots</title>
+<meta name="description" content="A capstone: diagnose and fix a slow PySpark pipeline step by step, pruning, built-ins, broadcast and output sizing, proving each step keeps the same output.">
+<meta name="theme-color" content="#f6ede1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=Fraunces:opsz,wght,SOFT@9..144,600..800,0..100&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/site.css?v=87b7c9714d">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23a9471f'/%3E%3Ctext x='16' y='23' font-family='Georgia' font-weight='700' font-size='19' fill='%23f6ede1' text-anchor='middle'%3EM%3C/text%3E%3C/svg%3E">
+<link rel="canonical" href="https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="MiTechShots">
+<meta property="og:title" content="Case Study: A 5 TB Pipeline That Misses Its SLA · MiTechShots">
+<meta property="og:description" content="A capstone: diagnose and fix a slow PySpark pipeline step by step, pruning, built-ins, broadcast and output sizing, proving each step keeps the same output.">
+<meta property="og:url" content="https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/">
+<meta property="og:locale" content="en_GB">
+<meta property="og:image" content="https://mitechshots.com/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="MiTechShots: data engineering, cloud and AI study guides and interview practice">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Case Study: A 5 TB Pipeline That Misses Its SLA · MiTechShots">
+<meta name="twitter:description" content="A capstone: diagnose and fix a slow PySpark pipeline step by step, pruning, built-ins, broadcast and output sizing, proving each step keeps the same output.">
+<meta name="twitter:image" content="https://mitechshots.com/assets/og-image.png">
+<meta name="twitter:image:alt" content="MiTechShots: data engineering, cloud and AI study guides and interview practice">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Case Study: A 5 TB Pipeline That Misses Its SLA", "description": "A capstone: diagnose and fix a slow PySpark pipeline step by step, pruning, built-ins, broadcast and output sizing, proving each step keeps the same output.", "url": "https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/", "mainEntityOfPage": "https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/", "inLanguage": "en", "datePublished": "2026-12-11", "dateModified": "2026-12-11", "proficiencyLevel": "Expert / Architect", "author": {"@type": "Organization", "name": "MiTechShots", "url": "https://mitechshots.com/"}, "publisher": {"@type": "Organization", "name": "MiTechShots", "url": "https://mitechshots.com/"}, "isPartOf": {"@type": "Course", "name": "Data Architecture, Advanced Data Engineering & Agentic AI Masterclass", "url": "https://mitechshots.com/courses/data-architecture/"}}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://mitechshots.com/"}, {"@type": "ListItem", "position": 2, "name": "Courses", "item": "https://mitechshots.com/courses/"}, {"@type": "ListItem", "position": 3, "name": "Data Architecture Masterclass", "item": "https://mitechshots.com/courses/data-architecture/"}, {"@type": "ListItem", "position": 4, "name": "Advanced Apache Spark and PySpark", "item": "https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/"}, {"@type": "ListItem", "position": 5, "name": "Case Study: A 5 TB Pipeline That Misses Its SLA", "item": "https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/"}]}</script>
+<meta name="robots" content="noindex">
+<script>window.goatcounter = { endpoint: "https://mitechshots.goatcounter.com/count" };</script>
+<script async src="https://gc.zgo.at/count.js"></script>
+<script>window.MT_AUTH = {"key": "pk_test_aHVtb3JvdXMtamVubmV0LTI5MTEuY2xlcmsuYWNjb3VudHMuZGV2JA", "free": 0};</script><script src="assets/auth.js?v=87b7c9714d" defer></script>
+</head>
+<body data-track="de" class="cr-page" data-chapter="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/" data-title="Case Study: A 5 TB Pipeline That Misses Its SLA">
+<a class="skip" href="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/#main">Skip to content</a>
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="index.html" aria-label="MiTechShots home"><span class="brand-name">MiTech<b>Shots</b></span><span class="brand-sub">Study guides</span></a>
+    <nav class="mn" id="site-nav" aria-label="Main"><ul class="mn-list"><li class="mn-item" data-sec="learn"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-learn">Learn<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-learn"><ul><li><a href="data-engineering.html">Data Engineering<small>Pipelines, Spark, streaming, lakehouses and warehouses</small></a></li><li><a href="advanced-data-engineering.html">Advanced Data Engineering<small>A complete programme: SQL to GenAI, with tested examples</small></a></li><li><a href="cloud.html">Cloud Platforms<small>AWS and Azure services for data teams</small></a></li><li><a href="data-science.html">Data Science &amp; ML<small>Python, machine learning and deep learning</small></a></li><li><a href="gen-ai.html">Generative AI<small>LLMs, prompting, RAG and AI engineering</small></a></li><li><a href="devops.html">DevOps<small>Git, CI/CD, containers and Kubernetes</small></a></li></ul><a class="mn-all" href="index.html#tracks">All learning tracks <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="courses"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-courses">Courses<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-courses"><ul><li><a href="courses/data-architecture/">Data Architecture, Advanced DE and Agentic AI Masterclass<small>Learn to engineer, think like an architect, build with AI</small></a></li><li><a href="courses/data-architecture/learning-paths/">Learning paths<small>Five role-based paths and a diagnostic</small></a></li><li><a href="courses/data-architecture/practice/">Course practice questions<small>Filter by level, format and topic</small></a></li><li><a href="courses/data-architecture/projects/">Capstone projects<small>Six end-to-end projects</small></a></li><li><a href="courses/data-architecture/progress/">My course progress<small>Saved in this browser</small></a></li></ul><a class="mn-all" href="courses/">All courses <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="roadmaps"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-roadmaps">Roadmaps<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-roadmaps"><ul><li><a href="roadmaps/data-engineer/">Data Engineer</a></li><li><a href="roadmaps/senior-data-engineer/">Senior Data Engineer</a></li><li><a href="roadmaps/lead-data-engineer/">Lead Data Engineer</a></li><li><a href="roadmaps/data-architect/">Data Architect</a></li><li><a href="roadmaps/data-engineering-manager/">Data Engineering Manager</a></li><li><a href="roadmaps/cloud-data-engineer/">Cloud Data Engineer</a></li><li><a href="roadmaps/generative-ai-engineer/">Generative AI Engineer</a></li></ul><a class="mn-all" href="roadmaps/">All 12 roadmaps <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="practice"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-practice">Practice<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-practice"><ul><li><a href="practice/sql-exercises/">SQL playground<small>Write real SQL in the browser, checked against expected results</small></a></li><li><a href="practice/python/exercises/">Python exercises<small>Write functions, run them in the browser against test cases</small></a></li><li><a href="challenges/#archive">Production challenges<small>Debug and design problems from real pipelines</small></a></li><li><a href="challenges/">Daily tech challenge<small>A new problem every day, the same for everyone</small></a></li><li><a href="practice/spark-cluster-sizing/">Spark cluster calculator<small>Size executors and workers from data volume</small></a></li></ul><a class="mn-all" href="practice/">All practice <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="quizzes"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-quizzes">Quizzes<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-quizzes"><ul><li><a href="quizzes/sql/">SQL</a></li><li><a href="quizzes/python/">Python</a></li><li><a href="quizzes/pyspark/">PySpark</a></li><li><a href="quizzes/databricks/">Databricks</a></li><li><a href="quizzes/aws/">AWS</a></li><li><a href="quizzes/kafka/">Kafka</a></li><li><a href="quizzes/airflow/">Airflow</a></li><li><a href="quizzes/data-architecture/">Data architecture</a></li><li><a href="quizzes/generative-ai/">Generative AI</a></li><li><a href="quizzes/mixed/">Mixed technical quiz</a></li></ul><a class="mn-all" href="quizzes/">Quiz centre <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="certifications"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-certifications">Certifications<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-certifications"><ul><li><a href="certifications/aws-solutions-architect-associate/">AWS Solutions Architect Associate<small>SAA-C03</small></a></li><li><a href="certifications/aws-solutions-architect-professional/">AWS Solutions Architect Professional<small>SAP-C03</small></a></li><li><a href="certifications/databricks-data-engineer-associate/">Databricks Data Engineer Associate</a></li><li><a href="certifications/databricks-data-engineer-professional/">Databricks Data Engineer Professional</a></li></ul><a class="mn-all" href="certifications/">Certification centre <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="interview"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-interview">Interview Prep<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-interview"><ul><li><a href="interview-prep.html#technology">By technology</a></li><li><a href="interview-prep.html#roles">By role</a></li><li><a href="interview-prep.html#scenarios">Scenario-based questions</a></li><li><a href="interview-prep.html#troubleshooting">Production troubleshooting</a></li><li><a href="interview-prep.html#design">Architecture and system design</a></li><li><a href="interview-prep.html#mock">Mock interviews</a></li></ul><a class="mn-all" href="interview-prep.html">Interview prep home <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item mn-mob" data-sec="me"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-me">My learning<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-me"><ul><li><a href="my-learning.html">My dashboard</a></li><li><a href="my-learning.html#progress">My learning progress</a></li><li><a href="my-learning.html#bookmarks">My bookmarks</a></li><li><a href="my-learning.html#quizzes">My quiz results</a></li><li><a href="my-learning.html#certifications">My certifications</a></li></ul></div></li></ul></nav>
+    <a class="mn-search" href="index.html#search" aria-label="Search the site" title="Search"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></a><div class="mn-item mn-prof"><button type="button" class="mn-top my-link" aria-expanded="false" aria-controls="mn-profile" aria-label="My learning menu"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/><path d="M9 7h6"/></svg><span>My learning</span><svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-right" id="mn-profile"><ul><li><a href="my-learning.html">My dashboard</a></li><li><a href="my-learning.html#progress">My learning progress</a></li><li><a href="my-learning.html#bookmarks">My bookmarks</a></li><li><a href="my-learning.html#quizzes">My quiz results</a></li><li><a href="my-learning.html#certifications">My certifications</a></li></ul><p class="mn-note">Saved in this browser. Sign in is optional.</p></div></div><button type="button" class="menu-btn mn-burger" aria-expanded="false" aria-controls="site-nav" aria-label="Menu"><svg class="icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+    <div id="mt-user"></div>
+  </div>
+</header>
+
+<main id="main" class="cr cr-chapter">
+  <div class="container">
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="index.html">Home</a><span aria-hidden="true">/</span><a href="courses/">Courses</a><span aria-hidden="true">/</span><a href="courses/data-architecture/">Data Architecture Masterclass</a><span aria-hidden="true">/</span><a href="courses/data-architecture/advanced-spark-pyspark/">Module 2</a></nav>
+    <div class="cr-layout">
+      <aside class="cr-toc" aria-label="On this page"><p class="cr-toc-h">On this page</p><ol><li><a href="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/#overview">Overview</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/#concepts">Concepts</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/#diagrams">Diagrams</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/#lab">Hands-on lab</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/#scenarios">Scenarios</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/#practice">Practice questions</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/#mistakes">Common mistakes</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/#decision">Decision guide</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/#assessment">Assessment</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/#revision">Revision notes</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/#references">References</a></li></ol></aside>
+      <article class="cr-art">
+        <span class="kicker">Module 2 · Advanced Apache Spark and PySpark</span>
+        <h1 class="display cr-h1">Case Study: A 5 TB Pipeline That Misses Its SLA</h1>
+        <p class="cr-meta"><span class="cr-lv cr-lv-E">Expert / Architect</span><span>About 15 min read</span><span>Lab about 75 min</span>
+        <span>3 scenarios</span><span>15 questions</span><span>Updated 2026-12-11</span></p>
+        <p class="cr-banner" role="note"><strong>In technical review.</strong> This chapter is complete and being reviewed before publication. It is not listed in search engines yet.</p>
+        <div class="cr-actions"><button type="button" class="cr-b" id="cr-complete" aria-pressed="false">Mark chapter complete</button>
+        <button type="button" class="cr-b" id="cr-bookmark" aria-pressed="false">Bookmark chapter</button>
+        <a class="cr-b" href="courses/data-architecture/progress/">My progress</a></div>
+        
+<section id="overview" class="cr-s"><h2 class="display">Overview</h2>
+  <p>Real performance problems rarely have one cause. A pipeline that misses its SLA usually combines several: it reads more than it needs, pushes rows through Python, shuffles a skewed join and writes thousands of small files. Fixing them in the wrong order, or several at once, hides which change helped and risks changing the results.</p><p>This capstone follows one fictional pipeline from the incident to a fixed version. The lab runs a scaled-down copy, applies four fixes one at a time, and measures the work after each, with an unchanged output checksum at every step.</p>
+  <div class="cr-cols">
+    <div><h3>You will be able to</h3><ul class="cr-list"><li>Investigate a missed SLA from evidence instead of guesses.</li><li>Order fixes by expected effect and risk.</li><li>Apply one change at a time and measure each.</li><li>Prove every change leaves the output unchanged.</li><li>Present the investigation as a short engineering report.</li></ul></div>
+    <div><h3>Prerequisites</h3><ul class="cr-list"><li>The earlier chapters of this module, especially joins, skew, files, UI diagnosis and benchmarking.</li></ul>
+         <h3>Useful for</h3><p>Lead Data Engineer, Senior Data Engineer, Data Platform Engineer</p>
+         <h3>What you take away</h3><ul class="cr-list"><li>A step-by-step, measured fix of a realistic pipeline.</li><li>An investigation and fix order you can reuse.</li><li>A report template for performance work.</li></ul></div>
+  </div>
+</section><section id="concepts" class="cr-s"><h2 class="display">Concepts</h2><p class="cr-note">Four depths: read as far as you need, or jump to your level.</p><div class="cr-depth" id="concepts-simple"><h3>Simple explanation</h3>
+<p><strong>The situation (fictional).</strong> A payments company produces a daily report: revenue by merchant
+category and amount band for the last 7 days of card transactions. The transaction table holds about 5 TB over
+recent months, partitioned by day. The report must be ready by 06:00; it now finishes after 09:00 most days.</p>
+<p><strong>The pipeline</strong>, written when data was small:</p>
+<ul>
+<li>filters the 7-day window with a Python UDF;</li>
+<li>computes the amount band with another Python UDF;</li>
+<li>joins every transaction to the merchant table with the default sort-merge join, where one marketplace merchant
+has 30% of all transactions;</li>
+<li>repartitions the small result into hundreds of partitions before writing.</li>
+</ul></div><div class="cr-depth" id="concepts-intermediate"><h3>Intermediate</h3>
+<p><strong>Investigation, from the Spark UI and event logs</strong> (the method of the UI chapter):</p>
+<ol>
+<li>The scan stage reads every day partition, not seven: the date filter is not pruning.</li>
+<li>BatchEvalPython appears twice in the SQL plan: rows are serialised to Python for both UDFs.</li>
+<li>The join's reduce stage has one task reading thousands of times the median records: skew on the marketplace
+merchant.</li>
+<li>The output folder holds hundreds of tiny files that slow every reader of the report table.</li>
+</ol>
+<p><strong>Fix order:</strong> read less first (largest, safest), then remove Python, then fix the join shape, then
+fix the output. Each fix is applied alone and measured.</p></div><div class="cr-depth" id="concepts-advanced"><h3>Advanced</h3>
+<p><strong>Measured on the scaled-down copy</strong> (100,000 transactions over 20 days, 2,000 merchants, 48
+shuffle partitions):</p>
+<ul>
+<li><strong>v0 original:</strong> 20 partitions read, 135,000 rows sent to Python, 37,813 rows shuffled, busiest
+task reads 10,881 records, 30 output files.</li>
+<li><strong>v1 prune</strong> (built-in date filter): 7 partitions read; rows to Python fall to 35,000.</li>
+<li><strong>v2 built-ins</strong> (band with when/otherwise): 0 rows to Python.</li>
+<li><strong>v3 broadcast</strong> (broadcast the 2,000-row merchant table): rows shuffled 78; busiest task 4 records:
+the skewed join shuffle is gone.</li>
+<li><strong>v4 output</strong> (2 output partitions): 2 files instead of 30.</li>
+</ul>
+<p>Every step writes the same 39 rows with the same checksum.</p>
+<p><strong>Things that did not need fixing.</strong> The merchant table has eight columns, six of them wide, but the
+plan's ReadSchema shows Spark already reads only <code>merchant_id</code> and <code>category</code>: column pruning
+did that automatically. Checking the plan before "optimising" avoids wasted work.</p>
+<p><strong>At full scale</strong> the same changes act on terabytes: reading 7 of many day partitions, no Python
+serialisation, no shuffle of the transaction side of the join, and a sensible number of output files. Expected
+timings must still be confirmed by a scale test, as the benchmarking chapter explains; the work reductions are what
+the small copy proves.</p></div><div class="cr-depth" id="concepts-architect"><h3>Architect perspective</h3>
+<p><strong>Beyond the fix:</strong></p>
+<ul>
+<li><strong>Guardrails:</strong> automated event-log checks after each run (partitions read, Python rows, skew
+ratio, output files) alert before the SLA slips again.</li>
+<li><strong>Coding standards:</strong> no Python UDFs where built-in functions exist; date filters written against
+partition columns; broadcast decisions documented with size assumptions.</li>
+<li><strong>Data design:</strong> the marketplace merchant is a known hot key; downstream models that join on
+merchant should plan for it (broadcast the dimension, or isolate the key).</li>
+<li><strong>Capacity:</strong> after the fixes, re-measure the rate and resize the cluster with the sizing
+calculator; without that, the saving does not reach the bill.</li>
+<li><strong>Change management:</strong> each fix shipped separately with its measurements and equality check, so a
+regression can be traced to one change.</li>
+</ul></div></section><section id="diagrams" class="cr-s"><h2 class="display">Diagrams</h2><figure class="cr-fig" id="diagram-case-pipeline"><div class="cr-svg"><svg viewBox="0 0 640 200" role="img" aria-labelledby="cp-t cp-d" class="dg">
+<title id="cp-t">Original pipeline problems</title>
+<desc id="cp-d">Scan all day partitions because of a UDF date filter; Python UDF for the band; sort-merge join skewed by a marketplace merchant; repartition into many small output files.</desc>
+<g class="dg-warn"><rect x="10" y="40" width="140" height="60" rx="4"/><rect x="170" y="40" width="140" height="60" rx="4"/><rect x="330" y="40" width="140" height="60" rx="4"/><rect x="490" y="40" width="140" height="60" rx="4"/></g>
+<g class="dg-txt"><text x="20" y="64">scan all days</text><text x="180" y="64">Python UDFs</text><text x="340" y="64">skewed SMJ</text><text x="500" y="64">many tiny files</text></g>
+<g class="dg-mut"><text x="20" y="84">UDF date filter</text><text x="180" y="84">rows to Python</text><text x="340" y="84">hot merchant</text><text x="500" y="84">over-partitioned</text></g>
+<g class="dg-line"><line x1="150" y1="70" x2="170" y2="70"/><line x1="310" y1="70" x2="330" y2="70"/><line x1="470" y1="70" x2="490" y2="70"/></g>
+<g class="dg-mut"><text x="20" y="130">partitions read</text><text x="180" y="130">BatchEvalPython</text><text x="340" y="130">busiest vs median</text><text x="500" y="130">files written</text></g>
+<text class="dg-mut" x="10" y="180">Bottom row: the metric that reveals each problem.</text>
+</svg></div><figcaption><strong>The original pipeline and its four problems.</strong> Each problem shows up as a specific metric in the Spark UI or event log.</figcaption></figure><figure class="cr-fig" id="diagram-case-steps"><div class="cr-svg"><svg viewBox="0 0 640 230" role="img" aria-labelledby="cs-t cs-d" class="dg">
+<title id="cs-t">Measured work per step</title>
+<desc id="cs-d">v0: 20 partitions, 135000 rows to Python, 37813 shuffled, busiest task 10881, 30 files. v1: 7 partitions, 35000 to Python. v2: 0 to Python. v3: 78 shuffled, busiest task 4. v4: 2 files.</desc>
+<g class="dg-txt"><text x="20" y="28">step</text><text x="140" y="28">partitions</text><text x="240" y="28">to Python</text><text x="350" y="28">shuffled</text><text x="450" y="28">busiest</text><text x="550" y="28">files</text></g>
+<g class="dg-mut"><text x="20" y="60">v0 original</text><text x="20" y="95">v1 prune</text><text x="20" y="130">v2 built-ins</text><text x="20" y="165">v3 broadcast</text><text x="20" y="200">v4 output</text></g>
+<g class="dg-warn"><rect x="135" y="44" width="80" height="24" rx="3"/><rect x="235" y="44" width="90" height="24" rx="3"/><rect x="345" y="44" width="80" height="24" rx="3"/><rect x="445" y="44" width="80" height="24" rx="3"/><rect x="545" y="44" width="60" height="24" rx="3"/></g>
+<g class="dg-txt"><text x="145" y="61">20</text><text x="245" y="61">135,000</text><text x="355" y="61">37,813</text><text x="455" y="61">10,881</text><text x="555" y="61">30</text></g>
+<g class="dg-acc"><rect x="135" y="79" width="80" height="24" rx="3"/><rect x="235" y="114" width="90" height="24" rx="3"/><rect x="345" y="149" width="80" height="24" rx="3"/><rect x="445" y="149" width="80" height="24" rx="3"/><rect x="545" y="184" width="60" height="24" rx="3"/></g>
+<g class="dg-txt"><text x="145" y="96">7</text><text x="245" y="96">35,000</text><text x="245" y="131">0</text><text x="355" y="166">78</text><text x="455" y="166">4</text><text x="555" y="201">2</text></g>
+</svg></div><figcaption><strong>Work after each fix, from the lab.</strong> One change per step; the output checksum is identical at every step.</figcaption></figure><figure class="cr-fig" id="diagram-case-method"><div class="cr-svg"><svg viewBox="0 0 640 170" role="img" aria-labelledby="cm-t cm-d" class="dg">
+<title id="cm-t">Investigation method</title>
+<desc id="cm-d">Collect evidence from UI and event logs, rank fixes by effect and risk, apply one change, measure work and check equality, repeat, then resize capacity and add guardrails.</desc>
+<g class="dg-box"><rect x="10" y="50" width="110" height="56" rx="4"/><rect x="135" y="50" width="110" height="56" rx="4"/><rect x="260" y="50" width="110" height="56" rx="4"/><rect x="385" y="50" width="110" height="56" rx="4"/></g>
+<rect class="dg-acc" x="510" y="50" width="120" height="56" rx="4"/>
+<g class="dg-txt"><text x="20" y="74">evidence</text><text x="145" y="74">rank fixes</text><text x="270" y="74">one change</text><text x="395" y="74">measure +</text><text x="520" y="74">resize and</text></g>
+<g class="dg-mut"><text x="20" y="92">UI, event logs</text><text x="145" y="92">effect, risk</text><text x="270" y="92">at a time</text><text x="395" y="92">equality check</text><text x="520" y="92">add guardrails</text></g>
+<g class="dg-line"><line x1="120" y1="78" x2="135" y2="78"/><line x1="245" y1="78" x2="260" y2="78"/><line x1="370" y1="78" x2="385" y2="78"/><line x1="495" y1="78" x2="510" y2="78"/>
+<polyline points="440,106 440,140 315,140 315,106" fill="none"/></g>
+<text class="dg-mut" x="330" y="160">repeat</text>
+</svg></div><figcaption><strong>The investigation method.</strong> Evidence, ranked fixes, one change at a time, equality checks, then capacity.</figcaption></figure></section>
+<section id="lab" class="cr-s"><h2 class="display">Hands-on lab</h2>
+  <p class="cr-lab-meta"><span>About 75 minutes</span><span>Apache Spark 3.5. Lab tested with PySpark 3.5.0, Python 3.10 and Java 8 in local mode on a scaled-down copy of the pipeline.</span></p>
+  <p><strong>Goal:</strong> Fix a scaled-down copy of the pipeline in four measured steps, proving the output is unchanged at each step.</p>
+  <h3>Setup</h3><p>Python 3.9 or later, <code>pip install pyspark==3.5.0</code>, Java 8, 11 or 17. Local mode; the lab takes a few minutes because the original version sends rows through Python. It writes to a temporary folder and deletes it at the end.</p>
+  <h3>Steps</h3><ol class="cr-list"><li><strong>Read <code>pipeline</code>.</strong> Each <code>step</code> value switches on one fix.</li><li><strong>Before running, predict</strong> which metric each step changes.</li><li><strong>Run it.</strong> <code>python case_lab.py</code>.</li><li><strong>For each step,</strong> explain the change in the metrics and connect it to the plan (use <code>explain()</code> on <code>pipeline(spark, root, step)</code>).</li><li><strong>Write the report</strong> described in the assignment. Then run the tests.</li></ol>
+  <h3>Code</h3>
+  <p class="cr-note">Labels: <strong>Tested</strong> code is run by the course test suite and the output shown is the
+  recorded output; <strong>Illustrative</strong> code shows a pattern to adapt.</p>
+  <figure class="cr-codefig"><figcaption class="cr-code-h"><span>case_lab.py</span><span class="cr-file">case_lab.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Case study lab: a scaled-down version of a pipeline that missed its SLA, fixed one step at a time.
+
+The pipeline: daily revenue by merchant category and amount band for the last 7 days of card transactions.
+Each step changes one thing; each is measured by the work Spark did, and every step must produce exactly the
+same output as the original.
+
+  v0 original     Python UDFs for the date window and amount band; sort-merge join to merchants
+                  (one merchant has 30% of transactions); 100 output partitions
+  v1 prune        built-in date filter: only 7 of 20 day partitions are read
+  v2 built-ins    amount band with when/otherwise: no rows sent to Python
+  v3 broadcast    broadcast the small merchant table: no join shuffle, so no skewed join task
+  v4 output       size the output: 2 files instead of hundreds
+
+Run:  python case_lab.py
+Tested with: Python 3.10, PySpark 3.5.0, Java 8.
+&quot;&quot;&quot;
+import datetime as dt
+import glob
+import os
+import shutil
+import tempfile
+
+from pyspark.sql import functions as F
+from pyspark.sql.types import BooleanType, StringType
+
+from spark_metrics import busiest_reduce_task, executed_metrics, metric, spark_session
+
+TRANSACTIONS = 100_000
+DAYS = 20
+MERCHANTS = 2_000
+SHUFFLE_PARTITIONS = 48
+HOT_SHARE = 0.30               # merchant 0 (a large marketplace) has 30% of transactions
+FIRST_DAY = dt.date(2026, 11, 1)
+WINDOW_START = FIRST_DAY + dt.timedelta(days=DAYS - 7)
+
+
+def write_data(spark, root):
+    tx = spark.range(0, TRANSACTIONS, numPartitions=8).select(
+        F.col(&quot;id&quot;).alias(&quot;tx_id&quot;),
+        F.date_add(F.lit(FIRST_DAY.isoformat()).cast(&quot;date&quot;), (F.col(&quot;id&quot;) % DAYS).cast(&quot;int&quot;)).alias(&quot;day&quot;),
+        F.when((F.col(&quot;id&quot;) / DAYS).cast(&quot;long&quot;) % 10 &lt; 3, 0).otherwise((F.col(&quot;id&quot;) * 7919) % MERCHANTS).alias(&quot;merchant_id&quot;),
+        ((F.col(&quot;id&quot;) * 37) % 50_000 / 100.0).alias(&quot;amount&quot;))
+    merchants = spark.range(0, MERCHANTS).select(
+        F.col(&quot;id&quot;).alias(&quot;merchant_id&quot;),
+        F.element_at(F.array(*[F.lit(c) for c in (&quot;grocery&quot;, &quot;fuel&quot;, &quot;travel&quot;, &quot;online&quot;, &quot;dining&quot;)]),
+                     (F.col(&quot;id&quot;) % 5 + 1).cast(&quot;int&quot;)).alias(&quot;category&quot;),
+        *[F.sha2(F.concat(F.lit(f&quot;attr{i}&quot;), F.col(&quot;id&quot;).cast(&quot;string&quot;)), 256).alias(f&quot;attr_{i}&quot;)
+          for i in range(6)])                                                  # wide columns nobody needs
+    tx.repartition(&quot;day&quot;).write.partitionBy(&quot;day&quot;).parquet(os.path.join(root, &quot;transactions&quot;))
+    merchants.coalesce(1).write.parquet(os.path.join(root, &quot;merchants&quot;))
+
+
+def band_builtin(col):
+    return (F.when(col &lt; 50, &quot;small&quot;).when(col &lt; 200, &quot;medium&quot;).otherwise(&quot;large&quot;))
+
+
+@F.udf(StringType())
+def band_udf(amount):
+    return &quot;small&quot; if amount &lt; 50 else (&quot;medium&quot; if amount &lt; 200 else &quot;large&quot;)
+
+
+@F.udf(BooleanType())
+def in_window(day):
+    return day &gt;= WINDOW_START
+
+
+def pipeline(spark, root, step: int):
+    tx = spark.read.parquet(os.path.join(root, &quot;transactions&quot;))
+    merchants = spark.read.parquet(os.path.join(root, &quot;merchants&quot;))
+    if step &gt;= 1:
+        tx = tx.filter(F.col(&quot;day&quot;) &gt;= F.lit(WINDOW_START.isoformat()).cast(&quot;date&quot;))
+    else:
+        tx = tx.filter(in_window(&quot;day&quot;))
+    tx = tx.withColumn(&quot;band&quot;, band_builtin(F.col(&quot;amount&quot;)) if step &gt;= 2 else band_udf(&quot;amount&quot;))
+    if step &gt;= 3:
+        # Spark already reads only merchant_id and category (column pruning); broadcasting is the change.
+        joined = tx.join(F.broadcast(merchants), &quot;merchant_id&quot;)
+    else:
+        joined = tx.join(merchants, &quot;merchant_id&quot;)
+    result = joined.groupBy(&quot;day&quot;, &quot;category&quot;, &quot;band&quot;).agg(F.count(&quot;*&quot;).alias(&quot;transactions&quot;),
+                                                           F.round(F.sum(&quot;amount&quot;), 2).alias(&quot;revenue&quot;))
+    return result.repartition(2) if step &gt;= 4 else result.repartition(100)
+
+
+STEPS = [&#x27;v0 original&#x27;, &#x27;v1 prune&#x27;, &#x27;v2 built-ins&#x27;, &#x27;v3 broadcast&#x27;, &#x27;v4 output&#x27;]
+
+
+def checksum(df):
+    row = F.crc32(F.concat_ws(&quot;|&quot;, *[F.col(c).cast(&quot;string&quot;) for c in sorted(df.columns)]))
+    return tuple(df.agg(F.count(&quot;*&quot;), F.sum(row)).first())
+
+
+def measure(spark, root, step: int) -&gt; dict:
+    df = pipeline(spark, root, step)
+    busiest = busiest_reduce_task(df, f&quot;case-{step}&quot;)          # runs the query once ...
+    nodes = executed_metrics(df, run=False)                     # ... and reads that run&#x27;s plan metrics
+    out = os.path.join(root, f&quot;out_{step}&quot;)
+    pipeline(spark, root, step).write.parquet(out)
+    return {&#x27;partitions_read&#x27;: metric(nodes, &quot;Scan&quot;, &quot;numPartitions&quot;),
+            &#x27;python_rows&#x27;: metric(nodes, &quot;BatchEvalPython&quot;, &quot;pythonNumRowsReceived&quot;),
+            &#x27;rows_shuffled&#x27;: metric(nodes, &quot;Exchange&quot;, &quot;shuffleRecordsWritten&quot;),
+            &#x27;busiest_task&#x27;: busiest,
+            &#x27;output_files&#x27;: len(glob.glob(os.path.join(out, &quot;part-*&quot;))),
+            &#x27;checksum&#x27;: checksum(spark.read.parquet(out))}
+
+
+def experiments(spark, root) -&gt; dict:
+    write_data(spark, root)
+    return {&#x27;steps&#x27;: {name: measure(spark, root, i) for i, name in enumerate(STEPS)}}
+
+
+def main():
+    spark = spark_session(&quot;spark-case-study&quot;, shuffle_partitions=SHUFFLE_PARTITIONS)
+    root = tempfile.mkdtemp(prefix=&quot;case_lab_&quot;)
+    try:
+        r = experiments(spark, root)
+    finally:
+        spark.stop()
+        shutil.rmtree(root, ignore_errors=True)
+    print(f&quot;{TRANSACTIONS:,} transactions over {DAYS} days; {MERCHANTS:,} merchants; merchant 0 has &quot;
+          f&quot;{HOT_SHARE:.0%} of transactions; report window from {WINDOW_START}\n&quot;)
+    head = (f&quot;{&#x27;step&#x27;:&lt;15}{&#x27;partitions read&#x27;:&gt;16}{&#x27;rows to Python&#x27;:&gt;16}{&#x27;rows shuffled&#x27;:&gt;15}{&#x27;busiest task&#x27;:&gt;14}&quot;
+            f&quot;{&#x27;output files&#x27;:&gt;14}&quot;)
+    print(head)
+    print(&#x27;-&#x27; * len(head))
+    for name, d in r[&#x27;steps&#x27;].items():
+        print(f&quot;{name:&lt;15}{d[&#x27;partitions_read&#x27;]:&gt;16,}{d[&#x27;python_rows&#x27;]:&gt;16,}{d[&#x27;rows_shuffled&#x27;]:&gt;15,}&quot;
+              f&quot;{d[&#x27;busiest_task&#x27;]:&gt;14,}{d[&#x27;output_files&#x27;]:&gt;14,}&quot;)
+    sums = {d[&#x27;checksum&#x27;] for d in r[&#x27;steps&#x27;].values()}
+    first = next(iter(r[&#x27;steps&#x27;].values()))[&#x27;checksum&#x27;]
+    print(f&quot;\nEvery step writes the same {first[0]} rows with the same checksum:&quot;, len(sums) == 1)
+
+
+if __name__ == &#x27;__main__&#x27;:
+    main()</code></pre></div><div class="cr-out"><div class="cr-code-h"><span>Recorded output</span></div><pre><code>100,000 transactions over 20 days; 2,000 merchants; merchant 0 has 30% of transactions; report window from 2026-11-14
+
+step            partitions read  rows to Python  rows shuffled  busiest task  output files
+------------------------------------------------------------------------------------------
+v0 original                  20         135,000         37,813        10,881            30
+v1 prune                      7          35,000         37,813        10,881            30
+v2 built-ins                  7               0         37,813        10,881            30
+v3 broadcast                  7               0             78             4            30
+v4 output                     7               0             78            20             2
+
+Every step writes the same 39 rows with the same checksum: True</code></pre></div></figure><figure class="cr-codefig"><figcaption class="cr-code-h"><span>spark_metrics.py</span><span class="cr-file">spark_metrics.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Small helpers shared by the Spark labs: a deterministic local session, and the metrics Spark records on
+each node of an executed physical plan (rows, shuffle records, files read). Timing and memory metrics vary
+from run to run and are deliberately left out.
+
+Tested with: Python 3.10, PySpark 3.5.0, Java 8.
+&quot;&quot;&quot;
+import os
+import sys
+
+from pyspark.sql import DataFrame, SparkSession
+
+# Python UDF workers must use the same Python version as the driver.
+os.environ[&quot;PYSPARK_PYTHON&quot;] = sys.executable
+
+VARIABLE = (&#x27;time&#x27;, &#x27;memory&#x27;, &#x27;peak&#x27;, &#x27;probe&#x27;, &#x27;bytes&#x27;, &#x27;size&#x27;, &#x27;blocks&#x27;)
+# Kept although their names match VARIABLE: deterministic for a given plan and configuration.
+KEEP = (&#x27;dataSize&#x27;, &#x27;localBlocksFetched&#x27;, &#x27;spillSize&#x27;)
+
+
+def spark_session(app: str, shuffle_partitions: int = 16, **conf: str) -&gt; SparkSession:
+    &quot;&quot;&quot;local[4], UI and progress bar off, AQE and automatic broadcast off unless conf turns them on.&quot;&quot;&quot;
+    builder = (SparkSession.builder.master(&quot;local[4]&quot;).appName(app)
+               .config(&quot;spark.ui.enabled&quot;, &quot;false&quot;)
+               .config(&quot;spark.ui.showConsoleProgress&quot;, &quot;false&quot;)
+               .config(&quot;spark.sql.shuffle.partitions&quot;, str(shuffle_partitions))
+               .config(&quot;spark.sql.adaptive.enabled&quot;, &quot;false&quot;)
+               .config(&quot;spark.sql.autoBroadcastJoinThreshold&quot;, &quot;-1&quot;))
+    for key, value in conf.items():
+        builder = builder.config(key.replace(&#x27;__&#x27;, &#x27;.&#x27;), value)
+    spark = builder.getOrCreate()
+    spark.sparkContext.setLogLevel(&quot;ERROR&quot;)
+    return spark
+
+
+def executed_metrics(df: DataFrame, run: bool = True) -&gt; list:
+    &quot;&quot;&quot;Run df (unless run=False) and return [(node name, {metric: value})] for every executed plan node,
+    keeping only deterministic metrics (counts of rows, records, files, partitions).&quot;&quot;&quot;
+    if run:
+        # Execute the physical plan inside the JVM: the plan&#x27;s metrics are recorded without moving rows
+        # to Python (df.collect() would give the same metrics, much more slowly for large results).
+        df._jdf.queryExecution().toRdd().count()
+    nodes = []
+
+    def walk(plan):
+        values, it = {}, plan.metrics().iterator()
+        while it.hasNext():
+            kv = it.next()
+            name = kv._1()
+            if name in KEEP or not any(v in name.lower() for v in VARIABLE):
+                values[name] = kv._2().value()
+        nodes.append((plan.nodeName().strip(), values))
+        children = plan.children()
+        for i in range(children.size()):
+            walk(children.apply(i))
+
+    walk(df._jdf.queryExecution().executedPlan())
+    return nodes
+
+
+def metric(nodes: list, node_prefix: str, name: str) -&gt; int:
+    &quot;&quot;&quot;Sum of one metric over all nodes whose name starts with node_prefix.&quot;&quot;&quot;
+    return sum(m.get(name, 0) for n, m in nodes if n.startswith(node_prefix))
+
+
+def physical_plan(df: DataFrame) -&gt; str:
+    return df._jdf.queryExecution().executedPlan().toString()
+
+
+def optimized_plan(df: DataFrame) -&gt; str:
+    return df._jdf.queryExecution().optimizedPlan().toString()
+
+
+def busiest_reduce_task(df: DataFrame, group: str) -&gt; int:
+    &quot;&quot;&quot;Run df as job group `group` and return the most shuffle records read by any one task, from Spark&#x27;s own
+    task metrics (the &#x27;Max&#x27; of &#x27;Shuffle Read Records&#x27; in the Spark UI stage summary).&quot;&quot;&quot;
+    sc = df.sparkSession.sparkContext
+    sc.setJobGroup(group, group)
+    try:
+        df._jdf.queryExecution().toRdd().count()
+    finally:
+        sc.setLocalProperty(&quot;spark.jobGroup.id&quot;, None)
+    jsc = sc._jsc.sc()
+    jsc.listenerBus().waitUntilEmpty()          # let the status listener record every finished task
+    store, busiest = jsc.statusStore(), 0
+    for job in sc.statusTracker().getJobIdsForGroup(group):
+        for stage in sc.statusTracker().getJobInfo(job).stageIds:
+            tasks = store.taskList(stage, 0, 100_000).iterator()
+            while tasks.hasNext():
+                busiest = max(busiest, tasks.next().taskMetrics().get().shuffleReadMetrics().recordsRead())
+    return busiest</code></pre></div></figure><figure class="cr-codefig"><figcaption class="cr-code-h"><span>test_case_lab.py</span><span class="cr-file">test_case_lab.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Tests for case_lab.py.  Run: python -m unittest test_case_lab.py   (needs PySpark and Java)&quot;&quot;&quot;
+import shutil
+import tempfile
+import unittest
+
+import case_lab as lab
+from spark_metrics import spark_session
+
+
+class CaseStudyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.spark = spark_session(&quot;spark-case-test&quot;, shuffle_partitions=lab.SHUFFLE_PARTITIONS)
+        cls.root = tempfile.mkdtemp(prefix=&quot;case_test_&quot;)
+        cls.s = lab.experiments(cls.spark, cls.root)[&#x27;steps&#x27;]
+        cls.v = [cls.s[name] for name in lab.STEPS]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.spark.stop()
+        shutil.rmtree(cls.root, ignore_errors=True)
+
+    def test_same_output_at_every_step(self):
+        self.assertEqual(len({d[&#x27;checksum&#x27;] for d in self.v}), 1)
+
+    def test_v1_prunes(self):
+        self.assertEqual((self.v[0][&#x27;partitions_read&#x27;], self.v[1][&#x27;partitions_read&#x27;]), (lab.DAYS, 7))
+
+    def test_v2_no_python(self):
+        self.assertEqual(self.v[0][&#x27;python_rows&#x27;], lab.TRANSACTIONS + lab.TRANSACTIONS * 7 // lab.DAYS)
+        self.assertEqual(self.v[2][&#x27;python_rows&#x27;], 0)
+
+    def test_v3_removes_skewed_join_task(self):
+        hot_in_window = lab.TRANSACTIONS * 7 // lab.DAYS * lab.HOT_SHARE
+        self.assertGreater(self.v[2][&#x27;busiest_task&#x27;], hot_in_window * 0.9)
+        self.assertLess(self.v[3][&#x27;busiest_task&#x27;], 100)
+        self.assertLess(self.v[3][&#x27;rows_shuffled&#x27;], 1000)
+
+    def test_v4_output_files(self):
+        self.assertGreater(self.v[3][&#x27;output_files&#x27;], 10)
+        self.assertEqual(self.v[4][&#x27;output_files&#x27;], 2)
+
+
+if __name__ == &#x27;__main__&#x27;:
+    unittest.main()</code></pre></div></figure>
+  <h3>Check your results</h3><ul>
+<li>Partitions read 20 then 7 from v1; rows to Python 135,000, 35,000, then 0 from v2.</li>
+<li>From v3: rows shuffled 78 and busiest task 4 (from 37,813 and 10,881).</li>
+<li>v4: 2 output files (from 30).</li>
+<li>Same 39 rows with the same checksum at every step.</li>
+</ul>
+  <h3>Go further</h3><ul>
+<li>Instead of broadcasting in v3, enable AQE skew-join handling. Compare the busiest task.</li>
+<li>Add a v5 that writes the output partitioned by day. How many files, and is that better for readers?</li>
+<li>Enable event logs and run the UI chapter's checker on v0 and v4.</li>
+</ul>
+</section><section id="scenarios" class="cr-s"><h2 class="display">Production scenarios</h2><p class="cr-note">Simulated scenarios: realistic and built from common failure patterns, but not accounts of a specific organisation. Figures in them are illustrative.</p><details class="cr-scn" id="sc-case-incident" open><summary><span class="cr-sim">Simulated scenario</span><strong>The incident: report late for two weeks</strong><small>Payments (fictional) · Production incident</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>The daily category revenue report used by finance and risk teams.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Nightly PySpark job on a fixed cluster reading a day-partitioned Parquet table.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative: about 5 TB of transactions, growing.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>Finished after 09:00 against a 06:00 SLA.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>Long scan stage; Python stages; one long join task; many output files.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Morning risk review delayed.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Stage timeline.</li><li>SQL plan: no PartitionFilters, BatchEvalPython, SortMergeJoin.</li><li>Task summary: skew.</li><li>Output file count.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>Four independent inefficiencies that grew with data volume.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Start the job earlier while fixes were prepared.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Prune with built-in filters, replace UDFs, broadcast the merchant table, size the output.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>v1 prune.</li><li>v2 built-ins.</li><li>v3 broadcast.</li><li>v4 output.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>The fixed pipeline</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-python">tx = (spark.read.parquet(tx_path)
+        .filter(F.col(&quot;day&quot;) &gt;= F.date_sub(F.current_date(), 7))
+        .withColumn(&quot;band&quot;, F.when(F.col(&quot;amount&quot;) &lt; 50, &quot;small&quot;)
+                             .when(F.col(&quot;amount&quot;) &lt; 200, &quot;medium&quot;).otherwise(&quot;large&quot;)))
+report = (tx.join(F.broadcast(spark.read.parquet(merchant_path)), &quot;merchant_id&quot;)
+            .groupBy(&quot;day&quot;, &quot;category&quot;, &quot;band&quot;)
+            .agg(F.count(&quot;*&quot;).alias(&quot;transactions&quot;), F.round(F.sum(&quot;amount&quot;), 2).alias(&quot;revenue&quot;)))
+report.repartition(2).write.mode(&quot;overwrite&quot;).parquet(report_path)</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>A larger cluster (rejected: does not fix skew or Python).</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>Broadcast depends on the merchant table staying small; documented and monitored.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>Checksums equal per step; SLA met in a scale test.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Event-log checks after each run.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;Four problems, fixed in order of size and safety, one at a time, with checksums.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Case%20Study%3A%20A%205%20TB%20Pipeline%20That%20Misses%20Its%20SLA%3A%20scenario%20sc-case-incident&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/%0AItem%3A%20scenario%20sc-case-incident%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details><details class="cr-scn" id="sc-case-pushback"><summary><span class="cr-sim">Simulated scenario</span><strong>Pushback: &quot;just add nodes&quot;</strong><small>Payments (fictional) · Decision</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>Management proposed doubling the cluster.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Same pipeline.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>More nodes would cost more without fixing the skewed task.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>One task holding 30% of the join.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Avoidable cost.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Estimate the effect: the skewed task does not get faster with more nodes.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>Parallelism cannot split one task.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Temporary scale-up during the fix.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Fix the work; then right-size the cluster from the new measured rate.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Show the task summary.</li><li>Present the fix plan.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Evidence summary</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-text">join stage: busiest task reads ~30% of the stage&#x27;s records
+more executors: the busiest task is unchanged
+broadcast fix: no join shuffle, no busiest task</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>AQE skew join.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>Engineering time instead of spend.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>Measured before and after.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Cost per run.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;Adding nodes would not shorten one skewed task; fixing the join would.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Case%20Study%3A%20A%205%20TB%20Pipeline%20That%20Misses%20Its%20SLA%3A%20scenario%20sc-case-pushback&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/%0AItem%3A%20scenario%20sc-case-pushback%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details><details class="cr-scn" id="sc-case-regression"><summary><span class="cr-sim">Simulated scenario</span><strong>Six months later: the merchant table grows</strong><small>Payments (fictional) · Prevention</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>A new product added many attributes and merchants.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>The fixed pipeline with a broadcast.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>Risk of broadcast failures as the dimension grows.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>Broadcast size rising in run metrics.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Avoided by monitoring.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Trend of broadcast rows and bytes.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>Growth against a size assumption.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Select only join columns (Spark already prunes, but make it explicit).</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Alert on broadcast size; fall back to AQE-managed joins with skew handling if it grows too large.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Add an alert.</li><li>Document the threshold.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Check before broadcasting</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-python">merchant_rows = merchants.count()
+use_broadcast = merchant_rows &lt; 2_000_000          # documented assumption, reviewed quarterly
+dim = F.broadcast(merchants) if use_broadcast else merchants</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>AQE run-time broadcast only.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>An extra count.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>Alert fires in a test.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Broadcast rows per run.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;Every optimisation has an assumption; we monitor it.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Case%20Study%3A%20A%205%20TB%20Pipeline%20That%20Misses%20Its%20SLA%3A%20scenario%20sc-case-regression&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/%0AItem%3A%20scenario%20sc-case-regression%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details></section><section id="practice" class="cr-s"><h2 class="display">Practice questions</h2><p class="cr-note">15 questions: 4 easy, 4 intermediate, 4 advanced, 3 expert. Try each before revealing the solution.</p><div class="cr-qfilter" role="group" aria-label="Filter by difficulty"><button type="button" class="cr-b" data-lv="" aria-pressed="true">All</button><button type="button" class="cr-b" data-lv="Easy" aria-pressed="false">Easy</button><button type="button" class="cr-b" data-lv="Intermediate" aria-pressed="false">Intermediate</button><button type="button" class="cr-b" data-lv="Advanced" aria-pressed="false">Advanced</button><button type="button" class="cr-b" data-lv="Expert" aria-pressed="false">Expert</button></div><ol class="cr-qs">
+<li class="cr-q" id="q1" data-key="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/#q1" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#method</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Why fix one thing at a time?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Attribution.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>To know which change helped, and to trace regressions to one change.</p>
+    <h4>Why this works</h4><p>Evidence.</p>
+    <h4>Alternatives</h4><p>None.</p>
+    <h4>Common mistakes</h4><p>Bundled fixes.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">One change, one measurement.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Case%20Study%3A%20A%205%20TB%20Pipeline%20That%20Misses%20Its%20SLA%3A%20question%20q1&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/%0AItem%3A%20question%20q1%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q2" data-key="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/#q2" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Multiple choice</span>
+  <span class="cr-qtags">#pruning</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Partitions read after v1 in the lab:</p><ol class="cr-opts" type="A"><li>7</li><li>20</li><li>1</li><li>0</li></ol>
+  <details class="cr-hint"><summary>Hint</summary><p>Window.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p><strong>Answer: A.</strong></p><p>7.</p>
+    <h4>Why this works</h4><p>Built-in date filter.</p>
+    <h4>Alternatives</h4><p>None.</p>
+    <h4>Common mistakes</h4><p>UDF filters.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">7 of 20.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Case%20Study%3A%20A%205%20TB%20Pipeline%20That%20Misses%20Its%20SLA%3A%20question%20q2&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/%0AItem%3A%20question%20q2%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q3" data-key="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/#q3" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#python</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Why did rows to Python fall from 135,000 to 35,000 at v1, before the UDFs were removed?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Fewer rows read.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>The date UDF no longer runs, and the band UDF now sees only the 35,000 rows in the 7 pruned days.</p>
+    <h4>Why this works</h4><p>Reading less reduces all later work.</p>
+    <h4>Alternatives</h4><p>None.</p>
+    <h4>Common mistakes</h4><p>Fixing UDFs first.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Pruning shrinks everything downstream.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Case%20Study%3A%20A%205%20TB%20Pipeline%20That%20Misses%20Its%20SLA%3A%20question%20q3&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/%0AItem%3A%20question%20q3%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q4" data-key="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/#q4" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#equality</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What proves the fixes did not change the report?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Checksums.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Identical row counts and checksums of the written output at every step.</p>
+    <h4>Why this works</h4><p>Correctness.</p>
+    <h4>Alternatives</h4><p>exceptAll both ways.</p>
+    <h4>Common mistakes</h4><p>Counts only.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Same checksum each step.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Case%20Study%3A%20A%205%20TB%20Pipeline%20That%20Misses%20Its%20SLA%3A%20question%20q4&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/%0AItem%3A%20question%20q4%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q5" data-key="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/#q5" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Scenario</span>
+  <span class="cr-qtags">#order</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Why prune first?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Size and risk.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>It usually removes the most work with the least risk, and it shrinks the input to every later step.</p>
+    <h4>Why this works</h4><p>Biggest, safest win.</p>
+    <h4>Alternatives</h4><p>Fix whatever is slowest first.</p>
+    <h4>Common mistakes</h4><p>Tuning joins over unnecessary data.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Read less first.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Case%20Study%3A%20A%205%20TB%20Pipeline%20That%20Misses%20Its%20SLA%3A%20question%20q5&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/%0AItem%3A%20question%20q5%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q6" data-key="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/#q6" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Debugging</span>
+  <span class="cr-qtags">#skew</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Why did broadcasting remove the busiest task?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>No shuffle.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>With the merchant table broadcast, transactions are joined where they are read; there is no join shuffle, so the hot merchant&#x27;s rows are not sent to one task.</p>
+    <h4>Why this works</h4><p>Skew comes from shuffling by key.</p>
+    <h4>Alternatives</h4><p>AQE skew join, salting.</p>
+    <h4>Common mistakes</h4><p>Adding nodes.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Broadcast avoids the skewed shuffle.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/join-strategies/">Join strategies: broadcast, sort-merge and shuffled hash joins</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Case%20Study%3A%20A%205%20TB%20Pipeline%20That%20Misses%20Its%20SLA%3A%20question%20q6&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/%0AItem%3A%20question%20q6%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q7" data-key="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/#q7" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Debugging</span>
+  <span class="cr-qtags">#pruning</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Why did narrowing the merchant table not appear as a separate fix?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>ReadSchema.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Spark&#x27;s column pruning already read only merchant_id and category; the plan showed it.</p>
+    <h4>Why this works</h4><p>Check before optimising.</p>
+    <h4>Alternatives</h4><p>Explicit select for readability.</p>
+    <h4>Common mistakes</h4><p>Optimising what the optimiser already does.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Read the plan first.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Case%20Study%3A%20A%205%20TB%20Pipeline%20That%20Misses%20Its%20SLA%3A%20question%20q7&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/%0AItem%3A%20question%20q7%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q8" data-key="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/#q8" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Conceptual</span>
+  <span class="cr-qtags">#files</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Why does the output file count matter if the job already finished?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Readers.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Every reader of the report table pays per-file costs; many tiny files slow all downstream queries.</p>
+    <h4>Why this works</h4><p>Write once, read many.</p>
+    <h4>Alternatives</h4><p>Compaction.</p>
+    <h4>Common mistakes</h4><p>Ignoring readers.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Size output for readers.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/">Small files, pruning, pushdown and caching</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Case%20Study%3A%20A%205%20TB%20Pipeline%20That%20Misses%20Its%20SLA%3A%20question%20q8&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/%0AItem%3A%20question%20q8%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q9" data-key="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/#q9" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Open-ended</span>
+  <span class="cr-qtags">#scale</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What does the scaled-down lab prove, and what does it not?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Work versus time.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>It proves the work reductions and unchanged output; it does not prove production run times, which need a scale test on representative data and cluster.</p>
+    <h4>Why this works</h4><p>Honest claims.</p>
+    <h4>Alternatives</h4><p>Shadow runs.</p>
+    <h4>Common mistakes</h4><p>Quoting small-scale timings.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Work proven small, time confirmed at scale.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/benchmarking-cost-optimisation/">Benchmarking Spark jobs and optimising cost</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Case%20Study%3A%20A%205%20TB%20Pipeline%20That%20Misses%20Its%20SLA%3A%20question%20q9&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/%0AItem%3A%20question%20q9%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q10" data-key="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/#q10" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Scenario</span>
+  <span class="cr-qtags">#nodes</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Argue against &quot;just add nodes&quot; with evidence from this case.</p>
+  <details class="cr-hint"><summary>Hint</summary><p>One task.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>The join stage&#x27;s busiest task carries about 30% of the stage&#x27;s records; more nodes do not make one task faster, and Python and full scans scale cost with data. Fix the work, then resize.</p>
+    <h4>Why this works</h4><p>Parallelism limits.</p>
+    <h4>Alternatives</h4><p>Temporary scale-up.</p>
+    <h4>Common mistakes</h4><p>Spending first.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">More nodes do not split a task.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/#scenarios">Scenarios (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Case%20Study%3A%20A%205%20TB%20Pipeline%20That%20Misses%20Its%20SLA%3A%20question%20q10&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/%0AItem%3A%20question%20q10%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q11" data-key="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/#q11" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Technology selection</span>
+  <span class="cr-qtags">#alternatives</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Broadcast or AQE skew join for v3?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Dimension size.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Broadcast while the merchant table is small: no shuffle of transactions at all. AQE skew join if it grows beyond broadcast limits: it still shuffles but splits the hot partition.</p>
+    <h4>Why this works</h4><p>Different costs.</p>
+    <h4>Alternatives</h4><p>Salting.</p>
+    <h4>Common mistakes</h4><p>Permanent hints without monitoring.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Broadcast small, AQE when large.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/">Adaptive Query Execution and partition sizing</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Case%20Study%3A%20A%205%20TB%20Pipeline%20That%20Misses%20Its%20SLA%3A%20question%20q11&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/%0AItem%3A%20question%20q11%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q12" data-key="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/#q12" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Architecture design</span>
+  <span class="cr-qtags">#guardrails</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Which automated checks would have caught this before the SLA slipped?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Event logs.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Partitions read versus expected window, rows sent to Python, busiest/median task ratio, output file count, and run time trend.</p>
+    <h4>Why this works</h4><p>Early warning.</p>
+    <h4>Alternatives</h4><p>Manual reviews.</p>
+    <h4>Common mistakes</h4><p>Only alerting on failure.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Work metrics per run with thresholds.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/spark-ui-diagnosis/">Diagnosing jobs from the Spark UI and event logs</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Case%20Study%3A%20A%205%20TB%20Pipeline%20That%20Misses%20Its%20SLA%3A%20question%20q12&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/%0AItem%3A%20question%20q12%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q13" data-key="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/#q13" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Open-ended</span>
+  <span class="cr-qtags">#report</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Outline a one-page report on this investigation for engineering leadership.</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Problem, evidence, changes, results, next steps.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Impact on the SLA; evidence per problem; changes in order with measured work reductions and equality checks; scale-test results; capacity and cost change; guardrails and owners.</p>
+    <h4>Why this works</h4><p>Decisions need evidence.</p>
+    <h4>Alternatives</h4><p>Slides.</p>
+    <h4>Common mistakes</h4><p>Jargon without numbers.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Evidence, changes, results, prevention.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Case%20Study%3A%20A%205%20TB%20Pipeline%20That%20Misses%20Its%20SLA%3A%20question%20q13&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/%0AItem%3A%20question%20q13%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q14" data-key="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/#q14" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Architecture design</span>
+  <span class="cr-qtags">#prevention</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">How do you stop the same problems reappearing in new pipelines?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Standards and checks.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Coding standards (built-ins, partition filters), review checklists, shared run diagnostics, templates with output sizing, and training with this case.</p>
+    <h4>Why this works</h4><p>Patterns repeat.</p>
+    <h4>Alternatives</h4><p>Linters for UDF use.</p>
+    <h4>Common mistakes</h4><p>Fixing one job only.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Standards, checks, templates.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Case%20Study%3A%20A%205%20TB%20Pipeline%20That%20Misses%20Its%20SLA%3A%20question%20q14&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/%0AItem%3A%20question%20q14%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q15" data-key="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/#q15" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Scenario</span>
+  <span class="cr-qtags">#capacity</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">After the fixes the job finishes in a fraction of the time. What should happen to the cluster?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Sizing.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Re-measure the processing rate, resize with the sizing calculator and headroom, and confirm node-hours per run fall; otherwise the saving is not realised.</p>
+    <h4>Why this works</h4><p>Cost follows capacity.</p>
+    <h4>Alternatives</h4><p>Share the cluster.</p>
+    <h4>Common mistakes</h4><p>Leaving it unchanged.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Resize from the new rate.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/cluster-sizing-100gb-10tb/">Cluster sizing from 100 GB to 10 TB</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Case%20Study%3A%20A%205%20TB%20Pipeline%20That%20Misses%20Its%20SLA%3A%20question%20q15&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/%0AItem%3A%20question%20q15%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li></ol></section><section id="mistakes" class="cr-s"><h2 class="display">Common mistakes</h2><div class="cr-mistakes"><div class="cr-mk"><h3>Adding nodes first</h3><dl><dt>Why it happens</dt><dd>Does not fix skew or Python.</dd><dt>How to detect it</dt><dd>Cost up, SLA still missed.</dd><dt>Do this instead</dt><dd>Fix the work.</dd><dt>Exception</dt><dd>Temporary relief.</dd></dl></div><div class="cr-mk"><h3>Bundling fixes</h3><dl><dt>Why it happens</dt><dd>No attribution.</dd><dt>How to detect it</dt><dd>One big change.</dd><dt>Do this instead</dt><dd>One change per step.</dd><dt>Exception</dt><dd>None.</dd></dl></div><div class="cr-mk"><h3>Skipping equality checks</h3><dl><dt>Why it happens</dt><dd>Silent wrong answers.</dd><dt>How to detect it</dt><dd>Row count drift.</dd><dt>Do this instead</dt><dd>Checksums per step.</dd><dt>Exception</dt><dd>None.</dd></dl></div><div class="cr-mk"><h3>Optimising what Spark already does</h3><dl><dt>Why it happens</dt><dd>Wasted effort.</dd><dt>How to detect it</dt><dd>No plan change.</dd><dt>Do this instead</dt><dd>Read the plan first.</dd><dt>Exception</dt><dd>Explicit code can aid readability.</dd></dl></div></div></section><section id="decision" class="cr-s"><h2 class="display">Decision guide</h2><p>Fix order used in this case.</p><div class="cr-table"><table><thead><tr><th scope="col">Situation</th><th scope="col">Choose</th><th scope="col">Why</th></tr></thead><tbody><tr><td>Reads unneeded partitions</td><td><strong>Built-in partition filters</strong></td><td>Biggest, safest reduction.</td></tr><tr><td>Rows sent to Python</td><td><strong>Built-in functions</strong></td><td>Removes serialisation.</td></tr><tr><td>Skewed join with a small side</td><td><strong>Broadcast</strong></td><td>No shuffle of the large side.</td></tr><tr><td>Many tiny output files</td><td><strong>Size the output</strong></td><td>Helps every reader.</td></tr><tr><td>Job now much faster</td><td><strong>Resize the cluster</strong></td><td>Realises the saving.</td></tr></tbody></table></div></section>
+<section id="assessment" class="cr-s"><h2 class="display">Assessment</h2>
+  <p class="cr-note">Different from the practice questions. Answer all 6, then check: pass mark 4 of 6.
+  Your best score is saved in this browser.</p>
+  <form class="cr-assess" data-slug="courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/" data-pass="4"><fieldset class="cr-aq" data-answer="0" data-topic="Python"><legend>1. Rows to Python in v0:</legend><label><input type="radio" name="a0" value="0"> 135,000</label><label><input type="radio" name="a0" value="1"> 35,000</label><label><input type="radio" name="a0" value="2"> 100,000</label><label><input type="radio" name="a0" value="3"> 0</label><p class="cr-aq-ex" hidden>Two UDFs.</p></fieldset><fieldset class="cr-aq" data-answer="3" data-topic="Skew"><legend>2. Busiest task after v3:</legend><label><input type="radio" name="a1" value="0"> 10,881</label><label><input type="radio" name="a1" value="1"> 1,000</label><label><input type="radio" name="a1" value="2"> 0</label><label><input type="radio" name="a1" value="3"> 4</label><p class="cr-aq-ex" hidden>No join shuffle.</p></fieldset><fieldset class="cr-aq" data-answer="1" data-topic="Files"><legend>3. Output files after v4:</legend><label><input type="radio" name="a2" value="0"> 30</label><label><input type="radio" name="a2" value="1"> 2</label><label><input type="radio" name="a2" value="2"> 7</label><label><input type="radio" name="a2" value="3"> 1</label><p class="cr-aq-ex" hidden>Two partitions.</p></fieldset><fieldset class="cr-aq" data-answer="2" data-topic="Order"><legend>4. First fix in the order:</legend><label><input type="radio" name="a3" value="0"> Broadcast</label><label><input type="radio" name="a3" value="1"> Output files</label><label><input type="radio" name="a3" value="2"> Pruning</label><label><input type="radio" name="a3" value="3"> More nodes</label><p class="cr-aq-ex" hidden>Read less first.</p></fieldset><fieldset class="cr-aq" data-answer="1" data-topic="Claims"><legend>5. The small lab proves:</legend><label><input type="radio" name="a4" value="0"> Production timings</label><label><input type="radio" name="a4" value="1"> Work reductions and equal output</label><label><input type="radio" name="a4" value="2"> Cost savings</label><label><input type="radio" name="a4" value="3"> Nothing</label><p class="cr-aq-ex" hidden>Scale test for time.</p></fieldset><fieldset class="cr-aq" data-answer="0" data-topic="Plans"><legend>6. Narrowing the merchant table changed:</legend><label><input type="radio" name="a5" value="0"> Nothing, Spark already pruned</label><label><input type="radio" name="a5" value="1"> Everything</label><label><input type="radio" name="a5" value="2"> Skew</label><label><input type="radio" name="a5" value="3"> Files</label><p class="cr-aq-ex" hidden>Column pruning.</p></fieldset>
+    <button type="submit" class="btn btn-rust">Check my answers</button>
+    <div class="cr-assess-out" aria-live="polite"></div>
+  </form>
+  <h3>Assignment</h3><p>Write the one-page engineering report for this case using the lab's measurements: problem, evidence, each change with its metrics and equality check, what a scale test must confirm, capacity changes and guardrails. Then apply the same method to one slow job of your own.</p>
+  <h3>Scoring</h3><p>Quiz: one point each (6). Assignment: evidence 3, changes and metrics 3, honesty about scale 2, prevention 2. Pass: 4 of 6 and 7 of 10.</p>
+</section>
+<section id="revision" class="cr-s"><h2 class="display">Revision notes</h2>
+  <div class="cr-cols"><div><h3>Key points</h3><ul class="cr-list"><li>Evidence first: UI and event logs.</li><li>Read less, then remove Python, then fix joins, then output.</li><li>One change at a time.</li><li>Checksums at every step.</li><li>Small copies prove work; scale tests prove time.</li><li>Resize after fixing.</li></ul>
+  <h3>Best practices</h3><ul class="cr-list"><li>Measure before changing.</li><li>Fix in order of size and safety.</li><li>Prove equality.</li><li>Add guardrails.</li></ul>
+  <h3>Interview talking points</h3><ul class="cr-list"><li>Four problems, one at a time.</li><li>More nodes do not split a task.</li><li>Every optimisation has an assumption to monitor.</li></ul></div>
+  <div><h3>Terms</h3><dl class="cr-terms"><dt>SLA</dt><dd>Agreed completion time.</dd><dt>Work metric</dt><dd>Deterministic count of work.</dd><dt>Hot key</dt><dd>A key with a large share of rows.</dd><dt>Guardrail</dt><dd>Automated check per run.</dd><dt>Scale test</dt><dd>Validation at production size.</dd></dl></div></div>
+  <h3>Quick reference</h3>
+  <div class="cr-table"><table><thead><tr><th scope="col">Item</th><th scope="col">Value</th><th scope="col">Note</th></tr></thead><tbody>
+  <tr><td><code>spark.sql.autoBroadcastJoinThreshold</code></td><td>10MB (default)</td><td>Automatic broadcast</td></tr><tr><td><code>spark.sql.adaptive.enabled</code></td><td>true (default)</td><td>AQE</td></tr><tr><td><code>spark.sql.shuffle.partitions</code></td><td>200 (default)</td><td>Shuffle partitions</td></tr><tr><td><code>spark.eventLog.enabled</code></td><td>true (recommended)</td><td>Evidence for diagnosis</td></tr></tbody></table></div>
+</section>
+<section id="references" class="cr-s"><h2 class="display">References</h2>
+  <ul class="cr-reflist"><li><a href="https://spark.apache.org/docs/3.5.0/sql-performance-tuning.html" rel="noopener" target="_blank">Apache Spark 3.5: Performance Tuning</a><small>Spark 3.5.0 · Join hints, AQE, file settings.</small></li><li><a href="https://spark.apache.org/docs/3.5.0/monitoring.html" rel="noopener" target="_blank">Apache Spark 3.5: Monitoring and Instrumentation</a><small>Spark 3.5.0 · Event logs and History Server for the investigation.</small></li><li><a href="https://spark.apache.org/docs/3.5.0/api/python/reference/pyspark.sql/api/pyspark.sql.functions.when.html" rel="noopener" target="_blank">PySpark 3.5 API: pyspark.sql.functions.when</a><small>PySpark 3.5.0 · Built-in replacement for the band UDF.</small></li></ul>
+  <p class="cr-note">Versions: Apache Spark 3.5. Lab tested with PySpark 3.5.0, Python 3.10 and Java 8 in local mode on a scaled-down copy of the pipeline. Chapter version 1.0, last updated 2026-12-11, technically reviewed 2026-12-11.
+  <a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Case%20Study%3A%20A%205%20TB%20Pipeline%20That%20Misses%20Its%20SLA%3A%20chapter&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/spark-5tb-sla-case-study/%0AItem%3A%20chapter%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p>
+</section>
+        <nav class="cr-pn" aria-label="Chapter navigation"><a href="courses/data-architecture/advanced-spark-pyspark/benchmarking-cost-optimisation/"><small>Previous available chapter</small>Benchmarking Spark Jobs and Optimising Cost</a><a class="cr-pn-next" href="courses/data-architecture/real-time-cdc/kafka-architecture-internals/"><small>Next available chapter</small>Kafka Architecture and Internals</a></nav>
+      </article>
+    </div>
+  </div>
+</main>
+<footer class="site-footer">
+  <div class="container">
+    <div class="grid">
+      <div>
+        <a class="brand" href="index.html"><span class="brand-name">MiTech<b>Shots</b></span><span class="brand-sub">Study guides</span></a>
+        <p>Free, practical study guides for data engineering, cloud, data science, generative AI and DevOps, with tested code and interview questions.</p>
+      </div>
+      <div><h4>Tracks</h4><ul><li><a href="data-engineering.html">Data Engineering</a></li><li><a href="advanced-data-engineering.html">Advanced Data Engineering</a></li><li><a href="cloud.html">Cloud Platforms</a></li><li><a href="data-science.html">Data Science &amp; ML</a></li><li><a href="gen-ai.html">Generative AI</a></li><li><a href="devops.html">DevOps</a></li><li><a href="interview-prep.html">Interview Prep</a></li></ul></div>
+      <div><h4>Popular guides</h4><ul><li><a href="SQL%20Interview%20Questions%20Reference.html">SQL Interview Questions</a></li><li><a href="Spark%20Databricks%20Reference.html">Spark &amp; Databricks</a></li><li><a href="Delta%20Lake%20Reference.html">Delta Lake</a></li><li><a href="Data%20Architect%20Reference.html">Enterprise Data Architect</a></li><li><a href="Generative%20AI%20Reference.html">Generative AI</a></li><li><a href="Kubernetes%20Reference.html">Kubernetes</a></li></ul></div>
+      <div><h4>Start here</h4><ul><li><a href="SQL%20Interview%20Questions%20Reference.html">SQL interview traps</a></li><li><a href="DE%20Interview%20Questions%20Reference.html">DE interview questions</a></li><li><a href="Data%20Modelling%20Reference.html">Data modelling</a></li><li><a href="dbt%20Reference.html">dbt on Databricks</a></li><li><a href="courses/">Courses</a></li><li><a href="roadmaps/">Learning roadmaps</a></li><li><a href="challenges/">Daily tech challenge</a></li><li><a href="certifications/">Certification preparation</a></li><li><a href="quizzes/">Quiz centre</a></li><li><a href="interview-prep.html#hub">Interview prep by category</a></li><li><a href="questions/sql/">SQL question bank</a></li><li><a href="practice/">Practice: quizzes and calculators</a></li></ul></div>
+    </div>
+    <div class="ft-products"><h4>Our products</h4><p><a href="https://www.miresumebuilder.com/?utm_source=mitechshots&utm_medium=referral&utm_campaign=resume_builder&utm_content=footer" target="_blank" rel="noopener">MiResumeBuilder</a> — Create professional resumes and check ATS compatibility.</p></div>
+    <small><span>© 2026 MiTechShots · <a href="privacy/">Privacy</a></span><span>Built for learners preparing for data and AI roles</span></small>
+  </div>
+</footer>
+<script src="assets/progress.js?v=87b7c9714d" defer></script>
+<script src="assets/site.js?v=87b7c9714d" defer></script>
+</body>
+</html>

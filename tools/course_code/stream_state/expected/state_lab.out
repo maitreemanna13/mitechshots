@@ -1,0 +1,24 @@
+inputs: channel A 8 records, channel B 6 records
+
+== 1. A checkpoint with aligned barriers (exactly-once mode) ==
+checkpoint offsets {'A': 3, 'B': 2}; state {'acct-1': 17, 'acct-2': 8, 'acct-3': 9}
+records from after a barrier that entered the snapshot: 0
+no failure: final state {'acct-1': 25, 'acct-2': 19, 'acct-3': 23}  correct: True
+
+== 2. Crash after 11 records, restore from the checkpoint, replay ==
+aligned (exactly-once)  : post-barrier records in snapshot 0; checkpoint state {'acct-1': 17, 'acct-2': 8, 'acct-3': 9}
+  after restore: {'acct-1': 25, 'acct-2': 19, 'acct-3': 23}  correct: True
+not aligned (at-least-once): post-barrier records in snapshot 2; checkpoint state {'acct-1': 17, 'acct-2': 12, 'acct-3': 11}
+  after restore: {'acct-1': 25, 'acct-2': 23, 'acct-3': 25}  correct: False  over-counted by {'acct-2': 4, 'acct-3': 2}
+
+== 3. Savepoint at parallelism 2, restored at parallelism 3 ==
+keys per subtask at parallelism 2: [3, 9]
+keys per subtask at parallelism 3: [2, 5, 5]
+all state restored unchanged: True
+old subtasks each new subtask reads from: [[0], [0, 1], [1]]
+
+== 4. State TTL over 6 hours: 20 active cards plus one-off cards ==
+  no TTL      peak entries  380, entries at end  380, active cards that lost state 0
+  TTL 60 min  peak entries   80, entries at end   80, active cards that lost state 0
+  TTL 10 min  peak entries   20, entries at end   20, active cards that lost state 340
+  (each active card returns every 20 minutes, so a 10-minute TTL removes state that is still needed)

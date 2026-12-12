@@ -1,0 +1,24 @@
+== 1. Records the producer sends to topic "payments" (first two) ==
+  {"event_id": "e01", "account": "acct-1", "amount": 12.5, "event_time": "2026-01-01 10:00:05"}
+  {"event_id": "e02", "account": "acct-2", "amount": 40.0, "event_time": "2026-01-01 10:00:20"}
+  ... 11 records in all
+
+== 2. Window results, written as each window closes (watermark = max event time - 30 s) ==
+  acct-1|2026-01-01 10:00    total  22.75  n 3
+  acct-2|2026-01-01 10:00    total  40.00  n 1
+  acct-2|2026-01-01 10:01    total  15.00  n 1
+  acct-3|2026-01-01 10:01    total  99.00  n 1
+  acct-2|2026-01-01 10:02    total  20.00  n 1
+  acct-3|2026-01-01 10:02    total   1.00  n 1
+duplicates skipped: 1   late rows dropped: 1
+windows still open (streaming never ends): ['acct-1 10:03']
+documents in the collection: 6   checksum e337ae1a0c678f6d
+
+== 3. Without deduplication ==
+  acct-1|2026-01-01 10:00    total  30.00  n 4   (with dedup: 22.75)
+
+== 4. Crash after record 10, restart from the checkpoint taken after record 8 ==
+  upsert by _id (replace_one)              writes 8  documents 6  matches reference: True
+  insert with the same _id (insert_one)    failed on replay: 'duplicate key acct-2|2026-01-01 10:01'
+  insert with a generated id               writes 8  documents 8  matches reference: False
+upsert checksum after crash and replay: e337ae1a0c678f6d  (reference e337ae1a0c678f6d)

@@ -1,0 +1,42 @@
+-- night 1 --
+  ingest       attempt 1: succeeded 3 lines
+  silver       attempt 1: succeeded 3 orders, 0 quarantined in total
+  quality_gate attempt 1: succeeded 0 of 3 lines in orders-0301.json are bad
+  gold         attempt 1: succeeded days replaced: [2026-03-01]
+    2026-03-01 FR: 1 orders, 20.00
+    2026-03-01 GB: 2 orders, 40.00
+
+Night 2: silver dies after its MERGE has committed, before the stream records the batch
+-- night 2 --
+  ingest       attempt 1: succeeded 2 lines
+  silver       attempt 1: failed    StreamingQueryException
+  silver       attempt 2: succeeded 4 orders, 0 quarantined in total
+  quality_gate attempt 1: succeeded 0 of 2 lines in orders-0302.json are bad
+  gold         attempt 1: succeeded days replaced: [2026-03-01, 2026-03-02]
+    2026-03-01 FR: 1 orders, 20.00
+    2026-03-01 GB: 2 orders, 45.00
+    2026-03-02 DE: 1 orders, 40.00
+    silver commits: ['CREATE TABLE', 'MERGE', 'MERGE', 'MERGE']
+
+Night 3: half of the file is bad, so gold keeps the last good numbers
+-- night 3 --
+  ingest       attempt 1: succeeded 2 lines
+  silver       attempt 1: succeeded 5 orders, 1 quarantined in total
+  quality_gate attempt 1: failed    1 of 2 lines in orders-0303.json are bad
+    published: False; newest day in gold: 2026-03-02
+
+Night 3, after the producer resends order 7 in a clean file
+-- night 3 rerun --
+  ingest       attempt 1: succeeded 1 lines
+  silver       attempt 1: succeeded 6 orders, 1 quarantined in total
+  quality_gate attempt 1: succeeded 0 of 1 lines in orders-0303b.json are bad
+  gold         attempt 1: succeeded days replaced: [2026-03-03]
+    2026-03-01 FR: 1 orders, 20.00
+    2026-03-01 GB: 2 orders, 45.00
+    2026-03-02 DE: 1 orders, 40.00
+    2026-03-03 GB: 2 orders, 130.00
+
+What the run log answers: which steps needed more than one attempt or failed?
+  night 2, silver: 2 attempt(s), final status succeeded
+  night 3, quality_gate: 1 attempt(s), final status failed
+reconciled: True

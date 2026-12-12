@@ -1,0 +1,24 @@
+== 1. The change stream ==
+13 records: r=3, c=2, u=4, d=2, tombstone=2
+first update, key {"id": 1}:
+  before {"id": 1, "name": "Asha", "tier": "silver", "limit_gbp": 1000}
+  after  {"id": 1, "name": "Asha", "tier": "gold", "limit_gbp": 4000}
+  op u  source.lsn 1032
+unwrapped delete: {"id": 3, "name": "Chen", "tier": "silver", "limit_gbp": 1500, "__op": "d", "__deleted": "true"}
+
+== 2. Apply once, in order ==
+naive    matches source: True  rows [1, 4, 5]
+guarded  matches source: True  rows [1, 4, 5]
+
+== 3. Re-sent tail (4 records) and a replayed older range (6 records): 23 records ==
+naive    matches source: False
+  id 1: target {'id': 1, 'name': 'Asha', 'tier': 'gold', 'limit_gbp': 4000}  source {'id': 1, 'name': 'Asha', 'tier': 'gold', 'limit_gbp': 6000}
+  id 2: target {'id': 2, 'name': 'Ben', 'tier': 'gold', 'limit_gbp': 7500}  source None
+guarded  matches source: True  applied 11, ignored as old 8
+
+== 4. History (SCD type 2) from the same stream, applied twice ==
+  id 1  silver  1000  from +0 min  to +1 min
+  id 1  gold    4000  from +1 min  to +6 min
+  id 1  gold    6000  from +6 min  to open
+  id 3  silver  1500  from +0 min  to +4 min
+history rows 9; open versions 3 (= 3 live source rows)

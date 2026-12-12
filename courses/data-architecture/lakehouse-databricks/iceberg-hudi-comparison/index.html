@@ -1,0 +1,674 @@
+<!doctype html>
+<html lang="en">
+<head>
+<base href="/">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Apache Iceberg and Apache Hudi: Choosing a Table Format · MiTechShots</title>
+<meta name="description" content="How Iceberg and Hudi store tables, copy-on-write against merge-on-read, partition evolution, and how to choose between them and Delta Lake.">
+<meta name="theme-color" content="#f6ede1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=Fraunces:opsz,wght,SOFT@9..144,600..800,0..100&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/site.css?v=87b7c9714d">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23a9471f'/%3E%3Ctext x='16' y='23' font-family='Georgia' font-weight='700' font-size='19' fill='%23f6ede1' text-anchor='middle'%3EM%3C/text%3E%3C/svg%3E">
+<link rel="canonical" href="https://mitechshots.com/courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="MiTechShots">
+<meta property="og:title" content="Apache Iceberg and Apache Hudi: Choosing a Table Format · MiTechShots">
+<meta property="og:description" content="How Iceberg and Hudi store tables, copy-on-write against merge-on-read, partition evolution, and how to choose between them and Delta Lake.">
+<meta property="og:url" content="https://mitechshots.com/courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/">
+<meta property="og:locale" content="en_GB">
+<meta property="og:image" content="https://mitechshots.com/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="MiTechShots: data engineering, cloud and AI study guides and interview practice">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Apache Iceberg and Apache Hudi: Choosing a Table Format · MiTechShots">
+<meta name="twitter:description" content="How Iceberg and Hudi store tables, copy-on-write against merge-on-read, partition evolution, and how to choose between them and Delta Lake.">
+<meta name="twitter:image" content="https://mitechshots.com/assets/og-image.png">
+<meta name="twitter:image:alt" content="MiTechShots: data engineering, cloud and AI study guides and interview practice">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Apache Iceberg and Apache Hudi: Choosing a Table Format", "description": "How Iceberg and Hudi store tables, copy-on-write against merge-on-read, partition evolution, and how to choose between them and Delta Lake.", "url": "https://mitechshots.com/courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/", "mainEntityOfPage": "https://mitechshots.com/courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/", "inLanguage": "en", "datePublished": "2026-12-12", "dateModified": "2026-12-12", "proficiencyLevel": "Expert / Architect", "author": {"@type": "Organization", "name": "MiTechShots", "url": "https://mitechshots.com/"}, "publisher": {"@type": "Organization", "name": "MiTechShots", "url": "https://mitechshots.com/"}, "isPartOf": {"@type": "Course", "name": "Data Architecture, Advanced Data Engineering & Agentic AI Masterclass", "url": "https://mitechshots.com/courses/data-architecture/"}}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://mitechshots.com/"}, {"@type": "ListItem", "position": 2, "name": "Courses", "item": "https://mitechshots.com/courses/"}, {"@type": "ListItem", "position": 3, "name": "Data Architecture Masterclass", "item": "https://mitechshots.com/courses/data-architecture/"}, {"@type": "ListItem", "position": 4, "name": "Modern Data Lakehouse and Databricks", "item": "https://mitechshots.com/courses/data-architecture/lakehouse-databricks/"}, {"@type": "ListItem", "position": 5, "name": "Apache Iceberg and Apache Hudi: Choosing a Table Format", "item": "https://mitechshots.com/courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/"}]}</script>
+<meta name="robots" content="noindex">
+<script>window.goatcounter = { endpoint: "https://mitechshots.goatcounter.com/count" };</script>
+<script async src="https://gc.zgo.at/count.js"></script>
+<script>window.MT_AUTH = {"key": "pk_test_aHVtb3JvdXMtamVubmV0LTI5MTEuY2xlcmsuYWNjb3VudHMuZGV2JA", "free": 0};</script><script src="assets/auth.js?v=87b7c9714d" defer></script>
+</head>
+<body data-track="de" class="cr-page" data-chapter="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/" data-title="Apache Iceberg and Apache Hudi: Choosing a Table Format">
+<a class="skip" href="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#main">Skip to content</a>
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="index.html" aria-label="MiTechShots home"><span class="brand-name">MiTech<b>Shots</b></span><span class="brand-sub">Study guides</span></a>
+    <nav class="mn" id="site-nav" aria-label="Main"><ul class="mn-list"><li class="mn-item" data-sec="learn"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-learn">Learn<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-learn"><ul><li><a href="data-engineering.html">Data Engineering<small>Pipelines, Spark, streaming, lakehouses and warehouses</small></a></li><li><a href="advanced-data-engineering.html">Advanced Data Engineering<small>A complete programme: SQL to GenAI, with tested examples</small></a></li><li><a href="cloud.html">Cloud Platforms<small>AWS and Azure services for data teams</small></a></li><li><a href="data-science.html">Data Science &amp; ML<small>Python, machine learning and deep learning</small></a></li><li><a href="gen-ai.html">Generative AI<small>LLMs, prompting, RAG and AI engineering</small></a></li><li><a href="devops.html">DevOps<small>Git, CI/CD, containers and Kubernetes</small></a></li></ul><a class="mn-all" href="index.html#tracks">All learning tracks <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="courses"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-courses">Courses<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-courses"><ul><li><a href="courses/data-architecture/">Data Architecture, Advanced DE and Agentic AI Masterclass<small>Learn to engineer, think like an architect, build with AI</small></a></li><li><a href="courses/data-architecture/learning-paths/">Learning paths<small>Five role-based paths and a diagnostic</small></a></li><li><a href="courses/data-architecture/practice/">Course practice questions<small>Filter by level, format and topic</small></a></li><li><a href="courses/data-architecture/projects/">Capstone projects<small>Six end-to-end projects</small></a></li><li><a href="courses/data-architecture/progress/">My course progress<small>Saved in this browser</small></a></li></ul><a class="mn-all" href="courses/">All courses <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="roadmaps"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-roadmaps">Roadmaps<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-roadmaps"><ul><li><a href="roadmaps/data-engineer/">Data Engineer</a></li><li><a href="roadmaps/senior-data-engineer/">Senior Data Engineer</a></li><li><a href="roadmaps/lead-data-engineer/">Lead Data Engineer</a></li><li><a href="roadmaps/data-architect/">Data Architect</a></li><li><a href="roadmaps/data-engineering-manager/">Data Engineering Manager</a></li><li><a href="roadmaps/cloud-data-engineer/">Cloud Data Engineer</a></li><li><a href="roadmaps/generative-ai-engineer/">Generative AI Engineer</a></li></ul><a class="mn-all" href="roadmaps/">All 12 roadmaps <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="practice"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-practice">Practice<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-practice"><ul><li><a href="practice/sql-exercises/">SQL playground<small>Write real SQL in the browser, checked against expected results</small></a></li><li><a href="practice/python/exercises/">Python exercises<small>Write functions, run them in the browser against test cases</small></a></li><li><a href="challenges/#archive">Production challenges<small>Debug and design problems from real pipelines</small></a></li><li><a href="challenges/">Daily tech challenge<small>A new problem every day, the same for everyone</small></a></li><li><a href="practice/spark-cluster-sizing/">Spark cluster calculator<small>Size executors and workers from data volume</small></a></li></ul><a class="mn-all" href="practice/">All practice <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="quizzes"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-quizzes">Quizzes<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-quizzes"><ul><li><a href="quizzes/sql/">SQL</a></li><li><a href="quizzes/python/">Python</a></li><li><a href="quizzes/pyspark/">PySpark</a></li><li><a href="quizzes/databricks/">Databricks</a></li><li><a href="quizzes/aws/">AWS</a></li><li><a href="quizzes/kafka/">Kafka</a></li><li><a href="quizzes/airflow/">Airflow</a></li><li><a href="quizzes/data-architecture/">Data architecture</a></li><li><a href="quizzes/generative-ai/">Generative AI</a></li><li><a href="quizzes/mixed/">Mixed technical quiz</a></li></ul><a class="mn-all" href="quizzes/">Quiz centre <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="certifications"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-certifications">Certifications<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-certifications"><ul><li><a href="certifications/aws-solutions-architect-associate/">AWS Solutions Architect Associate<small>SAA-C03</small></a></li><li><a href="certifications/aws-solutions-architect-professional/">AWS Solutions Architect Professional<small>SAP-C03</small></a></li><li><a href="certifications/databricks-data-engineer-associate/">Databricks Data Engineer Associate</a></li><li><a href="certifications/databricks-data-engineer-professional/">Databricks Data Engineer Professional</a></li></ul><a class="mn-all" href="certifications/">Certification centre <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="interview"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-interview">Interview Prep<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-interview"><ul><li><a href="interview-prep.html#technology">By technology</a></li><li><a href="interview-prep.html#roles">By role</a></li><li><a href="interview-prep.html#scenarios">Scenario-based questions</a></li><li><a href="interview-prep.html#troubleshooting">Production troubleshooting</a></li><li><a href="interview-prep.html#design">Architecture and system design</a></li><li><a href="interview-prep.html#mock">Mock interviews</a></li></ul><a class="mn-all" href="interview-prep.html">Interview prep home <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item mn-mob" data-sec="me"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-me">My learning<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-me"><ul><li><a href="my-learning.html">My dashboard</a></li><li><a href="my-learning.html#progress">My learning progress</a></li><li><a href="my-learning.html#bookmarks">My bookmarks</a></li><li><a href="my-learning.html#quizzes">My quiz results</a></li><li><a href="my-learning.html#certifications">My certifications</a></li></ul></div></li></ul></nav>
+    <a class="mn-search" href="index.html#search" aria-label="Search the site" title="Search"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></a><div class="mn-item mn-prof"><button type="button" class="mn-top my-link" aria-expanded="false" aria-controls="mn-profile" aria-label="My learning menu"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/><path d="M9 7h6"/></svg><span>My learning</span><svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-right" id="mn-profile"><ul><li><a href="my-learning.html">My dashboard</a></li><li><a href="my-learning.html#progress">My learning progress</a></li><li><a href="my-learning.html#bookmarks">My bookmarks</a></li><li><a href="my-learning.html#quizzes">My quiz results</a></li><li><a href="my-learning.html#certifications">My certifications</a></li></ul><p class="mn-note">Saved in this browser. Sign in is optional.</p></div></div><button type="button" class="menu-btn mn-burger" aria-expanded="false" aria-controls="site-nav" aria-label="Menu"><svg class="icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+    <div id="mt-user"></div>
+  </div>
+</header>
+
+<main id="main" class="cr cr-chapter">
+  <div class="container">
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="index.html">Home</a><span aria-hidden="true">/</span><a href="courses/">Courses</a><span aria-hidden="true">/</span><a href="courses/data-architecture/">Data Architecture Masterclass</a><span aria-hidden="true">/</span><a href="courses/data-architecture/lakehouse-databricks/">Module 4</a></nav>
+    <div class="cr-layout">
+      <aside class="cr-toc" aria-label="On this page"><p class="cr-toc-h">On this page</p><ol><li><a href="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#overview">Overview</a></li><li><a href="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#concepts">Concepts</a></li><li><a href="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#diagrams">Diagrams</a></li><li><a href="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#lab">Hands-on lab</a></li><li><a href="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#scenarios">Scenarios</a></li><li><a href="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#practice">Practice questions</a></li><li><a href="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#mistakes">Common mistakes</a></li><li><a href="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#decision">Decision guide</a></li><li><a href="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#assessment">Assessment</a></li><li><a href="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#revision">Revision notes</a></li><li><a href="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#references">References</a></li></ol></aside>
+      <article class="cr-art">
+        <span class="kicker">Module 4 · Modern Data Lakehouse and Databricks</span>
+        <h1 class="display cr-h1">Apache Iceberg and Apache Hudi: Choosing a Table Format</h1>
+        <p class="cr-meta"><span class="cr-lv cr-lv-E">Expert / Architect</span><span>About 15 min read</span><span>Lab about 50 min</span>
+        <span>3 scenarios</span><span>15 questions</span><span>Updated 2026-12-12</span></p>
+        <p class="cr-banner" role="note"><strong>In technical review.</strong> This chapter is complete and being reviewed before publication. It is not listed in search engines yet.</p>
+        <div class="cr-actions"><button type="button" class="cr-b" id="cr-complete" aria-pressed="false">Mark chapter complete</button>
+        <button type="button" class="cr-b" id="cr-bookmark" aria-pressed="false">Bookmark chapter</button>
+        <a class="cr-b" href="courses/data-architecture/progress/">My progress</a></div>
+        
+<section id="overview" class="cr-s"><h2 class="display">Overview</h2>
+  <p>Delta Lake, Iceberg and Hudi solve the same problem with different metadata. Feature tables go out of date quickly; the design differences do not. Two of them affect daily work: how partitions are handled, and whether updates rewrite files or leave merge work for readers.</p><p>The Iceberg lab runs on a laptop and shows hidden partitioning, partition evolution and delete files, including a delete file that survives compaction. The model then counts what a CDC feed costs under each update strategy.</p>
+  <div class="cr-cols">
+    <div><h3>You will be able to</h3><ul class="cr-list"><li>Describe how Iceberg and Hudi record which files form a table.</li><li>Use hidden partitioning and change a partition scheme without rewriting old data.</li><li>Explain copy-on-write and merge-on-read, and who pays for each.</li><li>Plan compaction for a table that receives CDC updates.</li><li>Choose a table format from engines, write pattern and operations, not from feature lists.</li></ul></div>
+    <div><h3>Prerequisites</h3><ul class="cr-list"><li>Delta Lake Internals (this module).</li></ul>
+         <h3>Useful for</h3><p>Data Engineer, Data Architect, Platform Engineer</p>
+         <h3>What you take away</h3><ul class="cr-list"><li>Hands-on Iceberg maintenance.</li><li>A compaction plan backed by counts.</li><li>A defensible table format decision.</li></ul></div>
+  </div>
+</section><section id="concepts" class="cr-s"><h2 class="display">Concepts</h2><p class="cr-note">Four depths: read as far as you need, or jump to your level.</p><div class="cr-depth" id="concepts-simple"><h3>Simple explanation</h3><ul><li><strong>Delta Lake</strong> keeps an ordered log of commits beside the data.</li><li><strong>Iceberg</strong> keeps a tree: a metadata file points to snapshots, a snapshot to a manifest list, that to manifests, and those to data files. A catalogue holds the pointer to the current metadata file.</li><li><strong>Hudi</strong> keeps a timeline of actions and groups files by record key, which makes keyed upserts its natural workload.</li></ul></div><div class="cr-depth" id="concepts-intermediate"><h3>Intermediate</h3>
+<p><strong>Hidden partitioning (Iceberg).</strong> You declare <code>PARTITIONED BY (days(ts))</code> and query on
+<code>ts</code>. There is no separate date column to forget in a filter. The lab's filter on <code>ts</code> returns the 3
+rows of the second day.</p>
+<p><strong>Partition evolution.</strong> The lab switches from days to hours. Old files keep partition spec 0, new files
+use spec 1, and one query covers both. In Delta you would change partition columns by rewriting the table, or use
+liquid clustering instead.</p>
+<p><strong>Copy-on-write and merge-on-read.</strong> Copy-on-write rewrites every file that contains a changed row.
+Merge-on-read writes the change beside the file and lets readers combine them. Hudi names its two table types after
+them; Iceberg sets the mode per operation; Delta uses deletion vectors.</p></div><div class="cr-depth" id="concepts-advanced"><h3>Advanced</h3>
+<p><strong>The cost moves, it does not vanish.</strong> In the model, 10 updated rows per batch over 24 batches make
+copy-on-write rewrite 240,000,000 rows. Merge-on-read writes 480, but by the end a reader opens 340 files and has
+100,000,000 rows in files with pending changes. Compacting every 4 batches writes as much as copy-on-write
+(240,000,480): compaction that runs too often gives back the saving.</p>
+<p><strong>Dangling deletes.</strong> In the lab a merge-on-read delete leaves one position delete file.
+<code>rewrite_data_files</code> rewrites the data, yet the delete file is still listed: it no longer matches any row but
+has not been removed. <code>rewrite_position_delete_files</code> clears it. Iceberg maintenance is several procedures:
+data files, delete files, manifests, snapshot expiry and orphan files.</p>
+<p><strong>A delete can be free.</strong> If a delete covers every row of a file, Iceberg drops the file from metadata and
+writes nothing. Partitioning by what you delete (a day, for retention) uses this.</p></div><div class="cr-depth" id="concepts-architect"><h3>Architect perspective</h3>
+<p><strong>Choose in this order.</strong> First the engines that must <em>write</em> the table, and how well each supports
+the format today; test this, because support changes by version. Then the catalogue, since it controls commits and
+access. Then the write pattern. Features come last.</p>
+<p><strong>Interoperability layers</strong> (Delta UniForm, Apache XTable) publish metadata for another format over the
+same Parquet files. They help readers. They do not make a table multi-writer across formats, and they lag when a new
+feature is used.</p>
+<p><strong>Standardise.</strong> Two formats mean two maintenance regimes and two sets of failure modes. Pick a default and
+write down what justifies an exception.</p></div></section><section id="diagrams" class="cr-s"><h2 class="display">Diagrams</h2><figure class="cr-fig" id="diagram-metadata"><div class="cr-svg"><svg viewBox="0 0 640 230" role="img" aria-labelledby="mt-t mt-d" class="dg">
+<title id="mt-t">Metadata designs</title>
+<desc id="mt-d">Delta: checkpoint plus JSON commits list files. Iceberg: catalogue pointer, metadata file, manifest list, manifests, data files. Hudi: timeline of actions over file groups holding a base file and log files.</desc>
+<g class="dg-txt"><text x="10" y="20">Delta Lake</text><text x="225" y="20">Iceberg</text><text x="440" y="20">Hudi</text></g>
+<g class="dg-acc"><rect x="10" y="32" width="190" height="32" rx="3"/><rect x="225" y="32" width="190" height="32" rx="3"/><rect x="440" y="32" width="190" height="32" rx="3"/></g>
+<g class="dg-box"><rect x="10" y="80" width="190" height="32" rx="3"/><rect x="10" y="176" width="190" height="32" rx="3"/>
+<rect x="225" y="80" width="190" height="32" rx="3"/><rect x="225" y="128" width="190" height="32" rx="3"/><rect x="225" y="176" width="190" height="32" rx="3"/>
+<rect x="440" y="80" width="190" height="32" rx="3"/><rect x="440" y="128" width="190" height="32" rx="3"/></g>
+<g class="dg-mut"><text x="20" y="52">checkpoint</text><text x="20" y="100">JSON commits after it</text><text x="20" y="196">Parquet files</text>
+<text x="235" y="52">catalogue: current pointer</text><text x="235" y="100">metadata file, snapshots</text><text x="235" y="148">manifest list, manifests</text><text x="235" y="196">data and delete files</text>
+<text x="450" y="52">timeline of actions</text><text x="450" y="100">file group: base file</text><text x="450" y="148">plus log files (MOR)</text></g>
+<g class="dg-line"><line x1="105" y1="64" x2="105" y2="80"/><line x1="105" y1="112" x2="105" y2="176"/><line x1="320" y1="64" x2="320" y2="80"/><line x1="320" y1="112" x2="320" y2="128"/><line x1="320" y1="160" x2="320" y2="176"/><line x1="535" y1="64" x2="535" y2="80"/><line x1="535" y1="112" x2="535" y2="128"/></g></svg></div><figcaption><strong>Three ways to answer &quot;which files are in the table?&quot;.</strong> A log to replay, a tree to walk, and a timeline over file groups.</figcaption></figure><figure class="cr-fig" id="diagram-cow-mor"><div class="cr-svg"><svg viewBox="0 0 640 170" role="img" aria-labelledby="cm-t cm-d" class="dg">
+<title id="cm-t">Copy-on-write against merge-on-read</title>
+<desc id="cm-d">Copy-on-write writes 240,000,000 rows and readers open 100 files. Merge-on-read compacted every 12 batches writes 200,000,480 and readers open up to 220. Merge-on-read without compaction writes 480 rows and readers open 340 files.</desc>
+<g class="dg-txt"><text x="10" y="18">strategy</text><text x="250" y="18">rows written</text><text x="440" y="18">files a reader opens</text></g>
+<g class="dg-box"><rect x="10" y="30" width="620" height="36" rx="3"/><rect x="10" y="76" width="620" height="36" rx="3"/></g>
+<rect class="dg-warn" x="10" y="122" width="620" height="36" rx="3"/>
+<g class="dg-txt"><text x="20" y="53">copy-on-write</text><text x="20" y="99">merge-on-read, every 12</text><text x="20" y="145">merge-on-read, never</text></g>
+<g class="dg-mut"><text x="250" y="53">240,000,000</text><text x="440" y="53">100</text><text x="250" y="99">200,000,480</text><text x="440" y="99">up to 220</text><text x="250" y="145">480</text><text x="440" y="145">up to 340, and growing</text></g></svg></div><figcaption><strong>The same trickle of updates, three strategies.</strong> From the model: 100 files of 1,000,000 rows, 24 batches of 10 updated rows.</figcaption></figure><figure class="cr-fig" id="diagram-dangling"><div class="cr-svg"><svg viewBox="0 0 640 110" role="img" aria-labelledby="da-t da-d" class="dg">
+<title id="da-t">Dangling delete file</title>
+<desc id="da-d">After a merge-on-read delete: 4 data files and 1 position delete file. After rewrite_data_files: still 4 and 1. After rewrite_position_delete_files: 4 data files only.</desc>
+<rect class="dg-warn" x="10" y="20" width="170" height="60" rx="4"/><rect class="dg-warn" x="235" y="20" width="170" height="60" rx="4"/><rect class="dg-acc" x="460" y="20" width="170" height="60" rx="4"/>
+<g class="dg-txt"><text x="20" y="44">after DELETE</text><text x="245" y="44">rewrite data files</text><text x="470" y="44">rewrite deletes</text></g>
+<g class="dg-mut"><text x="20" y="65">4 data, 1 delete</text><text x="245" y="65">4 data, 1 delete</text><text x="470" y="65">4 data</text></g>
+<g class="dg-line"><line x1="180" y1="50" x2="235" y2="50"/><line x1="405" y1="50" x2="460" y2="50"/></g></svg></div><figcaption><strong>Why compaction can leave a delete file behind.</strong> From the Iceberg lab. Two procedures are needed to get back to data files only.</figcaption></figure></section>
+<section id="lab" class="cr-s"><h2 class="display">Hands-on lab</h2>
+  <p class="cr-lab-meta"><span>About 50 minutes</span><span>Apache Iceberg 1.6.1 on PySpark 3.5.0 (tested). Hudi documentation as of December 2026 (untested).</span></p>
+  <p><strong>Goal:</strong> Operate a real Iceberg table through change, then use counts to plan compaction for a CDC feed.</p>
+  <h3>Setup</h3><p>Java 8, 11 or 17 and PySpark 3.5. Spark downloads <code>iceberg-spark-runtime-3.5_2.12:1.6.1</code> on the first run. The table uses a local Hadoop catalogue, which is for learning only: production tables need a catalogue that commits atomically.</p>
+  <h3>Steps</h3><ol class="cr-list"><li><strong>Run</strong> <code>python iceberg_lab.py</code> and follow the file counts in section 4.</li><li><strong>Inspect</strong> the metadata tables it uses: <code>snapshots</code>, <code>files</code>, <code>partitions</code>.</li><li><strong>Run</strong> <code>python rowlevel_lab.py</code> and find the compaction interval that gives back the saving.</li><li><strong>Change</strong> the model to your own table: files, rows per file, updates per batch.</li><li><strong>Write</strong> a maintenance plan: which procedures, how often, and what you watch.</li></ol>
+  <h3>Code</h3>
+  <p class="cr-note">Labels: <strong>Tested</strong> code is run by the course test suite and the output shown is the
+  recorded output; <strong>Illustrative</strong> code shows a pattern to adapt.</p>
+  <figure class="cr-codefig"><figcaption class="cr-code-h"><span>iceberg_lab.py</span><span class="cr-file">iceberg_lab.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Apache Iceberg in Spark: snapshots, hidden partitioning, partition evolution and merge-on-read deletes.
+
+    python iceberg_lab.py
+
+Needs PySpark 3.5, Java and the iceberg-spark-runtime-3.5_2.12 1.6.1 package (Spark downloads it on first run
+into its local cache). Uses a Hadoop catalog in a temporary folder, removed afterwards.
+&quot;&quot;&quot;
+import os
+import shutil
+import sys
+import tempfile
+
+os.environ[&#x27;PYSPARK_PYTHON&#x27;] = sys.executable
+from pyspark.sql import SparkSession  # noqa: E402
+
+
+def session(warehouse):
+    spark = (SparkSession.builder.master(&#x27;local[2]&#x27;).appName(&#x27;iceberg_lab&#x27;)
+             .config(&#x27;spark.ui.enabled&#x27;, &#x27;false&#x27;).config(&#x27;spark.ui.showConsoleProgress&#x27;, &#x27;false&#x27;)
+             .config(&#x27;spark.sql.shuffle.partitions&#x27;, &#x27;2&#x27;)
+             .config(&#x27;spark.sql.session.timeZone&#x27;, &#x27;UTC&#x27;)
+             .config(&#x27;spark.jars.packages&#x27;, &#x27;org.apache.iceberg:iceberg-spark-runtime-3.5_2.12:1.6.1&#x27;)
+             .config(&#x27;spark.sql.extensions&#x27;, &#x27;org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions&#x27;)
+             .config(&#x27;spark.sql.catalog.lab&#x27;, &#x27;org.apache.iceberg.spark.SparkCatalog&#x27;)
+             .config(&#x27;spark.sql.catalog.lab.type&#x27;, &#x27;hadoop&#x27;)
+             .config(&#x27;spark.sql.catalog.lab.warehouse&#x27;, warehouse).getOrCreate())
+    spark.sparkContext.setLogLevel(&#x27;OFF&#x27;)
+    return spark
+
+
+def one(spark, sql):
+    return spark.sql(sql).first()[0]
+
+
+def main():
+    base = tempfile.mkdtemp(prefix=&#x27;iceberg_lab_&#x27;)
+    spark = session(os.path.join(base, &#x27;wh&#x27;).replace(&#x27;\\&#x27;, &#x27;/&#x27;))
+    t = &#x27;lab.db.payments&#x27;
+    try:
+        spark.sql(f&#x27;&#x27;&#x27;CREATE TABLE {t} (id INT, account STRING, amount DOUBLE, ts TIMESTAMP)
+                      USING iceberg PARTITIONED BY (days(ts))&#x27;&#x27;&#x27;)
+        spark.sql(f&#x27;&#x27;&#x27;INSERT INTO {t} VALUES
+            (1, &#x27;a1&#x27;, 10.0, TIMESTAMP &#x27;2026-03-01 09:00:00&#x27;), (2, &#x27;a2&#x27;, 20.0, TIMESTAMP &#x27;2026-03-01 15:00:00&#x27;),
+            (3, &#x27;a1&#x27;, 30.0, TIMESTAMP &#x27;2026-03-02 10:00:00&#x27;), (6, &#x27;a4&#x27;, 60.0, TIMESTAMP &#x27;2026-03-02 12:00:00&#x27;)&#x27;&#x27;&#x27;)
+        spark.sql(f&quot;INSERT INTO {t} VALUES (4, &#x27;a3&#x27;, 40.0, TIMESTAMP &#x27;2026-03-02 11:00:00&#x27;)&quot;)
+
+        print(&#x27;== 1. Hidden partitioning: days(ts) ==&#x27;)
+        for r in spark.sql(f&#x27;SELECT partition.ts_day AS day, record_count FROM {t}.partitions ORDER BY day&#x27;).collect():
+            print(f&#x27;partition ts_day={r.day}: {r.record_count} rows&#x27;)
+        print(&#x27;queries filter on ts, not on a separate date column:&#x27;)
+        q = spark.sql(f&quot;SELECT * FROM {t} WHERE ts &gt;= TIMESTAMP &#x27;2026-03-02 00:00:00&#x27;&quot;)
+        print(f&quot;  WHERE ts &gt;= &#x27;2026-03-02&#x27; -&gt; {q.count()} rows&quot;)
+
+        print(&#x27;\n== 2. Snapshots and time travel ==&#x27;)
+        snaps = spark.sql(f&#x27;SELECT snapshot_id, operation FROM {t}.snapshots ORDER BY committed_at&#x27;).collect()
+        for i, s in enumerate(snaps):
+            print(f&#x27;snapshot {i + 1}: {s.operation}&#x27;)
+        first = snaps[0].snapshot_id
+        print(f&#x27;rows now: {one(spark, f&quot;SELECT count(*) FROM {t}&quot;)}; &#x27;
+              f&#x27;rows at the first snapshot: {one(spark, f&quot;SELECT count(*) FROM {t} VERSION AS OF {first}&quot;)}&#x27;)
+
+        print(&#x27;\n== 3. Partition evolution: from days(ts) to hours(ts), without rewriting old data ==&#x27;)
+        spark.sql(f&#x27;ALTER TABLE {t} REPLACE PARTITION FIELD days(ts) WITH hours(ts)&#x27;)
+        spark.sql(f&quot;INSERT INTO {t} VALUES (5, &#x27;a2&#x27;, 50.0, TIMESTAMP &#x27;2026-03-03 08:00:00&#x27;)&quot;)
+        for r in spark.sql(f&#x27;SELECT spec_id, count(*) AS files FROM {t}.files GROUP BY spec_id ORDER BY spec_id&#x27;
+                           ).collect():
+            print(f&#x27;partition spec {r.spec_id}: {r.files} data file(s)&#x27;)
+        print(f&quot;rows on 2026-03-01 or later, across both specs: &quot;
+              f&quot;{one(spark, f&#x27;SELECT count(*) FROM {t} WHERE ts &gt;= TIMESTAMP {chr(39)}2026-03-01 00:00:00{chr(39)}&#x27;)}&quot;)
+
+        print(&#x27;\n== 4. DELETE with copy-on-write, then with merge-on-read ==&#x27;)
+        def content():
+            rows = spark.sql(f&#x27;SELECT content, count(*) AS n FROM {t}.files GROUP BY content ORDER BY content&#x27;)
+            kinds = {0: &#x27;data&#x27;, 1: &#x27;position delete&#x27;, 2: &#x27;equality delete&#x27;}
+            return &#x27;, &#x27;.join(f&#x27;{r.n} {kinds[r.content]}&#x27; for r in rows.collect())
+        print(f&#x27;before: {content()}&#x27;)
+        spark.sql(f&quot;DELETE FROM {t} WHERE id = 1&quot;)
+        print(f&#x27;after DELETE id=1 (copy-on-write, the default): {content()}&#x27;)
+        spark.sql(f&quot;ALTER TABLE {t} SET TBLPROPERTIES (&#x27;write.delete.mode&#x27;=&#x27;merge-on-read&#x27;)&quot;)
+        spark.sql(f&quot;DELETE FROM {t} WHERE id = 3&quot;)
+        print(f&#x27;after DELETE id=3 (merge-on-read): {content()}&#x27;)
+        print(f&#x27;rows now: {one(spark, f&quot;SELECT count(*) FROM {t}&quot;)}&#x27;)
+        r = spark.sql(&quot;&quot;&quot;CALL lab.system.rewrite_data_files(table =&gt; &#x27;db.payments&#x27;,
+                         options =&gt; map(&#x27;delete-file-threshold&#x27;, &#x27;1&#x27;))&quot;&quot;&quot;).first()
+        print(f&#x27;rewrite_data_files: {r.rewritten_data_files_count} data file(s) rewritten; now {content()}&#x27;)
+        r = spark.sql(&quot;&quot;&quot;CALL lab.system.rewrite_position_delete_files(table =&gt; &#x27;db.payments&#x27;,
+                         options =&gt; map(&#x27;rewrite-all&#x27;, &#x27;true&#x27;))&quot;&quot;&quot;).first()
+        print(f&#x27;rewrite_position_delete_files: {r.rewritten_delete_files_count} rewritten, &#x27;
+              f&#x27;{r.added_delete_files_count} added; now {content()}&#x27;)
+        print(f&#x27;rows still: {one(spark, f&quot;SELECT count(*) FROM {t}&quot;)}&#x27;)
+    finally:
+        spark.stop()
+        shutil.rmtree(base, ignore_errors=True)
+
+
+if __name__ == &#x27;__main__&#x27;:
+    main()</code></pre></div><div class="cr-out"><div class="cr-code-h"><span>Recorded output</span></div><pre><code>== 1. Hidden partitioning: days(ts) ==
+partition ts_day=2026-03-01: 2 rows
+partition ts_day=2026-03-02: 3 rows
+queries filter on ts, not on a separate date column:
+  WHERE ts &gt;= &#x27;2026-03-02&#x27; -&gt; 3 rows
+
+== 2. Snapshots and time travel ==
+snapshot 1: append
+snapshot 2: append
+rows now: 5; rows at the first snapshot: 4
+
+== 3. Partition evolution: from days(ts) to hours(ts), without rewriting old data ==
+partition spec 0: 3 data file(s)
+partition spec 1: 1 data file(s)
+rows on 2026-03-01 or later, across both specs: 6
+
+== 4. DELETE with copy-on-write, then with merge-on-read ==
+before: 4 data
+after DELETE id=1 (copy-on-write, the default): 4 data
+after DELETE id=3 (merge-on-read): 4 data, 1 position delete
+rows now: 4
+rewrite_data_files: 2 data file(s) rewritten; now 4 data, 1 position delete
+rewrite_position_delete_files: 1 rewritten, 0 added; now 4 data
+rows still: 4</code></pre></div></figure><figure class="cr-codefig"><figcaption class="cr-code-h"><span>rowlevel.py: the model</span><span class="cr-file">rowlevel.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Copy-on-write against merge-on-read for row-level updates, as arithmetic on stated assumptions.
+
+Copy-on-write (Delta and Iceberg defaults, Hudi COW tables): every data file containing an updated row is rewritten
+in full. Merge-on-read (Iceberg delete files, Hudi MOR log files, Delta deletion vectors plus new rows): only the
+changed rows and a record of what they replace are written; readers merge them until compaction rewrites the files.
+
+Assumptions: updates in a batch are spread evenly, one data file per updated row until every file is touched; each
+batch writes one change file per data file it touches; a reader must merge every data file that has pending
+changes. Counts are rows and files, not bytes or seconds: what each approach must do, not how fast an engine is.
+&quot;&quot;&quot;
+
+
+def touched(updates, files):
+    return min(updates, files)
+
+
+def simulate(files, rows_per_file, updates_per_batch, batches, mode, compact_every=None):
+    &quot;&quot;&quot;Returns dict(written, files_per_read, merged_rows_per_read), the last two as the worst case over the run.
+
+    written: rows written by updates, and by compaction for merge-on-read
+    files_per_read: data files plus pending change files a full-table reader opens
+    merged_rows_per_read: rows in data files that have pending changes, which a reader must reconcile
+    &quot;&quot;&quot;
+    written = change_files = 0
+    dirty = 0                         # data files with pending changes
+    worst_files, worst_merge = files, 0
+    for b in range(1, batches + 1):
+        t = touched(updates_per_batch, files)
+        if mode == &#x27;cow&#x27;:
+            written += t * rows_per_file
+        else:
+            written += updates_per_batch * 2          # new row versions plus a delete record per old row
+            change_files += t
+            dirty = min(files, dirty + t) if updates_per_batch &lt; files else files
+            worst_files = max(worst_files, files + change_files)
+            worst_merge = max(worst_merge, dirty * rows_per_file)
+            if compact_every and b % compact_every == 0:
+                written += dirty * rows_per_file      # compaction rewrites the files with pending changes
+                change_files = dirty = 0
+    return {&#x27;written&#x27;: written, &#x27;files_per_read&#x27;: worst_files, &#x27;merged_rows_per_read&#x27;: worst_merge}</code></pre></div></figure><figure class="cr-codefig"><figcaption class="cr-code-h"><span>rowlevel_lab.py</span><span class="cr-file">rowlevel_lab.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Copy-on-write against merge-on-read: rows written and read for the same update workload.
+
+    python rowlevel_lab.py
+
+Assumed table: 100 files of 1,000,000 rows. Counts only; no engine timings. Worst case over the run for the read columns.
+&quot;&quot;&quot;
+from rowlevel import simulate
+
+FILES, ROWS = 100, 1_000_000
+
+
+def show(title, updates, batches):
+    print(f&#x27;== {title}: {updates:,} updated rows per batch, {batches} batches ==&#x27;)
+    print(f&#x27;{&quot;approach&quot;:34s} {&quot;rows written&quot;:&gt;14s} {&quot;files per read&quot;:&gt;15s} {&quot;rows to merge per read&quot;:&gt;23s}&#x27;)
+    cases = [(&#x27;copy-on-write&#x27;, &#x27;cow&#x27;, None), (&#x27;merge-on-read, compact every 4&#x27;, &#x27;mor&#x27;, 4),
+             (&#x27;merge-on-read, compact every 12&#x27;, &#x27;mor&#x27;, 12), (&#x27;merge-on-read, never compact&#x27;, &#x27;mor&#x27;, None)]
+    for label, mode, every in cases:
+        r = simulate(FILES, ROWS, updates, batches, mode, every)
+        print(f&#x27;{label:34s} {r[&quot;written&quot;]:&gt;14,d} {r[&quot;files_per_read&quot;]:&gt;15,d} {r[&quot;merged_rows_per_read&quot;]:&gt;23,d}&#x27;)
+    print()
+
+
+def main():
+    show(&#x27;A trickle of updates (CDC)&#x27;, 10, 24)
+    show(&#x27;Many scattered updates&#x27;, 50_000, 24)
+    print(&#x27;Worst case over the run; &quot;files per read&quot; and &quot;rows to merge&quot; are what queries pay between compactions.&#x27;)
+
+
+if __name__ == &#x27;__main__&#x27;:
+    main()</code></pre></div><div class="cr-out"><div class="cr-code-h"><span>Recorded output</span></div><pre><code>== A trickle of updates (CDC): 10 updated rows per batch, 24 batches ==
+approach                             rows written  files per read  rows to merge per read
+copy-on-write                         240,000,000             100                       0
+merge-on-read, compact every 4        240,000,480             140              40,000,000
+merge-on-read, compact every 12       200,000,480             220             100,000,000
+merge-on-read, never compact                  480             340             100,000,000
+
+== Many scattered updates: 50,000 updated rows per batch, 24 batches ==
+approach                             rows written  files per read  rows to merge per read
+copy-on-write                       2,400,000,000             100                       0
+merge-on-read, compact every 4        602,400,000             500             100,000,000
+merge-on-read, compact every 12       202,400,000           1,300             100,000,000
+merge-on-read, never compact            2,400,000           2,500             100,000,000
+
+Worst case over the run; &quot;files per read&quot; and &quot;rows to merge&quot; are what queries pay between compactions.</code></pre></div></figure><figure class="cr-codefig"><figcaption class="cr-code-h"><span>test_rowlevel.py</span><span class="cr-file">test_rowlevel.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">import unittest
+
+from rowlevel import simulate
+
+
+class RowLevel(unittest.TestCase):
+    def test_cow_rewrites_touched_files(self):
+        r = simulate(10, 100, 3, 2, &#x27;cow&#x27;)
+        self.assertEqual(r, {&#x27;written&#x27;: 600, &#x27;files_per_read&#x27;: 10, &#x27;merged_rows_per_read&#x27;: 0})
+
+    def test_mor_writes_changes_only(self):
+        r = simulate(10, 100, 3, 2, &#x27;mor&#x27;)
+        self.assertEqual(r[&#x27;written&#x27;], 12)               # 3 new versions + 3 delete records, twice
+        self.assertEqual(r[&#x27;files_per_read&#x27;], 16)        # 10 data files + 6 change files
+        self.assertEqual(r[&#x27;merged_rows_per_read&#x27;], 600)
+
+    def test_compaction_resets(self):
+        r = simulate(10, 100, 3, 4, &#x27;mor&#x27;, compact_every=2)
+        self.assertEqual(r[&#x27;files_per_read&#x27;], 16)
+        self.assertEqual(r[&#x27;written&#x27;], 4 * 6 + 2 * 600)
+
+    def test_dirty_capped_at_file_count(self):
+        r = simulate(10, 100, 50, 3, &#x27;mor&#x27;)
+        self.assertEqual(r[&#x27;merged_rows_per_read&#x27;], 1000)
+
+
+if __name__ == &#x27;__main__&#x27;:
+    unittest.main()</code></pre></div></figure><figure class="cr-codefig"><figcaption class="cr-code-h"><span>A keyed upsert into a Hudi merge-on-read table</span><span class="cr-st cr-st-untested" title="Not yet run by the course test suite.">Untested</span></figcaption><div class="qa-code"><pre><code class="lang-python">(changes.write.format(&quot;hudi&quot;)
+    .option(&quot;hoodie.table.name&quot;, &quot;accounts&quot;)
+    .option(&quot;hoodie.datasource.write.table.type&quot;, &quot;MERGE_ON_READ&quot;)
+    .option(&quot;hoodie.datasource.write.operation&quot;, &quot;upsert&quot;)
+    .option(&quot;hoodie.datasource.write.recordkey.field&quot;, &quot;account_id&quot;)
+    .option(&quot;hoodie.datasource.write.precombine.field&quot;, &quot;updated_at&quot;)   # the latest change wins
+    .mode(&quot;append&quot;).save(&quot;/lake/accounts&quot;))</code></pre></div></figure>
+  <h3>Check your results</h3><ul><li>Spec 0 has 3 data files and spec 1 has 1; one query covers both.</li><li>The copy-on-write delete adds no delete file; the merge-on-read delete adds 1.</li><li>rewrite_data_files rewrites 2 files and the delete file is still there; rewrite_position_delete_files removes it.</li><li>Compacting every 4 batches writes 240,000,480 rows, no better than copy-on-write.</li></ul>
+  <h3>Go further</h3><ul><li>Add <code>expire_snapshots</code> to the lab and show which time travel stops working.</li><li>Add a budget to the model: the cheapest compaction interval that keeps readers under 200 files.</li></ul>
+</section><section id="scenarios" class="cr-s"><h2 class="display">Production scenarios</h2><p class="cr-note">Simulated scenarios: realistic and built from common failure patterns, but not accounts of a specific organisation. Figures in them are illustrative.</p><details class="cr-scn" id="sc-cdc-mor" open><summary><span class="cr-sim">Simulated scenario</span><strong>Writes got cheap, then every query slowed</strong><small>Banking · Performance</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>An account table took CDC batches every few minutes.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Iceberg, merge-on-read deletes and updates.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>Query times grew through the day.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>Delete files increasing in the files metadata table.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Late branch reports.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Counted data and delete files per partition.</li><li>Compared with the compaction schedule.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>Compaction ran weekly.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Ran compaction by hand.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Compaction triggered by delete files per partition, on the partitions that changed.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Measure.</li><li>Set a threshold.</li><li>Schedule both rewrite procedures.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>What to measure</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-sql">SELECT partition, content, count(*) AS files
+FROM lab.db.payments.files GROUP BY partition, content;</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>Copy-on-write with larger, rarer batches.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>More background compute.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>Files per query stable over a week.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Delete files per partition.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;Merge-on-read needs a compaction plan on the first day.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Apache%20Iceberg%20and%20Apache%20Hudi%3A%20Choosing%20a%20Table%20Format%3A%20scenario%20sc-cdc-mor&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/%0AItem%3A%20scenario%20sc-cdc-mor%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details><details class="cr-scn" id="sc-partition"><summary><span class="cr-sim">Simulated scenario</span><strong>A partition scheme that outgrew itself</strong><small>IoT · Design</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>Events were partitioned by month when volumes were small.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Iceberg table.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>Daily queries read a whole month.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>Large scans for one day.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Slow dashboards.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Read the scan's planned files.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>Monthly partitions for daily questions.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Extra filters.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Evolved the partition spec to days; rewrote only recent months.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Evolve.</li><li>Rewrite recent partitions.</li><li>Check the plan.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Evolve the spec</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-sql">ALTER TABLE events REPLACE PARTITION FIELD months(ts) WITH days(ts);</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>A new table and a backfill.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>Old months stay coarse until rewritten.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>Planned files before and after.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Files read per query.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;Evolution changes new files; old files change only if you rewrite them.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Apache%20Iceberg%20and%20Apache%20Hudi%3A%20Choosing%20a%20Table%20Format%3A%20scenario%20sc-partition&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/%0AItem%3A%20scenario%20sc-partition%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details><details class="cr-scn" id="sc-two-formats"><summary><span class="cr-sim">Simulated scenario</span><strong>Three formats in one company</strong><small>Media · Governance</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>Teams chose formats separately.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Delta, Iceberg and Hudi side by side.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Not applicable.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>Nobody could maintain all three.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>Uncompacted tables.</li><li>Duplicate copies between teams.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Rising cost and slow delivery.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Listed writers and readers per table.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>No default format.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Stopped new tables in the least used format.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>One default chosen from the writing engines, with a short exception process.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Inventory.</li><li>Decide.</li><li>Migrate by table value.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Inventory</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-text">table, format, writers, readers, size, owner, last compaction</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>An interoperability layer for readers.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>Some teams must move.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>Copies removed.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Tables per format.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;The second format costs more than the missing feature.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Apache%20Iceberg%20and%20Apache%20Hudi%3A%20Choosing%20a%20Table%20Format%3A%20scenario%20sc-two-formats&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/%0AItem%3A%20scenario%20sc-two-formats%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details></section><section id="practice" class="cr-s"><h2 class="display">Practice questions</h2><p class="cr-note">15 questions: 4 easy, 4 intermediate, 4 advanced, 3 expert. Try each before revealing the solution.</p><div class="cr-qfilter" role="group" aria-label="Filter by difficulty"><button type="button" class="cr-b" data-lv="" aria-pressed="true">All</button><button type="button" class="cr-b" data-lv="Easy" aria-pressed="false">Easy</button><button type="button" class="cr-b" data-lv="Intermediate" aria-pressed="false">Intermediate</button><button type="button" class="cr-b" data-lv="Advanced" aria-pressed="false">Advanced</button><button type="button" class="cr-b" data-lv="Expert" aria-pressed="false">Expert</button></div><ol class="cr-qs">
+<li class="cr-q" id="q1" data-key="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#q1" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#iceberg</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What does the catalogue hold for an Iceberg table?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>A pointer.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>The location of the current metadata file. A commit swaps that pointer atomically.</p>
+    <h4>Why this works</h4><p>One winner per commit.</p>
+    <h4>Alternatives</h4><p>Delta&#x27;s next log file plays the same role.</p>
+    <h4>Common mistakes</h4><p>Saying the catalogue lists data files.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">The catalogue is the commit point.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#diagrams">Diagrams (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Apache%20Iceberg%20and%20Apache%20Hudi%3A%20Choosing%20a%20Table%20Format%3A%20question%20q1&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/%0AItem%3A%20question%20q1%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q2" data-key="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#q2" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#partitioning</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What is hidden partitioning?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Who mentions the partition?</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>The table derives partitions from a column with a transform, and queries filter the column itself.</p>
+    <h4>Why this works</h4><p>Nobody can forget the partition filter.</p>
+    <h4>Alternatives</h4><p>Generated columns in Delta.</p>
+    <h4>Common mistakes</h4><p>Thinking partitions are not used.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Filter on the data, get pruning.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Apache%20Iceberg%20and%20Apache%20Hudi%3A%20Choosing%20a%20Table%20Format%3A%20question%20q2&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/%0AItem%3A%20question%20q2%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q3" data-key="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#q3" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Multiple choice</span>
+  <span class="cr-qtags">#mor</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Merge-on-read makes which side do more work?</p><ol class="cr-opts" type="A"><li>Writers</li><li>The catalogue</li><li>Nobody</li><li>Readers</li></ol>
+  <details class="cr-hint"><summary>Hint</summary><p>Read the name.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p><strong>Answer: D.</strong></p><p>Readers, until compaction.</p>
+    <h4>Why this works</h4><p>Changes are stored beside the files.</p>
+    <h4>Alternatives</h4><p>Copy-on-write.</p>
+    <h4>Common mistakes</h4><p>Not planning compaction.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Cheaper writes, dearer reads.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Apache%20Iceberg%20and%20Apache%20Hudi%3A%20Choosing%20a%20Table%20Format%3A%20question%20q3&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/%0AItem%3A%20question%20q3%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q4" data-key="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#q4" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#hudi</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What is Hudi&#x27;s record key for?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Upserts.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>It identifies a row, so an incoming change can be routed to the file group holding it.</p>
+    <h4>Why this works</h4><p>Upserts need identity.</p>
+    <h4>Alternatives</h4><p>A MERGE condition in Delta or Iceberg.</p>
+    <h4>Common mistakes</h4><p>Using a non-unique key.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Key plus ordering field gives upserts.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Apache%20Iceberg%20and%20Apache%20Hudi%3A%20Choosing%20a%20Table%20Format%3A%20question%20q4&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/%0AItem%3A%20question%20q4%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q5" data-key="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#q5" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Coding</span>
+  <span class="cr-qtags">#coding</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What does the model report for copy-on-write with these inputs?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Files touched times rows per file.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <pre class="cr-sol-code"><code>from rowlevel import simulate
+print(simulate(files=10, rows_per_file=1000, updates_per_batch=3, batches=2, mode=&#x27;cow&#x27;))</code></pre><h4>Expected output</h4><pre class="cr-sol-code"><code>{&#x27;written&#x27;: 6000, &#x27;files_per_read&#x27;: 10, &#x27;merged_rows_per_read&#x27;: 0}</code></pre>
+    <h4>Why this works</h4><p>Each batch touches 3 files and rewrites 3 x 1000 rows; twice.</p>
+    <h4>Alternatives</h4><p>Work it out by hand first.</p>
+    <h4>Common mistakes</h4><p>Counting only the updated rows.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Small updates, whole files.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Apache%20Iceberg%20and%20Apache%20Hudi%3A%20Choosing%20a%20Table%20Format%3A%20question%20q5&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/%0AItem%3A%20question%20q5%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q6" data-key="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#q6" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Scenario</span>
+  <span class="cr-qtags">#evolution</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">After changing the partition spec, old queries still scan as before on old data. Why?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Specs per file.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Existing files keep the old spec until rewritten.</p>
+    <h4>Why this works</h4><p>Evolution is metadata only.</p>
+    <h4>Alternatives</h4><p>rewrite_data_files on selected partitions.</p>
+    <h4>Common mistakes</h4><p>Expecting an automatic rewrite.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">New files use the new spec.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Apache%20Iceberg%20and%20Apache%20Hudi%3A%20Choosing%20a%20Table%20Format%3A%20question%20q6&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/%0AItem%3A%20question%20q6%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q7" data-key="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#q7" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Debugging</span>
+  <span class="cr-qtags">#deletes</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">A merge-on-read DELETE produced no delete file. Is something wrong?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>What if a whole file matches?</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>No. Every row in the file matched, so Iceberg dropped the file in metadata.</p>
+    <h4>Why this works</h4><p>Cheaper than any delete file.</p>
+    <h4>Alternatives</h4><p>Partition by what you delete.</p>
+    <h4>Common mistakes</h4><p>Reporting a bug.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Whole-file deletes are free.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Apache%20Iceberg%20and%20Apache%20Hudi%3A%20Choosing%20a%20Table%20Format%3A%20question%20q7&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/%0AItem%3A%20question%20q7%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q8" data-key="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#q8" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Configuration</span>
+  <span class="cr-qtags">#maintenance</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Name the routine maintenance an Iceberg table needs.</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Five things grow.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Compact data files, rewrite delete files, rewrite manifests, expire snapshots, remove orphan files.</p>
+    <h4>Why this works</h4><p>Each kind of file accumulates separately.</p>
+    <h4>Alternatives</h4><p>A platform that does it for you.</p>
+    <h4>Common mistakes</h4><p>Only compacting data files.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Plan maintenance with the table.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Apache%20Iceberg%20and%20Apache%20Hudi%3A%20Choosing%20a%20Table%20Format%3A%20question%20q8&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/%0AItem%3A%20question%20q8%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q9" data-key="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#q9" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Scenario</span>
+  <span class="cr-qtags">#compaction</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Compacting every 4 batches saves nothing in the model. Why?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Dirty files.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>After 4 batches most touched files are different ones, so compaction rewrites 40 whole files for 40 changed rows, the same as copy-on-write.</p>
+    <h4>Why this works</h4><p>Savings need several changes to share one rewrite.</p>
+    <h4>Alternatives</h4><p>Compact when a file has enough changes.</p>
+    <h4>Common mistakes</h4><p>Compacting on a fixed, frequent schedule.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Compaction pays when changes pile up in the same files.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Apache%20Iceberg%20and%20Apache%20Hudi%3A%20Choosing%20a%20Table%20Format%3A%20question%20q9&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/%0AItem%3A%20question%20q9%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q10" data-key="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#q10" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Debugging</span>
+  <span class="cr-qtags">#dangling</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">After rewrite_data_files a position delete file remains. What do you do?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>It matches nothing.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Run rewrite_position_delete_files; confirm with the files metadata table.</p>
+    <h4>Why this works</h4><p>Rewriting data does not remove every delete file.</p>
+    <h4>Alternatives</h4><p>Let snapshot and delete maintenance run on schedule.</p>
+    <h4>Common mistakes</h4><p>Deleting the file by hand.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Dangling deletes need their own clean-up.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Apache%20Iceberg%20and%20Apache%20Hudi%3A%20Choosing%20a%20Table%20Format%3A%20question%20q10&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/%0AItem%3A%20question%20q10%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q11" data-key="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#q11" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Technology selection</span>
+  <span class="cr-qtags">#choice</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Heavy keyed upserts from many databases, Spark only. Which formats do you shortlist?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Write pattern and engine.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Hudi, built around keyed upserts, and Delta or Iceberg with merge-on-read; measure all on your data.</p>
+    <h4>Why this works</h4><p>All three can do it; operations differ.</p>
+    <h4>Alternatives</h4><p>Copy-on-write with larger batches.</p>
+    <h4>Common mistakes</h4><p>Choosing from a blog benchmark.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Shortlist by pattern, decide by test.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#decision">Decision guide (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Apache%20Iceberg%20and%20Apache%20Hudi%3A%20Choosing%20a%20Table%20Format%3A%20question%20q11&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/%0AItem%3A%20question%20q11%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q12" data-key="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#q12" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Architecture design</span>
+  <span class="cr-qtags">#catalogue</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Why is a Hadoop catalogue unsuitable for production on object storage?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Atomic rename.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>It relies on atomic rename of files, which object stores may not provide, so concurrent commits can be lost.</p>
+    <h4>Why this works</h4><p>The commit must have one winner.</p>
+    <h4>Alternatives</h4><p>REST, Glue, Hive or Unity catalogues.</p>
+    <h4>Common mistakes</h4><p>Copying a tutorial into production.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">The catalogue is part of correctness.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Apache%20Iceberg%20and%20Apache%20Hudi%3A%20Choosing%20a%20Table%20Format%3A%20question%20q12&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/%0AItem%3A%20question%20q12%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q13" data-key="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#q13" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Architecture design</span>
+  <span class="cr-qtags">#strategy</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Define a company standard for table formats.</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Default plus exception.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>A default chosen from writing engines and catalogue, required maintenance, naming, and a review for exceptions that names an owner.</p>
+    <h4>Why this works</h4><p>Standards reduce operations.</p>
+    <h4>Alternatives</h4><p>Per-domain defaults.</p>
+    <h4>Common mistakes</h4><p>Banning alternatives without a process.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">One default, few justified exceptions.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#scenarios">Scenarios (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Apache%20Iceberg%20and%20Apache%20Hudi%3A%20Choosing%20a%20Table%20Format%3A%20question%20q13&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/%0AItem%3A%20question%20q13%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q14" data-key="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#q14" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Open-ended</span>
+  <span class="cr-qtags">#interop</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What do UniForm and XTable solve, and what do they not?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Readers.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>They expose one set of Parquet files as another format for readers. They do not give two formats safe concurrent writes, and new features can block conversion.</p>
+    <h4>Why this works</h4><p>Metadata is translated after commits.</p>
+    <h4>Alternatives</h4><p>One format everywhere.</p>
+    <h4>Common mistakes</h4><p>Treating them as multi-master.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Interop for reads, one format for writes.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Apache%20Iceberg%20and%20Apache%20Hudi%3A%20Choosing%20a%20Table%20Format%3A%20question%20q14&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/%0AItem%3A%20question%20q14%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q15" data-key="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/#q15" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Scenario</span>
+  <span class="cr-qtags">#migration</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">You must move a 200-table estate from Hudi to Iceberg. How do you order it?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Value and risk.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>By consumers blocked today, then by ease: append-only tables first, heavy upsert tables last, each with reconciliation and a rollback.</p>
+    <h4>Why this works</h4><p>Early wins test the process.</p>
+    <h4>Alternatives</h4><p>Interop metadata while moving.</p>
+    <h4>Common mistakes</h4><p>Alphabetical or all at once.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Order by value and risk; reconcile each.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/lakehouse-databricks/hadoop-lakehouse-case-study/">Case study: from Hadoop to a cloud lakehouse</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Apache%20Iceberg%20and%20Apache%20Hudi%3A%20Choosing%20a%20Table%20Format%3A%20question%20q15&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/%0AItem%3A%20question%20q15%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li></ol></section><section id="mistakes" class="cr-s"><h2 class="display">Common mistakes</h2><div class="cr-mistakes"><div class="cr-mk"><h3>Merge-on-read with no compaction</h3><dl><dt>Why it happens</dt><dd>Writes look wonderful.</dd><dt>How to detect it</dt><dd>Delete files keep growing.</dd><dt>Do this instead</dt><dd>Schedule data and delete rewrites.</dd><dt>Exception</dt><dd>Tables that are rarely read.</dd></dl></div><div class="cr-mk"><h3>Choosing by feature checklist</h3><dl><dt>Why it happens</dt><dd>Checklists are easy to find.</dd><dt>How to detect it</dt><dd>The writing engine lacks the feature.</dd><dt>Do this instead</dt><dd>Test your engines on your pattern.</dd><dt>Exception</dt><dd>None.</dd></dl></div><div class="cr-mk"><h3>Expecting evolution to rewrite old data</h3><dl><dt>Why it happens</dt><dd>The new spec is visible.</dd><dt>How to detect it</dt><dd>Old partitions still scan widely.</dd><dt>Do this instead</dt><dd>Rewrite the partitions that matter.</dd><dt>Exception</dt><dd>Old data nobody queries.</dd></dl></div><div class="cr-mk"><h3>A learning catalogue in production</h3><dl><dt>Why it happens</dt><dd>It needs no service.</dd><dt>How to detect it</dt><dd>Lost commits under concurrency.</dd><dt>Do this instead</dt><dd>Use a catalogue with atomic commits.</dd><dt>Exception</dt><dd>Single-user experiments.</dd></dl></div></div></section><section id="decision" class="cr-s"><h2 class="display">Decision guide</h2><p>Starting points to test with your own engines and data.</p><div class="cr-table"><table><thead><tr><th scope="col">Situation</th><th scope="col">Choose</th><th scope="col">Why</th></tr></thead><tbody><tr><td>Databricks is the main engine</td><td><strong>Delta Lake</strong></td><td>Native there; Iceberg is also supported.</td></tr><tr><td>Several engines from different vendors write</td><td><strong>Iceberg</strong></td><td>Open catalogue protocol and wide engine support.</td></tr><tr><td>Constant keyed upserts with Spark</td><td><strong>Shortlist Hudi</strong></td><td>Designed around record keys.</td></tr><tr><td>Few updates, many reads</td><td><strong>Copy-on-write</strong></td><td>Readers pay nothing.</td></tr><tr><td>Frequent small updates</td><td><strong>Merge-on-read and compaction</strong></td><td>Writers stay cheap; plan the merge.</td></tr></tbody></table></div></section>
+<section id="assessment" class="cr-s"><h2 class="display">Assessment</h2>
+  <p class="cr-note">Different from the practice questions. Answer all 6, then check: pass mark 4 of 6.
+  Your best score is saved in this browser.</p>
+  <form class="cr-assess" data-slug="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/" data-pass="4"><fieldset class="cr-aq" data-answer="3" data-topic="Iceberg"><legend>1. An Iceberg commit becomes visible when:</legend><label><input type="radio" name="a0" value="0"> The Parquet file is written</label><label><input type="radio" name="a0" value="1"> A manifest is created</label><label><input type="radio" name="a0" value="2"> VACUUM runs</label><label><input type="radio" name="a0" value="3"> The catalogue pointer moves to new metadata</label><p class="cr-aq-ex" hidden>One atomic swap.</p></fieldset><fieldset class="cr-aq" data-answer="2" data-topic="Partitioning"><legend>2. After REPLACE PARTITION FIELD, existing files:</legend><label><input type="radio" name="a1" value="0"> Are rewritten at once</label><label><input type="radio" name="a1" value="1"> Become unreadable</label><label><input type="radio" name="a1" value="2"> Keep the old spec</label><label><input type="radio" name="a1" value="3"> Are deleted</label><p class="cr-aq-ex" hidden>Evolution is metadata only.</p></fieldset><fieldset class="cr-aq" data-answer="1" data-topic="Updates"><legend>3. In the model, merge-on-read without compaction writes 480 rows because:</legend><label><input type="radio" name="a2" value="0"> Files are compressed</label><label><input type="radio" name="a2" value="1"> Each update writes a new row and a delete record</label><label><input type="radio" name="a2" value="2"> Updates are skipped</label><label><input type="radio" name="a2" value="3"> Only metadata changes</label><p class="cr-aq-ex" hidden>240 updates, two records each.</p></fieldset><fieldset class="cr-aq" data-answer="0" data-topic="Maintenance"><legend>4. A dangling delete file is cleared by:</legend><label><input type="radio" name="a3" value="0"> rewrite_position_delete_files</label><label><input type="radio" name="a3" value="1"> rewrite_data_files alone</label><label><input type="radio" name="a3" value="2"> A new INSERT</label><label><input type="radio" name="a3" value="3"> Dropping a partition field</label><p class="cr-aq-ex" hidden>As the lab shows.</p></fieldset><fieldset class="cr-aq" data-answer="1" data-topic="Hudi"><legend>5. Hudi routes an update using:</legend><label><input type="radio" name="a4" value="0"> The file name</label><label><input type="radio" name="a4" value="1"> The record key</label><label><input type="radio" name="a4" value="2"> The snapshot id</label><label><input type="radio" name="a4" value="3"> The partition spec</label><p class="cr-aq-ex" hidden>Keys map to file groups.</p></fieldset><fieldset class="cr-aq" data-answer="0" data-topic="Choice"><legend>6. The first question when choosing a format is:</legend><label><input type="radio" name="a5" value="0"> Which engines must write it?</label><label><input type="radio" name="a5" value="1"> Which has most stars?</label><label><input type="radio" name="a5" value="2"> Which is newest?</label><label><input type="radio" name="a5" value="3"> Which compresses best?</label><p class="cr-aq-ex" hidden>Writers decide.</p></fieldset>
+    <button type="submit" class="btn btn-rust">Check my answers</button>
+    <div class="cr-assess-out" aria-live="polite"></div>
+  </form>
+  <h3>Assignment</h3><p>Take one table you know. Model its update pattern, choose a strategy and compaction interval, and write a one-page format decision covering writers, catalogue, maintenance and exit.</p>
+  <h3>Scoring</h3><p>Quiz: 6 points. Assignment: model 3, maintenance plan 3, decision 4. Pass: 4 of 6 and 7 of 10.</p>
+</section>
+<section id="revision" class="cr-s"><h2 class="display">Revision notes</h2>
+  <div class="cr-cols"><div><h3>Key points</h3><ul class="cr-list"><li>Delta: log. Iceberg: tree. Hudi: timeline and file groups.</li><li>Hidden partitioning filters the column.</li><li>Evolution affects new files only.</li><li>Merge-on-read moves cost to readers.</li><li>Compact data files and delete files.</li></ul>
+  <h3>Best practices</h3><ul class="cr-list"><li>Test the writing engines.</li><li>Plan compaction on day one.</li><li>Keep one default format.</li></ul>
+  <h3>Interview talking points</h3><ul class="cr-list"><li>The cost moves, it does not vanish.</li><li>The catalogue is the commit point.</li><li>Interop for reads, one format for writes.</li></ul></div>
+  <div><h3>Terms</h3><dl class="cr-terms"><dt>Manifest</dt><dd>List of data files with statistics.</dd><dt>Position delete</dt><dd>File naming deleted row positions.</dd><dt>Dangling delete</dt><dd>A delete file that matches no row.</dd><dt>File group</dt><dd>Hudi files for a set of keys.</dd><dt>Partition spec</dt><dd>A numbered partition scheme.</dd></dl></div></div>
+  <h3>Quick reference</h3>
+  <div class="cr-table"><table><thead><tr><th scope="col">Item</th><th scope="col">Value</th><th scope="col">Note</th></tr></thead><tbody>
+  <tr><td><code>write.delete.mode</code></td><td>copy-on-write</td><td>Iceberg delete strategy</td></tr><tr><td><code>write.update.mode</code></td><td>copy-on-write</td><td>Iceberg update strategy</td></tr><tr><td><code>write.merge.mode</code></td><td>copy-on-write</td><td>Iceberg MERGE strategy</td></tr></tbody></table></div>
+</section>
+<section id="references" class="cr-s"><h2 class="display">References</h2>
+  <ul class="cr-reflist"><li><a href="https://iceberg.apache.org/spec/" rel="noopener" target="_blank">Apache Iceberg: Table specification</a><small>current · Snapshots, manifests and delete files.</small></li><li><a href="https://iceberg.apache.org/docs/latest/spark-procedures/" rel="noopener" target="_blank">Apache Iceberg: Spark procedures</a><small>latest · The rewrite, expiry and orphan-file procedures.</small></li><li><a href="https://iceberg.apache.org/docs/latest/evolution/" rel="noopener" target="_blank">Apache Iceberg: Evolution</a><small>latest · Schema and partition evolution.</small></li><li><a href="https://hudi.apache.org/docs/table_types" rel="noopener" target="_blank">Apache Hudi: Table and query types</a><small>current · Copy-on-write and merge-on-read tables.</small></li></ul>
+  <p class="cr-note">Versions: Apache Iceberg 1.6.1 on PySpark 3.5.0 (tested). Hudi documentation as of December 2026 (untested). Chapter version 1.0, last updated 2026-12-12, technically reviewed 2026-12-12.
+  <a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Apache%20Iceberg%20and%20Apache%20Hudi%3A%20Choosing%20a%20Table%20Format%3A%20chapter&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/%0AItem%3A%20chapter%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p>
+</section>
+        <nav class="cr-pn" aria-label="Chapter navigation"><a href="courses/data-architecture/lakehouse-databricks/delta-lake-internals/"><small>Previous available chapter</small>Delta Lake Internals: The Transaction Log and Concurrency</a><a class="cr-pn-next" href="courses/data-architecture/lakehouse-databricks/schema-evolution-cdf/"><small>Next available chapter</small>Schema Enforcement, Schema Evolution and Change Data Feed</a></nav>
+      </article>
+    </div>
+  </div>
+</main>
+<footer class="site-footer">
+  <div class="container">
+    <div class="grid">
+      <div>
+        <a class="brand" href="index.html"><span class="brand-name">MiTech<b>Shots</b></span><span class="brand-sub">Study guides</span></a>
+        <p>Free, practical study guides for data engineering, cloud, data science, generative AI and DevOps, with tested code and interview questions.</p>
+      </div>
+      <div><h4>Tracks</h4><ul><li><a href="data-engineering.html">Data Engineering</a></li><li><a href="advanced-data-engineering.html">Advanced Data Engineering</a></li><li><a href="cloud.html">Cloud Platforms</a></li><li><a href="data-science.html">Data Science &amp; ML</a></li><li><a href="gen-ai.html">Generative AI</a></li><li><a href="devops.html">DevOps</a></li><li><a href="interview-prep.html">Interview Prep</a></li></ul></div>
+      <div><h4>Popular guides</h4><ul><li><a href="SQL%20Interview%20Questions%20Reference.html">SQL Interview Questions</a></li><li><a href="Spark%20Databricks%20Reference.html">Spark &amp; Databricks</a></li><li><a href="Delta%20Lake%20Reference.html">Delta Lake</a></li><li><a href="Data%20Architect%20Reference.html">Enterprise Data Architect</a></li><li><a href="Generative%20AI%20Reference.html">Generative AI</a></li><li><a href="Kubernetes%20Reference.html">Kubernetes</a></li></ul></div>
+      <div><h4>Start here</h4><ul><li><a href="SQL%20Interview%20Questions%20Reference.html">SQL interview traps</a></li><li><a href="DE%20Interview%20Questions%20Reference.html">DE interview questions</a></li><li><a href="Data%20Modelling%20Reference.html">Data modelling</a></li><li><a href="dbt%20Reference.html">dbt on Databricks</a></li><li><a href="courses/">Courses</a></li><li><a href="roadmaps/">Learning roadmaps</a></li><li><a href="challenges/">Daily tech challenge</a></li><li><a href="certifications/">Certification preparation</a></li><li><a href="quizzes/">Quiz centre</a></li><li><a href="interview-prep.html#hub">Interview prep by category</a></li><li><a href="questions/sql/">SQL question bank</a></li><li><a href="practice/">Practice: quizzes and calculators</a></li></ul></div>
+    </div>
+    <div class="ft-products"><h4>Our products</h4><p><a href="https://www.miresumebuilder.com/?utm_source=mitechshots&utm_medium=referral&utm_campaign=resume_builder&utm_content=footer" target="_blank" rel="noopener">MiResumeBuilder</a> — Create professional resumes and check ATS compatibility.</p></div>
+    <small><span>© 2026 MiTechShots · <a href="privacy/">Privacy</a></span><span>Built for learners preparing for data and AI roles</span></small>
+  </div>
+</footer>
+<script src="assets/progress.js?v=87b7c9714d" defer></script>
+<script src="assets/site.js?v=87b7c9714d" defer></script>
+</body>
+</html>

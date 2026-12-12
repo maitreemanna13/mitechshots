@@ -1,0 +1,16 @@
+== 1. A 10-minute peak of 1,500/min against a capacity of 1,000/min ==
+no backpressure (fetch everything)   peak Kafka lag     0  peak in memory 5,000  backlog cleared at minute 44
+backpressure (max 2,000 in flight)   peak Kafka lag 4,000  peak in memory 1,000  backlog cleared at minute 44
+backlog after the peak 5,000; drain rate 200/min -> 25 minutes to catch up
+
+== 2. 20 messages over 4 keys; #5 fails once, #13 twice, #9 always (poison) ==
+blocking retries        finished at minute  54  DLQ [9]  order violations 0
+retry topics            finished at minute  29  DLQ [9]  order violations 1
+  messages applied after a later message for the same key: [13]
+retry topics + park key finished at minute  39  DLQ [9]  order violations 0
+  key k1 applied: [1, 5, 13, 17] (9 is in the DLQ; 13 and 17 waited behind it)
+
+== 3. Replay ==
+sink after the run: 19 of 20 messages; DLQ holds [9]
+bug fixed, DLQ replayed: 1 new; sink now 20
+repair job replays messages 0-11 again: 0 new; sink still 20

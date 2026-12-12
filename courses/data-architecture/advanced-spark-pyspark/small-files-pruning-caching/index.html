@@ -1,0 +1,744 @@
+<!doctype html>
+<html lang="en">
+<head>
+<base href="/">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Small Files, Pruning, Pushdown and Caching · MiTechShots</title>
+<meta name="description" content="Read less data: why small files hurt, which filters prune partitions and which read everything, how compaction works, and when caching helps, measured.">
+<meta name="theme-color" content="#f6ede1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=Fraunces:opsz,wght,SOFT@9..144,600..800,0..100&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/site.css?v=87b7c9714d">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23a9471f'/%3E%3Ctext x='16' y='23' font-family='Georgia' font-weight='700' font-size='19' fill='%23f6ede1' text-anchor='middle'%3EM%3C/text%3E%3C/svg%3E">
+<link rel="canonical" href="https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="MiTechShots">
+<meta property="og:title" content="Small Files, Pruning, Pushdown and Caching · MiTechShots">
+<meta property="og:description" content="Read less data: why small files hurt, which filters prune partitions and which read everything, how compaction works, and when caching helps, measured.">
+<meta property="og:url" content="https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/">
+<meta property="og:locale" content="en_GB">
+<meta property="og:image" content="https://mitechshots.com/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="MiTechShots: data engineering, cloud and AI study guides and interview practice">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Small Files, Pruning, Pushdown and Caching · MiTechShots">
+<meta name="twitter:description" content="Read less data: why small files hurt, which filters prune partitions and which read everything, how compaction works, and when caching helps, measured.">
+<meta name="twitter:image" content="https://mitechshots.com/assets/og-image.png">
+<meta name="twitter:image:alt" content="MiTechShots: data engineering, cloud and AI study guides and interview practice">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Small Files, Pruning, Pushdown and Caching", "description": "Read less data: why small files hurt, which filters prune partitions and which read everything, how compaction works, and when caching helps, measured.", "url": "https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/", "mainEntityOfPage": "https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/", "inLanguage": "en", "datePublished": "2026-12-11", "dateModified": "2026-12-11", "proficiencyLevel": "Advanced", "author": {"@type": "Organization", "name": "MiTechShots", "url": "https://mitechshots.com/"}, "publisher": {"@type": "Organization", "name": "MiTechShots", "url": "https://mitechshots.com/"}, "isPartOf": {"@type": "Course", "name": "Data Architecture, Advanced Data Engineering & Agentic AI Masterclass", "url": "https://mitechshots.com/courses/data-architecture/"}}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://mitechshots.com/"}, {"@type": "ListItem", "position": 2, "name": "Courses", "item": "https://mitechshots.com/courses/"}, {"@type": "ListItem", "position": 3, "name": "Data Architecture Masterclass", "item": "https://mitechshots.com/courses/data-architecture/"}, {"@type": "ListItem", "position": 4, "name": "Advanced Apache Spark and PySpark", "item": "https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/"}, {"@type": "ListItem", "position": 5, "name": "Small Files, Pruning, Pushdown and Caching", "item": "https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/"}]}</script>
+<meta name="robots" content="noindex">
+<script>window.goatcounter = { endpoint: "https://mitechshots.goatcounter.com/count" };</script>
+<script async src="https://gc.zgo.at/count.js"></script>
+<script>window.MT_AUTH = {"key": "pk_test_aHVtb3JvdXMtamVubmV0LTI5MTEuY2xlcmsuYWNjb3VudHMuZGV2JA", "free": 0};</script><script src="assets/auth.js?v=87b7c9714d" defer></script>
+</head>
+<body data-track="de" class="cr-page" data-chapter="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/" data-title="Small Files, Pruning, Pushdown and Caching">
+<a class="skip" href="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#main">Skip to content</a>
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="index.html" aria-label="MiTechShots home"><span class="brand-name">MiTech<b>Shots</b></span><span class="brand-sub">Study guides</span></a>
+    <nav class="mn" id="site-nav" aria-label="Main"><ul class="mn-list"><li class="mn-item" data-sec="learn"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-learn">Learn<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-learn"><ul><li><a href="data-engineering.html">Data Engineering<small>Pipelines, Spark, streaming, lakehouses and warehouses</small></a></li><li><a href="advanced-data-engineering.html">Advanced Data Engineering<small>A complete programme: SQL to GenAI, with tested examples</small></a></li><li><a href="cloud.html">Cloud Platforms<small>AWS and Azure services for data teams</small></a></li><li><a href="data-science.html">Data Science &amp; ML<small>Python, machine learning and deep learning</small></a></li><li><a href="gen-ai.html">Generative AI<small>LLMs, prompting, RAG and AI engineering</small></a></li><li><a href="devops.html">DevOps<small>Git, CI/CD, containers and Kubernetes</small></a></li></ul><a class="mn-all" href="index.html#tracks">All learning tracks <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="courses"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-courses">Courses<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-courses"><ul><li><a href="courses/data-architecture/">Data Architecture, Advanced DE and Agentic AI Masterclass<small>Learn to engineer, think like an architect, build with AI</small></a></li><li><a href="courses/data-architecture/learning-paths/">Learning paths<small>Five role-based paths and a diagnostic</small></a></li><li><a href="courses/data-architecture/practice/">Course practice questions<small>Filter by level, format and topic</small></a></li><li><a href="courses/data-architecture/projects/">Capstone projects<small>Six end-to-end projects</small></a></li><li><a href="courses/data-architecture/progress/">My course progress<small>Saved in this browser</small></a></li></ul><a class="mn-all" href="courses/">All courses <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="roadmaps"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-roadmaps">Roadmaps<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-roadmaps"><ul><li><a href="roadmaps/data-engineer/">Data Engineer</a></li><li><a href="roadmaps/senior-data-engineer/">Senior Data Engineer</a></li><li><a href="roadmaps/lead-data-engineer/">Lead Data Engineer</a></li><li><a href="roadmaps/data-architect/">Data Architect</a></li><li><a href="roadmaps/data-engineering-manager/">Data Engineering Manager</a></li><li><a href="roadmaps/cloud-data-engineer/">Cloud Data Engineer</a></li><li><a href="roadmaps/generative-ai-engineer/">Generative AI Engineer</a></li></ul><a class="mn-all" href="roadmaps/">All 12 roadmaps <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="practice"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-practice">Practice<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-practice"><ul><li><a href="practice/sql-exercises/">SQL playground<small>Write real SQL in the browser, checked against expected results</small></a></li><li><a href="practice/python/exercises/">Python exercises<small>Write functions, run them in the browser against test cases</small></a></li><li><a href="challenges/#archive">Production challenges<small>Debug and design problems from real pipelines</small></a></li><li><a href="challenges/">Daily tech challenge<small>A new problem every day, the same for everyone</small></a></li><li><a href="practice/spark-cluster-sizing/">Spark cluster calculator<small>Size executors and workers from data volume</small></a></li></ul><a class="mn-all" href="practice/">All practice <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="quizzes"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-quizzes">Quizzes<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-quizzes"><ul><li><a href="quizzes/sql/">SQL</a></li><li><a href="quizzes/python/">Python</a></li><li><a href="quizzes/pyspark/">PySpark</a></li><li><a href="quizzes/databricks/">Databricks</a></li><li><a href="quizzes/aws/">AWS</a></li><li><a href="quizzes/kafka/">Kafka</a></li><li><a href="quizzes/airflow/">Airflow</a></li><li><a href="quizzes/data-architecture/">Data architecture</a></li><li><a href="quizzes/generative-ai/">Generative AI</a></li><li><a href="quizzes/mixed/">Mixed technical quiz</a></li></ul><a class="mn-all" href="quizzes/">Quiz centre <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="certifications"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-certifications">Certifications<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-certifications"><ul><li><a href="certifications/aws-solutions-architect-associate/">AWS Solutions Architect Associate<small>SAA-C03</small></a></li><li><a href="certifications/aws-solutions-architect-professional/">AWS Solutions Architect Professional<small>SAP-C03</small></a></li><li><a href="certifications/databricks-data-engineer-associate/">Databricks Data Engineer Associate</a></li><li><a href="certifications/databricks-data-engineer-professional/">Databricks Data Engineer Professional</a></li></ul><a class="mn-all" href="certifications/">Certification centre <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="interview"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-interview">Interview Prep<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-interview"><ul><li><a href="interview-prep.html#technology">By technology</a></li><li><a href="interview-prep.html#roles">By role</a></li><li><a href="interview-prep.html#scenarios">Scenario-based questions</a></li><li><a href="interview-prep.html#troubleshooting">Production troubleshooting</a></li><li><a href="interview-prep.html#design">Architecture and system design</a></li><li><a href="interview-prep.html#mock">Mock interviews</a></li></ul><a class="mn-all" href="interview-prep.html">Interview prep home <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item mn-mob" data-sec="me"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-me">My learning<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-me"><ul><li><a href="my-learning.html">My dashboard</a></li><li><a href="my-learning.html#progress">My learning progress</a></li><li><a href="my-learning.html#bookmarks">My bookmarks</a></li><li><a href="my-learning.html#quizzes">My quiz results</a></li><li><a href="my-learning.html#certifications">My certifications</a></li></ul></div></li></ul></nav>
+    <a class="mn-search" href="index.html#search" aria-label="Search the site" title="Search"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></a><div class="mn-item mn-prof"><button type="button" class="mn-top my-link" aria-expanded="false" aria-controls="mn-profile" aria-label="My learning menu"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/><path d="M9 7h6"/></svg><span>My learning</span><svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-right" id="mn-profile"><ul><li><a href="my-learning.html">My dashboard</a></li><li><a href="my-learning.html#progress">My learning progress</a></li><li><a href="my-learning.html#bookmarks">My bookmarks</a></li><li><a href="my-learning.html#quizzes">My quiz results</a></li><li><a href="my-learning.html#certifications">My certifications</a></li></ul><p class="mn-note">Saved in this browser. Sign in is optional.</p></div></div><button type="button" class="menu-btn mn-burger" aria-expanded="false" aria-controls="site-nav" aria-label="Menu"><svg class="icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+    <div id="mt-user"></div>
+  </div>
+</header>
+
+<main id="main" class="cr cr-chapter">
+  <div class="container">
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="index.html">Home</a><span aria-hidden="true">/</span><a href="courses/">Courses</a><span aria-hidden="true">/</span><a href="courses/data-architecture/">Data Architecture Masterclass</a><span aria-hidden="true">/</span><a href="courses/data-architecture/advanced-spark-pyspark/">Module 2</a></nav>
+    <div class="cr-layout">
+      <aside class="cr-toc" aria-label="On this page"><p class="cr-toc-h">On this page</p><ol><li><a href="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#overview">Overview</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#concepts">Concepts</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#diagrams">Diagrams</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#lab">Hands-on lab</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#scenarios">Scenarios</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#practice">Practice questions</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#mistakes">Common mistakes</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#decision">Decision guide</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#assessment">Assessment</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#revision">Revision notes</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#references">References</a></li></ol></aside>
+      <article class="cr-art">
+        <span class="kicker">Module 2 · Advanced Apache Spark and PySpark</span>
+        <h1 class="display cr-h1">Small Files, Pruning, Pushdown and Caching</h1>
+        <p class="cr-meta"><span class="cr-lv cr-lv-A">Advanced</span><span>About 16 min read</span><span>Lab about 45 min</span>
+        <span>3 scenarios</span><span>15 questions</span><span>Updated 2026-12-11</span></p>
+        <p class="cr-banner" role="note"><strong>In technical review.</strong> This chapter is complete and being reviewed before publication. It is not listed in search engines yet.</p>
+        <div class="cr-actions"><button type="button" class="cr-b" id="cr-complete" aria-pressed="false">Mark chapter complete</button>
+        <button type="button" class="cr-b" id="cr-bookmark" aria-pressed="false">Bookmark chapter</button>
+        <a class="cr-b" href="courses/data-architecture/progress/">My progress</a></div>
+        
+<section id="overview" class="cr-s"><h2 class="display">Overview</h2>
+  <p>The cheapest data to process is data never read. Partition pruning, filter pushdown and sensible file sizes decide how much a query reads before any join or aggregate runs. In the lab, a filter on the partition column reads 1 of 30 day partitions; the same logic written as a Python UDF returns the same rows but reads all 30.</p><p>Small files make every read slower: each file costs a listing, an open, footer reads and scheduling. Compaction, partitioning that matches queries, and selective caching are routine work on any data lake.</p>
+  <div class="cr-cols">
+    <div><h3>You will be able to</h3><ul class="cr-list"><li>Explain the costs of small files and how Spark packs them into scan tasks.</li><li>Predict which filters prune table partitions.</li><li>Compact a table and prove the contents are unchanged.</li><li>Decide when to cache, and confirm a cache is used.</li><li>Choose a partitioning scheme that matches query filters.</li></ul></div>
+    <div><h3>Prerequisites</h3><ul class="cr-list"><li>Reading physical plans, including PushedFilters (earlier chapter).</li></ul>
+         <h3>Useful for</h3><p>Senior Data Engineer, Analytics Engineer, Data Platform Engineer</p>
+         <h3>What you take away</h3><ul class="cr-list"><li>Measured files read and partitions read for six filters.</li><li>A compaction pattern with an equality check.</li><li>A caching checklist.</li></ul></div>
+  </div>
+</section><section id="concepts" class="cr-s"><h2 class="display">Concepts</h2><p class="cr-note">Four depths: read as far as you need, or jump to your level.</p><div class="cr-depth" id="concepts-simple"><h3>Simple explanation</h3>
+<p><strong>Partitioned tables</strong> store data in folders by column value, for example
+<code>day=2026-01-15/</code>. A filter on the partition column lets Spark skip whole folders: <em>partition
+pruning</em>.</p>
+<p><strong>Filter pushdown</strong> passes filters on ordinary columns to the file reader, which uses Parquet
+statistics to skip row groups that cannot match. It appears as <code>PushedFilters</code> in the plan.</p>
+<p><strong>Small files</strong> are files much smaller than the reader's target split (128 MB by default). Each one
+adds fixed costs: listing, opening, reading footers and metadata.</p>
+<p><strong>Caching</strong> keeps a computed DataFrame in executor memory (and disk) so later queries in the same
+application reuse it instead of reading and recomputing.</p></div><div class="cr-depth" id="concepts-intermediate"><h3>Intermediate</h3>
+<p><strong>Measured in the lab</strong> (240,000 rows):</p>
+<ul>
+<li>480 small files are read by 15 scan tasks: Spark packs several small files into one task. 4 compacted files
+are read by 4 tasks. Same rows.</li>
+<li>A table partitioned by day over 30 days: <code>day = '2026-01-15'</code> reads 1 partition;
+a 7-day range reads 7; <code>dayofweek(day) in (1, 7)</code> reads 8 (an expression on the partition column still
+prunes).</li>
+<li>A filter on <code>store</code> (not a partition column) reads all 30 partitions. A Python UDF on
+<code>day</code> returns the same 64,000 rows as the built-in expression but reads all 30, because Spark cannot
+evaluate a Python function during planning.</li>
+<li>The same query on a filtered DataFrame reads 4 files without cache, 0 with cache (the plan shows
+<code>InMemoryTableScan</code>).</li>
+</ul></div><div class="cr-depth" id="concepts-advanced"><h3>Advanced</h3>
+<p><strong>How Spark packs files into tasks.</strong> It computes a maximum split size from
+<code>spark.sql.files.maxPartitionBytes</code> (128 MB), <code>spark.sql.files.openCostInBytes</code> (4 MB, the
+estimated cost of opening a file, added to each file's size) and the cluster's parallelism, then fills tasks with
+files up to that size. Packing reduces task count but not the per-file costs of listing, opening and reading
+footers.</p>
+<p><strong>What prunes:</strong> filters on partition columns made of literals and built-in expressions. <strong>What
+does not:</strong> filters on other columns (these may still skip row groups by statistics), Python UDFs, filters
+applied after a join unless dynamic partition pruning applies, and casts that change the comparison type in ways the
+optimiser cannot simplify.</p>
+<p><strong>Dynamic partition pruning</strong> (on by default) prunes a partitioned fact table at run time using
+the keys that survive a filter on a joined dimension, for example sales joined to a date dimension filtered to one
+month.</p>
+<p><strong>Over-partitioning</strong> is the other failure: partitioning by a high-cardinality column (customer,
+hour) creates many small partitions and files. Partition columns should have a modest number of values that queries
+actually filter on, with each partition holding at least hundreds of megabytes over time.</p></div><div class="cr-depth" id="concepts-architect"><h3>Architect perspective</h3>
+<p><strong>File layout policy:</strong></p>
+<ul>
+<li>Target files of roughly 128 MB to 1 GB for analytical tables.</li>
+<li>Partition by the column most queries filter on (often a date), at a granularity that keeps partitions large.</li>
+<li>Within partitions, sort or cluster by secondary filter columns so row-group statistics can skip data.</li>
+<li>Compact routinely: streaming and frequent small batches always produce small files. Table formats (Delta Lake,
+Apache Iceberg, Apache Hudi) provide compaction and clustering operations and track files in metadata, which also
+avoids slow directory listings.</li>
+</ul>
+<p><strong>Caching policy:</strong> cache within an application only when a DataFrame is reused several times and is
+expensive to recompute; cache after filtering and projection; check the plan shows InMemoryTableScan; unpersist when
+done. Caching is not a substitute for a good layout: it does nothing for the next application. For reuse across
+applications, write an intermediate table.</p></div></section><section id="diagrams" class="cr-s"><h2 class="display">Diagrams</h2><figure class="cr-fig" id="diagram-pruning-table"><div class="cr-svg"><svg viewBox="0 0 640 230" role="img" aria-labelledby="pt-t pt-d" class="dg">
+<title id="pt-t">Partitions read per filter</title>
+<desc id="pt-d">day equals one date: 1 of 30 partitions. Seven-day range: 7. Day of week weekend: 8. Filter on store: 30. Python UDF on day: 30. No filter: 30.</desc>
+<g class="dg-mut"><text x="20" y="42">day = one date</text><text x="20" y="72">7-day range</text><text x="20" y="102">dayofweek in (1, 7)</text><text x="20" y="132">store = 7</text><text x="20" y="162">Python UDF on day</text><text x="20" y="192">no filter</text></g>
+<g class="dg-acc"><rect x="200" y="30" width="12" height="18" rx="2"/><rect x="200" y="60" width="84" height="18" rx="2"/><rect x="200" y="90" width="96" height="18" rx="2"/></g>
+<g class="dg-warn"><rect x="200" y="120" width="360" height="18" rx="2"/><rect x="200" y="150" width="360" height="18" rx="2"/><rect x="200" y="180" width="360" height="18" rx="2"/></g>
+<g class="dg-txt"><text x="220" y="44">1</text><text x="292" y="74">7</text><text x="304" y="104">8</text><text x="568" y="134">30</text><text x="568" y="164">30</text><text x="568" y="194">30</text></g>
+<text class="dg-mut" x="20" y="220">Built-in expressions on the partition column prune; UDFs and other columns do not.</text>
+</svg></div><figcaption><strong>Which filters prune partitions.</strong> From the lab: a table partitioned by day over 30 days.</figcaption></figure><figure class="cr-fig" id="diagram-small-files"><div class="cr-svg"><svg viewBox="0 0 640 180" role="img" aria-labelledby="sf-t sf-d" class="dg">
+<title id="sf-t">Small files and scan tasks</title>
+<desc id="sf-d">480 small files are packed into 15 scan tasks, each still opening many files. After compaction, 4 files are read by 4 tasks. Both return 240000 rows.</desc>
+<text class="dg-txt" x="20" y="24">480 small files</text>
+<g class="dg-box">
+<rect x="20" y="36" width="12" height="12"/><rect x="36" y="36" width="12" height="12"/><rect x="52" y="36" width="12" height="12"/><rect x="68" y="36" width="12" height="12"/><rect x="84" y="36" width="12" height="12"/><rect x="100" y="36" width="12" height="12"/><rect x="116" y="36" width="12" height="12"/><rect x="132" y="36" width="12" height="12"/>
+<rect x="20" y="52" width="12" height="12"/><rect x="36" y="52" width="12" height="12"/><rect x="52" y="52" width="12" height="12"/><rect x="68" y="52" width="12" height="12"/><rect x="84" y="52" width="12" height="12"/><rect x="100" y="52" width="12" height="12"/><rect x="116" y="52" width="12" height="12"/><rect x="132" y="52" width="12" height="12"/></g>
+<text class="dg-mut" x="156" y="58">...</text>
+<rect class="dg-warn" x="220" y="36" width="160" height="28" rx="4"/><text class="dg-txt" x="230" y="55">15 tasks, ~32 files each</text>
+<line class="dg-line" x1="180" y1="50" x2="220" y2="50"/>
+<text class="dg-txt" x="20" y="104">4 compacted files</text>
+<g class="dg-acc"><rect x="20" y="116" width="40" height="28" rx="3"/><rect x="66" y="116" width="40" height="28" rx="3"/><rect x="112" y="116" width="40" height="28" rx="3"/><rect x="158" y="116" width="40" height="28" rx="3"/></g>
+<rect class="dg-acc" x="220" y="116" width="160" height="28" rx="4"/><text class="dg-txt" x="230" y="135">4 tasks, 1 file each</text>
+<line class="dg-line" x1="198" y1="130" x2="220" y2="130"/>
+<text class="dg-mut" x="410" y="90">same 240,000 rows</text>
+</svg></div><figcaption><strong>Small files packed into scan tasks.</strong> From the lab: 480 files became 15 tasks; 4 compacted files became 4 tasks. Packing reduces tasks, not the per-file costs.</figcaption></figure><figure class="cr-fig" id="diagram-cache-use"><div class="cr-svg"><svg viewBox="0 0 640 160" role="img" aria-labelledby="cu-t cu-d" class="dg">
+<title id="cu-t">Cached and uncached query</title>
+<desc id="cu-d">Without cache, the query reads 4 Parquet files and filters them. With cache, after an action fills it, the plan reads InMemoryTableScan and 0 files.</desc>
+<text class="dg-txt" x="20" y="24">without cache</text>
+<rect class="dg-box" x="20" y="34" width="130" height="30" rx="4"/><text class="dg-txt" x="30" y="54">4 Parquet files</text>
+<rect class="dg-box" x="180" y="34" width="110" height="30" rx="4"/><text class="dg-txt" x="190" y="54">filter</text>
+<rect class="dg-box" x="320" y="34" width="120" height="30" rx="4"/><text class="dg-txt" x="330" y="54">aggregate</text>
+<g class="dg-line"><line x1="150" y1="49" x2="180" y2="49"/><line x1="290" y1="49" x2="320" y2="49"/></g>
+<text class="dg-txt" x="20" y="104">with cache</text>
+<rect class="dg-acc" x="20" y="114" width="270" height="30" rx="4"/><text class="dg-txt" x="30" y="134">InMemoryTableScan, 0 files</text>
+<rect class="dg-box" x="320" y="114" width="120" height="30" rx="4"/><text class="dg-txt" x="330" y="134">aggregate</text>
+<line class="dg-line" x1="290" y1="129" x2="320" y2="129"/>
+</svg></div><figcaption><strong>A query with and without cache.</strong> From the lab. The cache is filled by an action; later queries on that DataFrame read memory instead of files.</figcaption></figure></section>
+<section id="lab" class="cr-s"><h2 class="display">Hands-on lab</h2>
+  <p class="cr-lab-meta"><span>About 45 minutes</span><span>Apache Spark 3.5 with Parquet. Lab tested with PySpark 3.5.0, Python 3.10 and Java 8 in local mode.</span></p>
+  <p><strong>Goal:</strong> Measure files and partitions read for small versus compacted files and for six filters on a day-partitioned table, and confirm when a cache is used.</p>
+  <h3>Setup</h3><p>Python 3.9 or later, <code>pip install pyspark==3.5.0</code>, Java 8, 11 or 17. Local mode, about a minute; the lab writes Parquet to a temporary folder and deletes it at the end.</p>
+  <h3>Steps</h3><ol class="cr-list"><li><strong>Read <code>scan</code>.</strong> It reads files, table partitions and rows from the scan node of the executed plan, and the number of scan tasks.</li><li><strong>Predict</strong> the partitions read for each of the six filters in <code>pruning</code>.</li><li><strong>Run it.</strong> <code>python files_lab.py</code>.</li><li><strong>Compare</strong> 480 files against 15 tasks, and the UDF row against the dayofweek row.</li><li><strong>Check</strong> files read with and without cache. Then run the tests.</li></ol>
+  <h3>Code</h3>
+  <p class="cr-note">Labels: <strong>Tested</strong> code is run by the course test suite and the output shown is the
+  recorded output; <strong>Illustrative</strong> code shows a pattern to adapt.</p>
+  <figure class="cr-codefig"><figcaption class="cr-code-h"><span>files_lab.py</span><span class="cr-file">files_lab.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Files lab: small files, partition pruning, compaction and caching, measured from the scan node of each
+executed plan (files read, table partitions read, scan tasks, rows).
+
+  1. The same 240,000 rows as 480 small files and, after compaction, as 4 files with identical contents.
+  2. A table partitioned by day (30 days): which filters prune partitions and which read everything.
+  3. The same query on a filtered DataFrame without and with cache(): the cached run reads no files.
+
+Run:  python files_lab.py
+Tested with: Python 3.10, PySpark 3.5.0, Java 8.
+&quot;&quot;&quot;
+import os
+import shutil
+import tempfile
+
+from pyspark.sql import functions as F
+from pyspark.sql.types import BooleanType
+
+from spark_metrics import executed_metrics, metric, spark_session
+
+ROWS = 240_000
+DAYS = 30
+SMALL_FILES = 480
+
+
+def events(spark):
+    return spark.range(0, ROWS, numPartitions=8).select(
+        &quot;id&quot;,
+        F.date_add(F.lit(&quot;2026-01-01&quot;).cast(&quot;date&quot;), (F.col(&quot;id&quot;) % DAYS).cast(&quot;int&quot;)).alias(&quot;day&quot;),
+        (F.col(&quot;id&quot;) % 50).alias(&quot;store&quot;),
+        ((F.col(&quot;id&quot;) * 37) % 10_000 / 100.0).alias(&quot;amount&quot;))
+
+
+def scan(df) -&gt; dict:
+    nodes = executed_metrics(df)
+    return {&#x27;files&#x27;: metric(nodes, &quot;Scan&quot;, &quot;numFiles&quot;),
+            &#x27;table_partitions&#x27;: metric(nodes, &quot;Scan&quot;, &quot;numPartitions&quot;),
+            &#x27;rows_scanned&#x27;: metric(nodes, &quot;Scan&quot;, &quot;numOutputRows&quot;),
+            &#x27;tasks&#x27;: df._jdf.queryExecution().executedPlan().execute().getNumPartitions(),
+            &#x27;cache_scan&#x27;: any(n.startswith(&quot;InMemoryTableScan&quot;) for n, _ in nodes)}
+
+
+def checksum(df):
+    row = F.crc32(F.concat_ws(&quot;|&quot;, *[F.col(c).cast(&quot;string&quot;) for c in sorted(df.columns)]))
+    return tuple(df.agg(F.count(&quot;*&quot;), F.sum(row)).first())
+
+
+def small_vs_compacted(spark, root) -&gt; dict:
+    small, compact = os.path.join(root, &quot;small&quot;), os.path.join(root, &quot;compact&quot;)
+    events(spark).repartition(SMALL_FILES).write.parquet(small)
+    # compaction: read the small files and rewrite them as a few larger ones
+    spark.read.parquet(small).repartition(4).write.parquet(compact)
+    s, c = spark.read.parquet(small), spark.read.parquet(compact)
+    return {&#x27;small&#x27;: scan(s), &#x27;compacted&#x27;: scan(c), &#x27;same_rows&#x27;: checksum(s) == checksum(c)}
+
+
+def pruning(spark, root) -&gt; dict:
+    path = os.path.join(root, &quot;by_day&quot;)
+    events(spark).repartition(&quot;day&quot;).write.partitionBy(&quot;day&quot;).parquet(path)
+    t = spark.read.parquet(path)
+    is_weekend = F.udf(lambda d: d.weekday() &gt;= 5, BooleanType())
+    queries = {
+        &#x27;no filter&#x27;: t,
+        &quot;day = &#x27;2026-01-15&#x27;&quot;: t.filter(F.col(&quot;day&quot;) == &quot;2026-01-15&quot;),
+        &quot;day between 01-10 and 01-16&quot;: t.filter(F.col(&quot;day&quot;).between(&quot;2026-01-10&quot;, &quot;2026-01-16&quot;)),
+        &#x27;dayofweek(day) in (1, 7)&#x27;: t.filter(F.dayofweek(&quot;day&quot;).isin(1, 7)),
+        &#x27;store = 7 (not a partition column)&#x27;: t.filter(F.col(&quot;store&quot;) == 7),
+        &#x27;Python UDF on day&#x27;: t.filter(is_weekend(&quot;day&quot;)),
+    }
+    out = {}
+    for name, q in queries.items():
+        out[name] = scan(q)
+        out[name][&#x27;rows_returned&#x27;] = q.count()
+    return out
+
+
+def caching(spark, root) -&gt; dict:
+    base = spark.read.parquet(os.path.join(root, &quot;compact&quot;)).filter(&quot;store &lt; 10&quot;)
+    query = lambda df: df.groupBy(&quot;day&quot;).agg(F.sum(&quot;amount&quot;))
+    uncached = scan(query(base))
+    cached = base.cache()
+    cached.count()                                  # cache() is lazy: an action fills it
+    from_cache = scan(query(cached))
+    cached.unpersist(blocking=True)
+    return {&#x27;uncached&#x27;: uncached, &#x27;cached&#x27;: from_cache}
+
+
+def experiments(spark, root) -&gt; dict:
+    return {&#x27;files&#x27;: small_vs_compacted(spark, root), &#x27;pruning&#x27;: pruning(spark, root), &#x27;cache&#x27;: caching(spark, root)}
+
+
+def main():
+    spark = spark_session(&quot;spark-files&quot;)
+    root = tempfile.mkdtemp(prefix=&quot;files_lab_&quot;)
+    try:
+        r = experiments(spark, root)
+    finally:
+        spark.stop()
+        shutil.rmtree(root, ignore_errors=True)
+    f = r[&#x27;files&#x27;]
+    print(f&quot;1. {ROWS:,} rows written as {SMALL_FILES} small files and as 4 compacted files\n&quot;)
+    print(f&quot;{&#x27;layout&#x27;:&lt;12}{&#x27;files read&#x27;:&gt;11}{&#x27;scan tasks&#x27;:&gt;12}{&#x27;rows&#x27;:&gt;10}&quot;)
+    for name in (&#x27;small&#x27;, &#x27;compacted&#x27;):
+        d = f[name]
+        print(f&quot;{name:&lt;12}{d[&#x27;files&#x27;]:&gt;11,}{d[&#x27;tasks&#x27;]:&gt;12,}{d[&#x27;rows_scanned&#x27;]:&gt;10,}&quot;)
+    print(&quot;   compacted copy has identical rows:&quot;, f[&#x27;same_rows&#x27;])
+    print(f&quot;\n2. Table partitioned by day ({DAYS} days)\n&quot;)
+    print(f&quot;{&#x27;filter&#x27;:&lt;38}{&#x27;day partitions read&#x27;:&gt;20}{&#x27;files read&#x27;:&gt;12}{&#x27;rows returned&#x27;:&gt;15}&quot;)
+    for name, d in r[&#x27;pruning&#x27;].items():
+        print(f&quot;{name:&lt;38}{d[&#x27;table_partitions&#x27;]:&gt;20}{d[&#x27;files&#x27;]:&gt;12}{d[&#x27;rows_returned&#x27;]:&gt;15,}&quot;)
+    c = r[&#x27;cache&#x27;]
+    print(&quot;\n3. The same query on a filtered DataFrame, without and with cache()&quot;)
+    for name in (&#x27;uncached&#x27;, &#x27;cached&#x27;):
+        print(f&quot;   {name:&lt;9}: files read {c[name][&#x27;files&#x27;]}, plan reads the in-memory cache: {c[name][&#x27;cache_scan&#x27;]}&quot;)
+
+
+if __name__ == &#x27;__main__&#x27;:
+    main()</code></pre></div><div class="cr-out"><div class="cr-code-h"><span>Recorded output</span></div><pre><code>1. 240,000 rows written as 480 small files and as 4 compacted files
+
+layout       files read  scan tasks      rows
+small               480          15   240,000
+compacted             4           4   240,000
+   compacted copy has identical rows: True
+
+2. Table partitioned by day (30 days)
+
+filter                                 day partitions read  files read  rows returned
+no filter                                               30          30        240,000
+day = &#x27;2026-01-15&#x27;                                       1           1          8,000
+day between 01-10 and 01-16                              7           7         56,000
+dayofweek(day) in (1, 7)                                 8           8         64,000
+store = 7 (not a partition column)                      30          30          4,800
+Python UDF on day                                       30          30         64,000
+
+3. The same query on a filtered DataFrame, without and with cache()
+   uncached : files read 4, plan reads the in-memory cache: False
+   cached   : files read 0, plan reads the in-memory cache: True</code></pre></div></figure><figure class="cr-codefig"><figcaption class="cr-code-h"><span>spark_metrics.py</span><span class="cr-file">spark_metrics.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Small helpers shared by the Spark labs: a deterministic local session, and the metrics Spark records on
+each node of an executed physical plan (rows, shuffle records, files read). Timing and memory metrics vary
+from run to run and are deliberately left out.
+
+Tested with: Python 3.10, PySpark 3.5.0, Java 8.
+&quot;&quot;&quot;
+import os
+import sys
+
+from pyspark.sql import DataFrame, SparkSession
+
+# Python UDF workers must use the same Python version as the driver.
+os.environ[&quot;PYSPARK_PYTHON&quot;] = sys.executable
+
+VARIABLE = (&#x27;time&#x27;, &#x27;memory&#x27;, &#x27;peak&#x27;, &#x27;probe&#x27;, &#x27;bytes&#x27;, &#x27;size&#x27;, &#x27;blocks&#x27;)
+# Kept although their names match VARIABLE: deterministic for a given plan and configuration.
+KEEP = (&#x27;dataSize&#x27;, &#x27;localBlocksFetched&#x27;, &#x27;spillSize&#x27;)
+
+
+def spark_session(app: str, shuffle_partitions: int = 16, **conf: str) -&gt; SparkSession:
+    &quot;&quot;&quot;local[4], UI and progress bar off, AQE and automatic broadcast off unless conf turns them on.&quot;&quot;&quot;
+    builder = (SparkSession.builder.master(&quot;local[4]&quot;).appName(app)
+               .config(&quot;spark.ui.enabled&quot;, &quot;false&quot;)
+               .config(&quot;spark.ui.showConsoleProgress&quot;, &quot;false&quot;)
+               .config(&quot;spark.sql.shuffle.partitions&quot;, str(shuffle_partitions))
+               .config(&quot;spark.sql.adaptive.enabled&quot;, &quot;false&quot;)
+               .config(&quot;spark.sql.autoBroadcastJoinThreshold&quot;, &quot;-1&quot;))
+    for key, value in conf.items():
+        builder = builder.config(key.replace(&#x27;__&#x27;, &#x27;.&#x27;), value)
+    spark = builder.getOrCreate()
+    spark.sparkContext.setLogLevel(&quot;ERROR&quot;)
+    return spark
+
+
+def executed_metrics(df: DataFrame, run: bool = True) -&gt; list:
+    &quot;&quot;&quot;Run df (unless run=False) and return [(node name, {metric: value})] for every executed plan node,
+    keeping only deterministic metrics (counts of rows, records, files, partitions).&quot;&quot;&quot;
+    if run:
+        # Execute the physical plan inside the JVM: the plan&#x27;s metrics are recorded without moving rows
+        # to Python (df.collect() would give the same metrics, much more slowly for large results).
+        df._jdf.queryExecution().toRdd().count()
+    nodes = []
+
+    def walk(plan):
+        values, it = {}, plan.metrics().iterator()
+        while it.hasNext():
+            kv = it.next()
+            name = kv._1()
+            if name in KEEP or not any(v in name.lower() for v in VARIABLE):
+                values[name] = kv._2().value()
+        nodes.append((plan.nodeName().strip(), values))
+        children = plan.children()
+        for i in range(children.size()):
+            walk(children.apply(i))
+
+    walk(df._jdf.queryExecution().executedPlan())
+    return nodes
+
+
+def metric(nodes: list, node_prefix: str, name: str) -&gt; int:
+    &quot;&quot;&quot;Sum of one metric over all nodes whose name starts with node_prefix.&quot;&quot;&quot;
+    return sum(m.get(name, 0) for n, m in nodes if n.startswith(node_prefix))
+
+
+def physical_plan(df: DataFrame) -&gt; str:
+    return df._jdf.queryExecution().executedPlan().toString()
+
+
+def optimized_plan(df: DataFrame) -&gt; str:
+    return df._jdf.queryExecution().optimizedPlan().toString()</code></pre></div></figure><figure class="cr-codefig"><figcaption class="cr-code-h"><span>test_files_lab.py</span><span class="cr-file">test_files_lab.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Tests for files_lab.py.  Run: python -m unittest test_files_lab.py   (needs PySpark and Java)&quot;&quot;&quot;
+import shutil
+import tempfile
+import unittest
+
+import files_lab as lab
+from spark_metrics import spark_session
+
+
+class FilesTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.spark = spark_session(&quot;spark-files-test&quot;)
+        cls.root = tempfile.mkdtemp(prefix=&quot;files_test_&quot;)
+        cls.r = lab.experiments(cls.spark, cls.root)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.spark.stop()
+        shutil.rmtree(cls.root, ignore_errors=True)
+
+    def test_small_files_are_packed_into_fewer_tasks(self):
+        small = self.r[&#x27;files&#x27;][&#x27;small&#x27;]
+        self.assertEqual(small[&#x27;files&#x27;], lab.SMALL_FILES)
+        self.assertLess(small[&#x27;tasks&#x27;], small[&#x27;files&#x27;])
+        self.assertEqual(self.r[&#x27;files&#x27;][&#x27;compacted&#x27;][&#x27;files&#x27;], 4)
+        self.assertTrue(self.r[&#x27;files&#x27;][&#x27;same_rows&#x27;])
+
+    def test_partition_pruning(self):
+        p = self.r[&#x27;pruning&#x27;]
+        self.assertEqual(p[&#x27;no filter&#x27;][&#x27;table_partitions&#x27;], lab.DAYS)
+        self.assertEqual(p[&quot;day = &#x27;2026-01-15&#x27;&quot;][&#x27;table_partitions&#x27;], 1)
+        self.assertEqual(p[&quot;day between 01-10 and 01-16&quot;][&#x27;table_partitions&#x27;], 7)
+        self.assertEqual(p[&#x27;dayofweek(day) in (1, 7)&#x27;][&#x27;table_partitions&#x27;], 8)      # 8 weekend days
+
+    def test_what_does_not_prune(self):
+        p = self.r[&#x27;pruning&#x27;]
+        self.assertEqual(p[&#x27;store = 7 (not a partition column)&#x27;][&#x27;table_partitions&#x27;], lab.DAYS)
+        self.assertEqual(p[&#x27;Python UDF on day&#x27;][&#x27;table_partitions&#x27;], lab.DAYS)
+        # same answer as the built-in expression, but every partition was read
+        self.assertEqual(p[&#x27;Python UDF on day&#x27;][&#x27;rows_returned&#x27;], p[&#x27;dayofweek(day) in (1, 7)&#x27;][&#x27;rows_returned&#x27;])
+
+    def test_cache(self):
+        c = self.r[&#x27;cache&#x27;]
+        self.assertEqual((c[&#x27;uncached&#x27;][&#x27;files&#x27;], c[&#x27;uncached&#x27;][&#x27;cache_scan&#x27;]), (4, False))
+        self.assertEqual((c[&#x27;cached&#x27;][&#x27;files&#x27;], c[&#x27;cached&#x27;][&#x27;cache_scan&#x27;]), (0, True))
+
+
+if __name__ == &#x27;__main__&#x27;:
+    unittest.main()</code></pre></div></figure>
+  <h3>Check your results</h3><ul>
+<li>480 files, 15 scan tasks; 4 compacted files, 4 tasks; identical rows.</li>
+<li>Partitions read: 1, 7 and 8 for the three partition filters; 30 for store and for the Python UDF.</li>
+<li>UDF and dayofweek both return 64,000 rows.</li>
+<li>Uncached: 4 files; cached: 0 files and InMemoryTableScan.</li>
+</ul>
+  <h3>Go further</h3><ul>
+<li>Set <code>spark.sql.files.openCostInBytes</code> to <code>"64KB"</code> and rerun. How many scan tasks
+do the 480 files need now?</li>
+<li>Write the day table sorted by <code>store</code> within each partition and compare a
+<code>store = 7</code> query's plan and rows output by the scan.</li>
+<li>Join the day table to a small date dimension filtered to weekends and look for dynamic pruning in the plan.</li>
+</ul>
+</section><section id="scenarios" class="cr-s"><h2 class="display">Production scenarios</h2><p class="cr-note">Simulated scenarios: realistic and built from common failure patterns, but not accounts of a specific organisation. Figures in them are illustrative.</p><details class="cr-scn" id="sc-streaming-small-files" open><summary><span class="cr-sim">Simulated scenario</span><strong>A streaming sink with millions of files</strong><small>IoT · Performance</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>A streaming job wrote sensor data every minute to a partitioned Parquet table.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Structured Streaming to object storage, partitioned by day and device type.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative: hundreds of small files per hour per partition.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>Daily reports slowed from minutes to over an hour.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>Long time before the first task starts (listing).</li><li>Scan tasks each opening thousands of files.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Reports late.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Count files and average size per partition.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>Each micro-batch writes new small files; nothing compacts them.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Larger trigger intervals.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>A scheduled compaction of closed partitions, or a table format with built-in compaction; partition by day only.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Compact yesterday nightly.</li><li>Drop the device type partition level.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Compact one closed partition</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-python">day = &quot;2026-12-10&quot;
+src = f&quot;s3://lake/sensor/day={day}&quot;
+df = spark.read.parquet(src)
+target = max(1, len(df.inputFiles()) // 200)    # or derive it from total bytes / target file size
+df.repartition(target).write.mode(&quot;overwrite&quot;).parquet(src + &quot;_compacted&quot;)
+# validate counts and checksums, then swap the folders</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>Delta Lake OPTIMIZE or Iceberg rewrite_data_files.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>Compaction costs compute and needs a safe swap.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>File counts and row checksums before and after.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Files per partition and average file size.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;Streaming creates small files by design; we compact closed partitions on a schedule.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Small%20Files%2C%20Pruning%2C%20Pushdown%20and%20Caching%3A%20scenario%20sc-streaming-small-files&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/%0AItem%3A%20scenario%20sc-streaming-small-files%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details><details class="cr-scn" id="sc-udf-pruning"><summary><span class="cr-sim">Simulated scenario</span><strong>A UDF that turned off partition pruning</strong><small>Finance · Performance</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>A helper function wrapped business-day logic in a Python UDF used in filters.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Date-partitioned transaction table.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative: years of daily partitions.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>Queries for one week read the whole table.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>PartitionFilters empty in the plan.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Slow queries and high scan cost.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Read the scan node: all partitions read.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>Python UDFs cannot be evaluated during planning.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Add an explicit date range filter alongside the UDF.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Use built-in date functions or a join to a calendar table; keep a literal date range filter.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Rewrite with built-ins.</li><li>Check partitions read.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Range filter plus calendar join</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-python">week = tx.filter(F.col(&quot;day&quot;).between(&quot;2026-12-07&quot;, &quot;2026-12-13&quot;))   # prunes
+business = week.join(F.broadcast(calendar.filter(&quot;is_business_day&quot;)), &quot;day&quot;)</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>Precomputed business-day column.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>A calendar table to maintain.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>Partitions read equals days in range.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Partitions read per query.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;The UDF hid the partition filter. A literal range plus a calendar join restored pruning.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Small%20Files%2C%20Pruning%2C%20Pushdown%20and%20Caching%3A%20scenario%20sc-udf-pruning&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/%0AItem%3A%20scenario%20sc-udf-pruning%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details><details class="cr-scn" id="sc-overpartitioned"><summary><span class="cr-sim">Simulated scenario</span><strong>Partitioned by customer</strong><small>SaaS · Design review</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>A table was partitioned by customer ID so per-customer queries would be fast.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Parquet on object storage.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative: hundreds of thousands of customers, most with little data.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>Every cross-customer query was slow; writes created huge numbers of files.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>Hundreds of thousands of folders.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Slow analytics; high listing costs.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Partition count and sizes.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>High-cardinality partition column.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>None short of rewriting.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Partition by date; sort or cluster by customer within partitions so statistics skip data; consider bucketing or table-format clustering.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Rewrite the table.</li><li>Verify per-customer queries.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Partition by date, sort by customer</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-python">(events.repartition(&quot;event_date&quot;)
+       .sortWithinPartitions(&quot;customer_id&quot;)
+       .write.partitionBy(&quot;event_date&quot;).parquet(&quot;s3://lake/events_v2&quot;))</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>Bucketing by customer.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>Per-customer queries rely on statistics, not folders.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>Rows skipped per query.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Partition counts and sizes.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;Partition by what queries filter on with low cardinality; cluster by the rest.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Small%20Files%2C%20Pruning%2C%20Pushdown%20and%20Caching%3A%20scenario%20sc-overpartitioned&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/%0AItem%3A%20scenario%20sc-overpartitioned%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details></section><section id="practice" class="cr-s"><h2 class="display">Practice questions</h2><p class="cr-note">15 questions: 4 easy, 4 intermediate, 4 advanced, 3 expert. Try each before revealing the solution.</p><div class="cr-qfilter" role="group" aria-label="Filter by difficulty"><button type="button" class="cr-b" data-lv="" aria-pressed="true">All</button><button type="button" class="cr-b" data-lv="Easy" aria-pressed="false">Easy</button><button type="button" class="cr-b" data-lv="Intermediate" aria-pressed="false">Intermediate</button><button type="button" class="cr-b" data-lv="Advanced" aria-pressed="false">Advanced</button><button type="button" class="cr-b" data-lv="Expert" aria-pressed="false">Expert</button></div><ol class="cr-qs">
+<li class="cr-q" id="q1" data-key="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#q1" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#pruning</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What is partition pruning?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Folders.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Skipping whole partition folders whose values cannot match a filter on the partition column.</p>
+    <h4>Why this works</h4><p>Reads less data.</p>
+    <h4>Alternatives</h4><p>Row-group skipping.</p>
+    <h4>Common mistakes</h4><p>Filtering on other columns.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Skip folders using partition filters.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Small%20Files%2C%20Pruning%2C%20Pushdown%20and%20Caching%3A%20question%20q1&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/%0AItem%3A%20question%20q1%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q2" data-key="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#q2" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#small-files</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Why are small files slow?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Per-file costs.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Each file has fixed costs: listing, opening, reading footers and metadata, scheduling. Many small files multiply these costs for the same data.</p>
+    <h4>Why this works</h4><p>Overhead dominates.</p>
+    <h4>Alternatives</h4><p>Compaction.</p>
+    <h4>Common mistakes</h4><p>Ignoring file counts.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Fixed per-file costs.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Small%20Files%2C%20Pruning%2C%20Pushdown%20and%20Caching%3A%20question%20q2&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/%0AItem%3A%20question%20q2%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q3" data-key="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#q3" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#cache</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">How do you confirm a query uses a cache?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Plan.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>The plan shows InMemoryTableScan; the Storage tab shows cached partitions.</p>
+    <h4>Why this works</h4><p>cache() is lazy and plans can differ.</p>
+    <h4>Alternatives</h4><p>getRDDStorageInfo.</p>
+    <h4>Common mistakes</h4><p>Assuming cache() caches immediately.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">InMemoryTableScan in the plan.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Small%20Files%2C%20Pruning%2C%20Pushdown%20and%20Caching%3A%20question%20q3&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/%0AItem%3A%20question%20q3%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q4" data-key="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#q4" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#pushdown</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What is the difference between partition pruning and filter pushdown?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Folders vs row groups.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Pruning skips partition folders using partition column filters; pushdown passes filters on data columns to the reader, which skips row groups by statistics.</p>
+    <h4>Why this works</h4><p>Both reduce reads.</p>
+    <h4>Alternatives</h4><p>Data skipping indexes in table formats.</p>
+    <h4>Common mistakes</h4><p>Expecting pushdown to skip files without useful statistics.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Folders versus row groups.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Small%20Files%2C%20Pruning%2C%20Pushdown%20and%20Caching%3A%20question%20q4&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/%0AItem%3A%20question%20q4%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q5" data-key="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#q5" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Debugging</span>
+  <span class="cr-qtags">#udf</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Why did the Python UDF filter on day read all 30 partitions?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Planning time.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Spark cannot evaluate Python functions during planning, so it cannot decide which partitions match; it reads all and filters rows.</p>
+    <h4>Why this works</h4><p>Pruning happens before execution.</p>
+    <h4>Alternatives</h4><p>Built-in date functions.</p>
+    <h4>Common mistakes</h4><p>Wrapping simple logic in UDFs.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">UDFs block pruning.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Small%20Files%2C%20Pruning%2C%20Pushdown%20and%20Caching%3A%20question%20q5&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/%0AItem%3A%20question%20q5%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q6" data-key="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#q6" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Conceptual</span>
+  <span class="cr-qtags">#packing</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Why did 480 files produce 15 scan tasks?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>openCostInBytes.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Spark packs files into splits up to a maximum size computed from maxPartitionBytes, openCostInBytes and parallelism, counting each file as its size plus the open cost.</p>
+    <h4>Why this works</h4><p>Fewer tasks.</p>
+    <h4>Alternatives</h4><p>Compaction.</p>
+    <h4>Common mistakes</h4><p>Thinking packing removes file costs.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Small files are packed into tasks.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Small%20Files%2C%20Pruning%2C%20Pushdown%20and%20Caching%3A%20question%20q6&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/%0AItem%3A%20question%20q6%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q7" data-key="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#q7" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Architecture design</span>
+  <span class="cr-qtags">#partitioning</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">How do you choose a partition column?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Filters and cardinality.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>A column most queries filter on, with modest cardinality, so partitions stay large; usually a date. Cluster or sort by other filter columns within partitions.</p>
+    <h4>Why this works</h4><p>Balance pruning against file counts.</p>
+    <h4>Alternatives</h4><p>Bucketing.</p>
+    <h4>Common mistakes</h4><p>High-cardinality partitions.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Filtered, low cardinality, large partitions.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#scenarios">Scenarios (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Small%20Files%2C%20Pruning%2C%20Pushdown%20and%20Caching%3A%20question%20q7&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/%0AItem%3A%20question%20q7%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q8" data-key="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#q8" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>PySpark</span>
+  <span class="cr-qtags">#compaction</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Write a compaction of a folder into 4 files and a check that contents are unchanged.</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Order-independent checksum.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <pre class="cr-sol-code"><code>Read, repartition(4), write to a new path, compare counts and a sum of row hashes, then swap.</code></pre><h4>Expected output</h4><pre class="cr-sol-code"><code>The lab: 480 files compacted to 4, identical rows: True.</code></pre>
+    <h4>Why this works</h4><p>Safe compaction.</p>
+    <h4>Alternatives</h4><p>Table-format compaction.</p>
+    <h4>Common mistakes</h4><p>Overwriting the source in place.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Write new, validate, swap.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Small%20Files%2C%20Pruning%2C%20Pushdown%20and%20Caching%3A%20question%20q8&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/%0AItem%3A%20question%20q8%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q9" data-key="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#q9" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Conceptual</span>
+  <span class="cr-qtags">#dpp</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What is dynamic partition pruning?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Join.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>At run time, Spark uses the join keys that survive a filter on a dimension to prune partitions of a partitioned fact table joined on the partition column.</p>
+    <h4>Why this works</h4><p>Filters on dimensions prune facts.</p>
+    <h4>Alternatives</h4><p>Explicit filters.</p>
+    <h4>Common mistakes</h4><p>Joining on non-partition columns.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Prune facts using dimension filters.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Small%20Files%2C%20Pruning%2C%20Pushdown%20and%20Caching%3A%20question%20q9&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/%0AItem%3A%20question%20q9%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q10" data-key="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#q10" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Technology selection</span>
+  <span class="cr-qtags">#cache</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Cache or write an intermediate table?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Reuse scope.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Cache for reuse within one application when it fits memory; write a table for reuse across applications, for large data, or for recovery points.</p>
+    <h4>Why this works</h4><p>Caches disappear with the application.</p>
+    <h4>Alternatives</h4><p>checkpoint().</p>
+    <h4>Common mistakes</h4><p>Caching for cross-job reuse.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Cache in-app, persist across apps.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Small%20Files%2C%20Pruning%2C%20Pushdown%20and%20Caching%3A%20question%20q10&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/%0AItem%3A%20question%20q10%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q11" data-key="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#q11" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Debugging</span>
+  <span class="cr-qtags">#listing</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">A query spends minutes before the first task runs. What do you suspect?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Driver work.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>File listing and metadata on a table with very many files or partitions, often in object storage. Compact, reduce partitions, or use a table format with a file manifest.</p>
+    <h4>Why this works</h4><p>Listing runs before scheduling.</p>
+    <h4>Alternatives</h4><p>Partition discovery caching.</p>
+    <h4>Common mistakes</h4><p>Looking only at task metrics.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Listing cost from too many files.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#scenarios">Scenarios (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Small%20Files%2C%20Pruning%2C%20Pushdown%20and%20Caching%3A%20question%20q11&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/%0AItem%3A%20question%20q11%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q12" data-key="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#q12" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Architecture design</span>
+  <span class="cr-qtags">#sorting</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">How does sorting within partitions help filter pushdown?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Min and max.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Sorted data gives row groups narrow min and max ranges, so statistics can exclude most row groups for a selective filter.</p>
+    <h4>Why this works</h4><p>Statistics only help when ranges are narrow.</p>
+    <h4>Alternatives</h4><p>Z-ordering in table formats.</p>
+    <h4>Common mistakes</h4><p>Random order.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Sort for useful statistics.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/">Catalyst, Tungsten and reading physical plans</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Small%20Files%2C%20Pruning%2C%20Pushdown%20and%20Caching%3A%20question%20q12&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/%0AItem%3A%20question%20q12%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q13" data-key="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#q13" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Architecture design</span>
+  <span class="cr-qtags">#policy</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Write a file-layout standard for a data lake.</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Size, partitioning, compaction, monitoring.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>File size targets; partition columns by query patterns with cardinality limits; sorting or clustering within partitions; scheduled compaction; table formats for metadata; monitoring of files per partition and partitions read per query.</p>
+    <h4>Why this works</h4><p>Layout decides read cost.</p>
+    <h4>Alternatives</h4><p>Per-team choices.</p>
+    <h4>Common mistakes</h4><p>No compaction.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Size, partition, cluster, compact, monitor.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#scenarios">Scenarios (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Small%20Files%2C%20Pruning%2C%20Pushdown%20and%20Caching%3A%20question%20q13&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/%0AItem%3A%20question%20q13%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q14" data-key="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#q14" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Open-ended</span>
+  <span class="cr-qtags">#cost</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">How would you estimate the saving from fixing pruning on a large table?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Bytes read.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Compare bytes and files read per query before and after across real query logs; multiply by query frequency and compute cost per byte or per node-hour; validate on a sample.</p>
+    <h4>Why this works</h4><p>Scan cost is proportional to bytes read in most engines.</p>
+    <h4>Alternatives</h4><p>Benchmarks.</p>
+    <h4>Common mistakes</h4><p>Estimating from one query.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Measure bytes read from logs.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/benchmarking-cost-optimisation/">Benchmarking Spark jobs and optimising cost</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Small%20Files%2C%20Pruning%2C%20Pushdown%20and%20Caching%3A%20question%20q14&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/%0AItem%3A%20question%20q14%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q15" data-key="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#q15" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Open-ended</span>
+  <span class="cr-qtags">#streaming</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Design compaction for a table written by a streaming job.</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Closed partitions and safe swaps.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Compact only closed partitions; use a table format&#x27;s atomic rewrite or write-then-swap with validation; schedule after late-data windows; monitor file counts; avoid conflicting with active writers.</p>
+    <h4>Why this works</h4><p>Streaming creates small files continuously.</p>
+    <h4>Alternatives</h4><p>Larger triggers.</p>
+    <h4>Common mistakes</h4><p>Compacting the partition being written.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Closed partitions, atomic rewrites.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/#scenarios">Scenarios (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Small%20Files%2C%20Pruning%2C%20Pushdown%20and%20Caching%3A%20question%20q15&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/%0AItem%3A%20question%20q15%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li></ol></section><section id="mistakes" class="cr-s"><h2 class="display">Common mistakes</h2><div class="cr-mistakes"><div class="cr-mk"><h3>UDFs in partition filters</h3><dl><dt>Why it happens</dt><dd>Block pruning.</dd><dt>How to detect it</dt><dd>All partitions read.</dd><dt>Do this instead</dt><dd>Built-in expressions or calendar joins.</dd><dt>Exception</dt><dd>None.</dd></dl></div><div class="cr-mk"><h3>High-cardinality partition columns</h3><dl><dt>Why it happens</dt><dd>Many small partitions and files.</dd><dt>How to detect it</dt><dd>Huge partition counts.</dd><dt>Do this instead</dt><dd>Date partitions plus clustering.</dd><dt>Exception</dt><dd>None.</dd></dl></div><div class="cr-mk"><h3>No compaction for streaming tables</h3><dl><dt>Why it happens</dt><dd>Files accumulate.</dd><dt>How to detect it</dt><dd>Files per partition rising.</dd><dt>Do this instead</dt><dd>Scheduled compaction.</dd><dt>Exception</dt><dd>None.</dd></dl></div><div class="cr-mk"><h3>Caching everything</h3><dl><dt>Why it happens</dt><dd>Memory competition.</dd><dt>How to detect it</dt><dd>Storage tab full; spills.</dd><dt>Do this instead</dt><dd>Cache reused data only.</dd><dt>Exception</dt><dd>None.</dd></dl></div></div></section><section id="decision" class="cr-s"><h2 class="display">Decision guide</h2><p>Read less data with these choices.</p><div class="cr-table"><table><thead><tr><th scope="col">Situation</th><th scope="col">Choose</th><th scope="col">Why</th></tr></thead><tbody><tr><td>Queries filter by date</td><td><strong>Partition by date</strong></td><td>Pruning.</td></tr><tr><td>Selective filters on another column</td><td><strong>Sort or cluster within partitions</strong></td><td>Row-group skipping.</td></tr><tr><td>Many small files</td><td><strong>Compaction or table-format optimise</strong></td><td>Fewer per-file costs.</td></tr><tr><td>Reuse within one application</td><td><strong>cache() after filtering</strong></td><td>Avoids rereading.</td></tr><tr><td>Reuse across applications</td><td><strong>Intermediate table</strong></td><td>Caches end with the app.</td></tr></tbody></table></div></section>
+<section id="assessment" class="cr-s"><h2 class="display">Assessment</h2>
+  <p class="cr-note">Different from the practice questions. Answer all 6, then check: pass mark 4 of 6.
+  Your best score is saved in this browser.</p>
+  <form class="cr-assess" data-slug="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/" data-pass="4"><fieldset class="cr-aq" data-answer="2" data-topic="Pruning"><legend>1. Partitions read for day = one date in the lab:</legend><label><input type="radio" name="a0" value="0"> 0</label><label><input type="radio" name="a0" value="1"> 7</label><label><input type="radio" name="a0" value="2"> 1</label><label><input type="radio" name="a0" value="3"> 30</label><p class="cr-aq-ex" hidden>Pruned.</p></fieldset><fieldset class="cr-aq" data-answer="0" data-topic="UDF"><legend>2. Partitions read for a Python UDF on day:</legend><label><input type="radio" name="a1" value="0"> 30</label><label><input type="radio" name="a1" value="1"> 1</label><label><input type="radio" name="a1" value="2"> 8</label><label><input type="radio" name="a1" value="3"> 15</label><p class="cr-aq-ex" hidden>No pruning.</p></fieldset><fieldset class="cr-aq" data-answer="3" data-topic="Small files"><legend>3. Scan tasks for 480 small files:</legend><label><input type="radio" name="a2" value="0"> 4</label><label><input type="radio" name="a2" value="1"> 240</label><label><input type="radio" name="a2" value="2"> 480</label><label><input type="radio" name="a2" value="3"> 15</label><p class="cr-aq-ex" hidden>Packing.</p></fieldset><fieldset class="cr-aq" data-answer="1" data-topic="Cache"><legend>4. A cached query plan shows:</legend><label><input type="radio" name="a3" value="0"> FileScan</label><label><input type="radio" name="a3" value="1"> InMemoryTableScan</label><label><input type="radio" name="a3" value="2"> Exchange</label><label><input type="radio" name="a3" value="3"> Sort</label><p class="cr-aq-ex" hidden>Cache read.</p></fieldset><fieldset class="cr-aq" data-answer="0" data-topic="Design"><legend>5. A good partition column has:</legend><label><input type="radio" name="a4" value="0"> Modest cardinality and is filtered on</label><label><input type="radio" name="a4" value="1"> Unique values</label><label><input type="radio" name="a4" value="2"> Random values</label><label><input type="radio" name="a4" value="3"> Nulls</label><p class="cr-aq-ex" hidden>Large partitions, used filters.</p></fieldset><fieldset class="cr-aq" data-answer="1" data-topic="Pushdown"><legend>6. Filters on non-partition columns can still skip:</legend><label><input type="radio" name="a5" value="0"> Folders</label><label><input type="radio" name="a5" value="1"> Row groups</label><label><input type="radio" name="a5" value="2"> Nothing</label><label><input type="radio" name="a5" value="3"> Executors</label><p class="cr-aq-ex" hidden>Statistics.</p></fieldset>
+    <button type="submit" class="btn btn-rust">Check my answers</button>
+    <div class="cr-assess-out" aria-live="polite"></div>
+  </form>
+  <h3>Assignment</h3><p>For one table, measure files per partition, average file size and partitions read by its five most frequent queries; propose a layout change with compaction, and validate it on a copy with checksums and measured reads.</p>
+  <h3>Scoring</h3><p>Quiz: one point each (6). Assignment: measurements 4, design 3, validation 3. Pass: 4 of 6 and 7 of 10.</p>
+</section>
+<section id="revision" class="cr-s"><h2 class="display">Revision notes</h2>
+  <div class="cr-cols"><div><h3>Key points</h3><ul class="cr-list"><li>Partition by filtered, low-cardinality columns.</li><li>UDFs block pruning.</li><li>Small files are packed but still costly.</li><li>Compact with validation.</li><li>Cache within an app; check InMemoryTableScan.</li></ul>
+  <h3>Best practices</h3><ul class="cr-list"><li>Target large files.</li><li>Compact closed partitions.</li><li>Built-in date functions in filters.</li><li>Unpersist caches.</li></ul>
+  <h3>Interview talking points</h3><ul class="cr-list"><li>Layout decides read cost.</li><li>UDFs hide filters.</li><li>Caches do not outlive applications.</li></ul></div>
+  <div><h3>Terms</h3><dl class="cr-terms"><dt>Partition pruning</dt><dd>Skipping folders by partition filters.</dd><dt>Pushdown</dt><dd>Filters passed to the reader.</dd><dt>Compaction</dt><dd>Rewriting many small files as fewer large ones.</dd><dt>openCostInBytes</dt><dd>Estimated cost of opening a file.</dd><dt>DPP</dt><dd>Dynamic partition pruning.</dd></dl></div></div>
+  <h3>Quick reference</h3>
+  <div class="cr-table"><table><thead><tr><th scope="col">Item</th><th scope="col">Value</th><th scope="col">Note</th></tr></thead><tbody>
+  <tr><td><code>spark.sql.files.maxPartitionBytes</code></td><td>128MB (default)</td><td>Max split size</td></tr><tr><td><code>spark.sql.files.openCostInBytes</code></td><td>4MB (default)</td><td>File open cost in packing</td></tr><tr><td><code>spark.sql.optimizer.dynamicPartitionPruning.enabled</code></td><td>true (default)</td><td>DPP</td></tr><tr><td><code>spark.sql.parquet.filterPushdown</code></td><td>true (default)</td><td>Parquet pushdown</td></tr></tbody></table></div>
+</section>
+<section id="references" class="cr-s"><h2 class="display">References</h2>
+  <ul class="cr-reflist"><li><a href="https://spark.apache.org/docs/3.5.0/sql-performance-tuning.html" rel="noopener" target="_blank">Apache Spark 3.5: Performance Tuning (file reads, caching)</a><small>Spark 3.5.0 · maxPartitionBytes, openCostInBytes, caching data in memory.</small></li><li><a href="https://spark.apache.org/docs/3.5.0/sql-data-sources-parquet.html" rel="noopener" target="_blank">Apache Spark 3.5: Parquet Files (partition discovery)</a><small>Spark 3.5.0 · Partitioned layouts, filter pushdown settings.</small></li><li><a href="https://spark.apache.org/docs/3.5.0/api/python/reference/pyspark.sql/api/pyspark.sql.DataFrameWriter.partitionBy.html" rel="noopener" target="_blank">PySpark 3.5 API: DataFrameWriter.partitionBy</a><small>PySpark 3.5.0 · Writing partitioned tables.</small></li></ul>
+  <p class="cr-note">Versions: Apache Spark 3.5 with Parquet. Lab tested with PySpark 3.5.0, Python 3.10 and Java 8 in local mode. Chapter version 1.0, last updated 2026-12-11, technically reviewed 2026-12-11.
+  <a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Small%20Files%2C%20Pruning%2C%20Pushdown%20and%20Caching%3A%20chapter&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/%0AItem%3A%20chapter%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p>
+</section>
+        <nav class="cr-pn" aria-label="Chapter navigation"><a href="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/"><small>Previous available chapter</small>Memory Management, Garbage Collection and Out-of-Memory Errors</a><a class="cr-pn-next" href="courses/data-architecture/advanced-spark-pyspark/cluster-sizing-100gb-10tb/"><small>Next available chapter</small>Cluster Sizing from 100 GB to 10 TB</a></nav>
+      </article>
+    </div>
+  </div>
+</main>
+<footer class="site-footer">
+  <div class="container">
+    <div class="grid">
+      <div>
+        <a class="brand" href="index.html"><span class="brand-name">MiTech<b>Shots</b></span><span class="brand-sub">Study guides</span></a>
+        <p>Free, practical study guides for data engineering, cloud, data science, generative AI and DevOps, with tested code and interview questions.</p>
+      </div>
+      <div><h4>Tracks</h4><ul><li><a href="data-engineering.html">Data Engineering</a></li><li><a href="advanced-data-engineering.html">Advanced Data Engineering</a></li><li><a href="cloud.html">Cloud Platforms</a></li><li><a href="data-science.html">Data Science &amp; ML</a></li><li><a href="gen-ai.html">Generative AI</a></li><li><a href="devops.html">DevOps</a></li><li><a href="interview-prep.html">Interview Prep</a></li></ul></div>
+      <div><h4>Popular guides</h4><ul><li><a href="SQL%20Interview%20Questions%20Reference.html">SQL Interview Questions</a></li><li><a href="Spark%20Databricks%20Reference.html">Spark &amp; Databricks</a></li><li><a href="Delta%20Lake%20Reference.html">Delta Lake</a></li><li><a href="Data%20Architect%20Reference.html">Enterprise Data Architect</a></li><li><a href="Generative%20AI%20Reference.html">Generative AI</a></li><li><a href="Kubernetes%20Reference.html">Kubernetes</a></li></ul></div>
+      <div><h4>Start here</h4><ul><li><a href="SQL%20Interview%20Questions%20Reference.html">SQL interview traps</a></li><li><a href="DE%20Interview%20Questions%20Reference.html">DE interview questions</a></li><li><a href="Data%20Modelling%20Reference.html">Data modelling</a></li><li><a href="dbt%20Reference.html">dbt on Databricks</a></li><li><a href="courses/">Courses</a></li><li><a href="roadmaps/">Learning roadmaps</a></li><li><a href="challenges/">Daily tech challenge</a></li><li><a href="certifications/">Certification preparation</a></li><li><a href="quizzes/">Quiz centre</a></li><li><a href="interview-prep.html#hub">Interview prep by category</a></li><li><a href="questions/sql/">SQL question bank</a></li><li><a href="practice/">Practice: quizzes and calculators</a></li></ul></div>
+    </div>
+    <div class="ft-products"><h4>Our products</h4><p><a href="https://www.miresumebuilder.com/?utm_source=mitechshots&utm_medium=referral&utm_campaign=resume_builder&utm_content=footer" target="_blank" rel="noopener">MiResumeBuilder</a> — Create professional resumes and check ATS compatibility.</p></div>
+    <small><span>© 2026 MiTechShots · <a href="privacy/">Privacy</a></span><span>Built for learners preparing for data and AI roles</span></small>
+  </div>
+</footer>
+<script src="assets/progress.js?v=87b7c9714d" defer></script>
+<script src="assets/site.js?v=87b7c9714d" defer></script>
+</body>
+</html>

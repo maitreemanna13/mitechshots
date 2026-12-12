@@ -1,0 +1,763 @@
+<!doctype html>
+<html lang="en">
+<head>
+<base href="/">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Catalyst, Tungsten and Reading Physical Plans · MiTechShots</title>
+<meta name="description" content="Read Spark plans: column pruning, constant folding, predicate pushdown, row-group skipping, Python UDF costs and whole-stage code generation, measured.">
+<meta name="theme-color" content="#f6ede1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=Fraunces:opsz,wght,SOFT@9..144,600..800,0..100&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/site.css?v=87b7c9714d">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23a9471f'/%3E%3Ctext x='16' y='23' font-family='Georgia' font-weight='700' font-size='19' fill='%23f6ede1' text-anchor='middle'%3EM%3C/text%3E%3C/svg%3E">
+<link rel="canonical" href="https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="MiTechShots">
+<meta property="og:title" content="Catalyst, Tungsten and Reading Physical Plans · MiTechShots">
+<meta property="og:description" content="Read Spark plans: column pruning, constant folding, predicate pushdown, row-group skipping, Python UDF costs and whole-stage code generation, measured.">
+<meta property="og:url" content="https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/">
+<meta property="og:locale" content="en_GB">
+<meta property="og:image" content="https://mitechshots.com/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="MiTechShots: data engineering, cloud and AI study guides and interview practice">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Catalyst, Tungsten and Reading Physical Plans · MiTechShots">
+<meta name="twitter:description" content="Read Spark plans: column pruning, constant folding, predicate pushdown, row-group skipping, Python UDF costs and whole-stage code generation, measured.">
+<meta name="twitter:image" content="https://mitechshots.com/assets/og-image.png">
+<meta name="twitter:image:alt" content="MiTechShots: data engineering, cloud and AI study guides and interview practice">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Catalyst, Tungsten and Reading Physical Plans", "description": "Read Spark plans: column pruning, constant folding, predicate pushdown, row-group skipping, Python UDF costs and whole-stage code generation, measured.", "url": "https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/", "mainEntityOfPage": "https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/", "inLanguage": "en", "datePublished": "2026-12-10", "dateModified": "2026-12-10", "proficiencyLevel": "Advanced", "author": {"@type": "Organization", "name": "MiTechShots", "url": "https://mitechshots.com/"}, "publisher": {"@type": "Organization", "name": "MiTechShots", "url": "https://mitechshots.com/"}, "isPartOf": {"@type": "Course", "name": "Data Architecture, Advanced Data Engineering & Agentic AI Masterclass", "url": "https://mitechshots.com/courses/data-architecture/"}}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://mitechshots.com/"}, {"@type": "ListItem", "position": 2, "name": "Courses", "item": "https://mitechshots.com/courses/"}, {"@type": "ListItem", "position": 3, "name": "Data Architecture Masterclass", "item": "https://mitechshots.com/courses/data-architecture/"}, {"@type": "ListItem", "position": 4, "name": "Advanced Apache Spark and PySpark", "item": "https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/"}, {"@type": "ListItem", "position": 5, "name": "Catalyst, Tungsten and Reading Physical Plans", "item": "https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/"}]}</script>
+<meta name="robots" content="noindex">
+<script>window.goatcounter = { endpoint: "https://mitechshots.goatcounter.com/count" };</script>
+<script async src="https://gc.zgo.at/count.js"></script>
+<script>window.MT_AUTH = {"key": "pk_test_aHVtb3JvdXMtamVubmV0LTI5MTEuY2xlcmsuYWNjb3VudHMuZGV2JA", "free": 0};</script><script src="assets/auth.js?v=87b7c9714d" defer></script>
+</head>
+<body data-track="de" class="cr-page" data-chapter="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/" data-title="Catalyst, Tungsten and Reading Physical Plans">
+<a class="skip" href="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#main">Skip to content</a>
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="index.html" aria-label="MiTechShots home"><span class="brand-name">MiTech<b>Shots</b></span><span class="brand-sub">Study guides</span></a>
+    <nav class="mn" id="site-nav" aria-label="Main"><ul class="mn-list"><li class="mn-item" data-sec="learn"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-learn">Learn<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-learn"><ul><li><a href="data-engineering.html">Data Engineering<small>Pipelines, Spark, streaming, lakehouses and warehouses</small></a></li><li><a href="advanced-data-engineering.html">Advanced Data Engineering<small>A complete programme: SQL to GenAI, with tested examples</small></a></li><li><a href="cloud.html">Cloud Platforms<small>AWS and Azure services for data teams</small></a></li><li><a href="data-science.html">Data Science &amp; ML<small>Python, machine learning and deep learning</small></a></li><li><a href="gen-ai.html">Generative AI<small>LLMs, prompting, RAG and AI engineering</small></a></li><li><a href="devops.html">DevOps<small>Git, CI/CD, containers and Kubernetes</small></a></li></ul><a class="mn-all" href="index.html#tracks">All learning tracks <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="courses"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-courses">Courses<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-courses"><ul><li><a href="courses/data-architecture/">Data Architecture, Advanced DE and Agentic AI Masterclass<small>Learn to engineer, think like an architect, build with AI</small></a></li><li><a href="courses/data-architecture/learning-paths/">Learning paths<small>Five role-based paths and a diagnostic</small></a></li><li><a href="courses/data-architecture/practice/">Course practice questions<small>Filter by level, format and topic</small></a></li><li><a href="courses/data-architecture/projects/">Capstone projects<small>Six end-to-end projects</small></a></li><li><a href="courses/data-architecture/progress/">My course progress<small>Saved in this browser</small></a></li></ul><a class="mn-all" href="courses/">All courses <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="roadmaps"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-roadmaps">Roadmaps<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-roadmaps"><ul><li><a href="roadmaps/data-engineer/">Data Engineer</a></li><li><a href="roadmaps/senior-data-engineer/">Senior Data Engineer</a></li><li><a href="roadmaps/lead-data-engineer/">Lead Data Engineer</a></li><li><a href="roadmaps/data-architect/">Data Architect</a></li><li><a href="roadmaps/data-engineering-manager/">Data Engineering Manager</a></li><li><a href="roadmaps/cloud-data-engineer/">Cloud Data Engineer</a></li><li><a href="roadmaps/generative-ai-engineer/">Generative AI Engineer</a></li></ul><a class="mn-all" href="roadmaps/">All 12 roadmaps <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="practice"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-practice">Practice<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-practice"><ul><li><a href="practice/sql-exercises/">SQL playground<small>Write real SQL in the browser, checked against expected results</small></a></li><li><a href="practice/python/exercises/">Python exercises<small>Write functions, run them in the browser against test cases</small></a></li><li><a href="challenges/#archive">Production challenges<small>Debug and design problems from real pipelines</small></a></li><li><a href="challenges/">Daily tech challenge<small>A new problem every day, the same for everyone</small></a></li><li><a href="practice/spark-cluster-sizing/">Spark cluster calculator<small>Size executors and workers from data volume</small></a></li></ul><a class="mn-all" href="practice/">All practice <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="quizzes"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-quizzes">Quizzes<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-quizzes"><ul><li><a href="quizzes/sql/">SQL</a></li><li><a href="quizzes/python/">Python</a></li><li><a href="quizzes/pyspark/">PySpark</a></li><li><a href="quizzes/databricks/">Databricks</a></li><li><a href="quizzes/aws/">AWS</a></li><li><a href="quizzes/kafka/">Kafka</a></li><li><a href="quizzes/airflow/">Airflow</a></li><li><a href="quizzes/data-architecture/">Data architecture</a></li><li><a href="quizzes/generative-ai/">Generative AI</a></li><li><a href="quizzes/mixed/">Mixed technical quiz</a></li></ul><a class="mn-all" href="quizzes/">Quiz centre <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="certifications"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-certifications">Certifications<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-certifications"><ul><li><a href="certifications/aws-solutions-architect-associate/">AWS Solutions Architect Associate<small>SAA-C03</small></a></li><li><a href="certifications/aws-solutions-architect-professional/">AWS Solutions Architect Professional<small>SAP-C03</small></a></li><li><a href="certifications/databricks-data-engineer-associate/">Databricks Data Engineer Associate</a></li><li><a href="certifications/databricks-data-engineer-professional/">Databricks Data Engineer Professional</a></li></ul><a class="mn-all" href="certifications/">Certification centre <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="interview"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-interview">Interview Prep<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-interview"><ul><li><a href="interview-prep.html#technology">By technology</a></li><li><a href="interview-prep.html#roles">By role</a></li><li><a href="interview-prep.html#scenarios">Scenario-based questions</a></li><li><a href="interview-prep.html#troubleshooting">Production troubleshooting</a></li><li><a href="interview-prep.html#design">Architecture and system design</a></li><li><a href="interview-prep.html#mock">Mock interviews</a></li></ul><a class="mn-all" href="interview-prep.html">Interview prep home <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item mn-mob" data-sec="me"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-me">My learning<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-me"><ul><li><a href="my-learning.html">My dashboard</a></li><li><a href="my-learning.html#progress">My learning progress</a></li><li><a href="my-learning.html#bookmarks">My bookmarks</a></li><li><a href="my-learning.html#quizzes">My quiz results</a></li><li><a href="my-learning.html#certifications">My certifications</a></li></ul></div></li></ul></nav>
+    <a class="mn-search" href="index.html#search" aria-label="Search the site" title="Search"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></a><div class="mn-item mn-prof"><button type="button" class="mn-top my-link" aria-expanded="false" aria-controls="mn-profile" aria-label="My learning menu"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/><path d="M9 7h6"/></svg><span>My learning</span><svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-right" id="mn-profile"><ul><li><a href="my-learning.html">My dashboard</a></li><li><a href="my-learning.html#progress">My learning progress</a></li><li><a href="my-learning.html#bookmarks">My bookmarks</a></li><li><a href="my-learning.html#quizzes">My quiz results</a></li><li><a href="my-learning.html#certifications">My certifications</a></li></ul><p class="mn-note">Saved in this browser. Sign in is optional.</p></div></div><button type="button" class="menu-btn mn-burger" aria-expanded="false" aria-controls="site-nav" aria-label="Menu"><svg class="icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+    <div id="mt-user"></div>
+  </div>
+</header>
+
+<main id="main" class="cr cr-chapter">
+  <div class="container">
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="index.html">Home</a><span aria-hidden="true">/</span><a href="courses/">Courses</a><span aria-hidden="true">/</span><a href="courses/data-architecture/">Data Architecture Masterclass</a><span aria-hidden="true">/</span><a href="courses/data-architecture/advanced-spark-pyspark/">Module 2</a></nav>
+    <div class="cr-layout">
+      <aside class="cr-toc" aria-label="On this page"><p class="cr-toc-h">On this page</p><ol><li><a href="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#overview">Overview</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#concepts">Concepts</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#diagrams">Diagrams</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#lab">Hands-on lab</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#scenarios">Scenarios</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#practice">Practice questions</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#mistakes">Common mistakes</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#decision">Decision guide</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#assessment">Assessment</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#revision">Revision notes</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#references">References</a></li></ol></aside>
+      <article class="cr-art">
+        <span class="kicker">Module 2 · Advanced Apache Spark and PySpark</span>
+        <h1 class="display cr-h1">Catalyst, Tungsten and Reading Physical Plans</h1>
+        <p class="cr-meta"><span class="cr-lv cr-lv-A">Advanced</span><span>About 19 min read</span><span>Lab about 55 min</span>
+        <span>3 scenarios</span><span>15 questions</span><span>Updated 2026-12-10</span></p>
+        <p class="cr-banner" role="note"><strong>In technical review.</strong> This chapter is complete and being reviewed before publication. It is not listed in search engines yet.</p>
+        <div class="cr-actions"><button type="button" class="cr-b" id="cr-complete" aria-pressed="false">Mark chapter complete</button>
+        <button type="button" class="cr-b" id="cr-bookmark" aria-pressed="false">Bookmark chapter</button>
+        <a class="cr-b" href="courses/data-architecture/progress/">My progress</a></div>
+        
+<section id="overview" class="cr-s"><h2 class="display">Overview</h2>
+  <p>Spark rewrites your query before it runs it. Most of the time the rewrites help: unused columns are not read, filters move to the data source, operators fuse into compiled code. Sometimes your code stops them: one Python UDF in a filter can turn a scan of 5,730 rows into a scan of every row. The physical plan shows exactly which rewrites happened.</p><p>Reading plans is the core diagnostic skill for Spark performance. This chapter reads them with you and measures, from Spark's own metrics, what each optimisation saved.</p>
+  <div class="cr-cols">
+    <div><h3>You will be able to</h3><ul class="cr-list"><li>Name the stages from DataFrame code to running tasks: analysis, logical optimisation, physical planning, code generation.</li><li>Read a physical plan and find scans, pushed filters, read schemas, exchanges and Python evaluation nodes.</li><li>Explain why pushed filters save more when data is laid out by the filter column.</li><li>Show why a Python UDF blocks pushdown and code generation, and what to use instead.</li><li>Use explain modes to check an optimisation instead of assuming it happened.</li></ul></div>
+    <div><h3>Prerequisites</h3><ul class="cr-list"><li>Spark architecture and execution (previous chapter).</li><li>Parquet basics: columnar files with row groups and column statistics.</li></ul>
+         <h3>Useful for</h3><p>Senior Data Engineer, Big Data Engineer, Analytics Engineer, Data Platform Engineer</p>
+         <h3>What you take away</h3><ul class="cr-list"><li>Measured pushdown: 5,730 of 200,000 rows scanned when data is sorted by the filter column; all 200,000 when it is not, or when the filter is a Python UDF.</li><li>A plan-reading checklist you can apply to any slow query.</li><li>Clear rules for when a UDF is acceptable.</li></ul></div>
+  </div>
+</section><section id="concepts" class="cr-s"><h2 class="display">Concepts</h2><p class="cr-note">Four depths: read as far as you need, or jump to your level.</p><div class="cr-depth" id="concepts-simple"><h3>Simple explanation</h3>
+<p>When you write DataFrame or SQL code, Spark does not run it as written. The <strong>Catalyst</strong>
+optimiser first builds a plan and improves it:</p>
+<ul>
+<li><strong>Column pruning:</strong> only the columns you use are read. In the lab, selecting 2 of 6 columns makes
+the Parquet scan read only those 2.</li>
+<li><strong>Constant folding:</strong> <code>1000 * 900</code> becomes <code>900000</code> once, before any row is
+processed.</li>
+<li><strong>Predicate pushdown:</strong> filters move as close to the data as possible, into the file reader when it
+supports them.</li>
+</ul>
+<p><strong>Tungsten</strong> is the name for Spark's execution engine work: a compact binary row format, memory
+managed by Spark rather than as Java objects, and <strong>whole-stage code generation</strong>, which compiles a
+chain of operators into one Java function.</p>
+<p>You see the result with <code>df.explain()</code>.</p></div><div class="cr-depth" id="concepts-intermediate"><h3>Intermediate</h3>
+<p><strong>The phases.</strong> Spark parses your code into an unresolved logical plan, resolves names against the
+catalogue (analysis), applies rule-based rewrites (logical optimisation), chooses physical operators such as which
+join algorithm to use (physical planning), and generates code for each stage.</p>
+<p><strong><code>explain</code> modes.</strong> <code>df.explain()</code> prints the physical plan;
+<code>explain("extended")</code> adds the logical plans; <code>explain("formatted")</code> gives a numbered
+operator list with details underneath, which is the easiest to read; <code>explain("codegen")</code> shows
+generated code; <code>explain("cost")</code> adds statistics where available.</p>
+<p><strong>Reading a scan node.</strong> In a Parquet scan look for:</p>
+<ul>
+<li><code>ReadSchema</code>: the columns actually read.</li>
+<li><code>PushedFilters</code>: filters handed to the reader. The lab shows
+<code>[IsNotNull(id), GreaterThanOrEqual(id,195000)]</code>.</li>
+<li><code>PartitionFilters</code>: filters on partition columns that remove whole directories.</li>
+</ul>
+<p><strong>Pushed does not mean free.</strong> Parquet uses each row group's minimum and maximum to skip groups
+that cannot match. In the lab, with data sorted by <code>id</code>, the scan returns 5,730 rows for a filter that
+keeps 5,000. The same filter on data in random order scans all 200,000 rows, because every row group contains
+some high ids. Spark still applies the Filter after the scan, which is why the scan count is above 5,000.</p></div><div class="cr-depth" id="concepts-advanced"><h3>Advanced</h3>
+<p><strong>Python UDFs are opaque.</strong> Catalyst cannot see inside a Python function, so it cannot push it into
+the scan, reorder it or fold it. Rows are serialised, sent to a Python worker process, evaluated and sent back
+(<code>BatchEvalPython</code> in the plan). In the lab the UDF version of the same filter scans 200,000 rows and
+pushes nothing. It also splits whole-stage code generation: 3 generated blocks instead of 2.</p>
+<p><strong>Alternatives, in order of preference:</strong> built-in functions in <code>pyspark.sql.functions</code>
+(fully optimisable); SQL expressions; vectorised pandas UDFs (<code>ArrowEvalPython</code>; still opaque to the
+optimiser but much cheaper per row than row-at-a-time Python UDFs); Scala or Java UDFs for logic that must be
+custom and fast.</p>
+<p><strong>Filters through joins.</strong> A filter written after a join on a column from one side is pushed below
+the join (predicate pushdown through joins). In the lab, filtering <code>channel = 'web'</code> after the join
+means only 66,667 of 200,000 transaction rows are shuffled. Rules like this are why writing filters "late" is
+usually harmless, unless a UDF or a non-deterministic expression stops the optimiser.</p>
+<p><strong>Cost-based optimisation</strong> (<code>spark.sql.cbo.enabled</code>, off by default) uses table and
+column statistics from <code>ANALYZE TABLE</code> to choose join order and build sides. Adaptive Query Execution
+re-plans at run time from shuffle statistics and is covered later in this module.</p></div><div class="cr-depth" id="concepts-architect"><h3>Architect perspective</h3>
+<p><strong>Data layout decides how much pushdown saves.</strong> The optimiser can only skip what the storage lets
+it skip. Sorting or clustering data by commonly filtered columns (and, in table formats, Z-ordering or liquid
+clustering) makes row-group and file statistics selective. Choose those columns from real query filters.</p>
+<p><strong>Standards for teams:</strong></p>
+<ul>
+<li>Built-in functions first; a Python UDF needs a reason in code review.</li>
+<li>Check plans of important jobs into the repository, or assert on them in tests (the lab's tests assert that
+pushdown happened), so a later change that removes pushdown is caught.</li>
+<li>Avoid non-deterministic expressions and UDFs in join and filter conditions on large tables.</li>
+</ul>
+<p><strong>Catalyst works only with what it can see.</strong> Data read through custom readers, RDD code, or
+<code>collect</code>-and-rebuild patterns loses optimisation. Keep pipelines in the DataFrame or SQL API end to
+end where possible.</p></div></section><section id="diagrams" class="cr-s"><h2 class="display">Diagrams</h2><figure class="cr-fig" id="diagram-catalyst-phases"><div class="cr-svg"><svg viewBox="0 0 640 150" role="img" aria-labelledby="cp2-t cp2-d" class="dg">
+<title id="cp2-t">Catalyst and Tungsten phases</title>
+<desc id="cp2-d">DataFrame or SQL code becomes an unresolved logical plan, then an analysed plan using the catalogue, then an optimised logical plan by rules, then a physical plan with chosen operators, then whole-stage generated code that runs as tasks.</desc>
+<g class="dg-box"><rect x="10" y="40" width="100" height="56" rx="4"/><rect x="130" y="40" width="100" height="56" rx="4"/><rect x="250" y="40" width="110" height="56" rx="4"/><rect x="380" y="40" width="110" height="56" rx="4"/></g>
+<rect class="dg-acc" x="510" y="40" width="120" height="56" rx="4"/>
+<g class="dg-txt"><text x="60" y="64" text-anchor="middle">code</text><text x="180" y="64" text-anchor="middle">analysed</text><text x="305" y="64" text-anchor="middle">optimised</text><text x="435" y="64" text-anchor="middle">physical</text><text x="570" y="64" text-anchor="middle">generated</text></g>
+<g class="dg-mut"><text x="60" y="84" text-anchor="middle">DataFrame, SQL</text><text x="180" y="84" text-anchor="middle">names resolved</text><text x="305" y="84" text-anchor="middle">prune, fold, push</text><text x="435" y="84" text-anchor="middle">join type, scans</text><text x="570" y="84" text-anchor="middle">Java per stage</text></g>
+<g class="dg-line"><line x1="110" y1="68" x2="130" y2="68"/><line x1="230" y1="68" x2="250" y2="68"/><line x1="360" y1="68" x2="380" y2="68"/><line x1="490" y1="68" x2="510" y2="68"/></g>
+<text class="dg-mut" x="10" y="25">Catalyst (planning, on the driver)</text><text class="dg-mut" x="510" y="25">Tungsten</text>
+<text class="dg-mut" x="10" y="130">A Python UDF is a black box to every step after "analysed".</text>
+</svg></div><figcaption><strong>From code to generated stages.</strong> Catalyst plans and rewrites; Tungsten executes. Each arrow is a place where your code can help or block the next step.</figcaption></figure><figure class="cr-fig" id="diagram-row-groups"><div class="cr-svg"><svg viewBox="0 0 640 190" role="img" aria-labelledby="rg2-t rg2-d" class="dg">
+<title id="rg2-t">Row-group statistics with sorted and unsorted data</title>
+<desc id="rg2-d">Sorted file: each row group covers a narrow id range, so only the last group overlaps id at least 195000 and is read. Unsorted file: every row group covers nearly the full id range, so every group must be read.</desc>
+<text class="dg-txt" x="20" y="30">sorted by id</text>
+<g class="dg-box"><rect x="150" y="15" width="70" height="26" rx="3"/><rect x="225" y="15" width="70" height="26" rx="3"/><rect x="300" y="15" width="70" height="26" rx="3"/><rect x="375" y="15" width="70" height="26" rx="3"/></g>
+<rect class="dg-acc" x="450" y="15" width="70" height="26" rx="3"/>
+<g class="dg-mut"><text x="155" y="33">0..39k</text><text x="230" y="33">39k..</text><text x="305" y="33">..</text><text x="380" y="33">..</text><text x="455" y="33">..199k</text></g>
+<text class="dg-mut" x="530" y="33">5,730 read</text>
+<text class="dg-txt" x="20" y="100">random order</text>
+<g class="dg-acc"><rect x="150" y="85" width="70" height="26" rx="3"/><rect x="225" y="85" width="70" height="26" rx="3"/><rect x="300" y="85" width="70" height="26" rx="3"/><rect x="375" y="85" width="70" height="26" rx="3"/><rect x="450" y="85" width="70" height="26" rx="3"/></g>
+<g class="dg-mut"><text x="155" y="103">0..199k</text><text x="230" y="103">0..199k</text><text x="305" y="103">0..199k</text><text x="380" y="103">0..199k</text><text x="455" y="103">0..199k</text></g>
+<text class="dg-mut" x="530" y="103">200,000 read</text>
+<text class="dg-mut" x="20" y="150">Filter: id &gt;= 195000. Highlighted row groups overlap the range and must be read.</text>
+<text class="dg-mut" x="20" y="170">Row-group ranges are schematic; the counts are measured.</text>
+</svg></div><figcaption><strong>Why sorted data makes pushdown pay.</strong> From the lab: the same pushed filter scans 5,730 rows when the file is in id order and all 200,000 when ids are scattered across row groups.</figcaption></figure><figure class="cr-fig" id="diagram-udf-cost"><div class="cr-svg"><svg viewBox="0 0 640 180" role="img" aria-labelledby="ud-t ud-d" class="dg">
+<title id="ud-t">Plans with a built-in filter and a Python UDF filter</title>
+<desc id="ud-d">Built-in: Parquet scan with pushed filter returns 5730 rows, filter keeps 5000, inside generated code. UDF: Parquet scan with no pushed filters returns 200000 rows, rows go to BatchEvalPython in a Python worker and back, filter keeps 5000.</desc>
+<text class="dg-txt" x="20" y="30">built-in</text>
+<rect class="dg-acc" x="120" y="12" width="200" height="30" rx="4"/><text class="dg-txt" x="130" y="32">Scan, PushedFilters</text>
+<rect class="dg-box" x="350" y="12" width="120" height="30" rx="4"/><text class="dg-txt" x="360" y="32">Filter</text>
+<text class="dg-mut" x="490" y="32">5,730 to 5,000</text>
+<line class="dg-line" x1="320" y1="27" x2="350" y2="27"/>
+<text class="dg-txt" x="20" y="110">Python UDF</text>
+<rect class="dg-warn" x="120" y="92" width="200" height="30" rx="4"/><text class="dg-txt" x="130" y="112">Scan, PushedFilters []</text>
+<rect class="dg-warn" x="350" y="92" width="120" height="30" rx="4"/><text class="dg-txt" x="360" y="112">BatchEvalPython</text>
+<rect class="dg-box" x="350" y="135" width="120" height="30" rx="4"/><text class="dg-txt" x="360" y="155">Python worker</text>
+<text class="dg-mut" x="490" y="112">200,000 to 5,000</text>
+<g class="dg-line"><line x1="320" y1="107" x2="350" y2="107"/><line x1="410" y1="122" x2="410" y2="135"/></g>
+</svg></div><figcaption><strong>Built-in expression versus Python UDF.</strong> Same result, 5,000 rows. The built-in filter is pushed into the scan; the UDF forces a full scan and a round trip to Python.</figcaption></figure></section>
+<section id="lab" class="cr-s"><h2 class="display">Hands-on lab</h2>
+  <p class="cr-lab-meta"><span>About 55 minutes</span><span>Apache Spark 3.5. Lab tested with PySpark 3.5.0, Python 3.10 and Java 8 in local mode.</span></p>
+  <p><strong>Goal:</strong> Write the same data twice (sorted and unsorted), then measure column pruning, constant folding, predicate pushdown, row-group skipping, a Python UDF&#x27;s cost, filter pushdown through a join and whole-stage code generation.</p>
+  <h3>Setup</h3><p>Python 3.9 or later, <code>pip install pyspark==3.5.0</code>, and Java 8, 11 or 17. Runs in local mode; temporary Parquet files are written to your temp folder and removed afterwards. <code>spark_metrics.py</code> reads row and file counts from the executed plan. It sets <code>PYSPARK_PYTHON</code> to the running interpreter so Python UDF workers use the same Python version as the driver.</p>
+  <h3>Steps</h3><ol class="cr-list"><li><strong>Read <code>write_data</code>.</strong> The same 200,000 rows are written sorted by id and in scrambled order, with small (64 KB) row groups.</li><li><strong>Run it.</strong> <code>python plans_lab.py</code> (under a minute locally).</li><li><strong>Pruning and folding.</strong> Compare the two ReadSchema lines; confirm 1000 * 900 was folded.</li><li><strong>Pushdown.</strong> Same PushedFilters on both copies; 5,730 rows scanned versus 200,000.</li><li><strong>UDF.</strong> Same result, no pushed filters, BatchEvalPython, 200,000 rows scanned.</li><li><strong>Join.</strong> The filter written after the join was moved below it: 66,667 transaction rows shuffled, not 200,000.</li><li><strong>Explore.</strong> Call <code>explain("formatted")</code> on each query in a shell. Then run <code>python -m unittest test_plans_lab.py</code>.</li></ol>
+  <h3>Code</h3>
+  <p class="cr-note">Labels: <strong>Tested</strong> code is run by the course test suite and the output shown is the
+  recorded output; <strong>Illustrative</strong> code shows a pattern to adapt.</p>
+  <figure class="cr-codefig"><figcaption class="cr-code-h"><span>plans_lab.py</span><span class="cr-file">plans_lab.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Catalyst and physical plans lab: watch the optimiser rewrite queries, and measure what the rewrites save.
+
+Experiments (all counts are deterministic; no timings):
+  1 column pruning      select 2 of 6 columns: the Parquet scan reads only those 2
+  2 constant folding    id &gt; 1000 * 900 is folded to a literal before execution
+  3 predicate pushdown  a filter on a Parquet column is pushed into the scan; row-group statistics
+                        then let the scan skip rows, more so when the data is sorted by the filter column
+  4 a Python UDF        the same filter written as a Python UDF cannot be pushed down: every row is read,
+                        sent to Python and back (BatchEvalPython)
+  5 filter through join a filter written after a join is moved below it, to the side it concerns
+  6 whole-stage codegen operators fused into generated code, and what breaks the fusion
+
+Run:  python plans_lab.py
+Tested with: Python 3.10, PySpark 3.5.0, Java 8.
+&quot;&quot;&quot;
+import os
+import shutil
+import tempfile
+
+from pyspark.sql import functions as F
+from pyspark.sql.types import BooleanType
+
+from spark_metrics import executed_metrics, metric, optimized_plan, physical_plan, spark_session
+
+ROWS = 200_000
+CUTOFF = ROWS - 5_000          # the filter keeps the last 5,000 ids
+ROW_GROUP_BYTES = 64 * 1024      # small row groups, so statistics-based skipping is visible on small data
+
+
+def write_data(spark, root):
+    &quot;&quot;&quot;Two copies of the same 200,000 rows: one in id order, one shuffled by a hash of id.&quot;&quot;&quot;
+    df = (spark.range(ROWS)
+          .withColumn(&quot;account&quot;, (F.col(&quot;id&quot;) % 5000).cast(&quot;int&quot;))
+          .withColumn(&quot;amount&quot;, ((F.col(&quot;id&quot;) * 37) % 10_000) / 100.0)
+          .withColumn(&quot;channel&quot;, F.element_at(F.array(F.lit(&quot;card&quot;), F.lit(&quot;web&quot;), F.lit(&quot;branch&quot;)),
+                                              (F.col(&quot;id&quot;) % 3 + 1).cast(&quot;int&quot;)))
+          .withColumn(&quot;note&quot;, F.lit(&quot;x&quot; * 20))
+          .withColumn(&quot;year&quot;, F.lit(2026)))
+    sorted_path, shuffled_path = os.path.join(root, &quot;sorted&quot;), os.path.join(root, &quot;shuffled&quot;)
+    (df.coalesce(4).sortWithinPartitions(&quot;id&quot;).write.option(&quot;parquet.block.size&quot;, ROW_GROUP_BYTES)
+       .mode(&quot;overwrite&quot;).parquet(sorted_path))
+    (df.orderBy(F.hash(&quot;id&quot;)).coalesce(4).write.option(&quot;parquet.block.size&quot;, ROW_GROUP_BYTES)
+       .mode(&quot;overwrite&quot;).parquet(shuffled_path))
+    return sorted_path, shuffled_path
+
+
+def read_schema(plan: str) -&gt; str:
+    return plan.split(&quot;ReadSchema: &quot;)[1].split(&quot;\n&quot;)[0].strip() if &quot;ReadSchema: &quot; in plan else &quot;&quot;
+
+
+def pushed_filters(plan: str) -&gt; str:
+    return plan.split(&quot;PushedFilters: &quot;)[1].split(&quot;]&quot;)[0] + &quot;]&quot; if &quot;PushedFilters: &quot; in plan else &quot;&quot;
+
+
+def experiments(spark, sorted_path, shuffled_path) -&gt; dict:
+    s, h = spark.read.parquet(sorted_path), spark.read.parquet(shuffled_path)
+    out = {}
+
+    # 1 column pruning
+    q = s.select(&quot;id&quot;, &quot;amount&quot;)
+    out[&#x27;pruned_schema&#x27;] = read_schema(physical_plan(q))
+    out[&#x27;full_schema&#x27;] = read_schema(physical_plan(s))
+
+    # 2 constant folding
+    out[&#x27;folded&#x27;] = &quot;900000&quot; in optimized_plan(s.filter(F.col(&quot;id&quot;) &gt; F.lit(1000) * F.lit(900)))
+
+    # 3 predicate pushdown and row-group skipping
+    pred = F.col(&quot;id&quot;) &gt;= CUTOFF
+    for name, df in [(&#x27;sorted&#x27;, s), (&#x27;shuffled&#x27;, h)]:
+        q = df.filter(pred).select(&quot;id&quot;)
+        nodes = executed_metrics(q)
+        out[f&#x27;pushdown_{name}&#x27;] = {&#x27;pushed&#x27;: pushed_filters(physical_plan(q)),
+                                   &#x27;rows_scanned&#x27;: metric(nodes, &quot;Scan&quot;, &quot;numOutputRows&quot;),
+                                   &#x27;rows_returned&#x27;: metric(nodes, &quot;Filter&quot;, &quot;numOutputRows&quot;)}
+
+    # 4 the same predicate as a Python UDF
+    big = F.udf(lambda i: i &gt;= CUTOFF, BooleanType())
+    q = s.filter(big(&quot;id&quot;)).select(&quot;id&quot;)
+    nodes = executed_metrics(q)
+    out[&#x27;udf&#x27;] = {&#x27;pushed&#x27;: pushed_filters(physical_plan(q)),
+                  &#x27;python_node&#x27;: any(n.startswith(&quot;BatchEvalPython&quot;) for n, _ in nodes),
+                  &#x27;rows_scanned&#x27;: metric(nodes, &quot;Scan&quot;, &quot;numOutputRows&quot;),
+                  &#x27;rows_returned&#x27;: len(q.collect())}
+
+    # 5 a filter after a join is pushed below the join
+    accounts = spark.range(5000).select(F.col(&quot;id&quot;).cast(&quot;int&quot;).alias(&quot;account&quot;),
+                                        (F.col(&quot;id&quot;) % 4).alias(&quot;tier&quot;))
+    q = s.join(accounts, &quot;account&quot;).filter(F.col(&quot;channel&quot;) == &quot;web&quot;)
+    opt = optimized_plan(q)
+    join_line = next(i for i, line in enumerate(opt.splitlines()) if &quot;Join&quot; in line)
+    filter_lines = [i for i, line in enumerate(opt.splitlines()) if &quot;channel&quot; in line and &quot;Filter&quot; in line]
+    out[&#x27;filter_below_join&#x27;] = bool(filter_lines) and min(filter_lines) &gt; join_line
+    nodes = executed_metrics(q)
+    out[&#x27;join_rows_shuffled&#x27;] = metric(nodes, &quot;Exchange&quot;, &quot;shuffleRecordsWritten&quot;)
+    out[&#x27;join_rows&#x27;] = metric(nodes, &quot;SortMergeJoin&quot;, &quot;numOutputRows&quot;)
+
+    # 6 whole-stage code generation
+    plain = s.filter(F.col(&quot;amount&quot;) &gt; 50).groupBy(&quot;channel&quot;).agg(F.sum(&quot;amount&quot;))
+    with_udf = s.filter(big(&quot;id&quot;)).groupBy(&quot;channel&quot;).agg(F.sum(&quot;amount&quot;))
+    def codegen(df):
+        return sum(1 for n, _ in executed_metrics(df, run=False) if n.startswith(&quot;WholeStageCodegen&quot;))
+    out[&#x27;codegen_plain&#x27;], out[&#x27;codegen_udf&#x27;] = codegen(plain), codegen(with_udf)
+    return out
+
+
+def main():
+    spark = spark_session(&quot;spark-plans&quot;)
+    root = tempfile.mkdtemp(prefix=&quot;plans_lab_&quot;)
+    try:
+        r = experiments(spark, *write_data(spark, root))
+        print(&quot;1 Column pruning&quot;)
+        print(f&quot;   full scan reads  {r[&#x27;full_schema&#x27;]}&quot;)
+        print(f&quot;   select 2 reads   {r[&#x27;pruned_schema&#x27;]}&quot;)
+        print(f&quot;2 Constant folding: 1000 * 900 folded to 900000 before execution: {r[&#x27;folded&#x27;]}&quot;)
+        print(f&quot;3 Predicate pushdown (id &gt;= {CUTOFF}, {ROWS:,} rows, 64 KB row groups)&quot;)
+        for name in (&#x27;sorted&#x27;, &#x27;shuffled&#x27;):
+            p = r[f&#x27;pushdown_{name}&#x27;]
+            print(f&quot;   {name:&lt;9} pushed {p[&#x27;pushed&#x27;]}  rows scanned {p[&#x27;rows_scanned&#x27;]:&gt;7,}  &quot;
+                  f&quot;returned {p[&#x27;rows_returned&#x27;]:,}&quot;)
+        u = r[&#x27;udf&#x27;]
+        print(f&quot;4 Same predicate as a Python UDF: pushed {u[&#x27;pushed&#x27;]}  BatchEvalPython {u[&#x27;python_node&#x27;]}  &quot;
+              f&quot;rows scanned {u[&#x27;rows_scanned&#x27;]:,}  returned {u[&#x27;rows_returned&#x27;]:,}&quot;)
+        print(f&quot;5 Filter written after the join was moved below it: {r[&#x27;filter_below_join&#x27;]}  &quot;
+              f&quot;(rows shuffled {r[&#x27;join_rows_shuffled&#x27;]:,}, joined rows {r[&#x27;join_rows&#x27;]:,})&quot;)
+        print(f&quot;6 WholeStageCodegen blocks: filter + aggregate {r[&#x27;codegen_plain&#x27;]}, &quot;
+              f&quot;same with a Python UDF filter {r[&#x27;codegen_udf&#x27;]}&quot;)
+    finally:
+        spark.stop()
+        shutil.rmtree(root, ignore_errors=True)
+
+
+if __name__ == &#x27;__main__&#x27;:
+    main()</code></pre></div><div class="cr-out"><div class="cr-code-h"><span>Recorded output</span></div><pre><code>1 Column pruning
+   full scan reads  struct&lt;id:bigint,account:int,amount:double,channel:string,note:string,year:int&gt;
+   select 2 reads   struct&lt;id:bigint,amount:double&gt;
+2 Constant folding: 1000 * 900 folded to 900000 before execution: True
+3 Predicate pushdown (id &gt;= 195000, 200,000 rows, 64 KB row groups)
+   sorted    pushed [IsNotNull(id), GreaterThanOrEqual(id,195000)]  rows scanned   5,730  returned 5,000
+   shuffled  pushed [IsNotNull(id), GreaterThanOrEqual(id,195000)]  rows scanned 200,000  returned 5,000
+4 Same predicate as a Python UDF: pushed []  BatchEvalPython True  rows scanned 200,000  returned 5,000
+5 Filter written after the join was moved below it: True  (rows shuffled 71,667, joined rows 66,667)
+6 WholeStageCodegen blocks: filter + aggregate 2, same with a Python UDF filter 3</code></pre></div></figure><figure class="cr-codefig"><figcaption class="cr-code-h"><span>spark_metrics.py</span><span class="cr-file">spark_metrics.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Small helpers shared by the Spark labs: a deterministic local session, and the metrics Spark records on
+each node of an executed physical plan (rows, shuffle records, files read). Timing and memory metrics vary
+from run to run and are deliberately left out.
+
+Tested with: Python 3.10, PySpark 3.5.0, Java 8.
+&quot;&quot;&quot;
+import os
+import sys
+
+from pyspark.sql import DataFrame, SparkSession
+
+# Python UDF workers must use the same Python version as the driver.
+os.environ[&quot;PYSPARK_PYTHON&quot;] = sys.executable
+
+VARIABLE = (&#x27;time&#x27;, &#x27;memory&#x27;, &#x27;peak&#x27;, &#x27;probe&#x27;, &#x27;bytes&#x27;, &#x27;size&#x27;, &#x27;blocks&#x27;)
+
+
+def spark_session(app: str, shuffle_partitions: int = 16, **conf: str) -&gt; SparkSession:
+    &quot;&quot;&quot;local[4], UI and progress bar off, AQE and automatic broadcast off unless conf turns them on.&quot;&quot;&quot;
+    builder = (SparkSession.builder.master(&quot;local[4]&quot;).appName(app)
+               .config(&quot;spark.ui.enabled&quot;, &quot;false&quot;)
+               .config(&quot;spark.ui.showConsoleProgress&quot;, &quot;false&quot;)
+               .config(&quot;spark.sql.shuffle.partitions&quot;, str(shuffle_partitions))
+               .config(&quot;spark.sql.adaptive.enabled&quot;, &quot;false&quot;)
+               .config(&quot;spark.sql.autoBroadcastJoinThreshold&quot;, &quot;-1&quot;))
+    for key, value in conf.items():
+        builder = builder.config(key.replace(&#x27;__&#x27;, &#x27;.&#x27;), value)
+    spark = builder.getOrCreate()
+    spark.sparkContext.setLogLevel(&quot;ERROR&quot;)
+    return spark
+
+
+def executed_metrics(df: DataFrame, run: bool = True) -&gt; list:
+    &quot;&quot;&quot;Run df (unless run=False) and return [(node name, {metric: value})] for every executed plan node,
+    keeping only deterministic metrics (counts of rows, records, files, partitions).&quot;&quot;&quot;
+    if run:
+        # Execute the physical plan inside the JVM: the plan&#x27;s metrics are recorded without moving rows
+        # to Python (df.collect() would give the same metrics, much more slowly for large results).
+        df._jdf.queryExecution().toRdd().count()
+    nodes = []
+
+    def walk(plan):
+        values, it = {}, plan.metrics().iterator()
+        while it.hasNext():
+            kv = it.next()
+            name = kv._1()
+            if not any(v in name.lower() for v in VARIABLE):
+                values[name] = kv._2().value()
+        nodes.append((plan.nodeName().strip(), values))
+        children = plan.children()
+        for i in range(children.size()):
+            walk(children.apply(i))
+
+    walk(df._jdf.queryExecution().executedPlan())
+    return nodes
+
+
+def metric(nodes: list, node_prefix: str, name: str) -&gt; int:
+    &quot;&quot;&quot;Sum of one metric over all nodes whose name starts with node_prefix.&quot;&quot;&quot;
+    return sum(m.get(name, 0) for n, m in nodes if n.startswith(node_prefix))
+
+
+def physical_plan(df: DataFrame) -&gt; str:
+    return df._jdf.queryExecution().executedPlan().toString()
+
+
+def optimized_plan(df: DataFrame) -&gt; str:
+    return df._jdf.queryExecution().optimizedPlan().toString()</code></pre></div></figure><figure class="cr-codefig"><figcaption class="cr-code-h"><span>test_plans_lab.py</span><span class="cr-file">test_plans_lab.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Tests for plans_lab.py.  Run: python -m unittest test_plans_lab.py   (needs PySpark and Java)&quot;&quot;&quot;
+import shutil
+import tempfile
+import unittest
+
+import plans_lab as lab
+from spark_metrics import spark_session
+
+
+class PlanTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.spark = spark_session(&quot;spark-plans-test&quot;)
+        cls.root = tempfile.mkdtemp(prefix=&quot;plans_test_&quot;)
+        cls.r = lab.experiments(cls.spark, *lab.write_data(cls.spark, cls.root))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.spark.stop()
+        shutil.rmtree(cls.root, ignore_errors=True)
+
+    def test_column_pruning(self):
+        self.assertEqual(self.r[&#x27;pruned_schema&#x27;], &#x27;struct&lt;id:bigint,amount:double&gt;&#x27;)
+
+    def test_constant_folding(self):
+        self.assertTrue(self.r[&#x27;folded&#x27;])
+
+    def test_pushdown_and_row_group_skipping(self):
+        s, h = self.r[&#x27;pushdown_sorted&#x27;], self.r[&#x27;pushdown_shuffled&#x27;]
+        self.assertIn(f&#x27;GreaterThanOrEqual(id,{lab.CUTOFF})&#x27;, s[&#x27;pushed&#x27;])
+        self.assertEqual(s[&#x27;rows_returned&#x27;], 5_000)
+        self.assertEqual(h[&#x27;rows_returned&#x27;], 5_000)
+        self.assertLess(s[&#x27;rows_scanned&#x27;], 10_000)          # sorted: most row groups skipped
+        self.assertEqual(h[&#x27;rows_scanned&#x27;], lab.ROWS)        # shuffled: every row group overlaps
+
+    def test_udf_blocks_pushdown(self):
+        u = self.r[&#x27;udf&#x27;]
+        self.assertEqual(u[&#x27;pushed&#x27;], &#x27;[]&#x27;)
+        self.assertTrue(u[&#x27;python_node&#x27;])
+        self.assertEqual((u[&#x27;rows_scanned&#x27;], u[&#x27;rows_returned&#x27;]), (lab.ROWS, 5_000))
+
+    def test_filter_pushed_below_join(self):
+        self.assertTrue(self.r[&#x27;filter_below_join&#x27;])
+        web = lab.ROWS // 3 + (1 if lab.ROWS % 3 &gt; 1 else 0)   # ids with id % 3 == 1
+        self.assertEqual(self.r[&#x27;join_rows&#x27;], web)
+        self.assertEqual(self.r[&#x27;join_rows_shuffled&#x27;], web + 5_000)
+
+    def test_udf_splits_codegen(self):
+        self.assertGreater(self.r[&#x27;codegen_udf&#x27;], self.r[&#x27;codegen_plain&#x27;])
+
+
+if __name__ == &#x27;__main__&#x27;:
+    unittest.main()</code></pre></div></figure>
+  <h3>Check your results</h3><ul>
+<li>ReadSchema with two columns: <code>struct&lt;id:bigint,amount:double&gt;</code>.</li>
+<li>Sorted copy: 5,730 rows scanned, 5,000 returned. Unsorted: 200,000 scanned, 5,000 returned.</li>
+<li>UDF: PushedFilters [], BatchEvalPython present, 200,000 scanned.</li>
+<li>Join: filter below the join; 71,667 rows shuffled (66,667 + 5,000 accounts).</li>
+<li>Code generation blocks: 2 without the UDF, 3 with it.</li>
+</ul>
+  <h3>Go further</h3><ul>
+<li>Rewrite the UDF as a vectorised pandas UDF. Which plan node replaces BatchEvalPython, and is the filter
+pushed?</li>
+<li>Write the sorted copy with the default row-group size (128 MB). How many rows does the sorted scan read now,
+and why?</li>
+<li>Partition the data by <code>channel</code> and filter on it. Find PartitionFilters in the plan.</li>
+</ul>
+</section><section id="scenarios" class="cr-s"><h2 class="display">Production scenarios</h2><p class="cr-note">Simulated scenarios: realistic and built from common failure patterns, but not accounts of a specific organisation. Figures in them are illustrative.</p><details class="cr-scn" id="sc-udf-scan" open><summary><span class="cr-sim">Simulated scenario</span><strong>A &quot;small&quot; date filter that read the whole table</strong><small>Retail · Performance</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>A team parsed event timestamps with a Python UDF and filtered on the result for yesterday.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Spark reading Parquet sorted by event time.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative: years of events, one day needed.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>The daily job read every file.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>PushedFilters empty; BatchEvalPython in the plan; input size equals table size.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Long run times and storage request costs.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Read the physical plan.</li><li>Find the UDF in the filter.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>The optimiser cannot push a Python UDF into the scan.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Add a filter on the raw timestamp column alongside the UDF.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Replace the UDF with built-in functions (to_timestamp, date_trunc) and filter on the stored column so the predicate is pushed.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Rewrite with built-ins.</li><li>Assert PushedFilters in a test.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Built-ins instead of a parsing UDF</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-python">from pyspark.sql import functions as F
+
+day = F.lit(&quot;2026-12-09&quot;).cast(&quot;date&quot;)
+events.filter((F.col(&quot;event_ts&quot;) &gt;= day) &amp; (F.col(&quot;event_ts&quot;) &lt; F.date_add(day, 1)))</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>Store a parsed, partitioned date column.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>Built-ins can be less flexible than Python, but are optimisable.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>Input bytes drop to one day; plan shows the pushed filter.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Plan assertions in tests.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;A Python UDF in the filter blocked pushdown, so every file was read. Built-in functions restored pushdown.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Catalyst%2C%20Tungsten%20and%20Reading%20Physical%20Plans%3A%20scenario%20sc-udf-scan&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/%0AItem%3A%20scenario%20sc-udf-scan%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details><details class="cr-scn" id="sc-unsorted-pushdown"><summary><span class="cr-sim">Simulated scenario</span><strong>Pushdown in the plan, but no files skipped</strong><small>Telecommunications · Data layout</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>Queries filtered by customer, and the plan showed the customer filter pushed.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Parquet files written in ingestion order.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative: billions of rows.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>Each lookup still read most of the table.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>PushedFilters present; rows scanned near the table size.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Slow lookups.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Compare scan output rows with result rows.</li><li>Inspect row-group min and max for customer id.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>Every row group contained a wide range of customer ids, so statistics could not exclude any.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>None quick.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Cluster the data by customer id (sort within files, or Z-order or liquid clustering in a table format) so row groups cover narrow ranges.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Rewrite with clustering.</li><li>Measure rows scanned before and after.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Cluster before writing</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-python">(calls.repartitionByRange(200, &quot;customer_id&quot;)
+      .sortWithinPartitions(&quot;customer_id&quot;)
+      .write.mode(&quot;overwrite&quot;).parquet(path))</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>Bloom filter indexes where supported.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>Clustering costs a sort at write time.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>Rows scanned close to rows returned.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Scan selectivity for key queries.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;Pushdown was happening but statistics could not exclude anything. Clustering by the filter column made it effective.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Catalyst%2C%20Tungsten%20and%20Reading%20Physical%20Plans%3A%20scenario%20sc-unsorted-pushdown&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/%0AItem%3A%20scenario%20sc-unsorted-pushdown%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details><details class="cr-scn" id="sc-plan-regression"><summary><span class="cr-sim">Simulated scenario</span><strong>A refactor that silently removed pruning</strong><small>Finance · Regression</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>A helper function was changed to select(&quot;*&quot;) before passing data on.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Wide Parquet tables (hundreds of columns).</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative: hundreds of columns, few used.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>Jobs read many times more data after the refactor.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>ReadSchema lists every column.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Cost and run time increases.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Diff the physical plans before and after.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>The helper materialised all columns through a cache before the select.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Revert.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Select needed columns before caching; add a test asserting ReadSchema for critical jobs.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Fix the helper.</li><li>Add plan tests.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Assert on the plan in a test</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-python">plan = df._jdf.queryExecution().executedPlan().toString()
+assert &quot;ReadSchema: struct&lt;account_id:string,amount:decimal(18,2)&gt;&quot; in plan</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>Compare input bytes in CI on sample data.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>Plan tests depend on Spark version strings.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>ReadSchema back to the needed columns.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Input bytes per run.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;Caching before selecting stopped column pruning. We fixed the order and added plan assertions.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Catalyst%2C%20Tungsten%20and%20Reading%20Physical%20Plans%3A%20scenario%20sc-plan-regression&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/%0AItem%3A%20scenario%20sc-plan-regression%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details></section><section id="practice" class="cr-s"><h2 class="display">Practice questions</h2><p class="cr-note">15 questions: 4 easy, 4 intermediate, 4 advanced, 3 expert. Try each before revealing the solution.</p><div class="cr-qfilter" role="group" aria-label="Filter by difficulty"><button type="button" class="cr-b" data-lv="" aria-pressed="true">All</button><button type="button" class="cr-b" data-lv="Easy" aria-pressed="false">Easy</button><button type="button" class="cr-b" data-lv="Intermediate" aria-pressed="false">Intermediate</button><button type="button" class="cr-b" data-lv="Advanced" aria-pressed="false">Advanced</button><button type="button" class="cr-b" data-lv="Expert" aria-pressed="false">Expert</button></div><ol class="cr-qs">
+<li class="cr-q" id="q1" data-key="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#q1" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#catalyst</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Name three optimisations Catalyst applies without being asked.</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Columns, constants, filters.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Column pruning, constant folding and predicate pushdown (also filter combination and pushdown through joins).</p>
+    <h4>Why this works</h4><p>They reduce data read and work done.</p>
+    <h4>Alternatives</h4><p>Cost-based join reordering when enabled.</p>
+    <h4>Common mistakes</h4><p>Hand-optimising what Catalyst already does.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Prune, fold, push.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Catalyst%2C%20Tungsten%20and%20Reading%20Physical%20Plans%3A%20question%20q1&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/%0AItem%3A%20question%20q1%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q2" data-key="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#q2" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Multiple choice</span>
+  <span class="cr-qtags">#explain</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Which explain mode gives a numbered operator list with details, easiest to read?</p><ol class="cr-opts" type="A"><li>formatted</li><li>simple</li><li>extended</li><li>codegen</li></ol>
+  <details class="cr-hint"><summary>Hint</summary><p>Spark 3.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p><strong>Answer: A.</strong></p><p>explain(&quot;formatted&quot;).</p>
+    <h4>Why this works</h4><p>Separates the tree from operator details.</p>
+    <h4>Alternatives</h4><p>extended for logical plans.</p>
+    <h4>Common mistakes</h4><p>Only reading the simple plan.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">formatted for reading, extended for rewrites.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Catalyst%2C%20Tungsten%20and%20Reading%20Physical%20Plans%3A%20question%20q2&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/%0AItem%3A%20question%20q2%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q3" data-key="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#q3" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#scan</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What do ReadSchema and PushedFilters in a Parquet scan tell you?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Columns and filters.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>ReadSchema lists the columns read; PushedFilters lists filters handed to the reader to skip row groups.</p>
+    <h4>Why this works</h4><p>They show pruning and pushdown.</p>
+    <h4>Alternatives</h4><p>PartitionFilters for partition columns.</p>
+    <h4>Common mistakes</h4><p>Assuming pushed means rows were skipped.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Columns read, filters pushed.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#diagrams">Diagrams (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Catalyst%2C%20Tungsten%20and%20Reading%20Physical%20Plans%3A%20question%20q3&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/%0AItem%3A%20question%20q3%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q4" data-key="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#q4" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#tungsten</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What is whole-stage code generation?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Fusing operators.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Spark compiles a chain of operators in a stage into one Java function, avoiding per-row virtual calls between operators.</p>
+    <h4>Why this works</h4><p>Less overhead per row.</p>
+    <h4>Alternatives</h4><p>Vectorised columnar execution in some engines.</p>
+    <h4>Common mistakes</h4><p>Thinking it changes results.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Operators fused into generated code.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Catalyst%2C%20Tungsten%20and%20Reading%20Physical%20Plans%3A%20question%20q4&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/%0AItem%3A%20question%20q4%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q5" data-key="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#q5" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Debugging</span>
+  <span class="cr-qtags">#pushdown</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">The filter is in PushedFilters, but the scan still returns all rows. Why?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Row-group statistics.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Every row group&#x27;s min and max range overlaps the filter, usually because data is not ordered by that column. In the lab: 200,000 rows scanned unsorted versus 5,730 sorted.</p>
+    <h4>Why this works</h4><p>Readers skip only groups whose statistics exclude the filter.</p>
+    <h4>Alternatives</h4><p>Bloom filters, partitioning, clustering.</p>
+    <h4>Common mistakes</h4><p>Blaming Spark instead of layout.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Pushdown needs selective statistics.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Catalyst%2C%20Tungsten%20and%20Reading%20Physical%20Plans%3A%20question%20q5&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/%0AItem%3A%20question%20q5%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q6" data-key="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#q6" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Debugging</span>
+  <span class="cr-qtags">#udf</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">You see BatchEvalPython and PushedFilters [] in a plan. What happened and what do you change?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Python UDF in a filter.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>A Python UDF is evaluated row by row in Python and cannot be pushed down. Replace it with built-in functions; if impossible, a pandas UDF, and add a pushable filter on raw columns.</p>
+    <h4>Why this works</h4><p>The optimiser cannot inspect Python code.</p>
+    <h4>Alternatives</h4><p>A Scala UDF.</p>
+    <h4>Common mistakes</h4><p>Caching the input to &quot;speed up&quot; the UDF.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Built-ins first.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#diagrams">Diagrams (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Catalyst%2C%20Tungsten%20and%20Reading%20Physical%20Plans%3A%20question%20q6&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/%0AItem%3A%20question%20q6%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q7" data-key="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#q7" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Scenario</span>
+  <span class="cr-qtags">#join</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">You filter on a dimension-side column after a join. Does Spark join everything first?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Pushdown through joins.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>No. Catalyst pushes deterministic filters on one side below the join, so fewer rows are shuffled (the lab shuffles 66,667 instead of 200,000 transaction rows).</p>
+    <h4>Why this works</h4><p>Filter pushdown through inner joins is a standard rule.</p>
+    <h4>Alternatives</h4><p>Write the filter before the join for clarity.</p>
+    <h4>Common mistakes</h4><p>Assuming written order is execution order.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Filters move below joins when safe.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Catalyst%2C%20Tungsten%20and%20Reading%20Physical%20Plans%3A%20question%20q7&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/%0AItem%3A%20question%20q7%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q8" data-key="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#q8" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Configuration</span>
+  <span class="cr-qtags">#explain</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">How do you check, in an automated test, that a job keeps column pruning?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Plan string.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Get the executed plan string (df._jdf.queryExecution().executedPlan().toString() or capture explain output) and assert on ReadSchema, as the lab&#x27;s tests do.</p>
+    <h4>Why this works</h4><p>Regressions are caught before production.</p>
+    <h4>Alternatives</h4><p>Assert input bytes on sample data.</p>
+    <h4>Common mistakes</h4><p>Fragile full-plan comparisons.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Assert the key plan facts.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#scenarios">Scenarios (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Catalyst%2C%20Tungsten%20and%20Reading%20Physical%20Plans%3A%20question%20q8&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/%0AItem%3A%20question%20q8%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q9" data-key="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#q9" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Technology selection</span>
+  <span class="cr-qtags">#udf</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Rank built-ins, SQL expressions, pandas UDFs, Python UDFs and Scala UDFs for a custom transformation on a large table.</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Optimiser visibility and per-row cost.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Built-ins and SQL expressions first (optimisable, code-generated); a Scala or Java UDF if custom logic must be fast; pandas UDFs for Python logic (vectorised via Arrow); row-at-a-time Python UDFs last.</p>
+    <h4>Why this works</h4><p>Each step down adds opacity or serialisation cost.</p>
+    <h4>Alternatives</h4><p>Precompute in an upstream system.</p>
+    <h4>Common mistakes</h4><p>Python UDFs for simple string or date logic.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Built-ins, then JVM UDFs, then pandas UDFs.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Catalyst%2C%20Tungsten%20and%20Reading%20Physical%20Plans%3A%20question%20q9&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/%0AItem%3A%20question%20q9%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q10" data-key="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#q10" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Debugging</span>
+  <span class="cr-qtags">#codegen</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Why did adding a Python UDF increase the number of WholeStageCodegen blocks from 2 to 3?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>What cannot be generated.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>The Python evaluation node cannot be compiled into generated Java, so the operators before and after it are generated separately.</p>
+    <h4>Why this works</h4><p>Code generation fuses only supported operators.</p>
+    <h4>Alternatives</h4><p>Built-ins keep one block.</p>
+    <h4>Common mistakes</h4><p>Ignoring plan fragmentation.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Opaque nodes break code generation.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Catalyst%2C%20Tungsten%20and%20Reading%20Physical%20Plans%3A%20question%20q10&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/%0AItem%3A%20question%20q10%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q11" data-key="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#q11" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Configuration</span>
+  <span class="cr-qtags">#cbo</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What does cost-based optimisation need, and why is it off by default?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Statistics.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Table and column statistics collected with ANALYZE TABLE, kept current. Without fresh statistics it can choose worse plans, so it is opt-in (spark.sql.cbo.enabled). AQE, using run-time statistics, is on by default instead.</p>
+    <h4>Why this works</h4><p>Stale statistics mislead.</p>
+    <h4>Alternatives</h4><p>Join hints.</p>
+    <h4>Common mistakes</h4><p>Enabling CBO without maintaining statistics.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">CBO needs maintained statistics; AQE uses live ones.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/">Adaptive Query Execution and partition sizing</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Catalyst%2C%20Tungsten%20and%20Reading%20Physical%20Plans%3A%20question%20q11&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/%0AItem%3A%20question%20q11%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q12" data-key="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#q12" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Debugging</span>
+  <span class="cr-qtags">#pruning</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">A job reads every column of a wide table although it uses three. What could stop column pruning?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>What hides column use.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Caching or persisting the full DataFrame before selecting; converting to RDD or pandas; a UDF taking a struct of all columns; select(&quot;*&quot;) into a format that needs all columns.</p>
+    <h4>Why this works</h4><p>Catalyst prunes only through operators it can see.</p>
+    <h4>Alternatives</h4><p>Select early.</p>
+    <h4>Common mistakes</h4><p>Caching wide raw data.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Select needed columns before caching or leaving the DataFrame API.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#scenarios">Scenarios (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Catalyst%2C%20Tungsten%20and%20Reading%20Physical%20Plans%3A%20question%20q12&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/%0AItem%3A%20question%20q12%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q13" data-key="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#q13" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Architecture design</span>
+  <span class="cr-qtags">#layout</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Design a table layout so the three most common filters on a large fact table skip most data.</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Partitioning plus clustering.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Partition on a low-cardinality, always-filtered column (date); cluster within partitions by the next most selective filter (Z-order or liquid clustering for two columns); keep files large enough; check scan rows against result rows for the three queries.</p>
+    <h4>Why this works</h4><p>Statistics must be selective for each filter.</p>
+    <h4>Alternatives</h4><p>Separate copies per access pattern.</p>
+    <h4>Common mistakes</h4><p>Partitioning on high-cardinality columns.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Partition coarse, cluster fine, measure.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/small-files-pruning-caching/">Small files, pruning, pushdown and caching</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Catalyst%2C%20Tungsten%20and%20Reading%20Physical%20Plans%3A%20question%20q13&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/%0AItem%3A%20question%20q13%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q14" data-key="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#q14" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Conceptual</span>
+  <span class="cr-qtags">#determinism</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Why might the optimiser refuse to push a filter containing rand() or a non-deterministic UDF?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Results must not change.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Moving a non-deterministic expression changes how many times or on which rows it is evaluated, which can change results, so Catalyst keeps it in place.</p>
+    <h4>Why this works</h4><p>Rewrites must preserve semantics.</p>
+    <h4>Alternatives</h4><p>Mark Python UDFs deterministic only if they truly are.</p>
+    <h4>Common mistakes</h4><p>Marking non-deterministic UDFs as deterministic.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Non-determinism blocks rewrites.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Catalyst%2C%20Tungsten%20and%20Reading%20Physical%20Plans%3A%20question%20q14&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/%0AItem%3A%20question%20q14%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q15" data-key="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/#q15" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Open-ended</span>
+  <span class="cr-qtags">#review</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What would you check in a physical plan during a code review of a critical job?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>A checklist.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Scans: ReadSchema, PushedFilters, PartitionFilters; number of Exchanges and why; join strategies; Python evaluation nodes; repeated scans of the same source; sorts that are not needed; broadcast sizes.</p>
+    <h4>Why this works</h4><p>Each is a common cost driver.</p>
+    <h4>Alternatives</h4><p>Compare with a baseline plan.</p>
+    <h4>Common mistakes</h4><p>Reviewing code but not the plan.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Scans, exchanges, joins, Python nodes.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/spark-ui-diagnosis/">Diagnosing jobs from the Spark UI and event logs</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Catalyst%2C%20Tungsten%20and%20Reading%20Physical%20Plans%3A%20question%20q15&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/%0AItem%3A%20question%20q15%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li></ol></section><section id="mistakes" class="cr-s"><h2 class="display">Common mistakes</h2><div class="cr-mistakes"><div class="cr-mk"><h3>Python UDFs for simple logic</h3><dl><dt>Why it happens</dt><dd>No pushdown, serialisation, split code generation.</dd><dt>How to detect it</dt><dd>BatchEvalPython in plans.</dd><dt>Do this instead</dt><dd>Built-in functions.</dd><dt>Exception</dt><dd>Some logic needs custom code.</dd></dl></div><div class="cr-mk"><h3>Trusting PushedFilters alone</h3><dl><dt>Why it happens</dt><dd>Statistics may skip nothing.</dd><dt>How to detect it</dt><dd>Scan rows near table size.</dd><dt>Do this instead</dt><dd>Cluster by filter columns.</dd><dt>Exception</dt><dd>None.</dd></dl></div><div class="cr-mk"><h3>Caching before selecting</h3><dl><dt>Why it happens</dt><dd>Defeats pruning.</dd><dt>How to detect it</dt><dd>Full ReadSchema.</dd><dt>Do this instead</dt><dd>Select, then cache.</dd><dt>Exception</dt><dd>None.</dd></dl></div><div class="cr-mk"><h3>Not reading plans</h3><dl><dt>Why it happens</dt><dd>Guesswork tuning.</dd><dt>How to detect it</dt><dd>Configuration changes without plan evidence.</dd><dt>Do this instead</dt><dd>explain(&quot;formatted&quot;) first.</dd><dt>Exception</dt><dd>None.</dd></dl></div></div></section><section id="decision" class="cr-s"><h2 class="display">Decision guide</h2><p>Choose how to express logic so the optimiser can help.</p><div class="cr-table"><table><thead><tr><th scope="col">Situation</th><th scope="col">Choose</th><th scope="col">Why</th></tr></thead><tbody><tr><td>Logic expressible with built-ins</td><td><strong>pyspark.sql.functions or SQL</strong></td><td>Fully optimised.</td></tr><tr><td>Custom logic, performance critical</td><td><strong>Scala or Java UDF</strong></td><td>JVM, no Python round trip.</td></tr><tr><td>Custom Python logic over batches</td><td><strong>pandas UDF</strong></td><td>Vectorised via Arrow.</td></tr><tr><td>Frequent filter on a column</td><td><strong>Cluster or partition by it</strong></td><td>Selective statistics.</td></tr><tr><td>Need to confirm an optimisation</td><td><strong>explain(&quot;formatted&quot;) and plan tests</strong></td><td>Evidence, not assumption.</td></tr></tbody></table></div></section>
+<section id="assessment" class="cr-s"><h2 class="display">Assessment</h2>
+  <p class="cr-note">Different from the practice questions. Answer all 6, then check: pass mark 4 of 6.
+  Your best score is saved in this browser.</p>
+  <form class="cr-assess" data-slug="courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/" data-pass="4"><fieldset class="cr-aq" data-answer="0" data-topic="Pushdown"><legend>1. In the lab, how many rows does the sorted copy scan for the pushed filter?</legend><label><input type="radio" name="a0" value="0"> 5,730</label><label><input type="radio" name="a0" value="1"> 5,000</label><label><input type="radio" name="a0" value="2"> 100,000</label><label><input type="radio" name="a0" value="3"> 200,000</label><p class="cr-aq-ex" hidden>Only overlapping row groups.</p></fieldset><fieldset class="cr-aq" data-answer="3" data-topic="UDF"><legend>2. Which plan node shows a row-at-a-time Python UDF?</legend><label><input type="radio" name="a1" value="0"> ArrowEvalPython</label><label><input type="radio" name="a1" value="1"> Exchange</label><label><input type="radio" name="a1" value="2"> Project</label><label><input type="radio" name="a1" value="3"> BatchEvalPython</label><p class="cr-aq-ex" hidden>Pandas UDFs show ArrowEvalPython.</p></fieldset><fieldset class="cr-aq" data-answer="2" data-topic="Catalyst"><legend>3. Constant folding means:</legend><label><input type="radio" name="a2" value="0"> Removing columns</label><label><input type="radio" name="a2" value="1"> Pushing filters</label><label><input type="radio" name="a2" value="2"> Computing literal expressions once</label><label><input type="radio" name="a2" value="3"> Caching</label><p class="cr-aq-ex" hidden>1000 * 900 becomes 900000.</p></fieldset><fieldset class="cr-aq" data-answer="1" data-topic="Joins"><legend>4. Where did the channel filter end up in the join query?</legend><label><input type="radio" name="a3" value="0"> After the join</label><label><input type="radio" name="a3" value="1"> Below the join</label><label><input type="radio" name="a3" value="2"> In a UDF</label><label><input type="radio" name="a3" value="3"> Removed</label><p class="cr-aq-ex" hidden>Pushed through the join.</p></fieldset><fieldset class="cr-aq" data-answer="2" data-topic="UDF"><legend>5. Why can a UDF not be pushed into the Parquet reader?</legend><label><input type="radio" name="a4" value="0"> It is slow</label><label><input type="radio" name="a4" value="1"> Parquet has no filters</label><label><input type="radio" name="a4" value="2"> It is opaque Python code</label><label><input type="radio" name="a4" value="3"> It is cached</label><p class="cr-aq-ex" hidden>The optimiser cannot translate it.</p></fieldset><fieldset class="cr-aq" data-answer="0" data-topic="Tungsten"><legend>6. Which mode shows generated Java code?</legend><label><input type="radio" name="a5" value="0"> codegen</label><label><input type="radio" name="a5" value="1"> formatted</label><label><input type="radio" name="a5" value="2"> cost</label><label><input type="radio" name="a5" value="3"> simple</label><p class="cr-aq-ex" hidden>explain(&quot;codegen&quot;).</p></fieldset>
+    <button type="submit" class="btn btn-rust">Check my answers</button>
+    <div class="cr-assess-out" aria-live="polite"></div>
+  </form>
+  <h3>Assignment</h3><p>Take three queries from a real or sample job. For each, record the formatted plan, the columns read, pushed and partition filters, exchanges and any Python nodes. Make one change per query that improves the plan (rewrite a UDF, reorder a cache, cluster data), measure rows scanned before and after with the lab's helper, and add a plan assertion test.</p>
+  <h3>Scoring</h3><p>Quiz: one point each (6). Assignment: plan reading 3, improvements 3, measurements 2, tests 2. Pass: 4 of 6 and 7 of 10.</p>
+</section>
+<section id="revision" class="cr-s"><h2 class="display">Revision notes</h2>
+  <div class="cr-cols"><div><h3>Key points</h3><ul class="cr-list"><li>Analysis, optimisation, physical planning, code generation.</li><li>ReadSchema shows pruning.</li><li>PushedFilters shows pushdown; row-group statistics decide savings.</li><li>Python UDFs block pushdown and split code generation.</li><li>Filters move below joins.</li><li>Assert plan facts in tests.</li></ul>
+  <h3>Best practices</h3><ul class="cr-list"><li>Built-ins before UDFs.</li><li>Select before cache.</li><li>Cluster by common filters.</li><li>Plan assertions for critical jobs.</li></ul>
+  <h3>Interview talking points</h3><ul class="cr-list"><li>Read the plan before tuning.</li><li>Pushed is not skipped; layout decides.</li><li>A Python UDF is a black box to Catalyst.</li></ul></div>
+  <div><h3>Terms</h3><dl class="cr-terms"><dt>Catalyst</dt><dd>Spark SQL&#x27;s query optimiser.</dd><dt>Tungsten</dt><dd>Spark&#x27;s execution engine improvements: binary rows, managed memory, code generation.</dd><dt>Predicate pushdown</dt><dd>Moving filters into the data source.</dd><dt>Column pruning</dt><dd>Reading only needed columns.</dd><dt>Row group</dt><dd>Horizontal chunk of a Parquet file with column statistics.</dd></dl></div></div>
+  <h3>Quick reference</h3>
+  <div class="cr-table"><table><thead><tr><th scope="col">Item</th><th scope="col">Value</th><th scope="col">Note</th></tr></thead><tbody>
+  <tr><td><code>explain(&quot;formatted&quot;)</code></td><td>Readable plan</td><td>Diagnosis</td></tr><tr><td><code>spark.sql.cbo.enabled</code></td><td>false (default)</td><td>Cost-based optimisation</td></tr><tr><td><code>parquet.block.size</code></td><td>128 MB (default)</td><td>Row-group size at write</td></tr><tr><td><code>spark.sql.parquet.filterPushdown</code></td><td>true (default)</td><td>Parquet pushdown</td></tr></tbody></table></div>
+</section>
+<section id="references" class="cr-s"><h2 class="display">References</h2>
+  <ul class="cr-reflist"><li><a href="https://spark.apache.org/docs/3.5.0/sql-ref-syntax-qry-explain.html" rel="noopener" target="_blank">Apache Spark 3.5: EXPLAIN statement</a><small>Spark 3.5.0 · Explain modes.</small></li><li><a href="https://spark.apache.org/docs/3.5.0/sql-performance-tuning.html" rel="noopener" target="_blank">Apache Spark 3.5: Performance Tuning</a><small>Spark 3.5.0 · Optimiser, hints, AQE.</small></li><li><a href="https://spark.apache.org/docs/3.5.0/sql-data-sources-parquet.html" rel="noopener" target="_blank">Apache Spark 3.5: Parquet Files</a><small>Spark 3.5.0 · Filter pushdown configuration.</small></li><li><a href="https://spark.apache.org/docs/3.5.0/api/python/user_guide/sql/arrow_pandas.html" rel="noopener" target="_blank">PySpark 3.5: Python User-defined Table and Scalar Functions (Arrow and pandas UDFs)</a><small>PySpark 3.5.0 · Vectorised UDFs.</small></li></ul>
+  <p class="cr-note">Versions: Apache Spark 3.5. Lab tested with PySpark 3.5.0, Python 3.10 and Java 8 in local mode. Chapter version 1.0, last updated 2026-12-10, technically reviewed 2026-12-10.
+  <a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Catalyst%2C%20Tungsten%20and%20Reading%20Physical%20Plans%3A%20chapter&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/catalyst-tungsten-plans/%0AItem%3A%20chapter%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p>
+</section>
+        <nav class="cr-pn" aria-label="Chapter navigation"><a href="courses/data-architecture/advanced-spark-pyspark/spark-execution-lifecycle/"><small>Previous available chapter</small>Spark Architecture and Execution: Driver, Executors, Jobs, Stages and Tasks</a><a class="cr-pn-next" href="courses/data-architecture/advanced-spark-pyspark/shuffle-spill-serialization/"><small>Next available chapter</small>Shuffles, Spills and Serialization</a></nav>
+      </article>
+    </div>
+  </div>
+</main>
+<footer class="site-footer">
+  <div class="container">
+    <div class="grid">
+      <div>
+        <a class="brand" href="index.html"><span class="brand-name">MiTech<b>Shots</b></span><span class="brand-sub">Study guides</span></a>
+        <p>Free, practical study guides for data engineering, cloud, data science, generative AI and DevOps, with tested code and interview questions.</p>
+      </div>
+      <div><h4>Tracks</h4><ul><li><a href="data-engineering.html">Data Engineering</a></li><li><a href="advanced-data-engineering.html">Advanced Data Engineering</a></li><li><a href="cloud.html">Cloud Platforms</a></li><li><a href="data-science.html">Data Science &amp; ML</a></li><li><a href="gen-ai.html">Generative AI</a></li><li><a href="devops.html">DevOps</a></li><li><a href="interview-prep.html">Interview Prep</a></li></ul></div>
+      <div><h4>Popular guides</h4><ul><li><a href="SQL%20Interview%20Questions%20Reference.html">SQL Interview Questions</a></li><li><a href="Spark%20Databricks%20Reference.html">Spark &amp; Databricks</a></li><li><a href="Delta%20Lake%20Reference.html">Delta Lake</a></li><li><a href="Data%20Architect%20Reference.html">Enterprise Data Architect</a></li><li><a href="Generative%20AI%20Reference.html">Generative AI</a></li><li><a href="Kubernetes%20Reference.html">Kubernetes</a></li></ul></div>
+      <div><h4>Start here</h4><ul><li><a href="SQL%20Interview%20Questions%20Reference.html">SQL interview traps</a></li><li><a href="DE%20Interview%20Questions%20Reference.html">DE interview questions</a></li><li><a href="Data%20Modelling%20Reference.html">Data modelling</a></li><li><a href="dbt%20Reference.html">dbt on Databricks</a></li><li><a href="courses/">Courses</a></li><li><a href="roadmaps/">Learning roadmaps</a></li><li><a href="challenges/">Daily tech challenge</a></li><li><a href="certifications/">Certification preparation</a></li><li><a href="quizzes/">Quiz centre</a></li><li><a href="interview-prep.html#hub">Interview prep by category</a></li><li><a href="questions/sql/">SQL question bank</a></li><li><a href="practice/">Practice: quizzes and calculators</a></li></ul></div>
+    </div>
+    <div class="ft-products"><h4>Our products</h4><p><a href="https://www.miresumebuilder.com/?utm_source=mitechshots&utm_medium=referral&utm_campaign=resume_builder&utm_content=footer" target="_blank" rel="noopener">MiResumeBuilder</a> — Create professional resumes and check ATS compatibility.</p></div>
+    <small><span>© 2026 MiTechShots · <a href="privacy/">Privacy</a></span><span>Built for learners preparing for data and AI roles</span></small>
+  </div>
+</footer>
+<script src="assets/progress.js?v=87b7c9714d" defer></script>
+<script src="assets/site.js?v=87b7c9714d" defer></script>
+</body>
+</html>

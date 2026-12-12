@@ -1,0 +1,750 @@
+<!doctype html>
+<html lang="en">
+<head>
+<base href="/">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Adaptive Query Execution and Partition Sizing · MiTechShots</title>
+<meta name="description" content="How AQE re-plans Spark queries at run time: coalescing shuffle partitions, switching joins to broadcast and splitting skewed partitions, measured.">
+<meta name="theme-color" content="#f6ede1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=Fraunces:opsz,wght,SOFT@9..144,600..800,0..100&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/site.css?v=87b7c9714d">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23a9471f'/%3E%3Ctext x='16' y='23' font-family='Georgia' font-weight='700' font-size='19' fill='%23f6ede1' text-anchor='middle'%3EM%3C/text%3E%3C/svg%3E">
+<link rel="canonical" href="https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="MiTechShots">
+<meta property="og:title" content="Adaptive Query Execution and Partition Sizing · MiTechShots">
+<meta property="og:description" content="How AQE re-plans Spark queries at run time: coalescing shuffle partitions, switching joins to broadcast and splitting skewed partitions, measured.">
+<meta property="og:url" content="https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/">
+<meta property="og:locale" content="en_GB">
+<meta property="og:image" content="https://mitechshots.com/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="MiTechShots: data engineering, cloud and AI study guides and interview practice">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Adaptive Query Execution and Partition Sizing · MiTechShots">
+<meta name="twitter:description" content="How AQE re-plans Spark queries at run time: coalescing shuffle partitions, switching joins to broadcast and splitting skewed partitions, measured.">
+<meta name="twitter:image" content="https://mitechshots.com/assets/og-image.png">
+<meta name="twitter:image:alt" content="MiTechShots: data engineering, cloud and AI study guides and interview practice">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Adaptive Query Execution and Partition Sizing", "description": "How AQE re-plans Spark queries at run time: coalescing shuffle partitions, switching joins to broadcast and splitting skewed partitions, measured.", "url": "https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/", "mainEntityOfPage": "https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/", "inLanguage": "en", "datePublished": "2026-12-11", "dateModified": "2026-12-11", "proficiencyLevel": "Advanced", "author": {"@type": "Organization", "name": "MiTechShots", "url": "https://mitechshots.com/"}, "publisher": {"@type": "Organization", "name": "MiTechShots", "url": "https://mitechshots.com/"}, "isPartOf": {"@type": "Course", "name": "Data Architecture, Advanced Data Engineering & Agentic AI Masterclass", "url": "https://mitechshots.com/courses/data-architecture/"}}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://mitechshots.com/"}, {"@type": "ListItem", "position": 2, "name": "Courses", "item": "https://mitechshots.com/courses/"}, {"@type": "ListItem", "position": 3, "name": "Data Architecture Masterclass", "item": "https://mitechshots.com/courses/data-architecture/"}, {"@type": "ListItem", "position": 4, "name": "Advanced Apache Spark and PySpark", "item": "https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/"}, {"@type": "ListItem", "position": 5, "name": "Adaptive Query Execution and Partition Sizing", "item": "https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/"}]}</script>
+<meta name="robots" content="noindex">
+<script>window.goatcounter = { endpoint: "https://mitechshots.goatcounter.com/count" };</script>
+<script async src="https://gc.zgo.at/count.js"></script>
+<script>window.MT_AUTH = {"key": "pk_test_aHVtb3JvdXMtamVubmV0LTI5MTEuY2xlcmsuYWNjb3VudHMuZGV2JA", "free": 0};</script><script src="assets/auth.js?v=87b7c9714d" defer></script>
+</head>
+<body data-track="de" class="cr-page" data-chapter="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/" data-title="Adaptive Query Execution and Partition Sizing">
+<a class="skip" href="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#main">Skip to content</a>
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="index.html" aria-label="MiTechShots home"><span class="brand-name">MiTech<b>Shots</b></span><span class="brand-sub">Study guides</span></a>
+    <nav class="mn" id="site-nav" aria-label="Main"><ul class="mn-list"><li class="mn-item" data-sec="learn"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-learn">Learn<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-learn"><ul><li><a href="data-engineering.html">Data Engineering<small>Pipelines, Spark, streaming, lakehouses and warehouses</small></a></li><li><a href="advanced-data-engineering.html">Advanced Data Engineering<small>A complete programme: SQL to GenAI, with tested examples</small></a></li><li><a href="cloud.html">Cloud Platforms<small>AWS and Azure services for data teams</small></a></li><li><a href="data-science.html">Data Science &amp; ML<small>Python, machine learning and deep learning</small></a></li><li><a href="gen-ai.html">Generative AI<small>LLMs, prompting, RAG and AI engineering</small></a></li><li><a href="devops.html">DevOps<small>Git, CI/CD, containers and Kubernetes</small></a></li></ul><a class="mn-all" href="index.html#tracks">All learning tracks <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="courses"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-courses">Courses<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-courses"><ul><li><a href="courses/data-architecture/">Data Architecture, Advanced DE and Agentic AI Masterclass<small>Learn to engineer, think like an architect, build with AI</small></a></li><li><a href="courses/data-architecture/learning-paths/">Learning paths<small>Five role-based paths and a diagnostic</small></a></li><li><a href="courses/data-architecture/practice/">Course practice questions<small>Filter by level, format and topic</small></a></li><li><a href="courses/data-architecture/projects/">Capstone projects<small>Six end-to-end projects</small></a></li><li><a href="courses/data-architecture/progress/">My course progress<small>Saved in this browser</small></a></li></ul><a class="mn-all" href="courses/">All courses <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="roadmaps"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-roadmaps">Roadmaps<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-roadmaps"><ul><li><a href="roadmaps/data-engineer/">Data Engineer</a></li><li><a href="roadmaps/senior-data-engineer/">Senior Data Engineer</a></li><li><a href="roadmaps/lead-data-engineer/">Lead Data Engineer</a></li><li><a href="roadmaps/data-architect/">Data Architect</a></li><li><a href="roadmaps/data-engineering-manager/">Data Engineering Manager</a></li><li><a href="roadmaps/cloud-data-engineer/">Cloud Data Engineer</a></li><li><a href="roadmaps/generative-ai-engineer/">Generative AI Engineer</a></li></ul><a class="mn-all" href="roadmaps/">All 12 roadmaps <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="practice"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-practice">Practice<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-practice"><ul><li><a href="practice/sql-exercises/">SQL playground<small>Write real SQL in the browser, checked against expected results</small></a></li><li><a href="practice/python/exercises/">Python exercises<small>Write functions, run them in the browser against test cases</small></a></li><li><a href="challenges/#archive">Production challenges<small>Debug and design problems from real pipelines</small></a></li><li><a href="challenges/">Daily tech challenge<small>A new problem every day, the same for everyone</small></a></li><li><a href="practice/spark-cluster-sizing/">Spark cluster calculator<small>Size executors and workers from data volume</small></a></li></ul><a class="mn-all" href="practice/">All practice <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="quizzes"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-quizzes">Quizzes<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-quizzes"><ul><li><a href="quizzes/sql/">SQL</a></li><li><a href="quizzes/python/">Python</a></li><li><a href="quizzes/pyspark/">PySpark</a></li><li><a href="quizzes/databricks/">Databricks</a></li><li><a href="quizzes/aws/">AWS</a></li><li><a href="quizzes/kafka/">Kafka</a></li><li><a href="quizzes/airflow/">Airflow</a></li><li><a href="quizzes/data-architecture/">Data architecture</a></li><li><a href="quizzes/generative-ai/">Generative AI</a></li><li><a href="quizzes/mixed/">Mixed technical quiz</a></li></ul><a class="mn-all" href="quizzes/">Quiz centre <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="certifications"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-certifications">Certifications<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-certifications"><ul><li><a href="certifications/aws-solutions-architect-associate/">AWS Solutions Architect Associate<small>SAA-C03</small></a></li><li><a href="certifications/aws-solutions-architect-professional/">AWS Solutions Architect Professional<small>SAP-C03</small></a></li><li><a href="certifications/databricks-data-engineer-associate/">Databricks Data Engineer Associate</a></li><li><a href="certifications/databricks-data-engineer-professional/">Databricks Data Engineer Professional</a></li></ul><a class="mn-all" href="certifications/">Certification centre <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="interview"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-interview">Interview Prep<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-interview"><ul><li><a href="interview-prep.html#technology">By technology</a></li><li><a href="interview-prep.html#roles">By role</a></li><li><a href="interview-prep.html#scenarios">Scenario-based questions</a></li><li><a href="interview-prep.html#troubleshooting">Production troubleshooting</a></li><li><a href="interview-prep.html#design">Architecture and system design</a></li><li><a href="interview-prep.html#mock">Mock interviews</a></li></ul><a class="mn-all" href="interview-prep.html">Interview prep home <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item mn-mob" data-sec="me"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-me">My learning<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-me"><ul><li><a href="my-learning.html">My dashboard</a></li><li><a href="my-learning.html#progress">My learning progress</a></li><li><a href="my-learning.html#bookmarks">My bookmarks</a></li><li><a href="my-learning.html#quizzes">My quiz results</a></li><li><a href="my-learning.html#certifications">My certifications</a></li></ul></div></li></ul></nav>
+    <a class="mn-search" href="index.html#search" aria-label="Search the site" title="Search"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></a><div class="mn-item mn-prof"><button type="button" class="mn-top my-link" aria-expanded="false" aria-controls="mn-profile" aria-label="My learning menu"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/><path d="M9 7h6"/></svg><span>My learning</span><svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-right" id="mn-profile"><ul><li><a href="my-learning.html">My dashboard</a></li><li><a href="my-learning.html#progress">My learning progress</a></li><li><a href="my-learning.html#bookmarks">My bookmarks</a></li><li><a href="my-learning.html#quizzes">My quiz results</a></li><li><a href="my-learning.html#certifications">My certifications</a></li></ul><p class="mn-note">Saved in this browser. Sign in is optional.</p></div></div><button type="button" class="menu-btn mn-burger" aria-expanded="false" aria-controls="site-nav" aria-label="Menu"><svg class="icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+    <div id="mt-user"></div>
+  </div>
+</header>
+
+<main id="main" class="cr cr-chapter">
+  <div class="container">
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="index.html">Home</a><span aria-hidden="true">/</span><a href="courses/">Courses</a><span aria-hidden="true">/</span><a href="courses/data-architecture/">Data Architecture Masterclass</a><span aria-hidden="true">/</span><a href="courses/data-architecture/advanced-spark-pyspark/">Module 2</a></nav>
+    <div class="cr-layout">
+      <aside class="cr-toc" aria-label="On this page"><p class="cr-toc-h">On this page</p><ol><li><a href="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#overview">Overview</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#concepts">Concepts</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#diagrams">Diagrams</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#lab">Hands-on lab</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#scenarios">Scenarios</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#practice">Practice questions</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#mistakes">Common mistakes</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#decision">Decision guide</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#assessment">Assessment</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#revision">Revision notes</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#references">References</a></li></ol></aside>
+      <article class="cr-art">
+        <span class="kicker">Module 2 · Advanced Apache Spark and PySpark</span>
+        <h1 class="display cr-h1">Adaptive Query Execution and Partition Sizing</h1>
+        <p class="cr-meta"><span class="cr-lv cr-lv-A">Advanced</span><span>About 17 min read</span><span>Lab about 50 min</span>
+        <span>3 scenarios</span><span>15 questions</span><span>Updated 2026-12-11</span></p>
+        <p class="cr-banner" role="note"><strong>In technical review.</strong> This chapter is complete and being reviewed before publication. It is not listed in search engines yet.</p>
+        <div class="cr-actions"><button type="button" class="cr-b" id="cr-complete" aria-pressed="false">Mark chapter complete</button>
+        <button type="button" class="cr-b" id="cr-bookmark" aria-pressed="false">Bookmark chapter</button>
+        <a class="cr-b" href="courses/data-architecture/progress/">My progress</a></div>
+        
+<section id="overview" class="cr-s"><h2 class="display">Overview</h2>
+  <p>Before a query runs, Spark guesses: how many partitions a shuffle needs, how big each side of a join is. The guesses are often wrong after filters, aggregates and UDFs. A wrong partition count means thousands of tiny tasks or a few huge ones; a wrong size estimate means shuffling a million rows to join a table that would have fitted in a broadcast.</p><p>Adaptive Query Execution (AQE) waits for each shuffle stage to finish, looks at the real sizes, and re-plans the rest of the query. In the lab it turns 200 reduce partitions into 1, a sort-merge join into a broadcast join, and one partition holding 40% of the data into several tasks, with identical results.</p>
+  <div class="cr-cols">
+    <div><h3>You will be able to</h3><ul class="cr-list"><li>Explain why static plans choose partition counts and join strategies from estimates.</li><li>Describe AQE&#x27;s three main optimisations and the statistics each uses.</li><li>Read AQEShuffleRead and query stage nodes in a final adaptive plan.</li><li>Size shuffle partitions with the AQE settings rather than one global number.</li><li>Know what AQE cannot fix.</li></ul></div>
+    <div><h3>Prerequisites</h3><ul class="cr-list"><li>Shuffles and join strategies (previous chapters).</li></ul>
+         <h3>Useful for</h3><p>Senior Data Engineer, Big Data Engineer, Platform Engineer</p>
+         <h3>What you take away</h3><ul class="cr-list"><li>A measured before-and-after table for three AQE optimisations.</li><li>A partition sizing approach based on bytes per partition.</li><li>A checklist of AQE settings to review on a platform.</li></ul></div>
+  </div>
+</section><section id="concepts" class="cr-s"><h2 class="display">Concepts</h2><p class="cr-note">Four depths: read as far as you need, or jump to your level.</p><div class="cr-depth" id="concepts-simple"><h3>Simple explanation</h3>
+<p>Spark splits a query into stages at each shuffle. Without AQE, the whole plan is fixed before any stage runs.
+With AQE (<code>spark.sql.adaptive.enabled</code>, on by default since Spark 3.2), Spark runs the stages up to a
+shuffle, measures what was written, and re-plans what comes next.</p>
+<p>It does three main things:</p>
+<ul>
+<li><strong>Coalesces partitions:</strong> merges many small shuffle partitions into fewer, reasonably sized ones.</li>
+<li><strong>Switches join strategy:</strong> turns a sort-merge join into a broadcast join when one side turns out
+to be small.</li>
+<li><strong>Splits skewed partitions:</strong> breaks an oversized join partition into several tasks.</li>
+</ul>
+<p>Results do not change; only how the work is divided.</p></div><div class="cr-depth" id="concepts-intermediate"><h3>Intermediate</h3>
+<p><strong>Measured in the lab</strong> (200 shuffle partitions, 1,000,000 fact rows):</p>
+<ul>
+<li>An aggregate with 1,000 groups: 200 reduce partitions without AQE, 1 with AQE.</li>
+<li>A join to an aggregated dimension of 1,000 rows: SortMergeJoin without AQE (Spark could not know the size
+before running the aggregate); BroadcastHashJoin with AQE.</li>
+<li>A join where key 0 holds 400,000 rows: without AQE one task gets 403,600 rows (key 0 plus other keys hashed to
+the same partition); with AQE the plan shows <code>SortMergeJoin(skew=true)</code>, 1 skewed partition split into 4.</li>
+</ul>
+<p><strong>Reading the plan.</strong> Before execution, <code>explain()</code> shows
+<code>AdaptiveSparkPlan isFinalPlan=false</code> and the static plan. After execution the final plan shows
+<code>ShuffleQueryStage</code> and <code>BroadcastQueryStage</code> nodes (the measured stages) and
+<code>AQEShuffleRead</code> nodes, whose metrics give the number of partitions read, coalesced and split.</p>
+<p><strong>Local shuffle reader.</strong> When AQE converts a join to broadcast after the large side has already
+been shuffled, it reads that shuffle output locally, one task per map output (8 in the lab), instead of fetching by
+reduce partition.</p></div><div class="cr-depth" id="concepts-advanced"><h3>Advanced</h3>
+<p><strong>Settings that matter</strong> (Spark 3.5 defaults):</p>
+<ul>
+<li><code>spark.sql.adaptive.advisoryPartitionSizeInBytes</code> (64 MB): target size when coalescing and
+when splitting skew.</li>
+<li><code>spark.sql.adaptive.coalescePartitions.parallelismFirst</code> (true): favours keeping at least the
+default parallelism over reaching the advisory size; set it to false on busy clusters so the advisory size is
+respected.</li>
+<li><code>spark.sql.adaptive.coalescePartitions.initialPartitionNum</code>: start high (for example several times
+the expected need) and let AQE coalesce down.</li>
+<li><code>spark.sql.adaptive.autoBroadcastJoinThreshold</code>: run-time broadcast threshold; defaults to the static
+<code>spark.sql.autoBroadcastJoinThreshold</code>.</li>
+<li><code>spark.sql.adaptive.skewJoin.skewedPartitionFactor</code> (5) and
+<code>skewedPartitionThresholdInBytes</code> (256 MB): a partition is skewed if it is larger than both the factor
+times the median and the threshold.</li>
+</ul>
+<p>The lab lowers the byte targets to 256 KB so the effects appear with small data; production values are in
+megabytes.</p>
+<p><strong>Limits.</strong> AQE works at shuffle boundaries: a query with no shuffle gets nothing. Skew-join
+handling applies to sort-merge and shuffled hash joins with a skewed side that can be split (for example not the
+preserved side of some outer joins). It does not fix skew in aggregations or window functions, a single huge key
+in the build side of a hash join, or slow input reads. Statistics come from shuffle output bytes, so expensive
+work before the first shuffle is already done by the time AQE knows anything.</p></div><div class="cr-depth" id="concepts-architect"><h3>Architect perspective</h3>
+<p><strong>Partition sizing policy.</strong> Size partitions in bytes, not by a global count. A useful target is
+tens to a couple of hundred megabytes of shuffle data per task, so tasks run long enough to amortise scheduling
+but fit comfortably in executor memory. With AQE, set a generous initial partition number and an advisory size,
+and let coalescing produce the count per stage; that works across small and large runs of the same job.</p>
+<p><strong>Platform defaults.</strong> Keep AQE on everywhere; review jobs that switch it off. Set the run-time
+broadcast threshold explicitly and monitor broadcast sizes. Decide whether parallelismFirst suits shared clusters.
+Record the final adaptive plan (it appears in the SQL tab of the Spark UI and in event logs), not only the initial
+explain output, when investigating performance.</p>
+<p><strong>AQE and caching or repartitioning.</strong> An explicit <code>repartition(n)</code> is a request for
+exactly n partitions and is respected; <code>repartition(col)</code> without a number can be coalesced. Writes
+that depend on a fixed number of output files should say so explicitly.</p></div></section><section id="diagrams" class="cr-s"><h2 class="display">Diagrams</h2><figure class="cr-fig" id="diagram-aqe-loop"><div class="cr-svg"><svg viewBox="0 0 640 200" role="img" aria-labelledby="al-t al-d" class="dg">
+<title id="al-t">Adaptive query execution loop</title>
+<desc id="al-d">Static plan, then run the stages whose inputs are ready, collect shuffle statistics, re-optimise the remaining plan using real sizes, and repeat until the final stage runs.</desc>
+<rect class="dg-box" x="20" y="70" width="110" height="44" rx="4"/><text class="dg-txt" x="32" y="97">static plan</text>
+<rect class="dg-box" x="170" y="70" width="130" height="44" rx="4"/><text class="dg-txt" x="182" y="90">run ready</text><text class="dg-txt" x="182" y="106">shuffle stages</text>
+<rect class="dg-acc" x="340" y="70" width="130" height="44" rx="4"/><text class="dg-txt" x="352" y="90">measure bytes</text><text class="dg-txt" x="352" y="106">per partition</text>
+<rect class="dg-box" x="510" y="70" width="110" height="44" rx="4"/><text class="dg-txt" x="522" y="90">re-optimise</text><text class="dg-txt" x="522" y="106">the rest</text>
+<g class="dg-line"><line x1="130" y1="92" x2="170" y2="92"/><line x1="300" y1="92" x2="340" y2="92"/><line x1="470" y1="92" x2="510" y2="92"/>
+<polyline points="565,114 565,160 235,160 235,114" fill="none"/></g>
+<text class="dg-mut" x="300" y="180">repeat until the final stage</text>
+<text class="dg-mut" x="20" y="40">coalesce partitions, switch to broadcast, split skewed partitions</text>
+</svg></div><figcaption><strong>How AQE re-plans between stages.</strong> Each shuffle stage runs, reports real sizes, and the rest of the plan is optimised again.</figcaption></figure><figure class="cr-fig" id="diagram-aqe-coalesce-switch"><div class="cr-svg"><svg viewBox="0 0 640 210" role="img" aria-labelledby="cs-t cs-d" class="dg">
+<title id="cs-t">Coalesced partitions and switched join</title>
+<desc id="cs-d">Aggregate: 200 reduce partitions without AQE, 1 with AQE. Join to an aggregated dimension: sort-merge join with 200 plus 200 partitions without AQE; broadcast hash join with AQE, the fact side read locally in 8 tasks.</desc>
+<text class="dg-txt" x="20" y="24">Aggregate, 1,000 groups</text>
+<rect class="dg-warn" x="20" y="36" width="270" height="34" rx="4"/><text class="dg-txt" x="30" y="58">AQE off: 200 reduce tasks</text>
+<rect class="dg-acc" x="20" y="80" width="270" height="34" rx="4"/><text class="dg-txt" x="30" y="102">AQE on: 1 coalesced partition</text>
+<text class="dg-txt" x="340" y="24">Join to aggregated dimension</text>
+<rect class="dg-warn" x="340" y="36" width="280" height="34" rx="4"/><text class="dg-txt" x="350" y="58">AQE off: SortMergeJoin, 200 + 200</text>
+<rect class="dg-acc" x="340" y="80" width="280" height="34" rx="4"/><text class="dg-txt" x="350" y="102">AQE on: BroadcastHashJoin</text>
+<text class="dg-mut" x="340" y="136">fact read locally: 8 tasks</text>
+<text class="dg-mut" x="20" y="180">Results identical in both modes.</text>
+</svg></div><figcaption><strong>Coalescing and join switching, from the lab.</strong> Same query, same rows: AQE reads 1 partition instead of 200, and broadcasts a 1,000-row aggregate instead of sort-merging it.</figcaption></figure><figure class="cr-fig" id="diagram-aqe-skew"><div class="cr-svg"><svg viewBox="0 0 640 210" role="img" aria-labelledby="sk-t sk-d" class="dg">
+<title id="sk-t">Skew join split</title>
+<desc id="sk-d">Without AQE, one task joins a partition of 403600 fact rows. With AQE, that partition is split into 4 pieces, and the matching dimension partition is read once per piece, so 4 tasks share the work.</desc>
+<text class="dg-txt" x="20" y="24">AQE off</text>
+<rect class="dg-warn" x="20" y="36" width="260" height="40" rx="4"/><text class="dg-txt" x="30" y="61">1 task: 403,600 fact rows</text>
+<rect class="dg-box" x="20" y="90" width="80" height="24" rx="3"/><rect class="dg-box" x="110" y="90" width="80" height="24" rx="3"/><rect class="dg-box" x="200" y="90" width="80" height="24" rx="3"/>
+<g class="dg-mut"><text x="30" y="107">small</text><text x="120" y="107">small</text><text x="210" y="107">small</text></g>
+<text class="dg-txt" x="340" y="24">AQE on: SortMergeJoin(skew=true)</text>
+<g class="dg-acc"><rect x="340" y="36" width="62" height="40" rx="3"/><rect x="408" y="36" width="62" height="40" rx="3"/><rect x="476" y="36" width="62" height="40" rx="3"/><rect x="544" y="36" width="62" height="40" rx="3"/></g>
+<g class="dg-txt"><text x="350" y="61">1/4</text><text x="418" y="61">2/4</text><text x="486" y="61">3/4</text><text x="554" y="61">4/4</text></g>
+<text class="dg-mut" x="340" y="100">each piece joined with a copy of</text><text class="dg-mut" x="340" y="118">the matching dimension partition</text>
+<text class="dg-mut" x="20" y="180">1 skewed partition, 4 splits; small partitions coalesced.</text>
+</svg></div><figcaption><strong>Splitting a skewed join partition.</strong> From the lab: one partition held 403,600 of 1,000,000 rows. AQE split it into 4 and duplicated the matching partition of the other side for each split.</figcaption></figure></section>
+<section id="lab" class="cr-s"><h2 class="display">Hands-on lab</h2>
+  <p class="cr-lab-meta"><span>About 50 minutes</span><span>Apache Spark 3.5 (AQE on by default since 3.2). Lab tested with PySpark 3.5.0, Python 3.10 and Java 8 in local mode.</span></p>
+  <p><strong>Goal:</strong> Run three queries with AQE off and on, read the final adaptive plan, and confirm that coalescing, join switching and skew splitting happened without changing results.</p>
+  <h3>Setup</h3><p>Python 3.9 or later, <code>pip install pyspark==3.5.0</code>, Java 8, 11 or 17. Local mode, a minute or two. <code>spark_metrics.py</code> in this lab also walks adaptive plans: it follows <code>AdaptiveSparkPlan</code> into its final plan and each query stage into the stage it measured.</p>
+  <h3>Steps</h3><ol class="cr-list"><li><strong>Read the three queries:</strong> <code>aggregate</code>, <code>switch_join</code> and <code>skewed_join</code>.</li><li><strong>Note the settings</strong> in <code>experiments</code>: byte targets lowered to 256 KB so the effects appear with lab-sized data.</li><li><strong>Predict</strong> the reduce partitions and join operator for each query in each mode.</li><li><strong>Run it.</strong> <code>python aqe_lab.py</code>.</li><li><strong>Compare</strong> the off and on rows; read the coalesced, skewed and split counts.</li><li><strong>Check</strong> the largest partition without AQE and the result equality line. Then run the tests.</li></ol>
+  <h3>Code</h3>
+  <p class="cr-note">Labels: <strong>Tested</strong> code is run by the course test suite and the output shown is the
+  recorded output; <strong>Illustrative</strong> code shows a pattern to adapt.</p>
+  <figure class="cr-codefig"><figcaption class="cr-code-h"><span>aqe_lab.py</span><span class="cr-file">aqe_lab.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Adaptive Query Execution lab: the same queries with AQE off and on, reading from the executed plan what
+AQE changed at run time.
+
+  1. Coalescing: 200 shuffle partitions of a small aggregate merged into fewer reduce partitions.
+  2. Join switch: a join planned as sort-merge becomes a broadcast hash join once the real size is known.
+  3. Skew join: a partition holding 40% of the rows is split into several tasks.
+
+Every count printed is deterministic for this data and configuration (no timings). Results are checked equal
+with AQE off and on.
+
+Run:  python aqe_lab.py
+Tested with: Python 3.10, PySpark 3.5.0, Java 8.
+&quot;&quot;&quot;
+from pyspark.sql import functions as F
+
+from spark_metrics import executed_metrics, metric, spark_session
+
+SHUFFLE_PARTITIONS = 200
+FACT_ROWS = 1_000_000
+HOT_ROWS = 400_000          # rows given key 0 in the skewed fact
+KEYS = 1_000
+
+
+def aggregate(spark):
+    return spark.range(0, FACT_ROWS, numPartitions=8).groupBy((F.col(&quot;id&quot;) % KEYS).alias(&quot;k&quot;)).count()
+
+
+def switch_join(spark):
+    fact = spark.range(0, FACT_ROWS, numPartitions=8).select((F.col(&quot;id&quot;) % KEYS).alias(&quot;k&quot;), &quot;id&quot;)
+    # The dimension is an aggregate: before it runs, Spark cannot know it has only 1,000 rows.
+    dim = spark.range(0, 100_000, numPartitions=4).groupBy((F.col(&quot;id&quot;) % KEYS).alias(&quot;k&quot;)) \
+        .agg(F.max(&quot;id&quot;).alias(&quot;latest&quot;))
+    return fact.join(dim, &quot;k&quot;)
+
+
+def skewed_join(spark):
+    fact = spark.range(0, FACT_ROWS, numPartitions=8).select(
+        F.when(F.col(&quot;id&quot;) &lt; HOT_ROWS, 0).otherwise(F.col(&quot;id&quot;) % KEYS).alias(&quot;k&quot;), &quot;id&quot;)
+    dim = spark.range(0, KEYS).select(F.col(&quot;id&quot;).alias(&quot;k&quot;), (F.col(&quot;id&quot;) % 7).alias(&quot;category&quot;))
+    return fact.join(dim, &quot;k&quot;)
+
+
+JOINS = (&quot;BroadcastHashJoin&quot;, &quot;SortMergeJoin&quot;, &quot;ShuffledHashJoin&quot;)
+
+
+def describe(df) -&gt; dict:
+    nodes = executed_metrics(df)
+    names = [n for n, _ in nodes]
+    reads = [m for n, m in nodes if n == &quot;AQEShuffleRead&quot;]
+    exchanges = [m for n, m in nodes if n == &quot;Exchange&quot;]
+    return {
+        &#x27;join&#x27;: next((n for n in names if n.split(&#x27;(&#x27;)[0] in JOINS), &#x27;-&#x27;),
+        # reduce-side partitions: what AQE reads, or the exchange&#x27;s own partitions without AQE
+        &#x27;reduce_partitions&#x27;: [r.get(&#x27;numPartitions&#x27;) for r in reads] or [e.get(&#x27;numPartitions&#x27;) for e in exchanges],
+        &#x27;coalesced&#x27;: sum(r.get(&#x27;numCoalescedPartitions&#x27;, 0) for r in reads),
+        &#x27;skewed&#x27;: sum(r.get(&#x27;numSkewedPartitions&#x27;, 0) for r in reads),
+        &#x27;splits&#x27;: sum(r.get(&#x27;numSkewedSplits&#x27;, 0) for r in reads),
+        &#x27;rows_shuffled&#x27;: metric(nodes, &quot;Exchange&quot;, &quot;shuffleRecordsWritten&quot;),
+    }
+
+
+def checksum(df):
+    return tuple(df.agg(F.count(&quot;*&quot;), F.sum(&quot;id&quot;), F.sum(&quot;k&quot;)).first())
+
+
+def largest_partition_rows(spark) -&gt; int:
+    &quot;&quot;&quot;Rows in the biggest of the 200 hash partitions of the skewed fact: the work of its slowest task.&quot;&quot;&quot;
+    fact = skewed_join(spark).select(&quot;k&quot;, &quot;id&quot;)
+    return (fact.repartition(SHUFFLE_PARTITIONS, &quot;k&quot;).withColumn(&quot;partition&quot;, F.spark_partition_id())
+            .groupBy(&quot;partition&quot;).count().agg(F.max(&quot;count&quot;)).first()[0])
+
+
+def run(spark, aqe: bool) -&gt; dict:
+    spark.conf.set(&quot;spark.sql.adaptive.enabled&quot;, str(aqe).lower())
+    out = {&#x27;aggregate&#x27;: describe(aggregate(spark))}
+    # Join switch: broadcasting stays off for static planning; AQE may broadcast below its run-time threshold.
+    spark.conf.set(&quot;spark.sql.adaptive.autoBroadcastJoinThreshold&quot;, &quot;10MB&quot;)
+    out[&#x27;join switch&#x27;] = describe(switch_join(spark))
+    sums = [checksum(switch_join(spark))]
+    # Skew join: no broadcasting at all, so the join stays sort-merge and only skew handling can help.
+    spark.conf.set(&quot;spark.sql.adaptive.autoBroadcastJoinThreshold&quot;, &quot;-1&quot;)
+    out[&#x27;skewed join&#x27;] = describe(skewed_join(spark))
+    sums += [checksum(skewed_join(spark)), checksum(aggregate(spark).withColumnRenamed(&quot;count&quot;, &quot;id&quot;))]
+    out[&#x27;checksums&#x27;] = tuple(sums)
+    return out
+
+
+def experiments(spark) -&gt; dict:
+    # Small byte targets so the effects appear with lab-sized data (defaults: 64 MB and 256 MB).
+    spark.conf.set(&quot;spark.sql.adaptive.advisoryPartitionSizeInBytes&quot;, &quot;256KB&quot;)
+    spark.conf.set(&quot;spark.sql.adaptive.skewJoin.skewedPartitionThresholdInBytes&quot;, &quot;256KB&quot;)
+    r = {&#x27;off&#x27;: run(spark, False), &#x27;on&#x27;: run(spark, True)}
+    spark.conf.set(&quot;spark.sql.adaptive.enabled&quot;, &quot;false&quot;)
+    r[&#x27;largest&#x27;] = largest_partition_rows(spark)
+    return r
+
+
+def main():
+    spark = spark_session(&quot;spark-aqe&quot;, shuffle_partitions=SHUFFLE_PARTITIONS)
+    r = experiments(spark)
+    print(f&quot;spark.sql.shuffle.partitions = {SHUFFLE_PARTITIONS}; fact {FACT_ROWS:,} rows, {KEYS:,} keys\n&quot;)
+    print(f&quot;{&#x27;query&#x27;:&lt;14}{&#x27;AQE&#x27;:&lt;5}{&#x27;join&#x27;:&lt;26}{&#x27;reduce partitions&#x27;:&lt;20}{&#x27;coalesced&#x27;:&gt;10}{&#x27;skewed&#x27;:&gt;8}&quot;
+          f&quot;{&#x27;splits&#x27;:&gt;8}{&#x27;shuffled&#x27;:&gt;11}&quot;)
+    print(&#x27;-&#x27; * 102)
+    for q in (&#x27;aggregate&#x27;, &#x27;join switch&#x27;, &#x27;skewed join&#x27;):
+        for mode in (&#x27;off&#x27;, &#x27;on&#x27;):
+            d = r[mode][q]
+            parts = &#x27; + &#x27;.join(str(p) for p in d[&#x27;reduce_partitions&#x27;])
+            print(f&quot;{q:&lt;14}{mode:&lt;5}{d[&#x27;join&#x27;]:&lt;26}{parts:&lt;20}{d[&#x27;coalesced&#x27;]:&gt;10}{d[&#x27;skewed&#x27;]:&gt;8}&quot;
+                  f&quot;{d[&#x27;splits&#x27;]:&gt;8}{d[&#x27;rows_shuffled&#x27;]:&gt;11,}&quot;)
+    print(f&quot;\nWithout AQE the largest of the {SHUFFLE_PARTITIONS} skewed-join partitions holds &quot;
+          f&quot;{r[&#x27;largest&#x27;]:,} of {FACT_ROWS:,} fact rows.&quot;)
+    print(&quot;Same results with AQE off and on:&quot;, r[&#x27;off&#x27;][&#x27;checksums&#x27;] == r[&#x27;on&#x27;][&#x27;checksums&#x27;])
+    spark.stop()
+
+
+if __name__ == &#x27;__main__&#x27;:
+    main()</code></pre></div><div class="cr-out"><div class="cr-code-h"><span>Recorded output</span></div><pre><code>spark.sql.shuffle.partitions = 200; fact 1,000,000 rows, 1,000 keys
+
+query         AQE  join                      reduce partitions    coalesced  skewed  splits   shuffled
+------------------------------------------------------------------------------------------------------
+aggregate     off  -                         200                          0       0       0      8,000
+aggregate     on   -                         1                            1       0       0      8,000
+join switch   off  SortMergeJoin             200 + 200                    0       0       0  1,004,000
+join switch   on   BroadcastHashJoin         8 + 1                        1       0       0  1,004,000
+skewed join   off  SortMergeJoin             200 + 200                    0       0       0  1,001,000
+skewed join   on   SortMergeJoin(skew=true)  9 + 9                       10       1       4  1,001,000
+
+Without AQE the largest of the 200 skewed-join partitions holds 403,600 of 1,000,000 fact rows.
+Same results with AQE off and on: True</code></pre></div></figure><figure class="cr-codefig"><figcaption class="cr-code-h"><span>spark_metrics.py</span><span class="cr-file">spark_metrics.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Small helpers shared by the Spark labs: a deterministic local session, and the metrics Spark records on
+each node of an executed physical plan (rows, shuffle records, files read). Timing and memory metrics vary
+from run to run and are deliberately left out.
+
+Tested with: Python 3.10, PySpark 3.5.0, Java 8.
+&quot;&quot;&quot;
+import os
+import sys
+
+from pyspark.sql import DataFrame, SparkSession
+
+# Python UDF workers must use the same Python version as the driver.
+os.environ[&quot;PYSPARK_PYTHON&quot;] = sys.executable
+
+VARIABLE = (&#x27;time&#x27;, &#x27;memory&#x27;, &#x27;peak&#x27;, &#x27;probe&#x27;, &#x27;bytes&#x27;, &#x27;size&#x27;, &#x27;blocks&#x27;)
+# Kept although their names match VARIABLE: deterministic for a given plan and configuration.
+KEEP = (&#x27;dataSize&#x27;, &#x27;localBlocksFetched&#x27;, &#x27;spillSize&#x27;)
+
+
+def spark_session(app: str, shuffle_partitions: int = 16, **conf: str) -&gt; SparkSession:
+    &quot;&quot;&quot;local[4], UI and progress bar off, AQE and automatic broadcast off unless conf turns them on.&quot;&quot;&quot;
+    builder = (SparkSession.builder.master(&quot;local[4]&quot;).appName(app)
+               .config(&quot;spark.ui.enabled&quot;, &quot;false&quot;)
+               .config(&quot;spark.ui.showConsoleProgress&quot;, &quot;false&quot;)
+               .config(&quot;spark.sql.shuffle.partitions&quot;, str(shuffle_partitions))
+               .config(&quot;spark.sql.adaptive.enabled&quot;, &quot;false&quot;)
+               .config(&quot;spark.sql.autoBroadcastJoinThreshold&quot;, &quot;-1&quot;))
+    for key, value in conf.items():
+        builder = builder.config(key.replace(&#x27;__&#x27;, &#x27;.&#x27;), value)
+    spark = builder.getOrCreate()
+    spark.sparkContext.setLogLevel(&quot;ERROR&quot;)
+    return spark
+
+
+def executed_metrics(df: DataFrame, run: bool = True) -&gt; list:
+    &quot;&quot;&quot;Run df (unless run=False) and return [(node name, {metric: value})] for every executed plan node,
+    keeping only deterministic metrics (counts of rows, records, files, partitions). Adaptive plans are
+    walked through their final plan and query stages.&quot;&quot;&quot;
+    if run:
+        # Execute the physical plan inside the JVM: the plan&#x27;s metrics are recorded without moving rows
+        # to Python (df.collect() would give the same metrics, much more slowly for large results).
+        df._jdf.queryExecution().toRdd().count()
+    nodes = []
+
+    def walk(plan):
+        values, it = {}, plan.metrics().iterator()
+        while it.hasNext():
+            kv = it.next()
+            name = kv._1()
+            if name in KEEP or not any(v in name.lower() for v in VARIABLE):
+                values[name] = kv._2().value()
+        name = plan.nodeName().strip()
+        nodes.append((name, values))
+        # With AQE the final plan sits inside AdaptiveSparkPlan, and each stage inside a query stage node.
+        if name.startswith(&quot;AdaptiveSparkPlan&quot;):
+            walk(plan.executedPlan())
+            return
+        if name.endswith(&quot;QueryStage&quot;):
+            walk(plan.plan())
+            return
+        children = plan.children()
+        for i in range(children.size()):
+            walk(children.apply(i))
+
+    walk(df._jdf.queryExecution().executedPlan())
+    return nodes
+
+
+def metric(nodes: list, node_prefix: str, name: str) -&gt; int:
+    &quot;&quot;&quot;Sum of one metric over all nodes whose name starts with node_prefix.&quot;&quot;&quot;
+    return sum(m.get(name, 0) for n, m in nodes if n.startswith(node_prefix))
+
+
+def physical_plan(df: DataFrame) -&gt; str:
+    return df._jdf.queryExecution().executedPlan().toString()
+
+
+def optimized_plan(df: DataFrame) -&gt; str:
+    return df._jdf.queryExecution().optimizedPlan().toString()</code></pre></div></figure><figure class="cr-codefig"><figcaption class="cr-code-h"><span>test_aqe_lab.py</span><span class="cr-file">test_aqe_lab.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Tests for aqe_lab.py.  Run: python -m unittest test_aqe_lab.py   (needs PySpark and Java)&quot;&quot;&quot;
+import unittest
+
+import aqe_lab as lab
+from spark_metrics import spark_session
+
+
+class AqeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.spark = spark_session(&quot;spark-aqe-test&quot;, shuffle_partitions=lab.SHUFFLE_PARTITIONS)
+        cls.r = lab.experiments(cls.spark)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.spark.stop()
+
+    def test_without_aqe_every_shuffle_has_200_partitions(self):
+        for q in (&#x27;aggregate&#x27;, &#x27;join switch&#x27;, &#x27;skewed join&#x27;):
+            self.assertTrue(all(p == lab.SHUFFLE_PARTITIONS for p in self.r[&#x27;off&#x27;][q][&#x27;reduce_partitions&#x27;]), q)
+            self.assertEqual(self.r[&#x27;off&#x27;][q][&#x27;coalesced&#x27;] + self.r[&#x27;off&#x27;][q][&#x27;skewed&#x27;], 0)
+
+    def test_coalescing(self):
+        d = self.r[&#x27;on&#x27;][&#x27;aggregate&#x27;]
+        self.assertLess(max(d[&#x27;reduce_partitions&#x27;]), lab.SHUFFLE_PARTITIONS)
+        self.assertGreaterEqual(d[&#x27;coalesced&#x27;], 1)
+
+    def test_join_switched_to_broadcast(self):
+        self.assertEqual(self.r[&#x27;off&#x27;][&#x27;join switch&#x27;][&#x27;join&#x27;], &#x27;SortMergeJoin&#x27;)
+        self.assertEqual(self.r[&#x27;on&#x27;][&#x27;join switch&#x27;][&#x27;join&#x27;], &#x27;BroadcastHashJoin&#x27;)
+
+    def test_skew_split(self):
+        d = self.r[&#x27;on&#x27;][&#x27;skewed join&#x27;]
+        self.assertEqual(d[&#x27;join&#x27;], &#x27;SortMergeJoin(skew=true)&#x27;)
+        self.assertGreaterEqual(d[&#x27;skewed&#x27;], 1)
+        self.assertGreater(d[&#x27;splits&#x27;], d[&#x27;skewed&#x27;])
+        self.assertEqual(self.r[&#x27;off&#x27;][&#x27;skewed join&#x27;][&#x27;join&#x27;], &#x27;SortMergeJoin&#x27;)
+
+    def test_hot_partition(self):
+        # key 0 holds HOT_ROWS; each other key holds 600 rows, and some share key 0&#x27;s partition
+        self.assertGreaterEqual(self.r[&#x27;largest&#x27;], lab.HOT_ROWS)
+        self.assertEqual((self.r[&#x27;largest&#x27;] - lab.HOT_ROWS) % 600, 0)
+
+    def test_same_results(self):
+        self.assertEqual(self.r[&#x27;off&#x27;][&#x27;checksums&#x27;], self.r[&#x27;on&#x27;][&#x27;checksums&#x27;])
+        self.assertEqual(self.r[&#x27;off&#x27;][&#x27;skewed join&#x27;][&#x27;rows_shuffled&#x27;], self.r[&#x27;on&#x27;][&#x27;skewed join&#x27;][&#x27;rows_shuffled&#x27;])
+
+
+if __name__ == &#x27;__main__&#x27;:
+    unittest.main()</code></pre></div></figure>
+  <h3>Check your results</h3><ul>
+<li>Aggregate: 200 reduce partitions off, 1 on.</li>
+<li>Join switch: SortMergeJoin off, BroadcastHashJoin on.</li>
+<li>Skewed join: SortMergeJoin(skew=true) on, with 1 skewed partition and 4 splits.</li>
+<li>Largest partition without AQE: 403,600 rows. Same results: True.</li>
+</ul>
+  <h3>Go further</h3><ul>
+<li>Restore the default byte targets (64 MB and 256 MB). Which effects disappear at this data size, and why?</li>
+<li>Set <code>spark.sql.adaptive.coalescePartitions.parallelismFirst</code> to false and compare partitions.</li>
+<li>Make the skewed join a left outer join with the hot key on the left. Is the skew still split?</li>
+</ul>
+</section><section id="scenarios" class="cr-s"><h2 class="display">Production scenarios</h2><p class="cr-note">Simulated scenarios: realistic and built from common failure patterns, but not accounts of a specific organisation. Figures in them are illustrative.</p><details class="cr-scn" id="sc-tiny-tasks" open><summary><span class="cr-sim">Simulated scenario</span><strong>Thousands of tiny tasks after a filter</strong><small>Media · Performance</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>A job ran with spark.sql.shuffle.partitions set to 2,000 for its largest daily input.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Batch PySpark job; AQE switched off years ago after an upgrade issue.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative: most daily runs processed a small fraction of the peak data.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>Small runs took as long as large ones.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>2,000 tasks per shuffle stage, most finishing in milliseconds.</li><li>Thousands of small output files.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Wasted cluster time; small-file problems downstream.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Spark UI task counts and shuffle read sizes.</li><li>Configuration review: AQE off.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>A fixed partition count sized for the peak.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Lower the count for small runs.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Re-enable AQE with an advisory partition size; keep a high initial partition number so peak runs still have enough parallelism.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Enable AQE in a test environment.</li><li>Compare plans and outputs.</li><li>Roll out.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Size by bytes, not by count</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-python">spark.conf.set(&quot;spark.sql.adaptive.enabled&quot;, &quot;true&quot;)
+spark.conf.set(&quot;spark.sql.adaptive.coalescePartitions.initialPartitionNum&quot;, &quot;2000&quot;)
+spark.conf.set(&quot;spark.sql.adaptive.advisoryPartitionSizeInBytes&quot;, &quot;128MB&quot;)</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>Compute a partition count from input size per run.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>Coalescing may reduce parallelism on idle clusters.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>Task counts scale with data; outputs unchanged.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Tasks per stage and shuffle bytes per task.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;A fixed count sized for peak days made small days slow. AQE coalescing sized partitions by bytes instead.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Adaptive%20Query%20Execution%20and%20Partition%20Sizing%3A%20scenario%20sc-tiny-tasks&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/%0AItem%3A%20scenario%20sc-tiny-tasks%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details><details class="cr-scn" id="sc-skew-not-fixed"><summary><span class="cr-sim">Simulated scenario</span><strong>AQE on, skew still there</strong><small>E-commerce · Production incident</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>A team enabled AQE expecting it to fix a slow job with a hot customer key.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Aggregation by customer, then a window function.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative: one customer with a large share of events.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>One task still ran far longer than the rest.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>No skew=true in the plan; one long task in the aggregate stage.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>SLA misses continued.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Find the slow operator: an aggregation, not a join.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>AQE skew handling applies to joins, not aggregations or windows.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Process the hot key separately.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Two-phase aggregation with a salt for the hot key, or partial aggregation before the window.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Identify hot keys.</li><li>Salt and aggregate twice.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Salted two-phase aggregation</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-python">salted = events.withColumn(&quot;salt&quot;, (F.rand(seed=7) * 16).cast(&quot;int&quot;))
+partial = salted.groupBy(&quot;customer_id&quot;, &quot;salt&quot;).agg(F.sum(&quot;amount&quot;).alias(&quot;part&quot;))
+totals = partial.groupBy(&quot;customer_id&quot;).agg(F.sum(&quot;part&quot;).alias(&quot;amount&quot;))</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>Pre-aggregate upstream.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>An extra shuffle.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>Same totals; task times even.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Max task time versus median per stage.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;AQE splits skewed joins, not aggregations. We salted the aggregation.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Adaptive%20Query%20Execution%20and%20Partition%20Sizing%3A%20scenario%20sc-skew-not-fixed&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/%0AItem%3A%20scenario%20sc-skew-not-fixed%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details><details class="cr-scn" id="sc-explain-misread"><summary><span class="cr-sim">Simulated scenario</span><strong>Reading the wrong plan</strong><small>Finance · Investigation</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>An engineer concluded from explain() that a join was sort-merge and hand-tuned it.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>AQE on.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>Tuning had no effect.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>explain() showed isFinalPlan=false.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Wasted effort.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Compare with the final plan in the SQL tab.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>The initial plan was not the executed one: AQE had already switched to broadcast.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>None needed.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Investigate from the final adaptive plan (Spark UI SQL tab, event logs, or explain after execution).</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Run the query.</li><li>Read the final plan.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Explain after running</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-python">df.write.format(&quot;noop&quot;).mode(&quot;overwrite&quot;).save()   # or any action on df
+df.explain()   # shows isFinalPlan=true for this DataFrame once it has executed</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>Spark UI SQL tab.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>None.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>Final plan shows the real strategy.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Capture final plans in run records.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;With AQE, read the final plan, not the initial one.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Adaptive%20Query%20Execution%20and%20Partition%20Sizing%3A%20scenario%20sc-explain-misread&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/%0AItem%3A%20scenario%20sc-explain-misread%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details></section><section id="practice" class="cr-s"><h2 class="display">Practice questions</h2><p class="cr-note">15 questions: 4 easy, 4 intermediate, 4 advanced, 3 expert. Try each before revealing the solution.</p><div class="cr-qfilter" role="group" aria-label="Filter by difficulty"><button type="button" class="cr-b" data-lv="" aria-pressed="true">All</button><button type="button" class="cr-b" data-lv="Easy" aria-pressed="false">Easy</button><button type="button" class="cr-b" data-lv="Intermediate" aria-pressed="false">Intermediate</button><button type="button" class="cr-b" data-lv="Advanced" aria-pressed="false">Advanced</button><button type="button" class="cr-b" data-lv="Expert" aria-pressed="false">Expert</button></div><ol class="cr-qs">
+<li class="cr-q" id="q1" data-key="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#q1" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#aqe</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What is Adaptive Query Execution?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Re-planning.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>A Spark SQL feature that re-optimises the remaining plan after each shuffle stage, using real statistics from the stages that have run.</p>
+    <h4>Why this works</h4><p>Estimates are often wrong.</p>
+    <h4>Alternatives</h4><p>Cost-based optimisation with table statistics.</p>
+    <h4>Common mistakes</h4><p>Thinking it changes results.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Re-plan at shuffle boundaries with real sizes.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Adaptive%20Query%20Execution%20and%20Partition%20Sizing%3A%20question%20q1&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/%0AItem%3A%20question%20q1%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q2" data-key="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#q2" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Multiple choice</span>
+  <span class="cr-qtags">#aqe</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Since which Spark version is AQE on by default?</p><ol class="cr-opts" type="A"><li>3.2</li><li>2.4</li><li>3.0</li><li>3.5</li></ol>
+  <details class="cr-hint"><summary>Hint</summary><p>After 3.0.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p><strong>Answer: A.</strong></p><p>3.2.</p>
+    <h4>Why this works</h4><p>Matured in 3.0 and 3.1.</p>
+    <h4>Alternatives</h4><p>None.</p>
+    <h4>Common mistakes</h4><p>Assuming old clusters have it on.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">On by default since 3.2.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Adaptive%20Query%20Execution%20and%20Partition%20Sizing%3A%20question%20q2&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/%0AItem%3A%20question%20q2%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q3" data-key="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#q3" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#coalesce</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What does partition coalescing do?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Small partitions.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Merges adjacent small shuffle partitions into fewer partitions near the advisory size.</p>
+    <h4>Why this works</h4><p>Fewer, better-sized tasks.</p>
+    <h4>Alternatives</h4><p>Manual partition counts.</p>
+    <h4>Common mistakes</h4><p>Setting huge fixed counts.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Merge small partitions after measuring.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Adaptive%20Query%20Execution%20and%20Partition%20Sizing%3A%20question%20q3&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/%0AItem%3A%20question%20q3%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q4" data-key="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#q4" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Debugging</span>
+  <span class="cr-qtags">#plan</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What does isFinalPlan=false mean in explain output?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Not run yet.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>The plan shown is the initial plan; AQE may change it during execution.</p>
+    <h4>Why this works</h4><p>Statistics are not known yet.</p>
+    <h4>Alternatives</h4><p>Read the SQL tab after the run.</p>
+    <h4>Common mistakes</h4><p>Tuning from the initial plan.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Initial plan, not the executed one.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#scenarios">Scenarios (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Adaptive%20Query%20Execution%20and%20Partition%20Sizing%3A%20question%20q4&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/%0AItem%3A%20question%20q4%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q5" data-key="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#q5" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Conceptual</span>
+  <span class="cr-qtags">#join</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Why could AQE broadcast the aggregated dimension in the lab when static planning could not?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Estimate vs measurement.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>The static planner cannot know the aggregate&#x27;s output size (broadcasting was also off for static planning). After the aggregate&#x27;s shuffle stage ran, AQE saw a small size below its run-time threshold and re-planned as a broadcast join.</p>
+    <h4>Why this works</h4><p>Real sizes.</p>
+    <h4>Alternatives</h4><p>Broadcast hint.</p>
+    <h4>Common mistakes</h4><p>Expecting the switch without a shuffle stage first.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Measured size below the AQE broadcast threshold.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Adaptive%20Query%20Execution%20and%20Partition%20Sizing%3A%20question%20q5&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/%0AItem%3A%20question%20q5%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q6" data-key="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#q6" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Conceptual</span>
+  <span class="cr-qtags">#skew</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">When does AQE treat a join partition as skewed?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Two conditions.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>When it is larger than skewedPartitionFactor times the median partition size and larger than skewedPartitionThresholdInBytes.</p>
+    <h4>Why this works</h4><p>Avoid splitting normal partitions.</p>
+    <h4>Alternatives</h4><p>Salting.</p>
+    <h4>Common mistakes</h4><p>Expecting small-data skew to trigger with default thresholds.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Factor times median and above an absolute threshold.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Adaptive%20Query%20Execution%20and%20Partition%20Sizing%3A%20question%20q6&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/%0AItem%3A%20question%20q6%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q7" data-key="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#q7" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Conceptual</span>
+  <span class="cr-qtags">#skew</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">How does AQE split a skewed sort-merge join partition without losing matches?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>The other side.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>It splits the skewed side&#x27;s partition by map output blocks into several pieces and joins each piece with a full copy of the other side&#x27;s matching partition.</p>
+    <h4>Why this works</h4><p>Every piece sees all possible matches.</p>
+    <h4>Alternatives</h4><p>Salting with replication.</p>
+    <h4>Common mistakes</h4><p>Assuming both sides are split.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Split one side, replicate the other.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#diagrams">Diagrams (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Adaptive%20Query%20Execution%20and%20Partition%20Sizing%3A%20question%20q7&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/%0AItem%3A%20question%20q7%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q8" data-key="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#q8" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Configuration</span>
+  <span class="cr-qtags">#sizing</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">How would you set partition sizing for a job whose input varies from 10 GB to 2 TB?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Bytes, not counts.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>AQE on, a high initialPartitionNum sized for the largest runs, and an advisory partition size (for example 64 to 256 MB); coalescing produces fewer partitions on small runs.</p>
+    <h4>Why this works</h4><p>One configuration fits all runs.</p>
+    <h4>Alternatives</h4><p>Compute counts per run.</p>
+    <h4>Common mistakes</h4><p>A fixed count for the peak.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">High initial count, advisory size, coalesce.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#scenarios">Scenarios (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Adaptive%20Query%20Execution%20and%20Partition%20Sizing%3A%20question%20q8&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/%0AItem%3A%20question%20q8%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q9" data-key="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#q9" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Conceptual</span>
+  <span class="cr-qtags">#limits</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Name three problems AQE does not fix.</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Boundaries and operators.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Skew in aggregations or windows; slow or skewed input scans before the first shuffle; queries with no shuffle; a huge single key on a hash build side; small output files written without a shuffle.</p>
+    <h4>Why this works</h4><p>AQE acts at shuffle boundaries on joins and partitioning.</p>
+    <h4>Alternatives</h4><p>Salting, compaction.</p>
+    <h4>Common mistakes</h4><p>Treating AQE as a cure-all.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Shuffle boundaries and joins only.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Adaptive%20Query%20Execution%20and%20Partition%20Sizing%3A%20question%20q9&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/%0AItem%3A%20question%20q9%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q10" data-key="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#q10" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Configuration</span>
+  <span class="cr-qtags">#parallelism</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What does coalescePartitions.parallelismFirst control, and when would you set it to false?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Default parallelism versus advisory size.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>When true, coalescing keeps at least the cluster&#x27;s default parallelism even if partitions end up below the advisory size. On shared or busy clusters, false makes Spark respect the advisory size and use fewer, larger tasks.</p>
+    <h4>Why this works</h4><p>Balances parallelism against overhead.</p>
+    <h4>Alternatives</h4><p>minPartitionSize.</p>
+    <h4>Common mistakes</h4><p>Ignoring it and wondering why partitions are small.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">False to honour the advisory size.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Adaptive%20Query%20Execution%20and%20Partition%20Sizing%3A%20question%20q10&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/%0AItem%3A%20question%20q10%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q11" data-key="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#q11" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Conceptual</span>
+  <span class="cr-qtags">#local-reader</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What is the local shuffle reader?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>After a join switch.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>When AQE converts a join to broadcast after the other side was already shuffled, it reads that shuffle output per map task, locally, instead of by reduce partition, avoiding network fetches.</p>
+    <h4>Why this works</h4><p>The shuffle already happened; reading it cheaply limits the waste.</p>
+    <h4>Alternatives</h4><p>None.</p>
+    <h4>Common mistakes</h4><p>Assuming the switch saves the shuffle write.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Local reads of already-written shuffle data.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Adaptive%20Query%20Execution%20and%20Partition%20Sizing%3A%20question%20q11&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/%0AItem%3A%20question%20q11%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q12" data-key="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#q12" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Debugging</span>
+  <span class="cr-qtags">#repartition</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">You call repartition(400) before a write but AQE is on. How many partitions do you get?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Explicit counts.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>400; an explicit number of partitions is respected. repartition by columns without a number can be coalesced.</p>
+    <h4>Why this works</h4><p>User intent is kept.</p>
+    <h4>Alternatives</h4><p>coalesce or repartitionByRange.</p>
+    <h4>Common mistakes</h4><p>Expecting AQE to override explicit counts.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Explicit counts are respected.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Adaptive%20Query%20Execution%20and%20Partition%20Sizing%3A%20question%20q12&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/%0AItem%3A%20question%20q12%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q13" data-key="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#q13" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Architecture design</span>
+  <span class="cr-qtags">#platform</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Write platform defaults for AQE on a shared cluster.</p>
+  <details class="cr-hint"><summary>Hint</summary><p>On, sizes, monitoring.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>AQE on; advisory size set for typical executor memory; parallelismFirst false; a modest run-time broadcast threshold with monitoring; skew thresholds at defaults unless measured; final plans captured in event logs; jobs that disable AQE reviewed.</p>
+    <h4>Why this works</h4><p>Consistency.</p>
+    <h4>Alternatives</h4><p>Per-job tuning only.</p>
+    <h4>Common mistakes</h4><p>Copying settings between clusters without measuring.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">On by default, sized by bytes, monitored.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#scenarios">Scenarios (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Adaptive%20Query%20Execution%20and%20Partition%20Sizing%3A%20question%20q13&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/%0AItem%3A%20question%20q13%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q14" data-key="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#q14" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Open-ended</span>
+  <span class="cr-qtags">#verify</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">How do you show that enabling AQE is safe for an existing job?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Results and plans.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Run both modes on representative input; compare outputs with order-independent checksums or exceptAll; compare final plans, task counts and shuffle bytes; check outputs that depend on partition counts (file counts, order-dependent logic).</p>
+    <h4>Why this works</h4><p>Semantics should not change, but hidden order dependence can surface.</p>
+    <h4>Alternatives</h4><p>Shadow runs.</p>
+    <h4>Common mistakes</h4><p>Comparing only row counts.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Checksums plus plan and task comparison.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Adaptive%20Query%20Execution%20and%20Partition%20Sizing%3A%20question%20q14&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/%0AItem%3A%20question%20q14%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q15" data-key="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#q15" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Open-ended</span>
+  <span class="cr-qtags">#design</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Why can a job become non-deterministic when AQE is turned on, and how do you prevent it?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Order and partition ids.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Logic that depends on partition boundaries or row order (first() without ordering, monotonically_increasing_id, spark_partition_id, unordered window frames) can change when partitioning changes. Make such logic explicit: order deterministically and avoid depending on partition layout.</p>
+    <h4>Why this works</h4><p>AQE changes partitioning, not semantics of well-defined queries.</p>
+    <h4>Alternatives</h4><p>Pin partitioning explicitly.</p>
+    <h4>Common mistakes</h4><p>Blaming AQE for latent bugs.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">AQE exposes order-dependent logic.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Adaptive%20Query%20Execution%20and%20Partition%20Sizing%3A%20question%20q15&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/%0AItem%3A%20question%20q15%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li></ol></section><section id="mistakes" class="cr-s"><h2 class="display">Common mistakes</h2><div class="cr-mistakes"><div class="cr-mk"><h3>Fixed partition counts sized for the peak</h3><dl><dt>Why it happens</dt><dd>Tiny tasks on normal days.</dd><dt>How to detect it</dt><dd>Many millisecond tasks.</dd><dt>Do this instead</dt><dd>AQE coalescing with an advisory size.</dd><dt>Exception</dt><dd>Explicit counts for fixed output layouts.</dd></dl></div><div class="cr-mk"><h3>Tuning from the initial plan</h3><dl><dt>Why it happens</dt><dd>AQE changes it.</dd><dt>How to detect it</dt><dd>isFinalPlan=false.</dd><dt>Do this instead</dt><dd>Read the final plan.</dd><dt>Exception</dt><dd>None.</dd></dl></div><div class="cr-mk"><h3>Expecting AQE to fix aggregation skew</h3><dl><dt>Why it happens</dt><dd>Skew handling is for joins.</dd><dt>How to detect it</dt><dd>One long task in an aggregate stage.</dd><dt>Do this instead</dt><dd>Salting or pre-aggregation.</dd><dt>Exception</dt><dd>None.</dd></dl></div><div class="cr-mk"><h3>Switching AQE off globally after one issue</h3><dl><dt>Why it happens</dt><dd>Loses all three optimisations.</dd><dt>How to detect it</dt><dd>adaptive.enabled=false in defaults.</dd><dt>Do this instead</dt><dd>Disable the specific rule or fix the job.</dd><dt>Exception</dt><dd>Short-term incident workaround.</dd></dl></div></div></section><section id="decision" class="cr-s"><h2 class="display">Decision guide</h2><p>Use AQE features for these situations.</p><div class="cr-table"><table><thead><tr><th scope="col">Situation</th><th scope="col">Choose</th><th scope="col">Why</th></tr></thead><tbody><tr><td>Partition counts wrong for some runs</td><td><strong>Coalescing with an advisory size</strong></td><td>Sizes by bytes.</td></tr><tr><td>Join side small only after filters or aggregates</td><td><strong>Run-time broadcast switch</strong></td><td>Uses real size.</td></tr><tr><td>Hot keys in a sort-merge join</td><td><strong>Skew join split</strong></td><td>Spreads one partition over tasks.</td></tr><tr><td>Hot keys in an aggregation or window</td><td><strong>Salting or pre-aggregation</strong></td><td>AQE does not split these.</td></tr><tr><td>Fixed output file count required</td><td><strong>Explicit repartition(n)</strong></td><td>Respected by AQE.</td></tr></tbody></table></div></section>
+<section id="assessment" class="cr-s"><h2 class="display">Assessment</h2>
+  <p class="cr-note">Different from the practice questions. Answer all 6, then check: pass mark 4 of 6.
+  Your best score is saved in this browser.</p>
+  <form class="cr-assess" data-slug="courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/" data-pass="4"><fieldset class="cr-aq" data-answer="0" data-topic="Coalescing"><legend>1. In the lab, AQE coalesced 200 aggregate partitions into:</legend><label><input type="radio" name="a0" value="0"> 1</label><label><input type="radio" name="a0" value="1"> 8</label><label><input type="radio" name="a0" value="2"> 16</label><label><input type="radio" name="a0" value="3"> 200</label><p class="cr-aq-ex" hidden>Small output.</p></fieldset><fieldset class="cr-aq" data-answer="1" data-topic="AQE"><legend>2. AQE re-plans at:</legend><label><input type="radio" name="a1" value="0"> Every operator</label><label><input type="radio" name="a1" value="1"> Shuffle boundaries</label><label><input type="radio" name="a1" value="2"> File reads</label><label><input type="radio" name="a1" value="3"> Writes</label><p class="cr-aq-ex" hidden>Stages produce statistics.</p></fieldset><fieldset class="cr-aq" data-answer="2" data-topic="Skew"><legend>3. The skewed join plan shows:</legend><label><input type="radio" name="a2" value="0"> BroadcastHashJoin</label><label><input type="radio" name="a2" value="1"> CartesianProduct</label><label><input type="radio" name="a2" value="2"> SortMergeJoin(skew=true)</label><label><input type="radio" name="a2" value="3"> ShuffledHashJoin</label><p class="cr-aq-ex" hidden>Skew split.</p></fieldset><fieldset class="cr-aq" data-answer="3" data-topic="Limits"><legend>4. AQE skew handling covers:</legend><label><input type="radio" name="a3" value="0"> Aggregations</label><label><input type="radio" name="a3" value="1"> Windows</label><label><input type="radio" name="a3" value="2"> Scans</label><label><input type="radio" name="a3" value="3"> Joins</label><p class="cr-aq-ex" hidden>Joins.</p></fieldset><fieldset class="cr-aq" data-answer="2" data-topic="Plans"><legend>5. explain() before running shows:</legend><label><input type="radio" name="a4" value="0"> isFinalPlan=true</label><label><input type="radio" name="a4" value="1"> No plan</label><label><input type="radio" name="a4" value="2"> isFinalPlan=false</label><label><input type="radio" name="a4" value="3"> Spark UI</label><p class="cr-aq-ex" hidden>Initial plan.</p></fieldset><fieldset class="cr-aq" data-answer="0" data-topic="Repartition"><legend>6. repartition(400) with AQE on gives:</legend><label><input type="radio" name="a5" value="0"> 400 partitions</label><label><input type="radio" name="a5" value="1"> Coalesced</label><label><input type="radio" name="a5" value="2"> 200</label><label><input type="radio" name="a5" value="3"> 1</label><p class="cr-aq-ex" hidden>Explicit counts are respected.</p></fieldset>
+    <button type="submit" class="btn btn-rust">Check my answers</button>
+    <div class="cr-assess-out" aria-live="polite"></div>
+  </form>
+  <h3>Assignment</h3><p>Take one job, run it with AQE off and on, and record per stage: reduce partitions, join strategies, skew splits and shuffle bytes from the final plan. Prove results are equal, and propose partition sizing settings with reasons.</p>
+  <h3>Scoring</h3><p>Quiz: one point each (6). Assignment: measurements 4, equality proof 3, settings 3. Pass: 4 of 6 and 7 of 10.</p>
+</section>
+<section id="revision" class="cr-s"><h2 class="display">Revision notes</h2>
+  <div class="cr-cols"><div><h3>Key points</h3><ul class="cr-list"><li>AQE re-plans at shuffle boundaries using real sizes.</li><li>Coalesce, switch to broadcast, split skew.</li><li>Read the final plan.</li><li>Size by bytes per partition.</li><li>Explicit repartition(n) is respected.</li><li>Skew handling is for joins only.</li></ul>
+  <h3>Best practices</h3><ul class="cr-list"><li>Keep AQE on.</li><li>High initial partitions, advisory size.</li><li>Capture final plans.</li><li>Prove equal results.</li></ul>
+  <h3>Interview talking points</h3><ul class="cr-list"><li>AQE uses measured sizes.</li><li>It cannot fix aggregation skew.</li><li>Read isFinalPlan=true.</li></ul></div>
+  <div><h3>Terms</h3><dl class="cr-terms"><dt>AQE</dt><dd>Adaptive Query Execution.</dd><dt>Query stage</dt><dd>A measured part of the plan up to a shuffle or broadcast.</dd><dt>AQEShuffleRead</dt><dd>Node reading coalesced, split or local shuffle partitions.</dd><dt>Advisory size</dt><dd>Target bytes per partition.</dd><dt>Local shuffle reader</dt><dd>Reads shuffle output per map task.</dd></dl></div></div>
+  <h3>Quick reference</h3>
+  <div class="cr-table"><table><thead><tr><th scope="col">Item</th><th scope="col">Value</th><th scope="col">Note</th></tr></thead><tbody>
+  <tr><td><code>spark.sql.adaptive.enabled</code></td><td>true (default)</td><td>AQE on</td></tr><tr><td><code>spark.sql.adaptive.advisoryPartitionSizeInBytes</code></td><td>64MB (default)</td><td>Target partition size</td></tr><tr><td><code>spark.sql.adaptive.coalescePartitions.parallelismFirst</code></td><td>true (default)</td><td>Favour parallelism</td></tr><tr><td><code>spark.sql.adaptive.skewJoin.skewedPartitionFactor</code></td><td>5 (default)</td><td>Skew factor</td></tr><tr><td><code>spark.sql.adaptive.skewJoin.skewedPartitionThresholdInBytes</code></td><td>256MB (default)</td><td>Skew minimum size</td></tr></tbody></table></div>
+</section>
+<section id="references" class="cr-s"><h2 class="display">References</h2>
+  <ul class="cr-reflist"><li><a href="https://spark.apache.org/docs/3.5.0/sql-performance-tuning.html" rel="noopener" target="_blank">Apache Spark 3.5: Performance Tuning, Adaptive Query Execution</a><small>Spark 3.5.0 · Coalescing, join conversion, skew join settings and defaults.</small></li><li><a href="https://spark.apache.org/docs/3.5.0/configuration.html" rel="noopener" target="_blank">Apache Spark 3.5: Configuration (Spark SQL)</a><small>Spark 3.5.0 · Full list of spark.sql.adaptive settings.</small></li><li><a href="https://spark.apache.org/docs/3.5.0/web-ui.html" rel="noopener" target="_blank">Apache Spark 3.5: Web UI (SQL tab)</a><small>Spark 3.5.0 · Where the final adaptive plan and its metrics appear after a query runs.</small></li></ul>
+  <p class="cr-note">Versions: Apache Spark 3.5 (AQE on by default since 3.2). Lab tested with PySpark 3.5.0, Python 3.10 and Java 8 in local mode. Chapter version 1.0, last updated 2026-12-11, technically reviewed 2026-12-11.
+  <a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Adaptive%20Query%20Execution%20and%20Partition%20Sizing%3A%20chapter&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/aqe-partition-sizing/%0AItem%3A%20chapter%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p>
+</section>
+        <nav class="cr-pn" aria-label="Chapter navigation"><a href="courses/data-architecture/advanced-spark-pyspark/data-skew-production-troubleshooting/"><small>Previous available chapter</small>Data Skew and Production Troubleshooting in Spark</a><a class="cr-pn-next" href="courses/data-architecture/advanced-spark-pyspark/memory-management-oom/"><small>Next available chapter</small>Memory Management, Garbage Collection and Out-of-Memory Errors</a></nav>
+      </article>
+    </div>
+  </div>
+</main>
+<footer class="site-footer">
+  <div class="container">
+    <div class="grid">
+      <div>
+        <a class="brand" href="index.html"><span class="brand-name">MiTech<b>Shots</b></span><span class="brand-sub">Study guides</span></a>
+        <p>Free, practical study guides for data engineering, cloud, data science, generative AI and DevOps, with tested code and interview questions.</p>
+      </div>
+      <div><h4>Tracks</h4><ul><li><a href="data-engineering.html">Data Engineering</a></li><li><a href="advanced-data-engineering.html">Advanced Data Engineering</a></li><li><a href="cloud.html">Cloud Platforms</a></li><li><a href="data-science.html">Data Science &amp; ML</a></li><li><a href="gen-ai.html">Generative AI</a></li><li><a href="devops.html">DevOps</a></li><li><a href="interview-prep.html">Interview Prep</a></li></ul></div>
+      <div><h4>Popular guides</h4><ul><li><a href="SQL%20Interview%20Questions%20Reference.html">SQL Interview Questions</a></li><li><a href="Spark%20Databricks%20Reference.html">Spark &amp; Databricks</a></li><li><a href="Delta%20Lake%20Reference.html">Delta Lake</a></li><li><a href="Data%20Architect%20Reference.html">Enterprise Data Architect</a></li><li><a href="Generative%20AI%20Reference.html">Generative AI</a></li><li><a href="Kubernetes%20Reference.html">Kubernetes</a></li></ul></div>
+      <div><h4>Start here</h4><ul><li><a href="SQL%20Interview%20Questions%20Reference.html">SQL interview traps</a></li><li><a href="DE%20Interview%20Questions%20Reference.html">DE interview questions</a></li><li><a href="Data%20Modelling%20Reference.html">Data modelling</a></li><li><a href="dbt%20Reference.html">dbt on Databricks</a></li><li><a href="courses/">Courses</a></li><li><a href="roadmaps/">Learning roadmaps</a></li><li><a href="challenges/">Daily tech challenge</a></li><li><a href="certifications/">Certification preparation</a></li><li><a href="quizzes/">Quiz centre</a></li><li><a href="interview-prep.html#hub">Interview prep by category</a></li><li><a href="questions/sql/">SQL question bank</a></li><li><a href="practice/">Practice: quizzes and calculators</a></li></ul></div>
+    </div>
+    <div class="ft-products"><h4>Our products</h4><p><a href="https://www.miresumebuilder.com/?utm_source=mitechshots&utm_medium=referral&utm_campaign=resume_builder&utm_content=footer" target="_blank" rel="noopener">MiResumeBuilder</a> — Create professional resumes and check ATS compatibility.</p></div>
+    <small><span>© 2026 MiTechShots · <a href="privacy/">Privacy</a></span><span>Built for learners preparing for data and AI roles</span></small>
+  </div>
+</footer>
+<script src="assets/progress.js?v=87b7c9714d" defer></script>
+<script src="assets/site.js?v=87b7c9714d" defer></script>
+</body>
+</html>

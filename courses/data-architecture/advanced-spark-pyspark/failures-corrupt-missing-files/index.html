@@ -1,0 +1,790 @@
+<!doctype html>
+<html lang="en">
+<head>
+<base href="/">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Executor and Driver Failures, Corrupt Records and Missing Files</title>
+<meta name="description" content="Handle what goes wrong in production Spark: malformed records, missing and corrupt files, failing tasks and lost executors, with each setting tested.">
+<meta name="theme-color" content="#f6ede1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=Fraunces:opsz,wght,SOFT@9..144,600..800,0..100&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/site.css?v=87b7c9714d">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23a9471f'/%3E%3Ctext x='16' y='23' font-family='Georgia' font-weight='700' font-size='19' fill='%23f6ede1' text-anchor='middle'%3EM%3C/text%3E%3C/svg%3E">
+<link rel="canonical" href="https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="MiTechShots">
+<meta property="og:title" content="Executor and Driver Failures, Corrupt Records and Missing Files · MiTechShots">
+<meta property="og:description" content="Handle what goes wrong in production Spark: malformed records, missing and corrupt files, failing tasks and lost executors, with each setting tested.">
+<meta property="og:url" content="https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/">
+<meta property="og:locale" content="en_GB">
+<meta property="og:image" content="https://mitechshots.com/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="MiTechShots: data engineering, cloud and AI study guides and interview practice">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Executor and Driver Failures, Corrupt Records and Missing Files · MiTechShots">
+<meta name="twitter:description" content="Handle what goes wrong in production Spark: malformed records, missing and corrupt files, failing tasks and lost executors, with each setting tested.">
+<meta name="twitter:image" content="https://mitechshots.com/assets/og-image.png">
+<meta name="twitter:image:alt" content="MiTechShots: data engineering, cloud and AI study guides and interview practice">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Executor and Driver Failures, Corrupt Records and Missing Files", "description": "Handle what goes wrong in production Spark: malformed records, missing and corrupt files, failing tasks and lost executors, with each setting tested.", "url": "https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/", "mainEntityOfPage": "https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/", "inLanguage": "en", "datePublished": "2026-12-11", "dateModified": "2026-12-11", "proficiencyLevel": "Advanced", "author": {"@type": "Organization", "name": "MiTechShots", "url": "https://mitechshots.com/"}, "publisher": {"@type": "Organization", "name": "MiTechShots", "url": "https://mitechshots.com/"}, "isPartOf": {"@type": "Course", "name": "Data Architecture, Advanced Data Engineering & Agentic AI Masterclass", "url": "https://mitechshots.com/courses/data-architecture/"}}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://mitechshots.com/"}, {"@type": "ListItem", "position": 2, "name": "Courses", "item": "https://mitechshots.com/courses/"}, {"@type": "ListItem", "position": 3, "name": "Data Architecture Masterclass", "item": "https://mitechshots.com/courses/data-architecture/"}, {"@type": "ListItem", "position": 4, "name": "Advanced Apache Spark and PySpark", "item": "https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/"}, {"@type": "ListItem", "position": 5, "name": "Executor and Driver Failures, Corrupt Records and Missing Files", "item": "https://mitechshots.com/courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/"}]}</script>
+<meta name="robots" content="noindex">
+<script>window.goatcounter = { endpoint: "https://mitechshots.goatcounter.com/count" };</script>
+<script async src="https://gc.zgo.at/count.js"></script>
+<script>window.MT_AUTH = {"key": "pk_test_aHVtb3JvdXMtamVubmV0LTI5MTEuY2xlcmsuYWNjb3VudHMuZGV2JA", "free": 0};</script><script src="assets/auth.js?v=87b7c9714d" defer></script>
+</head>
+<body data-track="de" class="cr-page" data-chapter="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/" data-title="Executor and Driver Failures, Corrupt Records and Missing Files">
+<a class="skip" href="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#main">Skip to content</a>
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="index.html" aria-label="MiTechShots home"><span class="brand-name">MiTech<b>Shots</b></span><span class="brand-sub">Study guides</span></a>
+    <nav class="mn" id="site-nav" aria-label="Main"><ul class="mn-list"><li class="mn-item" data-sec="learn"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-learn">Learn<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-learn"><ul><li><a href="data-engineering.html">Data Engineering<small>Pipelines, Spark, streaming, lakehouses and warehouses</small></a></li><li><a href="advanced-data-engineering.html">Advanced Data Engineering<small>A complete programme: SQL to GenAI, with tested examples</small></a></li><li><a href="cloud.html">Cloud Platforms<small>AWS and Azure services for data teams</small></a></li><li><a href="data-science.html">Data Science &amp; ML<small>Python, machine learning and deep learning</small></a></li><li><a href="gen-ai.html">Generative AI<small>LLMs, prompting, RAG and AI engineering</small></a></li><li><a href="devops.html">DevOps<small>Git, CI/CD, containers and Kubernetes</small></a></li></ul><a class="mn-all" href="index.html#tracks">All learning tracks <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="courses"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-courses">Courses<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-courses"><ul><li><a href="courses/data-architecture/">Data Architecture, Advanced DE and Agentic AI Masterclass<small>Learn to engineer, think like an architect, build with AI</small></a></li><li><a href="courses/data-architecture/learning-paths/">Learning paths<small>Five role-based paths and a diagnostic</small></a></li><li><a href="courses/data-architecture/practice/">Course practice questions<small>Filter by level, format and topic</small></a></li><li><a href="courses/data-architecture/projects/">Capstone projects<small>Six end-to-end projects</small></a></li><li><a href="courses/data-architecture/progress/">My course progress<small>Saved in this browser</small></a></li></ul><a class="mn-all" href="courses/">All courses <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="roadmaps"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-roadmaps">Roadmaps<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-roadmaps"><ul><li><a href="roadmaps/data-engineer/">Data Engineer</a></li><li><a href="roadmaps/senior-data-engineer/">Senior Data Engineer</a></li><li><a href="roadmaps/lead-data-engineer/">Lead Data Engineer</a></li><li><a href="roadmaps/data-architect/">Data Architect</a></li><li><a href="roadmaps/data-engineering-manager/">Data Engineering Manager</a></li><li><a href="roadmaps/cloud-data-engineer/">Cloud Data Engineer</a></li><li><a href="roadmaps/generative-ai-engineer/">Generative AI Engineer</a></li></ul><a class="mn-all" href="roadmaps/">All 12 roadmaps <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="practice"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-practice">Practice<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-practice"><ul><li><a href="practice/sql-exercises/">SQL playground<small>Write real SQL in the browser, checked against expected results</small></a></li><li><a href="practice/python/exercises/">Python exercises<small>Write functions, run them in the browser against test cases</small></a></li><li><a href="challenges/#archive">Production challenges<small>Debug and design problems from real pipelines</small></a></li><li><a href="challenges/">Daily tech challenge<small>A new problem every day, the same for everyone</small></a></li><li><a href="practice/spark-cluster-sizing/">Spark cluster calculator<small>Size executors and workers from data volume</small></a></li></ul><a class="mn-all" href="practice/">All practice <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="quizzes"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-quizzes">Quizzes<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-quizzes"><ul><li><a href="quizzes/sql/">SQL</a></li><li><a href="quizzes/python/">Python</a></li><li><a href="quizzes/pyspark/">PySpark</a></li><li><a href="quizzes/databricks/">Databricks</a></li><li><a href="quizzes/aws/">AWS</a></li><li><a href="quizzes/kafka/">Kafka</a></li><li><a href="quizzes/airflow/">Airflow</a></li><li><a href="quizzes/data-architecture/">Data architecture</a></li><li><a href="quizzes/generative-ai/">Generative AI</a></li><li><a href="quizzes/mixed/">Mixed technical quiz</a></li></ul><a class="mn-all" href="quizzes/">Quiz centre <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="certifications"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-certifications">Certifications<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-certifications"><ul><li><a href="certifications/aws-solutions-architect-associate/">AWS Solutions Architect Associate<small>SAA-C03</small></a></li><li><a href="certifications/aws-solutions-architect-professional/">AWS Solutions Architect Professional<small>SAP-C03</small></a></li><li><a href="certifications/databricks-data-engineer-associate/">Databricks Data Engineer Associate</a></li><li><a href="certifications/databricks-data-engineer-professional/">Databricks Data Engineer Professional</a></li></ul><a class="mn-all" href="certifications/">Certification centre <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="interview"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-interview">Interview Prep<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-interview"><ul><li><a href="interview-prep.html#technology">By technology</a></li><li><a href="interview-prep.html#roles">By role</a></li><li><a href="interview-prep.html#scenarios">Scenario-based questions</a></li><li><a href="interview-prep.html#troubleshooting">Production troubleshooting</a></li><li><a href="interview-prep.html#design">Architecture and system design</a></li><li><a href="interview-prep.html#mock">Mock interviews</a></li></ul><a class="mn-all" href="interview-prep.html">Interview prep home <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item mn-mob" data-sec="me"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-me">My learning<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-me"><ul><li><a href="my-learning.html">My dashboard</a></li><li><a href="my-learning.html#progress">My learning progress</a></li><li><a href="my-learning.html#bookmarks">My bookmarks</a></li><li><a href="my-learning.html#quizzes">My quiz results</a></li><li><a href="my-learning.html#certifications">My certifications</a></li></ul></div></li></ul></nav>
+    <a class="mn-search" href="index.html#search" aria-label="Search the site" title="Search"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></a><div class="mn-item mn-prof"><button type="button" class="mn-top my-link" aria-expanded="false" aria-controls="mn-profile" aria-label="My learning menu"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/><path d="M9 7h6"/></svg><span>My learning</span><svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-right" id="mn-profile"><ul><li><a href="my-learning.html">My dashboard</a></li><li><a href="my-learning.html#progress">My learning progress</a></li><li><a href="my-learning.html#bookmarks">My bookmarks</a></li><li><a href="my-learning.html#quizzes">My quiz results</a></li><li><a href="my-learning.html#certifications">My certifications</a></li></ul><p class="mn-note">Saved in this browser. Sign in is optional.</p></div></div><button type="button" class="menu-btn mn-burger" aria-expanded="false" aria-controls="site-nav" aria-label="Menu"><svg class="icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+    <div id="mt-user"></div>
+  </div>
+</header>
+
+<main id="main" class="cr cr-chapter">
+  <div class="container">
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="index.html">Home</a><span aria-hidden="true">/</span><a href="courses/">Courses</a><span aria-hidden="true">/</span><a href="courses/data-architecture/">Data Architecture Masterclass</a><span aria-hidden="true">/</span><a href="courses/data-architecture/advanced-spark-pyspark/">Module 2</a></nav>
+    <div class="cr-layout">
+      <aside class="cr-toc" aria-label="On this page"><p class="cr-toc-h">On this page</p><ol><li><a href="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#overview">Overview</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#concepts">Concepts</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#diagrams">Diagrams</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#lab">Hands-on lab</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#scenarios">Scenarios</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#practice">Practice questions</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#mistakes">Common mistakes</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#decision">Decision guide</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#assessment">Assessment</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#revision">Revision notes</a></li><li><a href="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#references">References</a></li></ol></aside>
+      <article class="cr-art">
+        <span class="kicker">Module 2 · Advanced Apache Spark and PySpark</span>
+        <h1 class="display cr-h1">Executor and Driver Failures, Corrupt Records and Missing Files</h1>
+        <p class="cr-meta"><span class="cr-lv cr-lv-A">Advanced</span><span>About 15 min read</span><span>Lab about 45 min</span>
+        <span>3 scenarios</span><span>15 questions</span><span>Updated 2026-12-11</span></p>
+        <p class="cr-banner" role="note"><strong>In technical review.</strong> This chapter is complete and being reviewed before publication. It is not listed in search engines yet.</p>
+        <div class="cr-actions"><button type="button" class="cr-b" id="cr-complete" aria-pressed="false">Mark chapter complete</button>
+        <button type="button" class="cr-b" id="cr-bookmark" aria-pressed="false">Bookmark chapter</button>
+        <a class="cr-b" href="courses/data-architecture/progress/">My progress</a></div>
+        
+<section id="overview" class="cr-s"><h2 class="display">Overview</h2>
+  <p>Production input is never perfect: a producer writes a truncated line, a file is replaced while a job reads its folder, an upload leaves a corrupt object, an executor's node disappears. Spark has settings for each case, and most of them trade correctness for availability: skipping a file makes the job succeed with less data.</p><p>This chapter reproduces each failure, shows the default behaviour and the setting that changes it, and argues for which to use. The guiding rule: never let data disappear silently.</p>
+  <div class="cr-cols">
+    <div><h3>You will be able to</h3><ul class="cr-list"><li>Choose a read mode for malformed records and quarantine bad lines.</li><li>Explain how column pruning changes what DROPMALFORMED drops.</li><li>Decide when ignoreMissingFiles and ignoreCorruptFiles are acceptable.</li><li>Describe how Spark retries tasks, stages and executors, and what it cannot recover.</li><li>Design pipelines that fail loudly or degrade deliberately.</li></ul></div>
+    <div><h3>Prerequisites</h3><ul class="cr-list"><li>Execution lifecycle: jobs, stages, tasks (earlier chapter).</li></ul>
+         <h3>Useful for</h3><p>Senior Data Engineer, Data Platform Engineer, Data Quality Engineer</p>
+         <h3>What you take away</h3><ul class="cr-list"><li>Measured behaviour of three read modes, two file-skipping settings and task retries.</li><li>A quarantine pattern for malformed records.</li><li>A failure-handling policy.</li></ul></div>
+  </div>
+</section><section id="concepts" class="cr-s"><h2 class="display">Concepts</h2><p class="cr-note">Four depths: read as far as you need, or jump to your level.</p><div class="cr-depth" id="concepts-simple"><h3>Simple explanation</h3>
+<p><strong>Read modes</strong> for JSON and CSV decide what happens to a malformed record:</p>
+<ul>
+<li><code>PERMISSIVE</code> (default): keep the row, set unparseable fields to null, and put the raw text in a corrupt
+record column (named <code>_corrupt_record</code> by default) if the schema includes it.</li>
+<li><code>DROPMALFORMED</code>: drop malformed rows.</li>
+<li><code>FAILFAST</code>: fail the job on the first malformed record.</li>
+</ul>
+<p><strong>File problems:</strong> <code>spark.sql.files.ignoreMissingFiles</code> skips files that disappear between
+listing and reading; <code>spark.sql.files.ignoreCorruptFiles</code> skips files that cannot be read. Both are off by
+default, so the job fails.</p>
+<p><strong>Retries:</strong> a failed task is retried, up to <code>spark.task.maxFailures</code> attempts (4 by
+default on a cluster) before the job fails.</p></div><div class="cr-depth" id="concepts-intermediate"><h3>Intermediate</h3>
+<p><strong>Measured in the lab</strong> (4 good JSON lines, 1 truncated, 1 with text where a number is expected):</p>
+<ul>
+<li>PERMISSIVE: 6 rows; 4 good, 2 with the raw line in <code>_corrupt_record</code>, ready to quarantine.</li>
+<li>DROPMALFORMED: <code>count()</code> returns 5, but collecting the rows returns 4. <code>count()</code> needs no
+columns, so Spark does not parse the fields and only the line that is not JSON at all is dropped. The result of
+DROPMALFORMED depends on which columns the query reads.</li>
+<li>FAILFAST: the job fails with "Malformed records are detected in record parsing".</li>
+<li>A Parquet file deleted after the DataFrame was created: the job fails with FileNotFoundException;
+with ignoreMissingFiles, it returns 300 of 400 rows, silently.</li>
+<li>A corrupt file among 4 good ones: the job fails ("is not a Parquet file"); with ignoreCorruptFiles, 400 rows.</li>
+<li>A task that fails on its first attempt: with 2 attempts allowed the job succeeds (1 failed attempt recorded);
+with 1 it fails.</li>
+</ul></div><div class="cr-depth" id="concepts-advanced"><h3>Advanced</h3>
+<p><strong>Recovery layers:</strong></p>
+<ul>
+<li><strong>Task:</strong> retried on any executor up to maxFailures. Good for transient errors; deterministic errors
+(bad data in a UDF) fail every attempt and only waste time.</li>
+<li><strong>Stage:</strong> if shuffle output is lost (an executor died), Spark reruns the map tasks that produced it
+(<code>FetchFailed</code>), up to <code>spark.stage.maxConsecutiveAttempts</code>.</li>
+<li><strong>Executor:</strong> lost executors are replaced by the cluster manager; repeated failures on one node can
+exclude it (<code>spark.excludeOnFailure.enabled</code>). An external shuffle service or decommissioning keeps
+shuffle files available when executors go.</li>
+<li><strong>Driver:</strong> a driver failure ends the application. Recovery is the orchestrator's job: rerun, and
+design outputs so reruns are safe.</li>
+</ul>
+<p><strong>Retries and side effects.</strong> Retried and speculative tasks run code again. Writes through Spark's
+committers are safe; side effects inside tasks (calling APIs, writing to external systems from a UDF or
+<code>foreachPartition</code>) can happen more than once and must be idempotent.</p>
+<p><strong>Missing versus late files.</strong> Files disappearing mid-read usually means someone overwrote a folder
+another job was reading. Table formats with snapshot isolation (Delta Lake, Iceberg, Hudi) prevent this: readers
+see a consistent version while writers commit new files.</p></div><div class="cr-depth" id="concepts-architect"><h3>Architect perspective</h3>
+<p><strong>Failure-handling policy:</strong></p>
+<ul>
+<li>Use PERMISSIVE with an explicit schema and a corrupt record column; write bad rows to a quarantine table with
+the source file and load time; count them; fail the run if the bad-row share exceeds a threshold.</li>
+<li>Avoid DROPMALFORMED in pipelines: its result depends on the query, and dropped rows leave no trace.</li>
+<li>Use FAILFAST where any malformed record means an upstream contract is broken.</li>
+<li>Leave ignoreMissingFiles and ignoreCorruptFiles off for curated data. If you must enable them (for example on a
+raw landing zone with known bad uploads), compare row counts with the source manifest and alert on gaps.</li>
+<li>Make every write idempotent (overwrite a partition, or merge by key) so orchestrator reruns are safe.</li>
+</ul>
+<p>Reliability is not "the job succeeded"; it is "the job produced the right data, or told us it could not".</p></div></section><section id="diagrams" class="cr-s"><h2 class="display">Diagrams</h2><figure class="cr-fig" id="diagram-read-modes"><div class="cr-svg"><svg viewBox="0 0 640 200" role="img" aria-labelledby="rm-t rm-d" class="dg">
+<title id="rm-t">Read modes</title>
+<desc id="rm-d">PERMISSIVE: 6 rows, 2 with corrupt record text for quarantine. DROPMALFORMED: count returns 5, collected rows 4. FAILFAST: the job fails.</desc>
+<rect class="dg-box" x="20" y="70" width="130" height="60" rx="4"/><text class="dg-txt" x="30" y="94">orders.json</text><text class="dg-mut" x="30" y="114">4 good, 2 bad</text>
+<rect class="dg-acc" x="230" y="20" width="390" height="44" rx="4"/><text class="dg-txt" x="240" y="40">PERMISSIVE: 6 rows</text><text class="dg-mut" x="240" y="56">2 with _corrupt_record: quarantine them</text>
+<rect class="dg-warn" x="230" y="78" width="390" height="44" rx="4"/><text class="dg-txt" x="240" y="98">DROPMALFORMED: count() 5, rows collected 4</text><text class="dg-mut" x="240" y="114">result depends on columns read; drops leave no trace</text>
+<rect class="dg-box" x="230" y="136" width="390" height="44" rx="4"/><text class="dg-txt" x="240" y="156">FAILFAST: job fails</text><text class="dg-mut" x="240" y="172">for broken upstream contracts</text>
+<g class="dg-line"><line x1="150" y1="100" x2="230" y2="42"/><line x1="150" y1="100" x2="230" y2="100"/><line x1="150" y1="100" x2="230" y2="158"/></g>
+</svg></div><figcaption><strong>Read modes on the same file.</strong> From the lab: 4 good lines and 2 malformed. DROPMALFORMED&#x27;s count depends on the columns parsed.</figcaption></figure><figure class="cr-fig" id="diagram-recovery-layers"><div class="cr-svg"><svg viewBox="0 0 640 200" role="img" aria-labelledby="rl-t rl-d" class="dg">
+<title id="rl-t">Spark recovery layers</title>
+<desc id="rl-d">Task failure: retry up to maxFailures. Lost shuffle output: rerun the map stage. Lost executor: replaced by the cluster manager, nodes excluded after repeated failures. Driver failure: application ends, orchestrator reruns with idempotent writes.</desc>
+<g class="dg-acc"><rect x="20" y="20" width="600" height="34" rx="4"/><rect x="20" y="62" width="600" height="34" rx="4"/><rect x="20" y="104" width="600" height="34" rx="4"/></g>
+<rect class="dg-warn" x="20" y="146" width="600" height="34" rx="4"/>
+<g class="dg-txt"><text x="30" y="42">task fails</text><text x="30" y="84">shuffle output lost</text><text x="30" y="126">executor lost</text><text x="30" y="168">driver fails</text></g>
+<g class="dg-mut"><text x="220" y="42">retry up to spark.task.maxFailures</text><text x="220" y="84">FetchFailed: rerun the map tasks</text><text x="220" y="126">replace; exclude repeatedly failing nodes</text><text x="220" y="168">application ends: orchestrator reruns, idempotent writes</text></g>
+</svg></div><figcaption><strong>Recovery layers.</strong> Spark recovers tasks, stages and executors; the driver needs the orchestrator.</figcaption></figure><figure class="cr-fig" id="diagram-quarantine"><div class="cr-svg"><svg viewBox="0 0 640 170" role="img" aria-labelledby="q-t q-d" class="dg">
+<title id="q-t">Quarantine flow</title>
+<desc id="q-d">Read in PERMISSIVE mode with a corrupt record column. Good rows go to the curated table. Bad rows go to a quarantine table with source file and load time. If the bad share exceeds a threshold, fail the run.</desc>
+<rect class="dg-box" x="20" y="60" width="150" height="50" rx="4"/><text class="dg-txt" x="30" y="82">PERMISSIVE read</text><text class="dg-mut" x="30" y="100">+ _corrupt_record</text>
+<rect class="dg-acc" x="240" y="20" width="160" height="44" rx="4"/><text class="dg-txt" x="250" y="46">curated table</text>
+<rect class="dg-warn" x="240" y="104" width="160" height="44" rx="4"/><text class="dg-txt" x="250" y="124">quarantine table</text><text class="dg-mut" x="250" y="140">file, load time</text>
+<rect class="dg-box" x="460" y="104" width="160" height="44" rx="4"/><text class="dg-txt" x="470" y="124">bad share above</text><text class="dg-txt" x="470" y="140">threshold: fail</text>
+<g class="dg-line"><line x1="170" y1="85" x2="240" y2="42"/><line x1="170" y1="85" x2="240" y2="126"/><line x1="400" y1="126" x2="460" y2="126"/></g>
+</svg></div><figcaption><strong>A quarantine pattern.</strong> Bad records are kept, counted and checked against a threshold, never silently dropped.</figcaption></figure></section>
+<section id="lab" class="cr-s"><h2 class="display">Hands-on lab</h2>
+  <p class="cr-lab-meta"><span>About 45 minutes</span><span>Apache Spark 3.5. Lab tested with PySpark 3.5.0, Python 3.10 and Java 8 in local mode.</span></p>
+  <p><strong>Goal:</strong> Reproduce malformed records, missing files, corrupt files and failing tasks, and compare default behaviour with the setting that handles each.</p>
+  <h3>Setup</h3><p>Python 3.9 or later, <code>pip install pyspark==3.5.0</code>, Java 8, 11 or 17. Local mode, about a minute. The retry experiment starts Spark with <code>local[4,2]</code> and <code>local[4,1]</code>: the second number is the task failure limit in local mode.</p>
+  <h3>Steps</h3><ol class="cr-list"><li><strong>Read <code>read_modes</code>.</strong> Predict the rows for each mode.</li><li><strong>Read <code>missing_files</code> and <code>corrupt_files</code>.</strong> Note when files are listed and when they are read.</li><li><strong>Read <code>flaky</code>.</strong> It fails only on the first attempt of one partition.</li><li><strong>Run it.</strong> <code>python failures_lab.py</code>.</li><li><strong>Explain</strong> the DROPMALFORMED count of 5 and the 300-row result. Then run the tests.</li></ol>
+  <h3>Code</h3>
+  <p class="cr-note">Labels: <strong>Tested</strong> code is run by the course test suite and the output shown is the
+  recorded output; <strong>Illustrative</strong> code shows a pattern to adapt.</p>
+  <figure class="cr-codefig"><figcaption class="cr-code-h"><span>failures_lab.py</span><span class="cr-file">failures_lab.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Failures lab: bad input and failing tasks, each with and without the setting that handles it.
+
+  1. JSON with malformed lines read in PERMISSIVE, DROPMALFORMED and FAILFAST modes, keeping bad lines in
+     a _corrupt_record column so they can be quarantined.
+  2. A file deleted between planning and execution: fails by default; skipped with ignoreMissingFiles.
+  3. A corrupt Parquet file: fails by default; skipped with ignoreCorruptFiles.
+  4. A task that fails on its first attempt: the job succeeds with task retries (local[4,2]) and fails
+     without them (local[4,1]).
+
+Run:  python failures_lab.py
+Tested with: Python 3.10, PySpark 3.5.0, Java 8.
+&quot;&quot;&quot;
+import glob
+import os
+import shutil
+import tempfile
+
+from pyspark import TaskContext
+from pyspark.sql import functions as F
+
+from spark_metrics import spark_session
+
+GOOD_LINES = [
+    &#x27;{&quot;order_id&quot;: 1, &quot;amount&quot;: 10.5, &quot;country&quot;: &quot;GB&quot;}&#x27;,
+    &#x27;{&quot;order_id&quot;: 2, &quot;amount&quot;: 7.25, &quot;country&quot;: &quot;FR&quot;}&#x27;,
+    &#x27;{&quot;order_id&quot;: 3, &quot;amount&quot;: 99.0, &quot;country&quot;: &quot;GB&quot;}&#x27;,
+    &#x27;{&quot;order_id&quot;: 5, &quot;amount&quot;: 3.0, &quot;country&quot;: &quot;DE&quot;}&#x27;,
+]
+BAD_LINES = [
+    &#x27;{&quot;order_id&quot;: 4, &quot;amount&quot;: 12.0, &quot;country&quot;: &quot;GB&quot;&#x27;,          # truncated
+    &#x27;{&quot;order_id&quot;: &quot;six&quot;, &quot;amount&quot;: 1.0, &quot;country&quot;: &quot;IE&quot;}&#x27;,        # wrong type for the schema
+]
+SCHEMA = &quot;order_id INT, amount DOUBLE, country STRING, _corrupt_record STRING&quot;
+
+
+def short_error(e: Exception) -&gt; str:
+    &quot;&quot;&quot;The first meaningful phrase of a Spark error, stable across runs.&quot;&quot;&quot;
+    text = str(e)
+    for key in (&quot;Malformed records are detected in record parsing&quot;, &quot;FileNotFoundException&quot;,
+                &quot;FAILED_READ_FILE&quot;, &quot;Could not read footer&quot;, &quot;is not a Parquet file&quot;,
+                &quot;Task failed on its first attempt&quot;, &quot;Job aborted due to stage failure&quot;):
+        if key in text:
+            return key
+    return text.splitlines()[0][:80]
+
+
+def read_modes(spark, root) -&gt; dict:
+    path = os.path.join(root, &quot;orders.json&quot;)
+    with open(path, &quot;w&quot;, encoding=&quot;utf-8&quot;) as f:
+        f.write(&quot;\n&quot;.join(GOOD_LINES[:3] + BAD_LINES + GOOD_LINES[3:]) + &quot;\n&quot;)
+    out = {}
+    permissive = spark.read.schema(SCHEMA).option(&quot;mode&quot;, &quot;PERMISSIVE&quot;).json(path).cache()
+    good = permissive.filter(F.col(&quot;_corrupt_record&quot;).isNull())
+    bad = permissive.filter(F.col(&quot;_corrupt_record&quot;).isNotNull())
+    out[&#x27;PERMISSIVE&#x27;] = {&#x27;rows&#x27;: permissive.count(), &#x27;good&#x27;: good.count(), &#x27;quarantined&#x27;: bad.count(),
+                         &#x27;quarantined_text&#x27;: [r._corrupt_record[:22] for r in bad.orderBy(&quot;_corrupt_record&quot;).collect()]}
+    dropped = spark.read.schema(SCHEMA.replace(&quot;, _corrupt_record STRING&quot;, &quot;&quot;)).option(&quot;mode&quot;, &quot;DROPMALFORMED&quot;)         .json(path)
+    # count() needs no columns, so fields are not parsed and only lines that are not JSON at all are dropped;
+    # collecting the rows parses every field and drops the wrong-type line too.
+    out[&#x27;DROPMALFORMED&#x27;] = {&#x27;count&#x27;: dropped.count(), &#x27;collected&#x27;: len(dropped.collect())}
+    try:
+        spark.read.schema(SCHEMA.replace(&quot;, _corrupt_record STRING&quot;, &quot;&quot;)).option(&quot;mode&quot;, &quot;FAILFAST&quot;).json(path).count()
+        out[&#x27;FAILFAST&#x27;] = {&#x27;result&#x27;: &#x27;succeeded&#x27;}
+    except Exception as e:
+        out[&#x27;FAILFAST&#x27;] = {&#x27;result&#x27;: &#x27;failed: &#x27; + short_error(e)}
+    permissive.unpersist()
+    return out
+
+
+def write_parts(spark, folder, parts=4):
+    spark.range(0, 400, numPartitions=parts).write.parquet(folder)
+    return sorted(glob.glob(os.path.join(folder, &quot;part-*.parquet&quot;)))
+
+
+def count_or_error(df) -&gt; str:
+    try:
+        return f&quot;{df.count():,} rows&quot;
+    except Exception as e:
+        return &quot;failed: &quot; + short_error(e)
+
+
+def missing_files(spark, root) -&gt; dict:
+    folder = os.path.join(root, &quot;missing&quot;)
+    files = write_parts(spark, folder)
+    out = {}
+    for ignore in (&quot;false&quot;, &quot;true&quot;):
+        spark.conf.set(&quot;spark.sql.files.ignoreMissingFiles&quot;, ignore)
+        df = spark.read.parquet(folder)                    # files are listed now ...
+        if ignore == &quot;false&quot;:
+            os.remove(files[0])                            # ... and one disappears before the job runs
+        out[ignore] = count_or_error(df)
+    spark.conf.set(&quot;spark.sql.files.ignoreMissingFiles&quot;, &quot;false&quot;)
+    return out
+
+
+def corrupt_files(spark, root) -&gt; dict:
+    folder = os.path.join(root, &quot;corrupt&quot;)
+    write_parts(spark, folder)
+    with open(os.path.join(folder, &quot;part-99999-broken.parquet&quot;), &quot;wb&quot;) as f:
+        f.write(b&quot;this is not parquet data&quot; * 10)
+    out = {}
+    for ignore in (&quot;false&quot;, &quot;true&quot;):
+        spark.conf.set(&quot;spark.sql.files.ignoreCorruptFiles&quot;, ignore)
+        # give a schema so the corrupt file is met while reading data, not while inferring the schema
+        out[ignore] = count_or_error(spark.read.schema(&quot;id BIGINT&quot;).parquet(folder))
+    spark.conf.set(&quot;spark.sql.files.ignoreCorruptFiles&quot;, &quot;false&quot;)
+    return out
+
+
+def flaky(x):
+    ctx = TaskContext.get()
+    if ctx.partitionId() == 3 and ctx.attemptNumber() == 0:
+        raise RuntimeError(&quot;Task failed on its first attempt&quot;)
+    return x
+
+
+def retries(max_failures: int) -&gt; dict:
+    spark = spark_session(f&quot;spark-failures-retry-{max_failures}&quot;, spark__master=f&quot;local[4,{max_failures}]&quot;)
+    sc = spark.sparkContext
+    sc.setJobGroup(&quot;flaky&quot;, &quot;flaky&quot;)
+    try:
+        try:
+            total = sc.parallelize(range(100), 8).map(flaky).sum()
+            result = f&quot;succeeded, sum {total:,}&quot;
+        except Exception as e:
+            result = &quot;failed: &quot; + short_error(e)
+        failed = sum(sc.statusTracker().getStageInfo(s).numFailedTasks
+                     for j in sc.statusTracker().getJobIdsForGroup(&quot;flaky&quot;)
+                     for s in sc.statusTracker().getJobInfo(j).stageIds
+                     if sc.statusTracker().getStageInfo(s))
+        return {&#x27;result&#x27;: result, &#x27;failed_attempts&#x27;: failed}
+    finally:
+        spark.stop()
+
+
+def experiments(root) -&gt; dict:
+    spark = spark_session(&quot;spark-failures&quot;)
+    try:
+        out = {&#x27;modes&#x27;: read_modes(spark, root), &#x27;missing&#x27;: missing_files(spark, root),
+               &#x27;corrupt&#x27;: corrupt_files(spark, root)}
+    finally:
+        spark.stop()
+    out[&#x27;retries&#x27;] = {n: retries(n) for n in (2, 1)}
+    return out
+
+
+def main():
+    root = tempfile.mkdtemp(prefix=&quot;failures_lab_&quot;)
+    try:
+        r = experiments(root)
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+    m = r[&#x27;modes&#x27;]
+    print(f&quot;1. orders.json: {len(GOOD_LINES)} good lines, {len(BAD_LINES)} malformed (truncated; wrong type)&quot;)
+    p = m[&#x27;PERMISSIVE&#x27;]
+    print(f&quot;   PERMISSIVE    : {p[&#x27;rows&#x27;]} rows, {p[&#x27;good&#x27;]} good, {p[&#x27;quarantined&#x27;]} kept in _corrupt_record:&quot;)
+    for text in p[&#x27;quarantined_text&#x27;]:
+        print(f&quot;                   {text}...&quot;)
+    d = m[&#x27;DROPMALFORMED&#x27;]
+    print(f&quot;   DROPMALFORMED : count() {d[&#x27;count&#x27;]}, rows collected {d[&#x27;collected&#x27;]}&quot;)
+    print(f&quot;   FAILFAST      : {m[&#x27;FAILFAST&#x27;][&#x27;result&#x27;]}&quot;)
+    print(&quot;\n2. One of 4 Parquet files deleted after the DataFrame was created (400 rows written)&quot;)
+    print(f&quot;   ignoreMissingFiles=false: {r[&#x27;missing&#x27;][&#x27;false&#x27;]}&quot;)
+    print(f&quot;   ignoreMissingFiles=true : {r[&#x27;missing&#x27;][&#x27;true&#x27;]}&quot;)
+    print(&quot;\n3. 4 good Parquet files (400 rows) plus one corrupt file&quot;)
+    print(f&quot;   ignoreCorruptFiles=false: {r[&#x27;corrupt&#x27;][&#x27;false&#x27;]}&quot;)
+    print(f&quot;   ignoreCorruptFiles=true : {r[&#x27;corrupt&#x27;][&#x27;true&#x27;]}&quot;)
+    print(&quot;\n4. Partition 3 fails on its first attempt&quot;)
+    for n, d in r[&#x27;retries&#x27;].items():
+        print(f&quot;   local[4,{n}] (task maxFailures {n}): {d[&#x27;result&#x27;]}; failed task attempts {d[&#x27;failed_attempts&#x27;]}&quot;)
+
+
+if __name__ == &#x27;__main__&#x27;:
+    main()</code></pre></div><div class="cr-out"><div class="cr-code-h"><span>Recorded output</span></div><pre><code>1. orders.json: 4 good lines, 2 malformed (truncated; wrong type)
+   PERMISSIVE    : 6 rows, 4 good, 2 kept in _corrupt_record:
+                   {&quot;order_id&quot;: &quot;six&quot;, &quot;a...
+                   {&quot;order_id&quot;: 4, &quot;amoun...
+   DROPMALFORMED : count() 5, rows collected 4
+   FAILFAST      : failed: Malformed records are detected in record parsing
+
+2. One of 4 Parquet files deleted after the DataFrame was created (400 rows written)
+   ignoreMissingFiles=false: failed: FileNotFoundException
+   ignoreMissingFiles=true : 300 rows
+
+3. 4 good Parquet files (400 rows) plus one corrupt file
+   ignoreCorruptFiles=false: failed: is not a Parquet file
+   ignoreCorruptFiles=true : 400 rows
+
+4. Partition 3 fails on its first attempt
+   local[4,2] (task maxFailures 2): succeeded, sum 4,950; failed task attempts 1
+   local[4,1] (task maxFailures 1): failed: Task failed on its first attempt; failed task attempts 1</code></pre></div></figure><figure class="cr-codefig"><figcaption class="cr-code-h"><span>spark_metrics.py</span><span class="cr-file">spark_metrics.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Small helpers shared by the Spark labs: a deterministic local session, and the metrics Spark records on
+each node of an executed physical plan (rows, shuffle records, files read). Timing and memory metrics vary
+from run to run and are deliberately left out.
+
+Tested with: Python 3.10, PySpark 3.5.0, Java 8.
+&quot;&quot;&quot;
+import os
+import sys
+
+from pyspark.sql import DataFrame, SparkSession
+
+# Python UDF workers must use the same Python version as the driver.
+os.environ[&quot;PYSPARK_PYTHON&quot;] = sys.executable
+
+VARIABLE = (&#x27;time&#x27;, &#x27;memory&#x27;, &#x27;peak&#x27;, &#x27;probe&#x27;, &#x27;bytes&#x27;, &#x27;size&#x27;, &#x27;blocks&#x27;)
+# Kept although their names match VARIABLE: deterministic for a given plan and configuration.
+KEEP = (&#x27;dataSize&#x27;, &#x27;localBlocksFetched&#x27;, &#x27;spillSize&#x27;)
+
+
+def spark_session(app: str, shuffle_partitions: int = 16, **conf: str) -&gt; SparkSession:
+    &quot;&quot;&quot;local[4], UI and progress bar off, AQE and automatic broadcast off unless conf turns them on.&quot;&quot;&quot;
+    builder = (SparkSession.builder.master(&quot;local[4]&quot;).appName(app)
+               .config(&quot;spark.ui.enabled&quot;, &quot;false&quot;)
+               .config(&quot;spark.ui.showConsoleProgress&quot;, &quot;false&quot;)
+               .config(&quot;spark.sql.shuffle.partitions&quot;, str(shuffle_partitions))
+               .config(&quot;spark.sql.adaptive.enabled&quot;, &quot;false&quot;)
+               .config(&quot;spark.sql.autoBroadcastJoinThreshold&quot;, &quot;-1&quot;))
+    for key, value in conf.items():
+        builder = builder.config(key.replace(&#x27;__&#x27;, &#x27;.&#x27;), value)
+    spark = builder.getOrCreate()
+    spark.sparkContext.setLogLevel(&quot;ERROR&quot;)
+    return spark
+
+
+def executed_metrics(df: DataFrame, run: bool = True) -&gt; list:
+    &quot;&quot;&quot;Run df (unless run=False) and return [(node name, {metric: value})] for every executed plan node,
+    keeping only deterministic metrics (counts of rows, records, files, partitions).&quot;&quot;&quot;
+    if run:
+        # Execute the physical plan inside the JVM: the plan&#x27;s metrics are recorded without moving rows
+        # to Python (df.collect() would give the same metrics, much more slowly for large results).
+        df._jdf.queryExecution().toRdd().count()
+    nodes = []
+
+    def walk(plan):
+        values, it = {}, plan.metrics().iterator()
+        while it.hasNext():
+            kv = it.next()
+            name = kv._1()
+            if name in KEEP or not any(v in name.lower() for v in VARIABLE):
+                values[name] = kv._2().value()
+        nodes.append((plan.nodeName().strip(), values))
+        children = plan.children()
+        for i in range(children.size()):
+            walk(children.apply(i))
+
+    walk(df._jdf.queryExecution().executedPlan())
+    return nodes
+
+
+def metric(nodes: list, node_prefix: str, name: str) -&gt; int:
+    &quot;&quot;&quot;Sum of one metric over all nodes whose name starts with node_prefix.&quot;&quot;&quot;
+    return sum(m.get(name, 0) for n, m in nodes if n.startswith(node_prefix))
+
+
+def physical_plan(df: DataFrame) -&gt; str:
+    return df._jdf.queryExecution().executedPlan().toString()
+
+
+def optimized_plan(df: DataFrame) -&gt; str:
+    return df._jdf.queryExecution().optimizedPlan().toString()</code></pre></div></figure><figure class="cr-codefig"><figcaption class="cr-code-h"><span>test_failures_lab.py</span><span class="cr-file">test_failures_lab.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Tests for failures_lab.py.  Run: python -m unittest test_failures_lab.py   (needs PySpark and Java)&quot;&quot;&quot;
+import shutil
+import tempfile
+import unittest
+
+import failures_lab as lab
+
+
+class FailureTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.root = tempfile.mkdtemp(prefix=&quot;failures_test_&quot;)
+        cls.r = lab.experiments(cls.root)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.root, ignore_errors=True)
+
+    def test_permissive_keeps_and_flags_bad_lines(self):
+        p = self.r[&#x27;modes&#x27;][&#x27;PERMISSIVE&#x27;]
+        self.assertEqual((p[&#x27;rows&#x27;], p[&#x27;good&#x27;], p[&#x27;quarantined&#x27;]),
+                         (len(lab.GOOD_LINES) + len(lab.BAD_LINES), len(lab.GOOD_LINES), len(lab.BAD_LINES)))
+
+    def test_dropmalformed_depends_on_columns_parsed(self):
+        d = self.r[&#x27;modes&#x27;][&#x27;DROPMALFORMED&#x27;]
+        self.assertEqual(d[&#x27;collected&#x27;], len(lab.GOOD_LINES))
+        self.assertEqual(d[&#x27;count&#x27;], len(lab.GOOD_LINES) + 1)      # the wrong-type line is not parsed by count()
+
+    def test_failfast(self):
+        self.assertTrue(self.r[&#x27;modes&#x27;][&#x27;FAILFAST&#x27;][&#x27;result&#x27;].startswith(&#x27;failed&#x27;))
+
+    def test_missing_files(self):
+        self.assertTrue(self.r[&#x27;missing&#x27;][&#x27;false&#x27;].startswith(&#x27;failed&#x27;))
+        self.assertEqual(self.r[&#x27;missing&#x27;][&#x27;true&#x27;], &#x27;300 rows&#x27;)
+
+    def test_corrupt_files(self):
+        self.assertTrue(self.r[&#x27;corrupt&#x27;][&#x27;false&#x27;].startswith(&#x27;failed&#x27;))
+        self.assertEqual(self.r[&#x27;corrupt&#x27;][&#x27;true&#x27;], &#x27;400 rows&#x27;)
+
+    def test_retries(self):
+        self.assertEqual(self.r[&#x27;retries&#x27;][2], {&#x27;result&#x27;: &#x27;succeeded, sum 4,950&#x27;, &#x27;failed_attempts&#x27;: 1})
+        self.assertTrue(self.r[&#x27;retries&#x27;][1][&#x27;result&#x27;].startswith(&#x27;failed&#x27;))
+
+
+if __name__ == &#x27;__main__&#x27;:
+    unittest.main()</code></pre></div></figure>
+  <h3>Check your results</h3><ul>
+<li>PERMISSIVE 6 rows (2 quarantined); DROPMALFORMED count 5, collected 4; FAILFAST fails.</li>
+<li>Missing file: fails by default; 300 rows with ignoreMissingFiles.</li>
+<li>Corrupt file: fails by default; 400 rows with ignoreCorruptFiles.</li>
+<li>Retries: succeeds with 2 attempts, fails with 1; 1 failed attempt each time.</li>
+</ul>
+  <h3>Go further</h3><ul>
+<li>Write the quarantined rows to a Parquet table with <code>input_file_name()</code> and a load timestamp.</li>
+<li>Make <code>flaky</code> fail on every attempt. How many attempts does <code>local[4,4]</code> make?</li>
+<li>Repeat the read modes for CSV with <code>columnNameOfCorruptRecord</code>.</li>
+</ul>
+</section><section id="scenarios" class="cr-s"><h2 class="display">Production scenarios</h2><p class="cr-note">Simulated scenarios: realistic and built from common failure patterns, but not accounts of a specific organisation. Figures in them are illustrative.</p><details class="cr-scn" id="sc-silent-drop" open><summary><span class="cr-sim">Simulated scenario</span><strong>Revenue short by 3% for a month</strong><small>E-commerce · Data incident</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>An ingestion job read order events with DROPMALFORMED.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>JSON events to a curated Parquet table.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>A producer change made a numeric field a string for some orders; those rows vanished.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>Finance totals below the payment system.</li><li>No job failures.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Under-reported revenue for weeks.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Reconcile counts with the source.</li><li>Find the read mode.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>DROPMALFORMED dropped rows without record.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Reprocess the period in PERMISSIVE mode.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>PERMISSIVE with a corrupt record column, a quarantine table, a bad-share threshold and source count reconciliation.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Switch mode.</li><li>Add quarantine.</li><li>Reconcile daily.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Quarantine with a threshold</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-python">raw = (spark.read.schema(schema_with_corrupt).option(&quot;mode&quot;, &quot;PERMISSIVE&quot;)
+              .json(path).withColumn(&quot;source_file&quot;, F.input_file_name()).cache())
+bad = raw.filter(F.col(&quot;_corrupt_record&quot;).isNotNull())
+good = raw.filter(F.col(&quot;_corrupt_record&quot;).isNull()).drop(&quot;_corrupt_record&quot;)
+bad_share = bad.count() / max(1, raw.count())
+bad.write.mode(&quot;append&quot;).parquet(quarantine_path)
+if bad_share &gt; 0.001:
+    raise ValueError(f&quot;bad record share {bad_share:.4%} above threshold&quot;)
+good.write.mode(&quot;overwrite&quot;).parquet(curated_path)</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>Schema registry contracts upstream.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>Runs can fail on upstream errors.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>Counts reconcile with the source.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Bad-record share per run.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;DROPMALFORMED hid a schema change. We quarantine, count and fail above a threshold.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Executor%20and%20Driver%20Failures%2C%20Corrupt%20Records%20and%20Missing%20Files%3A%20scenario%20sc-silent-drop&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/%0AItem%3A%20scenario%20sc-silent-drop%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details><details class="cr-scn" id="sc-overwrite-race"><summary><span class="cr-sim">Simulated scenario</span><strong>FileNotFoundException at random</strong><small>Logistics · Production incident</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>A reporting job read a folder that another job overwrote hourly.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Plain Parquet folders with mode(&quot;overwrite&quot;).</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>Occasional failures with FileNotFoundException.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>Failures matched the writer's schedule.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Failed reports.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Correlate with the writer.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>The writer deleted files the reader had listed.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Someone enabled ignoreMissingFiles, which turned failures into partial reports.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Move to a table format with snapshot isolation, or write to a new folder and switch a pointer.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Remove ignoreMissingFiles.</li><li>Adopt snapshot reads.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Readers see a consistent snapshot</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-python"># writer (Delta Lake): replaces data atomically
+df.write.format(&quot;delta&quot;).mode(&quot;overwrite&quot;).save(&quot;s3://lake/shipments&quot;)
+# reader: always a complete version
+spark.read.format(&quot;delta&quot;).load(&quot;s3://lake/shipments&quot;)</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>Scheduling so jobs do not overlap.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>Adopting a table format.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>No failures; complete counts.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Read failures and row counts.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;The fix for a read-write race is isolation, not ignoring missing files.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Executor%20and%20Driver%20Failures%2C%20Corrupt%20Records%20and%20Missing%20Files%3A%20scenario%20sc-overwrite-race&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/%0AItem%3A%20scenario%20sc-overwrite-race%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details><details class="cr-scn" id="sc-retry-side-effects"><summary><span class="cr-sim">Simulated scenario</span><strong>Duplicate emails after task retries</strong><small>Marketing · Production incident</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>A foreachPartition sent emails for each row.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Spark job calling an email API.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>Some customers got the same email twice.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>Failed task attempts in the stage on the same days.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Customer complaints.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Match duplicates to retried partitions.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>Retried tasks re-sent emails already sent by the failed attempt.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Disable speculation.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Write intended sends to a table with a unique key; a separate idempotent sender uses that key as an idempotency key.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Separate planning from sending.</li><li>Use idempotency keys.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Plan sends, then send idempotently</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-python">sends = targets.select(&quot;customer_id&quot;, &quot;campaign_id&quot;,
+                       F.sha2(F.concat_ws(&quot;|&quot;, &quot;customer_id&quot;, &quot;campaign_id&quot;), 256).alias(&quot;send_key&quot;))
+sends.write.mode(&quot;overwrite&quot;).parquet(planned_sends_path)   # the sender uses send_key with the API</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>An outbox table.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>More moving parts.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>No duplicate send keys.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Duplicate rate.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;Retries re-run code; side effects need idempotency keys.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Executor%20and%20Driver%20Failures%2C%20Corrupt%20Records%20and%20Missing%20Files%3A%20scenario%20sc-retry-side-effects&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/%0AItem%3A%20scenario%20sc-retry-side-effects%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details></section><section id="practice" class="cr-s"><h2 class="display">Practice questions</h2><p class="cr-note">15 questions: 4 easy, 4 intermediate, 4 advanced, 3 expert. Try each before revealing the solution.</p><div class="cr-qfilter" role="group" aria-label="Filter by difficulty"><button type="button" class="cr-b" data-lv="" aria-pressed="true">All</button><button type="button" class="cr-b" data-lv="Easy" aria-pressed="false">Easy</button><button type="button" class="cr-b" data-lv="Intermediate" aria-pressed="false">Intermediate</button><button type="button" class="cr-b" data-lv="Advanced" aria-pressed="false">Advanced</button><button type="button" class="cr-b" data-lv="Expert" aria-pressed="false">Expert</button></div><ol class="cr-qs">
+<li class="cr-q" id="q1" data-key="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#q1" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#modes</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Name the three read modes and what each does with malformed records.</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Keep, drop, fail.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>PERMISSIVE keeps rows with nulls and the raw text in a corrupt record column; DROPMALFORMED drops them; FAILFAST fails the job.</p>
+    <h4>Why this works</h4><p>Different guarantees.</p>
+    <h4>Alternatives</h4><p>badRecordsPath on some platforms.</p>
+    <h4>Common mistakes</h4><p>Using DROPMALFORMED in pipelines.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Keep, drop, fail.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Executor%20and%20Driver%20Failures%2C%20Corrupt%20Records%20and%20Missing%20Files%3A%20question%20q1&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/%0AItem%3A%20question%20q1%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q2" data-key="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#q2" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Multiple choice</span>
+  <span class="cr-qtags">#files</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Default of spark.sql.files.ignoreCorruptFiles:</p><ol class="cr-opts" type="A"><li>true</li><li>auto</li><li>warn</li><li>false</li></ol>
+  <details class="cr-hint"><summary>Hint</summary><p>Safe default.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p><strong>Answer: D.</strong></p><p>false.</p>
+    <h4>Why this works</h4><p>Fail rather than lose data.</p>
+    <h4>Alternatives</h4><p>Enable only with reconciliation.</p>
+    <h4>Common mistakes</h4><p>Enabling globally.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Off by default.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Executor%20and%20Driver%20Failures%2C%20Corrupt%20Records%20and%20Missing%20Files%3A%20question%20q2&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/%0AItem%3A%20question%20q2%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q3" data-key="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#q3" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#retries</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What happens when a task fails?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>maxFailures.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Spark retries it, up to spark.task.maxFailures attempts; then the stage and job fail.</p>
+    <h4>Why this works</h4><p>Transient errors.</p>
+    <h4>Alternatives</h4><p>Speculation for slow tasks.</p>
+    <h4>Common mistakes</h4><p>Relying on retries for data bugs.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Retry up to maxFailures.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Executor%20and%20Driver%20Failures%2C%20Corrupt%20Records%20and%20Missing%20Files%3A%20question%20q3&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/%0AItem%3A%20question%20q3%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q4" data-key="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#q4" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>PySpark</span>
+  <span class="cr-qtags">#corrupt-record</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Read JSON keeping malformed lines for inspection.</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Schema with a string column.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <pre class="cr-sol-code"><code>spark.read.schema(&quot;..., _corrupt_record STRING&quot;).option(&quot;mode&quot;, &quot;PERMISSIVE&quot;).json(path), then cache before filtering on _corrupt_record.</code></pre><h4>Expected output</h4><pre class="cr-sol-code"><code>The lab: 6 rows, 2 with _corrupt_record.</code></pre>
+    <h4>Why this works</h4><p>Quarantine.</p>
+    <h4>Alternatives</h4><p>columnNameOfCorruptRecord.</p>
+    <h4>Common mistakes</h4><p>No schema.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">PERMISSIVE with a corrupt record column.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Executor%20and%20Driver%20Failures%2C%20Corrupt%20Records%20and%20Missing%20Files%3A%20question%20q4&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/%0AItem%3A%20question%20q4%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q5" data-key="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#q5" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Debugging</span>
+  <span class="cr-qtags">#pruning</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Why did DROPMALFORMED give count() 5 but 4 collected rows?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Columns parsed.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>count() needs no columns, so fields are not parsed; only the line that is not valid JSON is dropped. Collecting parses all fields, so the wrong-type line is dropped too.</p>
+    <h4>Why this works</h4><p>Column pruning in the JSON reader.</p>
+    <h4>Alternatives</h4><p>PERMISSIVE.</p>
+    <h4>Common mistakes</h4><p>Trusting counts under DROPMALFORMED.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Results depend on columns read.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Executor%20and%20Driver%20Failures%2C%20Corrupt%20Records%20and%20Missing%20Files%3A%20question%20q5&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/%0AItem%3A%20question%20q5%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q6" data-key="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#q6" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Debugging</span>
+  <span class="cr-qtags">#missing</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">A job fails with FileNotFoundException on a file it listed. Cause and fix?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Concurrent writer.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Another process deleted or replaced files after listing. Use snapshot isolation (table formats) or non-overlapping writes; avoid ignoreMissingFiles.</p>
+    <h4>Why this works</h4><p>Readers need consistency.</p>
+    <h4>Alternatives</h4><p>refreshTable for cached listings.</p>
+    <h4>Common mistakes</h4><p>Ignoring missing files.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Isolation, not ignoring.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#scenarios">Scenarios (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Executor%20and%20Driver%20Failures%2C%20Corrupt%20Records%20and%20Missing%20Files%3A%20question%20q6&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/%0AItem%3A%20question%20q6%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q7" data-key="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#q7" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Scenario</span>
+  <span class="cr-qtags">#retries</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">A UDF throws on one bad value. Do retries help?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Deterministic.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>No: the same input fails every attempt; retries waste time. Handle the value or quarantine it.</p>
+    <h4>Why this works</h4><p>Retries fix transient faults only.</p>
+    <h4>Alternatives</h4><p>try/except returning null plus a flag.</p>
+    <h4>Common mistakes</h4><p>Raising maxFailures.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Deterministic errors are not retried away.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Executor%20and%20Driver%20Failures%2C%20Corrupt%20Records%20and%20Missing%20Files%3A%20question%20q7&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/%0AItem%3A%20question%20q7%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q8" data-key="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#q8" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Conceptual</span>
+  <span class="cr-qtags">#fetch</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What is a FetchFailed error?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Shuffle files.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>A reduce task could not fetch shuffle output, usually because the executor holding it was lost; Spark reruns the map tasks that produced it.</p>
+    <h4>Why this works</h4><p>Shuffle data lives on executors.</p>
+    <h4>Alternatives</h4><p>External shuffle service.</p>
+    <h4>Common mistakes</h4><p>Treating it as a data error.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Lost shuffle output, rerun maps.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Executor%20and%20Driver%20Failures%2C%20Corrupt%20Records%20and%20Missing%20Files%3A%20question%20q8&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/%0AItem%3A%20question%20q8%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q9" data-key="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#q9" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Architecture design</span>
+  <span class="cr-qtags">#idempotency</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">How do you make a Spark write safe to rerun?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Overwrite or merge.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Overwrite a defined partition (dynamic partition overwrite) or merge by business key; never append blindly; record run ids.</p>
+    <h4>Why this works</h4><p>Orchestrators rerun failed jobs.</p>
+    <h4>Alternatives</h4><p>Table-format transactions.</p>
+    <h4>Common mistakes</h4><p>Append mode on reruns.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Overwrite partitions or merge.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#scenarios">Scenarios (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Executor%20and%20Driver%20Failures%2C%20Corrupt%20Records%20and%20Missing%20Files%3A%20question%20q9&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/%0AItem%3A%20question%20q9%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q10" data-key="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#q10" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Debugging</span>
+  <span class="cr-qtags">#side-effects</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Why can an API call in foreachPartition happen twice?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Retries and speculation.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Failed or speculative task attempts rerun the partition; calls already made are repeated.</p>
+    <h4>Why this works</h4><p>At-least-once execution.</p>
+    <h4>Alternatives</h4><p>Outbox tables.</p>
+    <h4>Common mistakes</h4><p>Non-idempotent calls.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Tasks can run more than once.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#scenarios">Scenarios (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Executor%20and%20Driver%20Failures%2C%20Corrupt%20Records%20and%20Missing%20Files%3A%20question%20q10&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/%0AItem%3A%20question%20q10%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q11" data-key="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#q11" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Configuration</span>
+  <span class="cr-qtags">#exclusion</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">How does Spark handle a node that keeps failing tasks?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Exclusion.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>With spark.excludeOnFailure.enabled, executors or nodes with repeated failures are excluded from scheduling for a time.</p>
+    <h4>Why this works</h4><p>Avoid bad hardware.</p>
+    <h4>Alternatives</h4><p>Cluster-manager health checks.</p>
+    <h4>Common mistakes</h4><p>Retrying on the same bad node.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Exclude on failure.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Executor%20and%20Driver%20Failures%2C%20Corrupt%20Records%20and%20Missing%20Files%3A%20question%20q11&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/%0AItem%3A%20question%20q11%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q12" data-key="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#q12" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Technology selection</span>
+  <span class="cr-qtags">#corrupt</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">When is ignoreCorruptFiles acceptable?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Reconciliation.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>On raw landing zones with known bad uploads, if skipped files are detected (row counts against a manifest, file lists) and reported; not for curated data.</p>
+    <h4>Why this works</h4><p>Skips are silent.</p>
+    <h4>Alternatives</h4><p>Validate files on arrival.</p>
+    <h4>Common mistakes</h4><p>Global enablement.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Only with detection.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Executor%20and%20Driver%20Failures%2C%20Corrupt%20Records%20and%20Missing%20Files%3A%20question%20q12&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/%0AItem%3A%20question%20q12%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q13" data-key="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#q13" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Architecture design</span>
+  <span class="cr-qtags">#policy</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Write a failure-handling policy for ingestion pipelines.</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Modes, files, retries, writes, alerts.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>PERMISSIVE with quarantine and thresholds; FAILFAST for strict contracts; file-skip settings off for curated data; idempotent writes; retries for transient faults only; alerts on bad-record share and count gaps.</p>
+    <h4>Why this works</h4><p>Correctness first.</p>
+    <h4>Alternatives</h4><p>Data contracts upstream.</p>
+    <h4>Common mistakes</h4><p>Succeed at any cost.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Never drop data silently.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Executor%20and%20Driver%20Failures%2C%20Corrupt%20Records%20and%20Missing%20Files%3A%20question%20q13&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/%0AItem%3A%20question%20q13%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q14" data-key="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#q14" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Open-ended</span>
+  <span class="cr-qtags">#driver</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">The driver fails halfway through a multi-step job. How should the pipeline recover?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Checkpoints of outputs.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>The orchestrator reruns; each step writes idempotently and records completion, so completed steps are skipped or safely redone.</p>
+    <h4>Why this works</h4><p>Driver failure ends the application.</p>
+    <h4>Alternatives</h4><p>Smaller jobs per step.</p>
+    <h4>Common mistakes</h4><p>One giant job with appends.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Idempotent steps, orchestrator reruns.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Executor%20and%20Driver%20Failures%2C%20Corrupt%20Records%20and%20Missing%20Files%3A%20question%20q14&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/%0AItem%3A%20question%20q14%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q15" data-key="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#q15" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Open-ended</span>
+  <span class="cr-qtags">#testing</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">How do you test failure handling?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>The lab.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Inject malformed records, missing and corrupt files and failing tasks in tests, as the lab does; assert counts, quarantine contents and failures; run them in CI.</p>
+    <h4>Why this works</h4><p>Untested handling fails when needed.</p>
+    <h4>Alternatives</h4><p>Chaos testing in staging.</p>
+    <h4>Common mistakes</h4><p>Testing only happy paths.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Inject failures in tests.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Executor%20and%20Driver%20Failures%2C%20Corrupt%20Records%20and%20Missing%20Files%3A%20question%20q15&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/%0AItem%3A%20question%20q15%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li></ol></section><section id="mistakes" class="cr-s"><h2 class="display">Common mistakes</h2><div class="cr-mistakes"><div class="cr-mk"><h3>DROPMALFORMED in pipelines</h3><dl><dt>Why it happens</dt><dd>Silent, query-dependent loss.</dd><dt>How to detect it</dt><dd>Counts below source.</dd><dt>Do this instead</dt><dd>PERMISSIVE with quarantine.</dd><dt>Exception</dt><dd>Exploration.</dd></dl></div><div class="cr-mk"><h3>Ignoring missing files to fix races</h3><dl><dt>Why it happens</dt><dd>Partial results.</dd><dt>How to detect it</dt><dd>Count gaps.</dd><dt>Do this instead</dt><dd>Snapshot isolation.</dd><dt>Exception</dt><dd>None.</dd></dl></div><div class="cr-mk"><h3>Retrying deterministic errors</h3><dl><dt>Why it happens</dt><dd>Wasted time.</dd><dt>How to detect it</dt><dd>Same error every attempt.</dd><dt>Do this instead</dt><dd>Fix or quarantine data.</dd><dt>Exception</dt><dd>None.</dd></dl></div><div class="cr-mk"><h3>Side effects in tasks</h3><dl><dt>Why it happens</dt><dd>Repeated on retry.</dd><dt>How to detect it</dt><dd>Duplicates.</dd><dt>Do this instead</dt><dd>Idempotency keys.</dd><dt>Exception</dt><dd>Spark-managed writes are safe.</dd></dl></div></div></section><section id="decision" class="cr-s"><h2 class="display">Decision guide</h2><p>Handle each failure deliberately.</p><div class="cr-table"><table><thead><tr><th scope="col">Situation</th><th scope="col">Choose</th><th scope="col">Why</th></tr></thead><tbody><tr><td>Malformed records</td><td><strong>PERMISSIVE + quarantine + threshold</strong></td><td>Nothing lost silently.</td></tr><tr><td>Strict upstream contract</td><td><strong>FAILFAST</strong></td><td>Stop on contract breach.</td></tr><tr><td>Files replaced while reading</td><td><strong>Table format snapshots</strong></td><td>Consistent reads.</td></tr><tr><td>Known bad raw uploads</td><td><strong>ignoreCorruptFiles + reconciliation</strong></td><td>Availability with detection.</td></tr><tr><td>Transient task errors</td><td><strong>Default retries</strong></td><td>Recover automatically.</td></tr></tbody></table></div></section>
+<section id="assessment" class="cr-s"><h2 class="display">Assessment</h2>
+  <p class="cr-note">Different from the practice questions. Answer all 6, then check: pass mark 4 of 6.
+  Your best score is saved in this browser.</p>
+  <form class="cr-assess" data-slug="courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/" data-pass="4"><fieldset class="cr-aq" data-answer="3" data-topic="Modes"><legend>1. PERMISSIVE rows in the lab:</legend><label><input type="radio" name="a0" value="0"> 4</label><label><input type="radio" name="a0" value="1"> 5</label><label><input type="radio" name="a0" value="2"> 0</label><label><input type="radio" name="a0" value="3"> 6</label><p class="cr-aq-ex" hidden>All lines kept.</p></fieldset><fieldset class="cr-aq" data-answer="1" data-topic="Pruning"><legend>2. DROPMALFORMED count() in the lab:</legend><label><input type="radio" name="a1" value="0"> 4</label><label><input type="radio" name="a1" value="1"> 5</label><label><input type="radio" name="a1" value="2"> 6</label><label><input type="radio" name="a1" value="3"> Error</label><p class="cr-aq-ex" hidden>Fields not parsed.</p></fieldset><fieldset class="cr-aq" data-answer="2" data-topic="Missing"><legend>3. Rows with ignoreMissingFiles after deleting one of 4 files:</legend><label><input type="radio" name="a2" value="0"> 400</label><label><input type="radio" name="a2" value="1"> 100</label><label><input type="radio" name="a2" value="2"> 300</label><label><input type="radio" name="a2" value="3"> Error</label><p class="cr-aq-ex" hidden>Silently partial.</p></fieldset><fieldset class="cr-aq" data-answer="0" data-topic="Retries"><legend>4. local[4,1] with a first-attempt failure:</legend><label><input type="radio" name="a3" value="0"> Fails</label><label><input type="radio" name="a3" value="1"> Succeeds</label><label><input type="radio" name="a3" value="2"> Hangs</label><label><input type="radio" name="a3" value="3"> Skips</label><p class="cr-aq-ex" hidden>No retries.</p></fieldset><fieldset class="cr-aq" data-answer="3" data-topic="Driver"><legend>5. Driver failure recovery is done by:</legend><label><input type="radio" name="a4" value="0"> Spark</label><label><input type="radio" name="a4" value="1"> AQE</label><label><input type="radio" name="a4" value="2"> YARN only</label><label><input type="radio" name="a4" value="3"> The orchestrator</label><p class="cr-aq-ex" hidden>App ends.</p></fieldset><fieldset class="cr-aq" data-answer="2" data-topic="Retries"><legend>6. Side effects in tasks must be:</legend><label><input type="radio" name="a5" value="0"> Fast</label><label><input type="radio" name="a5" value="1"> Cached</label><label><input type="radio" name="a5" value="2"> Idempotent</label><label><input type="radio" name="a5" value="3"> Broadcast</label><p class="cr-aq-ex" hidden>Retries.</p></fieldset>
+    <button type="submit" class="btn btn-rust">Check my answers</button>
+    <div class="cr-assess-out" aria-live="polite"></div>
+  </form>
+  <h3>Assignment</h3><p>Add quarantine handling to one ingestion step: PERMISSIVE read, quarantine table with source file, bad-share threshold, and tests that inject malformed lines, a missing file and a corrupt file.</p>
+  <h3>Scoring</h3><p>Quiz: one point each (6). Assignment: quarantine 4, threshold 2, tests 4. Pass: 4 of 6 and 7 of 10.</p>
+</section>
+<section id="revision" class="cr-s"><h2 class="display">Revision notes</h2>
+  <div class="cr-cols"><div><h3>Key points</h3><ul class="cr-list"><li>PERMISSIVE + corrupt record column for pipelines.</li><li>DROPMALFORMED depends on columns read.</li><li>File-skip settings hide data loss.</li><li>Retries fix transient faults.</li><li>Writes must be idempotent.</li></ul>
+  <h3>Best practices</h3><ul class="cr-list"><li>Quarantine and count.</li><li>Reconcile with sources.</li><li>Idempotent writes.</li><li>Test failures.</li></ul>
+  <h3>Interview talking points</h3><ul class="cr-list"><li>Never drop data silently.</li><li>Isolation beats ignoring.</li><li>Retries repeat side effects.</li></ul></div>
+  <div><h3>Terms</h3><dl class="cr-terms"><dt>_corrupt_record</dt><dd>Raw text of malformed rows.</dd><dt>FetchFailed</dt><dd>Lost shuffle output.</dd><dt>maxFailures</dt><dd>Task attempts before failing.</dd><dt>Quarantine</dt><dd>Store bad rows for review.</dd><dt>Idempotent</dt><dd>Safe to repeat.</dd></dl></div></div>
+  <h3>Quick reference</h3>
+  <div class="cr-table"><table><thead><tr><th scope="col">Item</th><th scope="col">Value</th><th scope="col">Note</th></tr></thead><tbody>
+  <tr><td><code>mode (JSON/CSV option)</code></td><td>PERMISSIVE (default)</td><td>Malformed handling</td></tr><tr><td><code>spark.sql.files.ignoreMissingFiles</code></td><td>false (default)</td><td>Skip missing files</td></tr><tr><td><code>spark.sql.files.ignoreCorruptFiles</code></td><td>false (default)</td><td>Skip unreadable files</td></tr><tr><td><code>spark.task.maxFailures</code></td><td>4 (default)</td><td>Task attempts</td></tr><tr><td><code>spark.excludeOnFailure.enabled</code></td><td>false (default)</td><td>Exclude failing nodes</td></tr></tbody></table></div>
+</section>
+<section id="references" class="cr-s"><h2 class="display">References</h2>
+  <ul class="cr-reflist"><li><a href="https://spark.apache.org/docs/3.5.0/sql-data-sources-json.html" rel="noopener" target="_blank">Apache Spark 3.5: JSON Files (data source options)</a><small>Spark 3.5.0 · mode, columnNameOfCorruptRecord.</small></li><li><a href="https://spark.apache.org/docs/3.5.0/sql-data-sources-generic-options.html" rel="noopener" target="_blank">Apache Spark 3.5: Generic File Source Options</a><small>Spark 3.5.0 · ignoreCorruptFiles, ignoreMissingFiles.</small></li><li><a href="https://spark.apache.org/docs/3.5.0/configuration.html" rel="noopener" target="_blank">Apache Spark 3.5: Configuration (scheduling)</a><small>Spark 3.5.0 · task.maxFailures, excludeOnFailure, speculation.</small></li></ul>
+  <p class="cr-note">Versions: Apache Spark 3.5. Lab tested with PySpark 3.5.0, Python 3.10 and Java 8 in local mode. Chapter version 1.0, last updated 2026-12-11, technically reviewed 2026-12-11.
+  <a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Executor%20and%20Driver%20Failures%2C%20Corrupt%20Records%20and%20Missing%20Files%3A%20chapter&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/advanced-spark-pyspark/failures-corrupt-missing-files/%0AItem%3A%20chapter%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p>
+</section>
+        <nav class="cr-pn" aria-label="Chapter navigation"><a href="courses/data-architecture/advanced-spark-pyspark/spark-ui-diagnosis/"><small>Previous available chapter</small>Diagnosing Jobs from the Spark UI and Event Logs</a><a class="cr-pn-next" href="courses/data-architecture/advanced-spark-pyspark/benchmarking-cost-optimisation/"><small>Next available chapter</small>Benchmarking Spark Jobs and Optimising Cost</a></nav>
+      </article>
+    </div>
+  </div>
+</main>
+<footer class="site-footer">
+  <div class="container">
+    <div class="grid">
+      <div>
+        <a class="brand" href="index.html"><span class="brand-name">MiTech<b>Shots</b></span><span class="brand-sub">Study guides</span></a>
+        <p>Free, practical study guides for data engineering, cloud, data science, generative AI and DevOps, with tested code and interview questions.</p>
+      </div>
+      <div><h4>Tracks</h4><ul><li><a href="data-engineering.html">Data Engineering</a></li><li><a href="advanced-data-engineering.html">Advanced Data Engineering</a></li><li><a href="cloud.html">Cloud Platforms</a></li><li><a href="data-science.html">Data Science &amp; ML</a></li><li><a href="gen-ai.html">Generative AI</a></li><li><a href="devops.html">DevOps</a></li><li><a href="interview-prep.html">Interview Prep</a></li></ul></div>
+      <div><h4>Popular guides</h4><ul><li><a href="SQL%20Interview%20Questions%20Reference.html">SQL Interview Questions</a></li><li><a href="Spark%20Databricks%20Reference.html">Spark &amp; Databricks</a></li><li><a href="Delta%20Lake%20Reference.html">Delta Lake</a></li><li><a href="Data%20Architect%20Reference.html">Enterprise Data Architect</a></li><li><a href="Generative%20AI%20Reference.html">Generative AI</a></li><li><a href="Kubernetes%20Reference.html">Kubernetes</a></li></ul></div>
+      <div><h4>Start here</h4><ul><li><a href="SQL%20Interview%20Questions%20Reference.html">SQL interview traps</a></li><li><a href="DE%20Interview%20Questions%20Reference.html">DE interview questions</a></li><li><a href="Data%20Modelling%20Reference.html">Data modelling</a></li><li><a href="dbt%20Reference.html">dbt on Databricks</a></li><li><a href="courses/">Courses</a></li><li><a href="roadmaps/">Learning roadmaps</a></li><li><a href="challenges/">Daily tech challenge</a></li><li><a href="certifications/">Certification preparation</a></li><li><a href="quizzes/">Quiz centre</a></li><li><a href="interview-prep.html#hub">Interview prep by category</a></li><li><a href="questions/sql/">SQL question bank</a></li><li><a href="practice/">Practice: quizzes and calculators</a></li></ul></div>
+    </div>
+    <div class="ft-products"><h4>Our products</h4><p><a href="https://www.miresumebuilder.com/?utm_source=mitechshots&utm_medium=referral&utm_campaign=resume_builder&utm_content=footer" target="_blank" rel="noopener">MiResumeBuilder</a> — Create professional resumes and check ATS compatibility.</p></div>
+    <small><span>© 2026 MiTechShots · <a href="privacy/">Privacy</a></span><span>Built for learners preparing for data and AI roles</span></small>
+  </div>
+</footer>
+<script src="assets/progress.js?v=87b7c9714d" defer></script>
+<script src="assets/site.js?v=87b7c9714d" defer></script>
+</body>
+</html>
