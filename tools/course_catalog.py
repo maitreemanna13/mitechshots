@@ -387,6 +387,10 @@ MODULES = [
 
 # chapter (module slug, chapter slug) -> content module in tools/courses/data-architecture/ and its status
 CONTENT = {
+    ('data-architecture-patterns', 'data-mesh-data-products'): ('ch_data_mesh', 'review'),
+    ('data-architecture-patterns', 'event-driven-architecture'): ('ch_event_driven', 'review'),
+    ('data-architecture-patterns', 'lambda-kappa'): ('ch_lambda_kappa', 'review'),
+    ('data-architecture-patterns', 'medallion-architecture'): ('ch_medallion', 'review'),
     ('enterprise-architecture-togaf', 'bank-modernisation-adm-case-study'): ('ch_bank_adm_case', 'review'),
     ('enterprise-architecture-togaf', 'togaf-templates'): ('ch_togaf_templates', 'review'),
     ('enterprise-architecture-togaf', 'togaf-agile-cloud-ai'): ('ch_togaf_agile', 'review'),

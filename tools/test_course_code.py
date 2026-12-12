@@ -107,6 +107,10 @@ LABS = {
     'guardrails_ai': [(['agile_lab.py'], 'agile_lab', False), (['-m', 'unittest', 'test_agile.py'], None, False)],
     'arch_templates': [(['templates_lab.py'], 'templates_lab', False), (['-m', 'unittest', 'test_templates.py'], None, False)],
     'northmoor_case': [(['case_lab.py'], 'case_lab', False), (['-m', 'unittest', 'test_case.py'], None, False)],
+    'medallion_layers': [(['medallion_lab.py'], 'medallion_lab', False), (['-m', 'unittest', 'test_layers.py'], None, False)],
+    'lambda_kappa': [(['arch_lab.py'], 'arch_lab', False), (['-m', 'unittest', 'test_arch.py'], None, False)],
+    'event_driven': [(['events_lab.py'], 'events_lab', False), (['-m', 'unittest', 'test_events.py'], None, False)],
+    'data_mesh': [(['mesh_lab.py'], 'mesh_lab', False), (['-m', 'unittest', 'test_mesh.py'], None, False)],
     'de_agent': [(['run_demo.py'], 'run_demo', False), (['-m', 'unittest', 'test_agent.py'], None, False)],
 }
 
