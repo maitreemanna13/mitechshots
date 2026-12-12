@@ -49,14 +49,16 @@
 
   // a table wider than the column (many columns of sample data) scrolls sideways on its own
   function wideTables() {
-    Array.prototype.forEach.call(document.querySelectorAll('doc-page table'), function (t) {
+    Array.prototype.filter.call(document.querySelectorAll('doc-page table'), function (t) {
       var parent = t.parentNode;
-      if (!parent || (parent.classList && parent.classList.contains('mt-scroll-x'))) return;
+      if (!parent || (parent.classList && parent.classList.contains('mt-scroll-x'))) return false;
       // the visible column is the sheet's .fit box inside doc-page's shadow root, not doc-page itself
       var dp = document.querySelector('doc-page');
       var fit = dp && dp.shadowRoot && dp.shadowRoot.querySelector('.fit');
       var col = parent === dp && fit ? fit : parent;
-      if (t.getBoundingClientRect().width <= col.getBoundingClientRect().width + 1) return;
+      return t.getBoundingClientRect().width > col.getBoundingClientRect().width + 1;
+    }).forEach(function (t) {      // measured first, changed afterwards
+      var parent = t.parentNode;
       var wrap = document.createElement('div');
       wrap.className = 'mt-scroll-x';
       wrap.style.overflowX = 'auto';
@@ -81,6 +83,7 @@
 
   // a Copy button on every code block
   function copyButtons() {
+    var made = [];
     Array.prototype.forEach.call(document.querySelectorAll('doc-page pre'), function (pre) {
       var parent = pre.parentNode;
       if (!parent || (parent.classList && parent.classList.contains('mt-code'))) return;
@@ -91,7 +94,7 @@
       var b = document.createElement('button');
       b.type = 'button'; b.className = 'mt-copy'; b.textContent = 'Copy';
       b.setAttribute('aria-label', 'Copy code to clipboard');
-      b.style.top = (pre.offsetTop + 10) + 'px';
+      made.push([b, pre]);
       b.addEventListener('click', function () {
         var text = pre.innerText.replace(/\s+$/, '') + '\n';
         function done(ok) { b.textContent = ok ? 'Copied' : 'Press Ctrl+C'; setTimeout(function () { b.textContent = 'Copy'; }, 1600); }
@@ -107,6 +110,8 @@
       });
       wrap.appendChild(b);
     });
+    // read every position first, then write: mixing the two makes the browser lay out the whole page once per block
+    made.map(function (m) { return m[1].offsetTop; }).forEach(function (y, i) { made[i][0].style.top = (y + 10) + 'px'; });
   }
 
   // deep link (e.g. from site search): scroll to the heading, re-check while late fonts/images shift the layout
@@ -430,7 +435,23 @@
     groups.forEach(function (g) { if (g.ds.length > 2) tools(g.h, g.ds); });
   }
 
-  function run() { colour(); questionSets(); chapters(); }
+  // ---- code and tables that scroll sideways can be reached with the Tab key and scrolled with the arrow keys
+  var ro = null, watched = window.WeakSet ? new WeakSet() : null;
+  function scrollers() {
+    if (!window.ResizeObserver || !watched) return;
+    // the observer reports after layout, also when a closed answer opens or the window changes its width
+    if (!ro) ro = new ResizeObserver(function (es) {
+      es.map(function (e) { return [e.target, e.target.scrollWidth > e.target.clientWidth + 1 && e.target.clientWidth > 0]; }).forEach(function (x) {
+        if (x[1] && getComputedStyle(x[0]).overflowX !== 'visible') x[0].setAttribute('tabindex', '0'); else x[0].removeAttribute('tabindex');
+      });
+    });
+    all('doc-page pre, doc-page table, doc-page .mt-scroll-x').forEach(function (x) {
+      if (watched.has(x)) return;
+      watched.add(x); ro.observe(x);
+    });
+  }
+
+  function run() { colour(); questionSets(); chapters(); scrollers(); }
   var tries = 0;
   function ready() {                                    // the page runtime renders the guide late and may render it again
     if (!document.getElementById('mt-toc') && tries++ < 60) return setTimeout(ready, 100);
