@@ -1,0 +1,985 @@
+<!doctype html>
+<html lang="en">
+<head>
+<base href="/">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delta Lake Internals: The Transaction Log and Concurrency</title>
+<meta name="description" content="How Delta Lake turns Parquet files into ACID tables: commit files, actions, checkpoints, snapshots, optimistic concurrency and conflict types.">
+<meta name="theme-color" content="#f6ede1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=Fraunces:opsz,wght,SOFT@9..144,600..800,0..100&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/site.css?v=87b7c9714d">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23a9471f'/%3E%3Ctext x='16' y='23' font-family='Georgia' font-weight='700' font-size='19' fill='%23f6ede1' text-anchor='middle'%3EM%3C/text%3E%3C/svg%3E">
+<link rel="canonical" href="https://mitechshots.com/courses/data-architecture/lakehouse-databricks/delta-lake-internals/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="MiTechShots">
+<meta property="og:title" content="Delta Lake Internals: The Transaction Log and Concurrency · MiTechShots">
+<meta property="og:description" content="How Delta Lake turns Parquet files into ACID tables: commit files, actions, checkpoints, snapshots, optimistic concurrency and conflict types.">
+<meta property="og:url" content="https://mitechshots.com/courses/data-architecture/lakehouse-databricks/delta-lake-internals/">
+<meta property="og:locale" content="en_GB">
+<meta property="og:image" content="https://mitechshots.com/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="MiTechShots: data engineering, cloud and AI study guides and interview practice">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Delta Lake Internals: The Transaction Log and Concurrency · MiTechShots">
+<meta name="twitter:description" content="How Delta Lake turns Parquet files into ACID tables: commit files, actions, checkpoints, snapshots, optimistic concurrency and conflict types.">
+<meta name="twitter:image" content="https://mitechshots.com/assets/og-image.png">
+<meta name="twitter:image:alt" content="MiTechShots: data engineering, cloud and AI study guides and interview practice">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Delta Lake Internals: The Transaction Log and Concurrency", "description": "How Delta Lake turns Parquet files into ACID tables: commit files, actions, checkpoints, snapshots, optimistic concurrency and conflict types.", "url": "https://mitechshots.com/courses/data-architecture/lakehouse-databricks/delta-lake-internals/", "mainEntityOfPage": "https://mitechshots.com/courses/data-architecture/lakehouse-databricks/delta-lake-internals/", "inLanguage": "en", "datePublished": "2026-12-11", "dateModified": "2026-12-11", "proficiencyLevel": "Advanced", "author": {"@type": "Organization", "name": "MiTechShots", "url": "https://mitechshots.com/"}, "publisher": {"@type": "Organization", "name": "MiTechShots", "url": "https://mitechshots.com/"}, "isPartOf": {"@type": "Course", "name": "Data Architecture, Advanced Data Engineering & Agentic AI Masterclass", "url": "https://mitechshots.com/courses/data-architecture/"}}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://mitechshots.com/"}, {"@type": "ListItem", "position": 2, "name": "Courses", "item": "https://mitechshots.com/courses/"}, {"@type": "ListItem", "position": 3, "name": "Data Architecture Masterclass", "item": "https://mitechshots.com/courses/data-architecture/"}, {"@type": "ListItem", "position": 4, "name": "Modern Data Lakehouse and Databricks", "item": "https://mitechshots.com/courses/data-architecture/lakehouse-databricks/"}, {"@type": "ListItem", "position": 5, "name": "Delta Lake Internals: The Transaction Log and Concurrency", "item": "https://mitechshots.com/courses/data-architecture/lakehouse-databricks/delta-lake-internals/"}]}</script>
+<meta name="robots" content="noindex">
+<script>window.goatcounter = { endpoint: "https://mitechshots.goatcounter.com/count" };</script>
+<script async src="https://gc.zgo.at/count.js"></script>
+<script>window.MT_AUTH = {"key": "pk_test_aHVtb3JvdXMtamVubmV0LTI5MTEuY2xlcmsuYWNjb3VudHMuZGV2JA", "free": 0};</script><script src="assets/auth.js?v=87b7c9714d" defer></script>
+</head>
+<body data-track="de" class="cr-page" data-chapter="courses/data-architecture/lakehouse-databricks/delta-lake-internals/" data-title="Delta Lake Internals: The Transaction Log and Concurrency">
+<a class="skip" href="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#main">Skip to content</a>
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="index.html" aria-label="MiTechShots home"><span class="brand-name">MiTech<b>Shots</b></span><span class="brand-sub">Study guides</span></a>
+    <nav class="mn" id="site-nav" aria-label="Main"><ul class="mn-list"><li class="mn-item" data-sec="learn"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-learn">Learn<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-learn"><ul><li><a href="data-engineering.html">Data Engineering<small>Pipelines, Spark, streaming, lakehouses and warehouses</small></a></li><li><a href="advanced-data-engineering.html">Advanced Data Engineering<small>A complete programme: SQL to GenAI, with tested examples</small></a></li><li><a href="cloud.html">Cloud Platforms<small>AWS and Azure services for data teams</small></a></li><li><a href="data-science.html">Data Science &amp; ML<small>Python, machine learning and deep learning</small></a></li><li><a href="gen-ai.html">Generative AI<small>LLMs, prompting, RAG and AI engineering</small></a></li><li><a href="devops.html">DevOps<small>Git, CI/CD, containers and Kubernetes</small></a></li></ul><a class="mn-all" href="index.html#tracks">All learning tracks <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="courses"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-courses">Courses<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-courses"><ul><li><a href="courses/data-architecture/">Data Architecture, Advanced DE and Agentic AI Masterclass<small>Learn to engineer, think like an architect, build with AI</small></a></li><li><a href="courses/data-architecture/learning-paths/">Learning paths<small>Five role-based paths and a diagnostic</small></a></li><li><a href="courses/data-architecture/practice/">Course practice questions<small>Filter by level, format and topic</small></a></li><li><a href="courses/data-architecture/projects/">Capstone projects<small>Six end-to-end projects</small></a></li><li><a href="courses/data-architecture/progress/">My course progress<small>Saved in this browser</small></a></li></ul><a class="mn-all" href="courses/">All courses <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="roadmaps"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-roadmaps">Roadmaps<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-roadmaps"><ul><li><a href="roadmaps/data-engineer/">Data Engineer</a></li><li><a href="roadmaps/senior-data-engineer/">Senior Data Engineer</a></li><li><a href="roadmaps/lead-data-engineer/">Lead Data Engineer</a></li><li><a href="roadmaps/data-architect/">Data Architect</a></li><li><a href="roadmaps/data-engineering-manager/">Data Engineering Manager</a></li><li><a href="roadmaps/cloud-data-engineer/">Cloud Data Engineer</a></li><li><a href="roadmaps/generative-ai-engineer/">Generative AI Engineer</a></li></ul><a class="mn-all" href="roadmaps/">All 12 roadmaps <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="practice"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-practice">Practice<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-practice"><ul><li><a href="practice/sql-exercises/">SQL playground<small>Write real SQL in the browser, checked against expected results</small></a></li><li><a href="practice/python/exercises/">Python exercises<small>Write functions, run them in the browser against test cases</small></a></li><li><a href="challenges/#archive">Production challenges<small>Debug and design problems from real pipelines</small></a></li><li><a href="challenges/">Daily tech challenge<small>A new problem every day, the same for everyone</small></a></li><li><a href="practice/spark-cluster-sizing/">Spark cluster calculator<small>Size executors and workers from data volume</small></a></li></ul><a class="mn-all" href="practice/">All practice <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="quizzes"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-quizzes">Quizzes<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-quizzes"><ul><li><a href="quizzes/sql/">SQL</a></li><li><a href="quizzes/python/">Python</a></li><li><a href="quizzes/pyspark/">PySpark</a></li><li><a href="quizzes/databricks/">Databricks</a></li><li><a href="quizzes/aws/">AWS</a></li><li><a href="quizzes/kafka/">Kafka</a></li><li><a href="quizzes/airflow/">Airflow</a></li><li><a href="quizzes/data-architecture/">Data architecture</a></li><li><a href="quizzes/generative-ai/">Generative AI</a></li><li><a href="quizzes/mixed/">Mixed technical quiz</a></li></ul><a class="mn-all" href="quizzes/">Quiz centre <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="certifications"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-certifications">Certifications<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-certifications"><ul><li><a href="certifications/aws-solutions-architect-associate/">AWS Solutions Architect Associate<small>SAA-C03</small></a></li><li><a href="certifications/aws-solutions-architect-professional/">AWS Solutions Architect Professional<small>SAP-C03</small></a></li><li><a href="certifications/databricks-data-engineer-associate/">Databricks Data Engineer Associate</a></li><li><a href="certifications/databricks-data-engineer-professional/">Databricks Data Engineer Professional</a></li></ul><a class="mn-all" href="certifications/">Certification centre <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="interview"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-interview">Interview Prep<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-interview"><ul><li><a href="interview-prep.html#technology">By technology</a></li><li><a href="interview-prep.html#roles">By role</a></li><li><a href="interview-prep.html#scenarios">Scenario-based questions</a></li><li><a href="interview-prep.html#troubleshooting">Production troubleshooting</a></li><li><a href="interview-prep.html#design">Architecture and system design</a></li><li><a href="interview-prep.html#mock">Mock interviews</a></li></ul><a class="mn-all" href="interview-prep.html">Interview prep home <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item mn-mob" data-sec="me"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-me">My learning<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-me"><ul><li><a href="my-learning.html">My dashboard</a></li><li><a href="my-learning.html#progress">My learning progress</a></li><li><a href="my-learning.html#bookmarks">My bookmarks</a></li><li><a href="my-learning.html#quizzes">My quiz results</a></li><li><a href="my-learning.html#certifications">My certifications</a></li></ul></div></li></ul></nav>
+    <a class="mn-search" href="index.html#search" aria-label="Search the site" title="Search"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></a><div class="mn-item mn-prof"><button type="button" class="mn-top my-link" aria-expanded="false" aria-controls="mn-profile" aria-label="My learning menu"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/><path d="M9 7h6"/></svg><span>My learning</span><svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-right" id="mn-profile"><ul><li><a href="my-learning.html">My dashboard</a></li><li><a href="my-learning.html#progress">My learning progress</a></li><li><a href="my-learning.html#bookmarks">My bookmarks</a></li><li><a href="my-learning.html#quizzes">My quiz results</a></li><li><a href="my-learning.html#certifications">My certifications</a></li></ul><p class="mn-note">Saved in this browser. Sign in is optional.</p></div></div><button type="button" class="menu-btn mn-burger" aria-expanded="false" aria-controls="site-nav" aria-label="Menu"><svg class="icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+    <div id="mt-user"></div>
+  </div>
+</header>
+
+<main id="main" class="cr cr-chapter">
+  <div class="container">
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="index.html">Home</a><span aria-hidden="true">/</span><a href="courses/">Courses</a><span aria-hidden="true">/</span><a href="courses/data-architecture/">Data Architecture Masterclass</a><span aria-hidden="true">/</span><a href="courses/data-architecture/lakehouse-databricks/">Module 4</a></nav>
+    <div class="cr-layout">
+      <aside class="cr-toc" aria-label="On this page"><p class="cr-toc-h">On this page</p><ol><li><a href="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#overview">Overview</a></li><li><a href="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#concepts">Concepts</a></li><li><a href="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#diagrams">Diagrams</a></li><li><a href="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#lab">Hands-on lab</a></li><li><a href="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#scenarios">Scenarios</a></li><li><a href="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#practice">Practice questions</a></li><li><a href="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#mistakes">Common mistakes</a></li><li><a href="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#decision">Decision guide</a></li><li><a href="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#assessment">Assessment</a></li><li><a href="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#revision">Revision notes</a></li><li><a href="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#references">References</a></li></ol></aside>
+      <article class="cr-art">
+        <span class="kicker">Module 4 · Modern Data Lakehouse and Databricks</span>
+        <h1 class="display cr-h1">Delta Lake Internals: The Transaction Log and Concurrency</h1>
+        <p class="cr-meta"><span class="cr-lv cr-lv-A">Advanced</span><span>About 13 min read</span><span>Lab about 50 min</span>
+        <span>3 scenarios</span><span>15 questions</span><span>Updated 2026-12-11</span></p>
+        <p class="cr-banner" role="note"><strong>In technical review.</strong> This chapter is complete and being reviewed before publication. It is not listed in search engines yet.</p>
+        <div class="cr-actions"><button type="button" class="cr-b" id="cr-complete" aria-pressed="false">Mark chapter complete</button>
+        <button type="button" class="cr-b" id="cr-bookmark" aria-pressed="false">Bookmark chapter</button>
+        <a class="cr-b" href="courses/data-architecture/progress/">My progress</a></div>
+        
+<section id="overview" class="cr-s"><h2 class="display">Overview</h2>
+  <p>Everything Delta offers (atomic writes, time travel, concurrent writers, MERGE) comes from one folder of JSON files. Knowing what is in it explains error messages such as <code>ConcurrentAppendException</code>, why OPTIMIZE can collide with an UPDATE, and why a table with a long history still opens quickly.</p><p>The lab has two halves: a small Python model of the log you can read in ten minutes, and a script that prints the commits of a real Delta table so you can check the model against the real thing.</p>
+  <div class="cr-cols">
+    <div><h3>You will be able to</h3><ul class="cr-list"><li>Describe the files in _delta_log and the actions a commit contains.</li><li>Explain how a reader builds a snapshot from a checkpoint and later commits.</li><li>Explain optimistic concurrency and the put-if-absent guarantee it relies on.</li><li>Predict which concurrent operations conflict, and with which exception.</li><li>Explain the difference between the WriteSerializable and Serializable isolation levels.</li></ul></div>
+    <div><h3>Prerequisites</h3><ul class="cr-list"><li>Lake, Warehouse and Lakehouse (this module).</li></ul>
+         <h3>Useful for</h3><p>Data Engineer, Platform Engineer</p>
+         <h3>What you take away</h3><ul class="cr-list"><li>A tested model of the Delta log and its conflict checks.</li><li>The ability to read real commit files.</li><li>A plan for avoiding write conflicts.</li></ul></div>
+  </div>
+</section><section id="concepts" class="cr-s"><h2 class="display">Concepts</h2><p class="cr-note">Four depths: read as far as you need, or jump to your level.</p><div class="cr-depth" id="concepts-simple"><h3>Simple explanation</h3>
+<ul>
+<li>A Delta table is <strong>Parquet data files plus a <code>_delta_log</code> folder</strong>.</li>
+<li>Each change is a <strong>commit</strong>: a JSON file named by version,
+<code>00000000000000000003.json</code>, holding <em>actions</em>.</li>
+<li>Main actions: <code>add</code> (a data file joins the table), <code>remove</code> (a file leaves it),
+<code>metaData</code> (schema, partitioning, properties), <code>protocol</code> (reader and writer versions) and
+<code>commitInfo</code> (operation, timestamp and other details).</li>
+<li>The table at version N is the set of files added and not removed in commits 0 to N. That is how <strong>time
+travel</strong> works.</li>
+</ul></div><div class="cr-depth" id="concepts-intermediate"><h3>Intermediate</h3>
+<p><strong>Checkpoints.</strong> Replaying thousands of JSON files would be slow, so Delta periodically writes a
+checkpoint (Parquet) holding the full state at a version, and <code>_last_checkpoint</code> points to the latest. A
+reader loads the checkpoint and replays only the commits after it. With the default interval of 10, the lab's reader
+at version 22 loads checkpoint 20 and replays 2 commits; time travel to version 5 has no checkpoint at or below it and
+replays 6.</p>
+<p><strong>Atomic commits.</strong> A writer prepares data files first, then tries to create the next commit file.
+Storage must guarantee <em>put-if-absent</em>: only one writer can create version N. Data files written by a failed
+or abandoned transaction are never referenced by the log, so readers never see them; VACUUM later removes them.</p></div><div class="cr-depth" id="concepts-advanced"><h3>Advanced</h3>
+<p><strong>Optimistic concurrency.</strong> A transaction records the version it read and what it read (partitions,
+files). If another writer took the next version first, it reads that winning commit and checks for conflicts. If none,
+it retries at the following version; otherwise it fails. The checks, in order:</p>
+<ul>
+<li><strong>Metadata changed</strong> (schema or properties): <code>MetadataChangedException</code>.</li>
+<li><strong>Files added</strong> where this transaction read: <code>ConcurrentAppendException</code>.</li>
+<li><strong>Files removed</strong> that this transaction read: <code>ConcurrentDeleteReadException</code>.</li>
+<li><strong>Files removed</strong> that this transaction also removes:
+<code>ConcurrentDeleteDeleteException</code>.</li>
+</ul>
+<p><strong>Isolation levels.</strong> Under <em>WriteSerializable</em>, the default on Databricks, files added by
+a winning <em>blind append</em> (an INSERT that read nothing) do not conflict, so an append and a DELETE of the same
+partition can both commit. Under <em>Serializable</em> they conflict. Open-source Delta Lake 3.2 accepts only
+Serializable as a table isolation level, so the same pair conflicts there. Files added by OPTIMIZE carry
+<code>dataChange=false</code> and are not treated as new data, and OPTIMIZE itself runs under snapshot isolation, so
+appends that win while it runs do not stop it; but OPTIMIZE removes files, so a concurrent UPDATE that read them fails
+with ConcurrentDeleteReadException.</p></div><div class="cr-depth" id="concepts-architect"><h3>Architect perspective</h3>
+<p><strong>Designing for concurrent writers</strong>: give writers disjoint partitions where possible (the lab's
+"UPDATE d2, then OPTIMIZE d1" commits); make predicates explicit so a transaction reads only what it needs; schedule
+maintenance away from heavy MERGE windows or rely on row-level concurrency features where your platform offers them;
+and retry failed transactions with backoff, since a retry starts from a new snapshot.</p>
+<p><strong>Operational consequences</strong>: the log grows with every commit, so many tiny commits (streaming with
+short triggers) mean many JSON files between checkpoints; log retention (<code>delta.logRetentionDuration</code>)
+and data retention for VACUUM together decide how far back time travel works.</p></div></section><section id="diagrams" class="cr-s"><h2 class="display">Diagrams</h2><figure class="cr-fig" id="diagram-log"><div class="cr-svg"><svg viewBox="0 0 640 200" role="img" aria-labelledby="lg-t lg-d" class="dg">
+<title id="lg-t">Delta table layout</title>
+<desc id="lg-d">A table folder holds partition folders with Parquet files and a _delta_log folder. The log has JSON commits 0 to 22, a checkpoint at 20 and a _last_checkpoint file pointing to 20. A reader loads checkpoint 20 and replays commits 21 and 22.</desc>
+<g class="dg-box"><rect x="10" y="20" width="200" height="160" rx="4"/></g>
+<g class="dg-txt"><text x="22" y="46">sales/</text></g>
+<g class="dg-mut"><text x="22" y="72">d=d1/part-0.parquet</text><text x="22" y="92">d=d2/part-0.parquet</text><text x="22" y="112">...</text><text x="22" y="150">_delta_log/</text></g>
+<rect class="dg-box" x="250" y="20" width="380" height="160" rx="4"/>
+<g class="dg-txt"><text x="262" y="46">_delta_log/</text></g>
+<g class="dg-mut"><text x="262" y="72">000...000.json ... 000...019.json</text></g>
+<rect class="dg-acc" x="262" y="84" width="356" height="26" rx="3"/>
+<g class="dg-txt"><text x="272" y="102">000...020.checkpoint.parquet</text></g>
+<g class="dg-mut"><text x="262" y="132">000...021.json, 000...022.json (replayed)</text><text x="262" y="158">_last_checkpoint: version 20</text></g>
+<line class="dg-line" x1="210" y1="146" x2="250" y2="100"/>
+</svg></div><figcaption><strong>A Delta table on disk.</strong> Data files plus a log of commits; the checkpoint summarises everything up to its version.</figcaption></figure><figure class="cr-fig" id="diagram-occ"><div class="cr-svg"><svg viewBox="0 0 640 190" role="img" aria-labelledby="oc-t oc-d" class="dg">
+<title id="oc-t">Optimistic concurrency</title>
+<desc id="oc-d">Writers A and B both read version 2. A creates commit 3 first. B's attempt to create 3 fails because it exists, so B reads commit 3 and runs the conflict checks. If nothing conflicts B commits version 4, otherwise B raises an exception.</desc>
+<g class="dg-box"><rect x="10" y="30" width="120" height="40" rx="4"/><rect x="10" y="120" width="120" height="40" rx="4"/></g>
+<g class="dg-txt"><text x="22" y="55">writer A</text><text x="22" y="145">writer B</text></g>
+<rect class="dg-acc" x="200" y="30" width="140" height="40" rx="4"/>
+<rect class="dg-box" x="200" y="120" width="160" height="40" rx="4"/>
+<g class="dg-txt"><text x="212" y="55">commit 3</text><text x="212" y="145">check commit 3</text></g>
+<rect class="dg-acc" x="420" y="90" width="210" height="36" rx="4"/>
+<rect class="dg-warn" x="420" y="140" width="210" height="36" rx="4"/>
+<g class="dg-txt"><text x="432" y="113">no conflict: commit 4</text><text x="432" y="163">conflict: exception</text></g>
+<g class="dg-line"><line x1="130" y1="50" x2="200" y2="50"/><line x1="130" y1="140" x2="200" y2="140"/><line x1="270" y1="70" x2="280" y2="120"/><line x1="360" y1="140" x2="420" y2="108"/><line x1="360" y1="140" x2="420" y2="158"/></g>
+</svg></div><figcaption><strong>Two writers, one version number.</strong> Both read version 2. A wins version 3; B checks A&#x27;s commit for conflicts and either retries at 4 or fails.</figcaption></figure><figure class="cr-fig" id="diagram-conflicts"><div class="cr-svg"><svg viewBox="0 0 640 330" role="img" aria-labelledby="cf-t cf-d" class="dg">
+<title id="cf-t">Conflict outcomes</title>
+<desc id="cf-d">Append then append: commits. Append d2 then delete d1: commits. Append d1 then delete d1: commits under WriteSerializable, ConcurrentAppendException under Serializable. Update d1 then delete d1: ConcurrentAppendException. Delete then delete: ConcurrentDeleteReadException. Optimize d1 then update d1: ConcurrentDeleteReadException. Update d2 then optimize d1: commits. Append d1 then optimize d1 under Serializable: commits.</desc>
+<g class="dg-acc"><rect x="10" y="8" width="620" height="32" rx="3"/><rect x="10" y="48" width="620" height="32" rx="3"/><rect x="10" y="88" width="620" height="32" rx="3"/></g>
+<g class="dg-warn"><rect x="10" y="128" width="620" height="32" rx="3"/><rect x="10" y="168" width="620" height="32" rx="3"/><rect x="10" y="208" width="620" height="32" rx="3"/></g>
+<g class="dg-acc"><rect x="10" y="248" width="620" height="32" rx="3"/><rect x="10" y="288" width="620" height="32" rx="3"/></g>
+<g class="dg-txt"><text x="20" y="29">append d1, append d1: commits</text><text x="20" y="69">append d2, DELETE d1: commits</text>
+<text x="20" y="109">append d1, DELETE d1: commits (Serializable: ConcurrentAppend)</text>
+<text x="20" y="149">UPDATE d1, DELETE d1: ConcurrentAppendException</text>
+<text x="20" y="189">DELETE d1, DELETE d1: ConcurrentDeleteReadException</text>
+<text x="20" y="229">OPTIMIZE d1, UPDATE d1: ConcurrentDeleteReadException</text>
+<text x="20" y="269">UPDATE d2, OPTIMIZE d1: commits</text>
+<text x="20" y="309">append d1, OPTIMIZE d1 (Serializable): commits</text></g>
+</svg></div><figcaption><strong>Which pairs conflict.</strong> From the lab: the first transaction wins; WriteSerializable (Databricks default) unless marked Serializable.</figcaption></figure></section>
+<section id="lab" class="cr-s"><h2 class="display">Hands-on lab</h2>
+  <p class="cr-lab-meta"><span>About 50 minutes</span><span>Delta Lake 3.2 (delta-spark 3.2.0) on PySpark 3.5.0; model tested with Python 3.10.</span></p>
+  <p><strong>Goal:</strong> Understand the Delta log by modelling it, then check the model against a real table.</p>
+  <h3>Setup</h3><p>Part 1: Python 3.10 or later. Part 2: Java 8, 11 or 17, PySpark 3.5 and <code>pip install delta-spark==3.2.0</code>.</p>
+  <h3>Steps</h3><ol class="cr-list"><li><strong>Read</strong> <code>deltalog.py</code>: <code>Store.put_if_absent</code>, <code>Table.snapshot</code> and <code>Txn._check</code>.</li><li><strong>Predict</strong> the outcome of each race in <code>log_lab.py</code>, then run it.</li><li><strong>Run</strong> <code>python real_log.py</code> and compare real commits with the model: actions, isBlindAppend and dataChange on OPTIMIZE.</li><li><strong>Change</strong> the race list to add a schema change and predict the exception.</li><li><strong>Run</strong> <code>python -m unittest test_deltalog.py</code>.</li></ol>
+  <h3>Code</h3>
+  <p class="cr-note">Labels: <strong>Tested</strong> code is run by the course test suite and the output shown is the
+  recorded output; <strong>Illustrative</strong> code shows a pattern to adapt.</p>
+  <figure class="cr-codefig"><figcaption class="cr-code-h"><span>deltalog.py</span><span class="cr-file">deltalog.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;A small model of the Delta Lake transaction log and its optimistic concurrency control.
+
+Follows the Delta protocol&#x27;s shape: commit N is the file _delta_log/&lt;N padded to 20 digits&gt;.json holding actions
+(add, remove, metaData, commitInfo); a commit succeeds only if that file did not exist (put-if-absent); readers
+rebuild the table by replaying actions from the latest checkpoint. Conflict checks mirror the exceptions Delta
+documents: ConcurrentAppendException, ConcurrentDeleteReadException, ConcurrentDeleteDeleteException and
+MetadataChangedException, checked in that order after metadata, and the two isolation levels: under
+WriteSerializable (the default on Databricks) files added by a winning blind append do not conflict; under
+Serializable (the only table isolation level open-source Delta Lake 3.2 accepts) they do. Files added with
+dataChange=false (OPTIMIZE) never count as appends, and a transaction that changes no data (OPTIMIZE) skips the
+append check altogether, as Delta does by running it under snapshot isolation. This is a teaching model: no
+Parquet, no statistics, partition values only.
+&quot;&quot;&quot;
+import json
+
+CHECKPOINT_INTERVAL = 10      # Delta&#x27;s default delta.checkpointInterval
+
+
+class ConflictError(Exception):
+    pass
+
+
+class ConcurrentAppendException(ConflictError):
+    pass
+
+
+class ConcurrentDeleteReadException(ConflictError):
+    pass
+
+
+class ConcurrentDeleteDeleteException(ConflictError):
+    pass
+
+
+class MetadataChangedException(ConflictError):
+    pass
+
+
+def name(version):
+    return f&#x27;_delta_log/{version:020d}.json&#x27;
+
+
+class Store:
+    &quot;&quot;&quot;Object storage with the one guarantee Delta needs: put-if-absent.&quot;&quot;&quot;
+
+    def __init__(self):
+        self.files = {}
+
+    def put_if_absent(self, path, text):
+        if path in self.files:
+            return False
+        self.files[path] = text
+        return True
+
+    def put(self, path, text):
+        self.files[path] = text
+
+    def latest_version(self):
+        vs = [int(p[11:31]) for p in self.files if p.startswith(&#x27;_delta_log/0&#x27;) and p.endswith(&#x27;.json&#x27;)]
+        return max(vs) if vs else -1
+
+
+class Table:
+    def __init__(self, store):
+        self.store = store
+
+    def create(self, partition_by):
+        meta = {&#x27;metaData&#x27;: {&#x27;partitionColumns&#x27;: [partition_by], &#x27;schema&#x27;: &#x27;id int, date string&#x27;}}
+        info = {&#x27;commitInfo&#x27;: {&#x27;operation&#x27;: &#x27;CREATE&#x27;, &#x27;isBlindAppend&#x27;: False}}
+        assert self.store.put_if_absent(name(0), json.dumps([meta, info]))
+
+    def actions(self, version):
+        return json.loads(self.store.files[name(version)])
+
+    def snapshot(self, version=None):
+        &quot;&quot;&quot;Replays the log up to version (default latest) from the latest checkpoint at or below it.
+        Returns (live files {path: partition}, metadata, number of JSON commits read).&quot;&quot;&quot;
+        version = self.store.latest_version() if version is None else version
+        cps = [int(p[11:31]) for p in self.store.files if p.endswith(&#x27;.checkpoint&#x27;)]
+        start, files, meta = 0, {}, None
+        usable = [c for c in cps if c &lt;= version]
+        if usable:
+            start = max(usable)
+            state = json.loads(self.store.files[f&#x27;_delta_log/{start:020d}.checkpoint&#x27;])
+            files, meta, start = state[&#x27;files&#x27;], state[&#x27;metaData&#x27;], start + 1
+        read = 0
+        for v in range(start, version + 1):
+            read += 1
+            for a in self.actions(v):
+                if &#x27;add&#x27; in a:
+                    files[a[&#x27;add&#x27;][&#x27;path&#x27;]] = a[&#x27;add&#x27;][&#x27;partition&#x27;]
+                elif &#x27;remove&#x27; in a:
+                    files.pop(a[&#x27;remove&#x27;][&#x27;path&#x27;], None)
+                elif &#x27;metaData&#x27; in a:
+                    meta = a[&#x27;metaData&#x27;]
+        return files, meta, read
+
+    def begin(self, isolation=&#x27;WriteSerializable&#x27;):
+        return Txn(self, isolation)
+
+
+class Txn:
+    &quot;&quot;&quot;An optimistic transaction: reads a snapshot, records what it read, and commits if no conflicting commit won
+    in between.&quot;&quot;&quot;
+
+    def __init__(self, table, isolation=&#x27;WriteSerializable&#x27;):
+        self.table, self.isolation = table, isolation
+        self.read_version = table.store.latest_version()
+        self.files, self.meta, _ = table.snapshot(self.read_version)
+        self.read_partitions = set()      # partitions whose contents this transaction depended on
+        self.read_files = set()
+        self.adds, self.removes, self.new_meta = [], [], None
+        self.operation = &#x27;WRITE&#x27;
+
+    def scan(self, partition):
+        self.read_partitions.add(partition)
+        found = sorted(p for p, part in self.files.items() if part == partition)
+        self.read_files.update(found)
+        return found
+
+    def add(self, path, partition, data_change=True):
+        self.adds.append({&#x27;path&#x27;: path, &#x27;partition&#x27;: partition, &#x27;dataChange&#x27;: data_change})
+
+    def remove(self, path):
+        self.removes.append(path)
+
+    def set_metadata(self, meta):
+        self.new_meta = meta
+
+    @property
+    def blind_append(self):
+        return not self.read_partitions and not self.removes and not self.new_meta
+
+    def _check(self, winner):
+        info = winner[-1][&#x27;commitInfo&#x27;]
+        if any(&#x27;metaData&#x27; in a for a in winner):
+            raise MetadataChangedException(&#x27;the table metadata changed&#x27;)
+        skip_adds = self.isolation == &#x27;WriteSerializable&#x27; and info[&#x27;isBlindAppend&#x27;]
+        if self.adds and not any(a[&#x27;dataChange&#x27;] for a in self.adds) and not self.new_meta:
+            skip_adds = True          # no data change (OPTIMIZE): snapshot isolation, concurrent appends are fine
+        for a in winner:
+            if &#x27;add&#x27; in a and a[&#x27;add&#x27;][&#x27;dataChange&#x27;] and not skip_adds \
+                    and a[&#x27;add&#x27;][&#x27;partition&#x27;] in self.read_partitions:
+                raise ConcurrentAppendException(f&#x27;files were added to partition {a[&quot;add&quot;][&quot;partition&quot;]}&#x27;)
+        removed = [a[&#x27;remove&#x27;][&#x27;path&#x27;] for a in winner if &#x27;remove&#x27; in a]
+        for path in removed:
+            if path in self.read_files:
+                raise ConcurrentDeleteReadException(f&#x27;{path}, which this transaction read, was removed&#x27;)
+        for path in removed:
+            if path in self.removes:
+                raise ConcurrentDeleteDeleteException(f&#x27;{path} was removed by another commit&#x27;)
+
+    def commit(self):
+        &quot;&quot;&quot;Returns (version committed, number of retries). Raises a ConflictError if a winning commit conflicts.&quot;&quot;&quot;
+        actions = [{&#x27;add&#x27;: a} for a in self.adds] + [{&#x27;remove&#x27;: {&#x27;path&#x27;: p}} for p in self.removes]
+        if self.new_meta:
+            actions.append({&#x27;metaData&#x27;: self.new_meta})
+        actions.append({&#x27;commitInfo&#x27;: {&#x27;operation&#x27;: self.operation, &#x27;readVersion&#x27;: self.read_version,
+                                       &#x27;isBlindAppend&#x27;: self.blind_append, &#x27;isolationLevel&#x27;: self.isolation}})
+        store, attempt, retries = self.table.store, self.read_version + 1, 0
+        while not store.put_if_absent(name(attempt), json.dumps(actions)):
+            self._check(self.table.actions(attempt))      # someone else won this version: do we conflict?
+            attempt, retries = attempt + 1, retries + 1
+        if attempt % CHECKPOINT_INTERVAL == 0:
+            files, meta, _ = self.table.snapshot(attempt)
+            store.put(f&#x27;_delta_log/{attempt:020d}.checkpoint&#x27;, json.dumps({&#x27;files&#x27;: files, &#x27;metaData&#x27;: meta}))
+            store.put(&#x27;_delta_log/_last_checkpoint&#x27;, json.dumps({&#x27;version&#x27;: attempt}))
+        return attempt, retries</code></pre></div></figure><figure class="cr-codefig"><figcaption class="cr-code-h"><span>log_lab.py</span><span class="cr-file">log_lab.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Delta&#x27;s transaction log and optimistic concurrency, modelled in plain Python.
+
+    python log_lab.py
+&quot;&quot;&quot;
+from deltalog import ConflictError, Store, Table
+
+
+def fresh():
+    t = Table(Store())
+    t.create(&#x27;date&#x27;)
+    for d in (&#x27;d1&#x27;, &#x27;d2&#x27;):
+        txn = t.begin()
+        txn.add(f&#x27;{d}/part-0.parquet&#x27;, d)
+        txn.operation = &#x27;WRITE&#x27;
+        txn.commit()
+    return t
+
+
+def race(label, first, second, isolation=&#x27;WriteSerializable&#x27;):
+    &quot;&quot;&quot;Both transactions start from the same snapshot; first commits, then second tries.&quot;&quot;&quot;
+    t = fresh()
+    a, b = t.begin(isolation), t.begin(isolation)
+    first(a)
+    second(b)
+    va, _ = a.commit()
+    try:
+        vb, retries = b.commit()
+        result = f&#x27;second commits as version {vb}&#x27;
+    except ConflictError as exc:
+        result = f&#x27;second fails: {type(exc).__name__}&#x27;
+    print(f&#x27;{label:44s} v{va}; {result}&#x27;)
+
+
+def append(partition, n):
+    def go(txn):
+        txn.add(f&#x27;{partition}/part-{n}.parquet&#x27;, partition)
+        txn.operation = &#x27;WRITE (append)&#x27;
+    return go
+
+
+def delete_partition(partition):
+    def go(txn):
+        for f in txn.scan(partition):
+            txn.remove(f)
+        txn.operation = &#x27;DELETE&#x27;
+    return go
+
+
+def update_partition(partition, n):
+    def go(txn):
+        for f in txn.scan(partition):
+            txn.remove(f)
+        txn.add(f&#x27;{partition}/part-u{n}.parquet&#x27;, partition)
+        txn.operation = &#x27;UPDATE&#x27;
+    return go
+
+
+def compact(partition):
+    def go(txn):
+        files = txn.scan(partition)
+        for f in files:
+            txn.remove(f)
+        txn.add(f&#x27;{partition}/part-compacted.parquet&#x27;, partition, data_change=False)
+        txn.operation = &#x27;OPTIMIZE&#x27;
+    return go
+
+
+def main():
+    print(&#x27;== 1. What a commit looks like ==&#x27;)
+    t = fresh()
+    for v in range(3):
+        acts = t.actions(v)
+        print(f&#x27;version {v}: &#x27; + &#x27;, &#x27;.join(next(iter(a)) for a in acts) +
+              f&#x27;  ({acts[-1][&quot;commitInfo&quot;][&quot;operation&quot;]})&#x27;)
+    files, _, _ = t.snapshot()
+    print(f&#x27;live files: {sorted(files)}&#x27;)
+
+    print(&#x27;\n== 2. Two writers start from the same version ==&#x27;)
+    print(&#x27;(first transaction commits, then the second tries; isolation is WriteSerializable, the Databricks&#x27;)
+    print(&#x27; default, unless marked Serializable, the open-source Delta Lake 3.2 default)&#x27;)
+    race(&#x27;append d1, then append d1&#x27;, append(&#x27;d1&#x27;, 1), append(&#x27;d1&#x27;, 2))
+    race(&#x27;append d2, then DELETE d1&#x27;, append(&#x27;d2&#x27;, 1), delete_partition(&#x27;d1&#x27;))
+    race(&#x27;append d1, then DELETE d1&#x27;, append(&#x27;d1&#x27;, 1), delete_partition(&#x27;d1&#x27;))
+    race(&#x27;append d1, then DELETE d1 (Serializable)&#x27;, append(&#x27;d1&#x27;, 1), delete_partition(&#x27;d1&#x27;), &#x27;Serializable&#x27;)
+    race(&#x27;UPDATE d1, then DELETE d1&#x27;, update_partition(&#x27;d1&#x27;, 1), delete_partition(&#x27;d1&#x27;))
+    race(&#x27;DELETE d1, then DELETE d1&#x27;, delete_partition(&#x27;d1&#x27;), delete_partition(&#x27;d1&#x27;))
+    race(&#x27;OPTIMIZE d1, then UPDATE d1&#x27;, compact(&#x27;d1&#x27;), update_partition(&#x27;d1&#x27;, 1))
+    race(&#x27;UPDATE d2, then OPTIMIZE d1&#x27;, update_partition(&#x27;d2&#x27;, 1), compact(&#x27;d1&#x27;))
+    race(&#x27;append d1, then OPTIMIZE d1 (Serializable)&#x27;, append(&#x27;d1&#x27;, 1), compact(&#x27;d1&#x27;), &#x27;Serializable&#x27;)
+
+    print(&#x27;\n== 3. Checkpoints: how many JSON commits a reader replays ==&#x27;)
+    t = fresh()
+    for i in range(20):
+        txn = t.begin()
+        txn.add(f&#x27;d3/part-{i}.parquet&#x27;, &#x27;d3&#x27;)
+        txn.commit()
+    latest = t.store.latest_version()
+    cps = sorted(int(p[11:31]) for p in t.store.files if p.endswith(&#x27;.checkpoint&#x27;))
+    files, _, read = t.snapshot()
+    print(f&#x27;latest version {latest}, checkpoints at {cps}, _last_checkpoint {t.store.files[&quot;_delta_log/_last_checkpoint&quot;]}&#x27;)
+    print(f&#x27;reader loads checkpoint {cps[-1]} and replays {read} JSON commits; live files {len(files)}&#x27;)
+    _, _, read5 = t.snapshot(5)
+    print(f&#x27;time travel to version 5 replays {read5} JSON commits (no checkpoint at or below 5)&#x27;)
+
+
+if __name__ == &#x27;__main__&#x27;:
+    main()</code></pre></div><div class="cr-out"><div class="cr-code-h"><span>Recorded output</span></div><pre><code>== 1. What a commit looks like ==
+version 0: metaData, commitInfo  (CREATE)
+version 1: add, commitInfo  (WRITE)
+version 2: add, commitInfo  (WRITE)
+live files: [&#x27;d1/part-0.parquet&#x27;, &#x27;d2/part-0.parquet&#x27;]
+
+== 2. Two writers start from the same version ==
+(first transaction commits, then the second tries; isolation is WriteSerializable, the Databricks
+ default, unless marked Serializable, the open-source Delta Lake 3.2 default)
+append d1, then append d1                    v3; second commits as version 4
+append d2, then DELETE d1                    v3; second commits as version 4
+append d1, then DELETE d1                    v3; second commits as version 4
+append d1, then DELETE d1 (Serializable)     v3; second fails: ConcurrentAppendException
+UPDATE d1, then DELETE d1                    v3; second fails: ConcurrentAppendException
+DELETE d1, then DELETE d1                    v3; second fails: ConcurrentDeleteReadException
+OPTIMIZE d1, then UPDATE d1                  v3; second fails: ConcurrentDeleteReadException
+UPDATE d2, then OPTIMIZE d1                  v3; second commits as version 4
+append d1, then OPTIMIZE d1 (Serializable)   v3; second commits as version 4
+
+== 3. Checkpoints: how many JSON commits a reader replays ==
+latest version 22, checkpoints at [10, 20], _last_checkpoint {&quot;version&quot;: 20}
+reader loads checkpoint 20 and replays 2 JSON commits; live files 22
+time travel to version 5 replays 6 JSON commits (no checkpoint at or below 5)</code></pre></div></figure><figure class="cr-codefig"><figcaption class="cr-code-h"><span>real_log.py</span><span class="cr-file">real_log.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Read the transaction log of a real Delta table and compare it with the model.
+
+    python real_log.py
+
+Needs PySpark 3.5, delta-spark 3.2 and Java. Creates a partitioned table, appends, deletes, optimises, and appends
+until a checkpoint is written, printing the actions in each commit file.
+&quot;&quot;&quot;
+import glob
+import json
+import os
+import shutil
+import sys
+import tempfile
+
+os.environ[&#x27;PYSPARK_PYTHON&#x27;] = sys.executable
+from delta import configure_spark_with_delta_pip  # noqa: E402
+from pyspark.sql import SparkSession  # noqa: E402
+
+
+def session():
+    b = (SparkSession.builder.master(&#x27;local[2]&#x27;).appName(&#x27;real_log&#x27;)
+         .config(&#x27;spark.ui.enabled&#x27;, &#x27;false&#x27;).config(&#x27;spark.ui.showConsoleProgress&#x27;, &#x27;false&#x27;)
+         .config(&#x27;spark.sql.shuffle.partitions&#x27;, &#x27;2&#x27;)
+         .config(&#x27;spark.sql.extensions&#x27;, &#x27;io.delta.sql.DeltaSparkSessionExtension&#x27;)
+         .config(&#x27;spark.sql.catalog.spark_catalog&#x27;, &#x27;org.apache.spark.sql.delta.catalog.DeltaCatalog&#x27;))
+    spark = configure_spark_with_delta_pip(b).getOrCreate()
+    spark.sparkContext.setLogLevel(&#x27;OFF&#x27;)
+    return spark
+
+
+def commit(path, version):
+    with open(os.path.join(path, &#x27;_delta_log&#x27;, f&#x27;{version:020d}.json&#x27;)) as f:
+        return [json.loads(line) for line in f if line.strip()]
+
+
+def describe(actions):
+    kinds = {}
+    for a in actions:
+        k = next(iter(a))
+        kinds[k] = kinds.get(k, 0) + 1
+    info = next(a[&#x27;commitInfo&#x27;] for a in actions if &#x27;commitInfo&#x27; in a)
+    adds = [a[&#x27;add&#x27;] for a in actions if &#x27;add&#x27; in a]
+    change = sorted({str(a[&#x27;dataChange&#x27;]).lower() for a in adds})
+    parts = &#x27;, &#x27;.join(f&#x27;{k} x{n}&#x27; for k, n in sorted(kinds.items()))
+    extra = f&#x27;; add dataChange={&quot;/&quot;.join(change)}&#x27; if adds else &#x27;&#x27;
+    return (f&#x27;{info[&quot;operation&quot;]:9s} {parts}; isBlindAppend={info.get(&quot;isBlindAppend&quot;)}; &#x27;
+            f&#x27;isolationLevel={info.get(&quot;isolationLevel&quot;)}{extra}&#x27;)
+
+
+def main():
+    base = tempfile.mkdtemp(prefix=&#x27;real_log_&#x27;)
+    spark = session()
+    try:
+        t = os.path.join(base, &#x27;sales&#x27;)
+        q = f&#x27;delta.`{t}`&#x27;
+        spark.sql(f&quot;CREATE TABLE {q} (id INT, d STRING) USING delta PARTITIONED BY (d)&quot;)
+        spark.sql(f&quot;INSERT INTO {q} VALUES (1, &#x27;d1&#x27;), (2, &#x27;d2&#x27;)&quot;)
+        spark.sql(f&quot;INSERT INTO {q} VALUES (3, &#x27;d1&#x27;)&quot;)
+        spark.sql(f&quot;DELETE FROM {q} WHERE d = &#x27;d2&#x27;&quot;)
+        spark.sql(f&quot;OPTIMIZE {q} WHERE d = &#x27;d1&#x27;&quot;)
+        print(&#x27;== Commits of a real Delta table ==&#x27;)
+        for v in range(5):
+            print(f&#x27;version {v}: {describe(commit(t, v))}&#x27;)
+        meta = next(a[&#x27;metaData&#x27;] for a in commit(t, 0) if &#x27;metaData&#x27; in a)
+        print(f&#x27;version 0 metaData partitionColumns: {meta[&quot;partitionColumns&quot;]}&#x27;)
+        first_add = next(a[&#x27;add&#x27;] for a in commit(t, 1) if &#x27;add&#x27; in a)
+        print(f&#x27;an add action carries: {&quot;, &quot;.join(sorted(first_add))}&#x27;)
+
+        for i in range(6):
+            spark.sql(f&quot;INSERT INTO {q} VALUES ({10 + i}, &#x27;d3&#x27;)&quot;)
+        log = os.path.join(t, &#x27;_delta_log&#x27;)
+        cps = sorted(os.path.basename(p) for p in glob.glob(os.path.join(log, &#x27;*.checkpoint.parquet&#x27;)))
+        with open(os.path.join(log, &#x27;_last_checkpoint&#x27;)) as f:
+            last = json.load(f)
+        print(&#x27;\n== After 11 commits (versions 0 to 10) ==&#x27;)
+        print(f&#x27;checkpoint files: {cps}&#x27;)
+        print(f&#x27;_last_checkpoint version: {last[&quot;version&quot;]}&#x27;)
+        rows = spark.read.format(&#x27;delta&#x27;).load(t).count()
+        v4 = spark.read.format(&#x27;delta&#x27;).option(&#x27;versionAsOf&#x27;, 4).load(t).count()
+        print(f&#x27;rows now: {rows}; rows at version 4: {v4}&#x27;)
+    finally:
+        spark.stop()
+        shutil.rmtree(base, ignore_errors=True)
+
+
+if __name__ == &#x27;__main__&#x27;:
+    main()</code></pre></div><div class="cr-out"><div class="cr-code-h"><span>Recorded output</span></div><pre><code>== Commits of a real Delta table ==
+version 0: CREATE TABLE commitInfo x1, metaData x1, protocol x1; isBlindAppend=True; isolationLevel=Serializable
+version 1: WRITE     add x2, commitInfo x1; isBlindAppend=True; isolationLevel=Serializable; add dataChange=true
+version 2: WRITE     add x1, commitInfo x1; isBlindAppend=True; isolationLevel=Serializable; add dataChange=true
+version 3: DELETE    commitInfo x1, remove x1; isBlindAppend=False; isolationLevel=Serializable
+version 4: OPTIMIZE  add x1, commitInfo x1, remove x2; isBlindAppend=False; isolationLevel=SnapshotIsolation; add dataChange=false
+version 0 metaData partitionColumns: [&#x27;d&#x27;]
+an add action carries: dataChange, modificationTime, partitionValues, path, size, stats
+
+== After 11 commits (versions 0 to 10) ==
+checkpoint files: [&#x27;00000000000000000010.checkpoint.parquet&#x27;]
+_last_checkpoint version: 10
+rows now: 8; rows at version 4: 2</code></pre></div></figure><figure class="cr-codefig"><figcaption class="cr-code-h"><span>test_deltalog.py</span><span class="cr-file">test_deltalog.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">import json
+import unittest
+
+from deltalog import (ConcurrentAppendException, ConcurrentDeleteDeleteException, ConcurrentDeleteReadException,
+                      MetadataChangedException, Store, Table, name)
+
+
+def table():
+    t = Table(Store())
+    t.create(&#x27;date&#x27;)
+    for d in (&#x27;d1&#x27;, &#x27;d2&#x27;):
+        txn = t.begin()
+        txn.add(f&#x27;{d}/part-0.parquet&#x27;, d)
+        txn.commit()
+    return t
+
+
+class Log(unittest.TestCase):
+    def test_file_names(self):
+        self.assertEqual(name(12), &#x27;_delta_log/00000000000000000012.json&#x27;)
+
+    def test_put_if_absent(self):
+        s = Store()
+        self.assertTrue(s.put_if_absent(&#x27;x&#x27;, &#x27;1&#x27;))
+        self.assertFalse(s.put_if_absent(&#x27;x&#x27;, &#x27;2&#x27;))
+        self.assertEqual(s.files[&#x27;x&#x27;], &#x27;1&#x27;)
+
+    def test_snapshot_replay(self):
+        t = table()
+        txn = t.begin()
+        for f in txn.scan(&#x27;d1&#x27;):
+            txn.remove(f)
+        txn.commit()
+        self.assertEqual(t.snapshot()[0], {&#x27;d2/part-0.parquet&#x27;: &#x27;d2&#x27;})
+        self.assertEqual(sorted(t.snapshot(2)[0]), [&#x27;d1/part-0.parquet&#x27;, &#x27;d2/part-0.parquet&#x27;])
+
+    def test_checkpoint_equals_replay(self):
+        t = table()
+        for i in range(12):
+            txn = t.begin()
+            txn.add(f&#x27;d3/p{i}&#x27;, &#x27;d3&#x27;)
+            txn.commit()
+        self.assertIn(&#x27;_delta_log/00000000000000000010.checkpoint&#x27;, t.store.files)
+        files, _, read = t.snapshot()
+        self.assertEqual(read, 4)                         # versions 11 to 14
+        self.assertEqual(len(files), 14)
+
+    def test_blind_append_flag(self):
+        t = table()
+        info = json.loads(t.store.files[name(1)])[-1][&#x27;commitInfo&#x27;]
+        self.assertTrue(info[&#x27;isBlindAppend&#x27;])
+
+
+class Conflicts(unittest.TestCase):
+    def race(self, first, second, isolation=&#x27;WriteSerializable&#x27;):
+        t = table()
+        a, b = t.begin(isolation), t.begin(isolation)
+        first(a)
+        second(b)
+        a.commit()
+        return b.commit()
+
+    @staticmethod
+    def append(txn):
+        txn.add(&#x27;d1/new&#x27;, &#x27;d1&#x27;)
+
+    @staticmethod
+    def delete_d1(txn):
+        for f in txn.scan(&#x27;d1&#x27;):
+            txn.remove(f)
+
+    def test_appends_retry(self):
+        self.assertEqual(self.race(self.append, self.append), (4, 1))
+
+    def test_write_serializable_ignores_blind_append(self):
+        self.assertEqual(self.race(self.append, self.delete_d1)[0], 4)
+
+    def test_serializable_rejects(self):
+        with self.assertRaises(ConcurrentAppendException):
+            self.race(self.append, self.delete_d1, &#x27;Serializable&#x27;)
+
+    def test_delete_read(self):
+        with self.assertRaises(ConcurrentDeleteReadException):
+            self.race(self.delete_d1, self.delete_d1)
+
+    def test_optimize_is_not_an_append(self):
+        def optimize(txn):
+            for f in txn.scan(&#x27;d1&#x27;):
+                txn.remove(f)
+            txn.add(&#x27;d1/compacted&#x27;, &#x27;d1&#x27;, data_change=False)
+        with self.assertRaises(ConcurrentDeleteReadException):
+            self.race(optimize, self.delete_d1)
+
+    def test_optimize_ignores_concurrent_append(self):
+        def optimize(txn):
+            for f in txn.scan(&#x27;d1&#x27;):
+                txn.remove(f)
+            txn.add(&#x27;d1/compacted&#x27;, &#x27;d1&#x27;, data_change=False)
+        self.assertEqual(self.race(self.append, optimize, &#x27;Serializable&#x27;), (4, 1))
+
+    def test_delete_delete_without_read(self):
+        def blind_remove(txn):
+            txn.remove(&#x27;d1/part-0.parquet&#x27;)
+        with self.assertRaises(ConcurrentDeleteDeleteException):
+            self.race(blind_remove, blind_remove)
+
+    def test_metadata_change(self):
+        def evolve(txn):
+            txn.set_metadata({&#x27;partitionColumns&#x27;: [&#x27;date&#x27;], &#x27;schema&#x27;: &#x27;id int, date string, amount double&#x27;})
+        with self.assertRaises(MetadataChangedException):
+            self.race(evolve, self.append)
+
+
+if __name__ == &#x27;__main__&#x27;:
+    unittest.main()</code></pre></div></figure>
+  <h3>Check your results</h3><ul>
+<li>Model: the nine races match the table in the conflicts diagram; checkpoints at 10 and 20; a reader at 22
+replays 2 commits.</li>
+<li>Real table: commit actions as printed; OPTIMIZE adds have dataChange=false; INSERTs are blind appends.</li>
+</ul>
+  <h3>Go further</h3><ul>
+<li>Add a <code>protocol</code> action to the model and fail readers that do not support its version.</li>
+<li>Model row-level concurrency: track rows read instead of partitions and see which races stop conflicting.</li>
+</ul>
+</section><section id="scenarios" class="cr-s"><h2 class="display">Production scenarios</h2><p class="cr-note">Simulated scenarios: realistic and built from common failure patterns, but not accounts of a specific organisation. Figures in them are illustrative.</p><details class="cr-scn" id="sc-optimize-merge" open><summary><span class="cr-sim">Simulated scenario</span><strong>Nightly MERGE failing when OPTIMIZE ran</strong><small>E-commerce · Incident</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>A MERGE job and a scheduled OPTIMIZE ran at overlapping times.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Delta table partitioned by date; both touched recent dates.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>The MERGE failed some nights.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>ConcurrentDeleteReadException naming a file.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Late data.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Compared commit times in table history.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>OPTIMIZE removed files the MERGE had read.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Job retries.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Schedule OPTIMIZE after the MERGE, or restrict it to older partitions.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Reschedule.</li><li>Partition predicate on OPTIMIZE.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Compact only older dates</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-sql">OPTIMIZE sales WHERE d &lt; current_date() - INTERVAL 2 DAYS;</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>Platform features for row-level concurrency.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>Recent partitions compacted later.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>No conflicts for a month.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Conflict exceptions per job.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;OPTIMIZE removes files; anything that read them conflicts.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Delta%20Lake%20Internals%3A%20The%20Transaction%20Log%20and%20Concurrency%3A%20scenario%20sc-optimize-merge&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/delta-lake-internals/%0AItem%3A%20scenario%20sc-optimize-merge%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details><details class="cr-scn" id="sc-slow-open"><summary><span class="cr-sim">Simulated scenario</span><strong>A table that took long to open</strong><small>IoT · Performance</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>A streaming job committed every few seconds.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Many small commits.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>Readers spent noticeable time loading the table state.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>Many JSON commits since the last checkpoint in some cases.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Slow queries.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Listed _delta_log.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>Very frequent commits; state rebuilt from many files.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Longer trigger interval.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Fewer, larger commits; checkpoint settings reviewed; compaction of small files.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Trigger interval.</li><li>Compaction.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>The model&#x27;s replay count</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-text">reader loads checkpoint 20 and replays 2 JSON commits; live files 22</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>Not applicable.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>Higher latency.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>Open time.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Commits per hour.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;Commit frequency is a design choice with a read-side cost.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Delta%20Lake%20Internals%3A%20The%20Transaction%20Log%20and%20Concurrency%3A%20scenario%20sc-slow-open&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/delta-lake-internals/%0AItem%3A%20scenario%20sc-slow-open%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details><details class="cr-scn" id="sc-isolation"><summary><span class="cr-sim">Simulated scenario</span><strong>Choosing Serializable</strong><small>Banking · Design</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>A reconciliation job needed results as if operations ran one after another.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Appends and DELETE on the same partitions.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>Under WriteSerializable an append and a DELETE could both commit.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>Not applicable.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Not applicable.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Reviewed isolation levels.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>Not applicable.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Not applicable.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Set the table to Serializable and add retries to writers.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Table property.</li><li>Retries.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Isolation level</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-sql">ALTER TABLE recon SET TBLPROPERTIES (&#x27;delta.isolationLevel&#x27; = &#x27;Serializable&#x27;);</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>Single writer.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>More conflicts and retries.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>Race tests.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Conflict rates.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;Serializable is stricter; expect more conflicts.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Delta%20Lake%20Internals%3A%20The%20Transaction%20Log%20and%20Concurrency%3A%20scenario%20sc-isolation&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/delta-lake-internals/%0AItem%3A%20scenario%20sc-isolation%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details></section><section id="practice" class="cr-s"><h2 class="display">Practice questions</h2><p class="cr-note">15 questions: 4 easy, 4 intermediate, 4 advanced, 3 expert. Try each before revealing the solution.</p><div class="cr-qfilter" role="group" aria-label="Filter by difficulty"><button type="button" class="cr-b" data-lv="" aria-pressed="true">All</button><button type="button" class="cr-b" data-lv="Easy" aria-pressed="false">Easy</button><button type="button" class="cr-b" data-lv="Intermediate" aria-pressed="false">Intermediate</button><button type="button" class="cr-b" data-lv="Advanced" aria-pressed="false">Advanced</button><button type="button" class="cr-b" data-lv="Expert" aria-pressed="false">Expert</button></div><ol class="cr-qs">
+<li class="cr-q" id="q1" data-key="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#q1" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#log</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What is in _delta_log?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Commits.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>JSON commit files of actions, periodic Parquet checkpoints and _last_checkpoint.</p>
+    <h4>Why this works</h4><p>The table&#x27;s history.</p>
+    <h4>Alternatives</h4><p>Not applicable.</p>
+    <h4>Common mistakes</h4><p>Editing it by hand.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Log of actions.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Delta%20Lake%20Internals%3A%20The%20Transaction%20Log%20and%20Concurrency%3A%20question%20q1&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/delta-lake-internals/%0AItem%3A%20question%20q1%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q2" data-key="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#q2" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Multiple choice</span>
+  <span class="cr-qtags">#actions</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Which action marks a file as no longer in the table?</p><ol class="cr-opts" type="A"><li>remove</li><li>add</li><li>metaData</li><li>commitInfo</li></ol>
+  <details class="cr-hint"><summary>Hint</summary><p>Name.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p><strong>Answer: A.</strong></p><p>remove.</p>
+    <h4>Why this works</h4><p>Logical delete.</p>
+    <h4>Alternatives</h4><p>Not applicable.</p>
+    <h4>Common mistakes</h4><p>Thinking files are deleted immediately.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Files leave logically first.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Delta%20Lake%20Internals%3A%20The%20Transaction%20Log%20and%20Concurrency%3A%20question%20q2&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/delta-lake-internals/%0AItem%3A%20question%20q2%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q3" data-key="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#q3" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#time travel</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">How does time travel work?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Replay.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>By building the file set from the log up to the requested version.</p>
+    <h4>Why this works</h4><p>History kept.</p>
+    <h4>Alternatives</h4><p>Not applicable.</p>
+    <h4>Common mistakes</h4><p>Assuming copies.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Replay to version.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Delta%20Lake%20Internals%3A%20The%20Transaction%20Log%20and%20Concurrency%3A%20question%20q3&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/delta-lake-internals/%0AItem%3A%20question%20q3%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q4" data-key="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#q4" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#checkpoint</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Why do checkpoints exist?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Speed.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>So readers do not replay every commit: they load the checkpoint and later commits.</p>
+    <h4>Why this works</h4><p>Fast open.</p>
+    <h4>Alternatives</h4><p>Not applicable.</p>
+    <h4>Common mistakes</h4><p>Not applicable.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">State snapshot.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#diagrams">Diagrams (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Delta%20Lake%20Internals%3A%20The%20Transaction%20Log%20and%20Concurrency%3A%20question%20q4&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/delta-lake-internals/%0AItem%3A%20question%20q4%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q5" data-key="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#q5" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Coding</span>
+  <span class="cr-qtags">#coding</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What does this print with deltalog.py?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Blind appends.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <pre class="cr-sol-code"><code>from deltalog import Store, Table
+t = Table(Store()); t.create(&#x27;date&#x27;)
+a, b = t.begin(), t.begin()
+a.add(&#x27;d1/a.parquet&#x27;, &#x27;d1&#x27;); b.add(&#x27;d1/b.parquet&#x27;, &#x27;d1&#x27;)
+print(a.commit(), b.commit())</code></pre><h4>Expected output</h4><pre class="cr-sol-code"><code>(1, 0) (2, 1)</code></pre>
+    <h4>Why this works</h4><p>B lost version 1, found no conflict and committed 2 after one retry.</p>
+    <h4>Alternatives</h4><p>Not applicable.</p>
+    <h4>Common mistakes</h4><p>Expecting a conflict.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Appends retry.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Delta%20Lake%20Internals%3A%20The%20Transaction%20Log%20and%20Concurrency%3A%20question%20q5&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/delta-lake-internals/%0AItem%3A%20question%20q5%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q6" data-key="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#q6" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Conceptual</span>
+  <span class="cr-qtags">#occ</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What storage guarantee does Delta need for commits?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>One winner.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Put-if-absent: only one writer can create a given commit file.</p>
+    <h4>Why this works</h4><p>Atomic commits.</p>
+    <h4>Alternatives</h4><p>A coordination service where storage lacks it.</p>
+    <h4>Common mistakes</h4><p>Plain overwrite.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Mutual exclusion on version.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Delta%20Lake%20Internals%3A%20The%20Transaction%20Log%20and%20Concurrency%3A%20question%20q6&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/delta-lake-internals/%0AItem%3A%20question%20q6%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q7" data-key="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#q7" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Scenario</span>
+  <span class="cr-qtags">#conflicts</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Two jobs DELETE from the same partition at once. What happens?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Read files.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>The second fails with ConcurrentDeleteReadException: files it read were removed.</p>
+    <h4>Why this works</h4><p>Check order.</p>
+    <h4>Alternatives</h4><p>Serialise the jobs.</p>
+    <h4>Common mistakes</h4><p>Expecting merge.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Delete-read.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#diagrams">Diagrams (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Delta%20Lake%20Internals%3A%20The%20Transaction%20Log%20and%20Concurrency%3A%20question%20q7&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/delta-lake-internals/%0AItem%3A%20question%20q7%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q8" data-key="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#q8" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Conceptual</span>
+  <span class="cr-qtags">#optimize</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Why is OPTIMIZE not treated as an append?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Flag.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Its add actions have dataChange=false: no new data, only rearranged files.</p>
+    <h4>Why this works</h4><p>Avoids false append conflicts.</p>
+    <h4>Alternatives</h4><p>Not applicable.</p>
+    <h4>Common mistakes</h4><p>Not applicable.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">dataChange=false.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Delta%20Lake%20Internals%3A%20The%20Transaction%20Log%20and%20Concurrency%3A%20question%20q8&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/delta-lake-internals/%0AItem%3A%20question%20q8%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q9" data-key="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#q9" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Scenario</span>
+  <span class="cr-qtags">#isolation</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">An INSERT and a DELETE on the same partition run at once. Under which isolation level do both commit?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Blind append.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>WriteSerializable (the Databricks default), when the INSERT is a blind append and commits first. Under Serializable, the only level open-source Delta 3.2 accepts, the DELETE fails.</p>
+    <h4>Why this works</h4><p>Blind appends ignored.</p>
+    <h4>Alternatives</h4><p>Serializable.</p>
+    <h4>Common mistakes</h4><p>Assuming always conflict.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Isolation levels differ on blind appends.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Delta%20Lake%20Internals%3A%20The%20Transaction%20Log%20and%20Concurrency%3A%20question%20q9&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/delta-lake-internals/%0AItem%3A%20question%20q9%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q10" data-key="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#q10" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Debugging</span>
+  <span class="cr-qtags">#debug</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">ConcurrentAppendException on an UPDATE of partition d1. What happened?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Who added?</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Another non-blind commit added files to d1 after this UPDATE read it (for example another UPDATE or MERGE).</p>
+    <h4>Why this works</h4><p>Check order.</p>
+    <h4>Alternatives</h4><p>Explicit predicates.</p>
+    <h4>Common mistakes</h4><p>Retry forever.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Read set overlap.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Delta%20Lake%20Internals%3A%20The%20Transaction%20Log%20and%20Concurrency%3A%20question%20q10&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/delta-lake-internals/%0AItem%3A%20question%20q10%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q11" data-key="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#q11" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Architecture design</span>
+  <span class="cr-qtags">#design</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">How do you design two pipelines writing to one table?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Disjoint.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Disjoint partitions or predicates, explicit conditions in MERGE, retries with backoff, and maintenance scheduled apart.</p>
+    <h4>Why this works</h4><p>Fewer overlaps.</p>
+    <h4>Alternatives</h4><p>Single writer.</p>
+    <h4>Common mistakes</h4><p>Full-table MERGE.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Disjoint writes.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#scenarios">Scenarios (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Delta%20Lake%20Internals%3A%20The%20Transaction%20Log%20and%20Concurrency%3A%20question%20q11&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/delta-lake-internals/%0AItem%3A%20question%20q11%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q12" data-key="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#q12" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Configuration</span>
+  <span class="cr-qtags">#retention</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What limits how far back time travel works?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Two retentions.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Log retention (delta.logRetentionDuration) and whether VACUUM has removed the data files that version needs.</p>
+    <h4>Why this works</h4><p>Both needed.</p>
+    <h4>Alternatives</h4><p>Not applicable.</p>
+    <h4>Common mistakes</h4><p>Assuming forever.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Log and files.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/lakehouse-databricks/optimize-vacuum-clustering/">OPTIMIZE, VACUUM, deletion vectors and liquid clustering</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Delta%20Lake%20Internals%3A%20The%20Transaction%20Log%20and%20Concurrency%3A%20question%20q12&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/delta-lake-internals/%0AItem%3A%20question%20q12%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q13" data-key="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#q13" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Open-ended</span>
+  <span class="cr-qtags">#protocol</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Why does the protocol action exist?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Features.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>It declares the reader and writer features a client needs; clients that do not support them must refuse to read or write, preventing corruption.</p>
+    <h4>Why this works</h4><p>Safe evolution.</p>
+    <h4>Alternatives</h4><p>Not applicable.</p>
+    <h4>Common mistakes</h4><p>Enabling features old readers cannot read.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Feature gating.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Delta%20Lake%20Internals%3A%20The%20Transaction%20Log%20and%20Concurrency%3A%20question%20q13&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/delta-lake-internals/%0AItem%3A%20question%20q13%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q14" data-key="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#q14" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Scenario</span>
+  <span class="cr-qtags">#storage</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Why can multi-writer Delta on some object stores need extra coordination?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Put-if-absent.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>If the store did not offer an atomic put-if-absent, two writers could both create version N; a coordination service (such as a DynamoDB-based log store on S3) provides it.</p>
+    <h4>Why this works</h4><p>Atomicity.</p>
+    <h4>Alternatives</h4><p>Single writer.</p>
+    <h4>Common mistakes</h4><p>Assuming any storage works.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">The guarantee matters.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Delta%20Lake%20Internals%3A%20The%20Transaction%20Log%20and%20Concurrency%3A%20question%20q14&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/delta-lake-internals/%0AItem%3A%20question%20q14%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q15" data-key="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#q15" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Open-ended</span>
+  <span class="cr-qtags">#model</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What does the lab model leave out, and does it matter?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Docstring.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Parquet, statistics, row-level conflict detection, deletion vectors, protocol features. It matters for exact behaviour on modern platforms; the core rules hold.</p>
+    <h4>Why this works</h4><p>Models simplify.</p>
+    <h4>Alternatives</h4><p>Read the protocol.</p>
+    <h4>Common mistakes</h4><p>Treating a model as the product.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Know your model&#x27;s limits.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/lakehouse-databricks/delta-lake-internals/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Delta%20Lake%20Internals%3A%20The%20Transaction%20Log%20and%20Concurrency%3A%20question%20q15&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/delta-lake-internals/%0AItem%3A%20question%20q15%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li></ol></section><section id="mistakes" class="cr-s"><h2 class="display">Common mistakes</h2><div class="cr-mistakes"><div class="cr-mk"><h3>Editing _delta_log by hand</h3><dl><dt>Why it happens</dt><dd>Corrupts the table.</dd><dt>How to detect it</dt><dd>Read errors.</dd><dt>Do this instead</dt><dd>Use Delta commands.</dd><dt>Exception</dt><dd>None.</dd></dl></div><div class="cr-mk"><h3>Maintenance overlapping writers</h3><dl><dt>Why it happens</dt><dd>OPTIMIZE removes read files.</dd><dt>How to detect it</dt><dd>ConcurrentDeleteReadException.</dd><dt>Do this instead</dt><dd>Schedule apart.</dd><dt>Exception</dt><dd>None.</dd></dl></div><div class="cr-mk"><h3>Full-table predicates</h3><dl><dt>Why it happens</dt><dd>Everything conflicts.</dd><dt>How to detect it</dt><dd>Frequent conflicts.</dd><dt>Do this instead</dt><dd>Explicit predicates.</dd><dt>Exception</dt><dd>None.</dd></dl></div><div class="cr-mk"><h3>Tiny frequent commits</h3><dl><dt>Why it happens</dt><dd>Long log replay.</dd><dt>How to detect it</dt><dd>Many JSON files.</dd><dt>Do this instead</dt><dd>Larger batches.</dd><dt>Exception</dt><dd>Latency needs.</dd></dl></div></div></section><section id="decision" class="cr-s"><h2 class="display">Decision guide</h2><p>Concurrency choices.</p><div class="cr-table"><table><thead><tr><th scope="col">Situation</th><th scope="col">Choose</th><th scope="col">Why</th></tr></thead><tbody><tr><td>Default workloads on Databricks</td><td><strong>WriteSerializable</strong></td><td>Blind appends do not conflict.</td></tr><tr><td>Strict ordering needed</td><td><strong>Serializable</strong></td><td>More conflicts.</td></tr><tr><td>Two writers</td><td><strong>Disjoint partitions</strong></td><td>No overlap.</td></tr><tr><td>Maintenance</td><td><strong>Schedule apart or older partitions</strong></td><td>Avoid delete-read conflicts.</td></tr></tbody></table></div></section>
+<section id="assessment" class="cr-s"><h2 class="display">Assessment</h2>
+  <p class="cr-note">Different from the practice questions. Answer all 6, then check: pass mark 4 of 6.
+  Your best score is saved in this browser.</p>
+  <form class="cr-assess" data-slug="courses/data-architecture/lakehouse-databricks/delta-lake-internals/" data-pass="4"><fieldset class="cr-aq" data-answer="0" data-topic="Checkpoints"><legend>1. Default checkpoint interval:</legend><label><input type="radio" name="a0" value="0"> 10 commits</label><label><input type="radio" name="a0" value="1"> 1</label><label><input type="radio" name="a0" value="2"> 100</label><label><input type="radio" name="a0" value="3"> Daily</label><p class="cr-aq-ex" hidden>delta.checkpointInterval.</p></fieldset><fieldset class="cr-aq" data-answer="3" data-topic="Isolation"><legend>2. Default isolation level on Databricks:</legend><label><input type="radio" name="a1" value="0"> Serializable</label><label><input type="radio" name="a1" value="1"> Read committed</label><label><input type="radio" name="a1" value="2"> Snapshot</label><label><input type="radio" name="a1" value="3"> WriteSerializable</label><p class="cr-aq-ex" hidden>Delta default.</p></fieldset><fieldset class="cr-aq" data-answer="1" data-topic="Actions"><legend>3. OPTIMIZE adds carry:</legend><label><input type="radio" name="a2" value="0"> dataChange=true</label><label><input type="radio" name="a2" value="1"> dataChange=false</label><label><input type="radio" name="a2" value="2"> No flag</label><label><input type="radio" name="a2" value="3"> A schema</label><p class="cr-aq-ex" hidden>Rearranged data.</p></fieldset><fieldset class="cr-aq" data-answer="2" data-topic="Conflicts"><legend>4. Two DELETEs on one partition:</legend><label><input type="radio" name="a3" value="0"> Both commit</label><label><input type="radio" name="a3" value="1"> Metadata change</label><label><input type="radio" name="a3" value="2"> ConcurrentDeleteReadException</label><label><input type="radio" name="a3" value="3"> Deadlock</label><p class="cr-aq-ex" hidden>Read files removed.</p></fieldset><fieldset class="cr-aq" data-answer="2" data-topic="OCC"><legend>5. Commits are atomic because of:</legend><label><input type="radio" name="a4" value="0"> Locks on Parquet</label><label><input type="radio" name="a4" value="1"> Retries</label><label><input type="radio" name="a4" value="2"> Put-if-absent</label><label><input type="radio" name="a4" value="3"> Checkpoints</label><p class="cr-aq-ex" hidden>One winner.</p></fieldset><fieldset class="cr-aq" data-answer="3" data-topic="Checkpoints"><legend>6. A reader at version 22 with checkpoint 20 replays:</legend><label><input type="radio" name="a5" value="0"> 22</label><label><input type="radio" name="a5" value="1"> 20</label><label><input type="radio" name="a5" value="2"> 0</label><label><input type="radio" name="a5" value="3"> 2 commits</label><p class="cr-aq-ex" hidden>Lab.</p></fieldset>
+    <button type="submit" class="btn btn-rust">Check my answers</button>
+    <div class="cr-assess-out" aria-live="polite"></div>
+  </form>
+  <h3>Assignment</h3><p>Extend the model with a protocol action and row-level conflict detection, add tests, and compare its predictions with real_log.py runs for three races you design.</p>
+  <h3>Scoring</h3><p>Quiz: 6 points. Assignment: model 4, tests 3, comparison 3. Pass: 4 of 6 and 7 of 10.</p>
+</section>
+<section id="revision" class="cr-s"><h2 class="display">Revision notes</h2>
+  <div class="cr-cols"><div><h3>Key points</h3><ul class="cr-list"><li>Table = Parquet + _delta_log.</li><li>Commits are JSON actions.</li><li>Checkpoints every 10 commits by default.</li><li>Put-if-absent makes commits atomic.</li><li>Conflict checks: metadata, append, delete-read, delete-delete.</li><li>WriteSerializable (Databricks default) ignores blind appends; OSS Delta 3.2 is Serializable.</li></ul>
+  <h3>Best practices</h3><ul class="cr-list"><li>Disjoint writers.</li><li>Explicit predicates.</li><li>Maintenance scheduled apart.</li><li>Retries with backoff.</li></ul>
+  <h3>Interview talking points</h3><ul class="cr-list"><li>The log is the table.</li><li>Conflicts follow read sets.</li><li>OPTIMIZE removes files.</li></ul></div>
+  <div><h3>Terms</h3><dl class="cr-terms"><dt>Action</dt><dd>add, remove, metaData, protocol, commitInfo.</dd><dt>Snapshot</dt><dd>Table state at a version.</dd><dt>Checkpoint</dt><dd>State saved at a version.</dd><dt>Blind append</dt><dd>Insert that read nothing.</dd><dt>dataChange</dt><dd>Whether an add carries new data.</dd><dt>OCC</dt><dd>Optimistic concurrency control.</dd></dl></div></div>
+  <h3>Quick reference</h3>
+  <div class="cr-table"><table><thead><tr><th scope="col">Item</th><th scope="col">Value</th><th scope="col">Note</th></tr></thead><tbody>
+  <tr><td><code>delta.checkpointInterval</code></td><td>10</td><td>Commits per checkpoint</td></tr><tr><td><code>delta.isolationLevel</code></td><td>WriteSerializable (Databricks); Serializable (OSS 3.2)</td><td>Isolation</td></tr><tr><td><code>delta.logRetentionDuration</code></td><td>interval 30 days</td><td>Log history kept</td></tr></tbody></table></div>
+</section>
+<section id="references" class="cr-s"><h2 class="display">References</h2>
+  <ul class="cr-reflist"><li><a href="https://github.com/delta-io/delta/blob/master/PROTOCOL.md" rel="noopener" target="_blank">Delta Lake: Transaction protocol (PROTOCOL.md)</a><small>master · Actions, checkpoints and commit rules.</small></li><li><a href="https://docs.delta.io/latest/concurrency-control.html" rel="noopener" target="_blank">Delta Lake documentation: Concurrency control</a><small>latest · Isolation levels and conflict exceptions.</small></li><li><a href="https://docs.delta.io/latest/table-properties.html" rel="noopener" target="_blank">Delta Lake documentation: Table properties</a><small>latest · checkpointInterval, isolationLevel and retention.</small></li></ul>
+  <p class="cr-note">Versions: Delta Lake 3.2 (delta-spark 3.2.0) on PySpark 3.5.0; model tested with Python 3.10. Chapter version 1.0, last updated 2026-12-11, technically reviewed 2026-12-11.
+  <a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Delta%20Lake%20Internals%3A%20The%20Transaction%20Log%20and%20Concurrency%3A%20chapter&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/lakehouse-databricks/delta-lake-internals/%0AItem%3A%20chapter%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p>
+</section>
+        <nav class="cr-pn" aria-label="Chapter navigation"><a href="courses/data-architecture/lakehouse-databricks/lake-warehouse-lakehouse/"><small>Previous available chapter</small>Data Lake, Data Warehouse and Lakehouse</a><a class="cr-pn-next" href="courses/data-architecture/lakehouse-databricks/iceberg-hudi-comparison/"><small>Next available chapter</small>Apache Iceberg and Apache Hudi: Choosing a Table Format</a></nav>
+      </article>
+    </div>
+  </div>
+</main>
+<footer class="site-footer">
+  <div class="container">
+    <div class="grid">
+      <div>
+        <a class="brand" href="index.html"><span class="brand-name">MiTech<b>Shots</b></span><span class="brand-sub">Study guides</span></a>
+        <p>Free, practical study guides for data engineering, cloud, data science, generative AI and DevOps, with tested code and interview questions.</p>
+      </div>
+      <div><h4>Tracks</h4><ul><li><a href="data-engineering.html">Data Engineering</a></li><li><a href="advanced-data-engineering.html">Advanced Data Engineering</a></li><li><a href="cloud.html">Cloud Platforms</a></li><li><a href="data-science.html">Data Science &amp; ML</a></li><li><a href="gen-ai.html">Generative AI</a></li><li><a href="devops.html">DevOps</a></li><li><a href="interview-prep.html">Interview Prep</a></li></ul></div>
+      <div><h4>Popular guides</h4><ul><li><a href="SQL%20Interview%20Questions%20Reference.html">SQL Interview Questions</a></li><li><a href="Spark%20Databricks%20Reference.html">Spark &amp; Databricks</a></li><li><a href="Delta%20Lake%20Reference.html">Delta Lake</a></li><li><a href="Data%20Architect%20Reference.html">Enterprise Data Architect</a></li><li><a href="Generative%20AI%20Reference.html">Generative AI</a></li><li><a href="Kubernetes%20Reference.html">Kubernetes</a></li></ul></div>
+      <div><h4>Start here</h4><ul><li><a href="SQL%20Interview%20Questions%20Reference.html">SQL interview traps</a></li><li><a href="DE%20Interview%20Questions%20Reference.html">DE interview questions</a></li><li><a href="Data%20Modelling%20Reference.html">Data modelling</a></li><li><a href="dbt%20Reference.html">dbt on Databricks</a></li><li><a href="courses/">Courses</a></li><li><a href="roadmaps/">Learning roadmaps</a></li><li><a href="challenges/">Daily tech challenge</a></li><li><a href="certifications/">Certification preparation</a></li><li><a href="quizzes/">Quiz centre</a></li><li><a href="interview-prep.html#hub">Interview prep by category</a></li><li><a href="questions/sql/">SQL question bank</a></li><li><a href="practice/">Practice: quizzes and calculators</a></li></ul></div>
+    </div>
+    <div class="ft-products"><h4>Our products</h4><p><a href="https://www.miresumebuilder.com/?utm_source=mitechshots&utm_medium=referral&utm_campaign=resume_builder&utm_content=footer" target="_blank" rel="noopener">MiResumeBuilder</a> — Create professional resumes and check ATS compatibility.</p></div>
+    <small><span>© 2026 MiTechShots · <a href="privacy/">Privacy</a></span><span>Built for learners preparing for data and AI roles</span></small>
+  </div>
+</footer>
+<script src="assets/progress.js?v=87b7c9714d" defer></script>
+<script src="assets/site.js?v=87b7c9714d" defer></script>
+</body>
+</html>
