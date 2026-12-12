@@ -3,6 +3,16 @@
 Work for the "completely free learning platform" brief happens on the branch `feature/free-learning-platform`.
 Nothing on this branch is live until the owner approves a deploy.
 
+## Unreleased (feature/streaming-reference): validation and download, Phase 9
+
+### Added
+- `assets/downloads/streaming-examples.zip`: the streaming examples with a README, requirement files and a Docker Compose
+  file. The Architecture and Interview pages link to it.
+- `tools/streaming/FINAL_REPORT.md`: counts, test results, limits and pending work.
+
+### Pending
+- Load speed and accessibility measurements, and the verification date on the Interview page.
+
 ## Unreleased (feature/streaming-reference): practice and interview questions, Phase 8
 
 ### Added

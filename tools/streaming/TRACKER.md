@@ -1,6 +1,6 @@
 # Streaming reference: implementation tracker
 
-Resume here in any future session. Branch: `feature/streaming-reference`, in the separate worktree
+Resume here in any future session. The final report is `FINAL_REPORT.md`. Branch: `feature/streaming-reference`, in the separate worktree
 `C:\Users\Maitree Manna\mitechshots-streaming`. The main checkout belongs to the course agent.
 
 ## How to rebuild
@@ -92,7 +92,7 @@ Legend: Done · Partial · Not started. Counts are from the built page, not from
 | 14 Practice and interview | Done | `Streaming Interview Reference.html`; practice sections on each page | 217 practice questions and exercises over the six pages, 4/4/4/3 by level in every full set; 60 interview questions for six roles with a short answer and an expandable detail; 6 coding exercises with tested solutions |
 | 15 UI | Partial | `build_site.py` GUIDE_JS | Difficulty badges, expandable answers, code status badges, doc links with dates and SVG diagrams. Contents filter added to the shared guide script (approved 2026-12-11; appears on guides with 12+ sections). Copy buttons already existed on every guide. The site has no dark mode. Phase 8 added the learning map of the 16 parts and the quick revision. Added to all guides on 2026-12-12 with the owner's approval (`tools/guide_ui.py`, test: `node tools/test_guide_ui.mjs`): syntax colours, chapters with subsections in the contents, filter by level, show all answers. Not built: light/dark mode, which needs a site-wide project |
 | 16 Code quality | Ongoing | `tools/streaming/ui.py` (labels `local-spark-kinesis` and `local-flink-kinesis` added in Phase 5; `local-spark-firehose`, `recorded` and `schema` in Phase 6) | Python marked tested, local or static is compiled at build, static YAML is parsed; tested code runs with its unit tests at build; slow Spark examples are recorded by `spark_kafka/record.py` and the build fails if their code changed since recording |
-| 17 Example repository | Partial | `tools/streaming_code/` | `kafka_semantics/`, `kafka_sizing/`, `cdc_apply/`, `schema_compat/`, `spark_kafka/` (processing, cdc_delta, multisink, record), `firehose_client/`, `firehose_transform/`, `firehose_config/`, `spark_firehose/`, `flink_firehose/`, `flink_kafka/` (pipeline, job, SQL, use cases, plan checks, record), `kinesis_client/` (fake Kinesis, producer, consumer, tests), `spark_kinesis/` (decode, local run, record), `flink_kinesis/` (SQL pipelines, local run, plan checks, DataStream job, record) |
+| 17 Example repository | Done | `tools/streaming_code/`; download built by `tools/streaming/bundle.py` | `kafka_semantics/`, `kafka_sizing/`, `cdc_apply/`, `schema_compat/`, `spark_kafka/` (processing, cdc_delta, multisink, record), `firehose_client/`, `firehose_transform/`, `firehose_config/`, `spark_firehose/`, `flink_firehose/`, `flink_kafka/` (pipeline, job, SQL, use cases, plan checks, record), `kinesis_client/` (fake Kinesis, producer, consumer, tests), `spark_kinesis/` (decode, local run, record), `flink_kinesis/` (SQL pipelines, local run, plan checks, DataStream job, record) |
 
 ## Content counts (Phase 1, from the built page on 2026-12-11)
 
