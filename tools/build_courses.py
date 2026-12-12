@@ -13,6 +13,7 @@ import html
 import importlib
 import json
 import os
+import random
 import re
 import sys
 
@@ -536,6 +537,22 @@ def chapter_body(ch, m, c, page, idx, flat, chapters, C, crumbs_html, icon, url,
             return f'<a href="{ch_url(ms, cs)}">{esc(cht["title"])}</a>'
         return f'{esc(cht["title"])} <small>(Module {mod["n"]}, coming later)</small>'
 
+    # authors tend to write the right answer first; spread answers over A, B, C... the same way on every build
+    def spread(items):
+        rng = random.Random(page)
+        slots = {}
+        out = []
+        for z in items:
+            if not z.get('options'):
+                out.append(z)
+                continue
+            n = len(z['options'])
+            if not slots.get(n):
+                slots[n] = rng.sample(range(n), n)
+            at, rest = slots[n].pop(), [o for j, o in enumerate(z['options']) if j != z['answer']]
+            out.append(dict(z, options=rest[:at] + [z['options'][z['answer']]] + rest[at:], answer=at))
+        return out
+
     def question(q):
         opts = ''
         if q.get('options'):
@@ -571,7 +588,7 @@ def chapter_body(ch, m, c, page, idx, flat, chapters, C, crumbs_html, icon, url,
                 + '. Try each before revealing the solution.</p>'
                 '<div class="cr-qfilter" role="group" aria-label="Filter by difficulty"><button type="button" class="cr-b" data-lv="" aria-pressed="true">All</button>'
                 + ''.join(f'<button type="button" class="cr-b" data-lv="{lv}" aria-pressed="false">{lv}</button>' for lv in levels)
-                + '</div><ol class="cr-qs">' + ''.join(question(q) for q in ch['questions']) + '</ol></section>')
+                + '</div><ol class="cr-qs">' + ''.join(question(q) for q in spread(ch['questions'])) + '</ol></section>')
     # G. mistakes
     mistakes = ('<section id="mistakes" class="cr-s"><h2 class="display">Common mistakes</h2><div class="cr-mistakes">'
                 + ''.join(f'<div class="cr-mk"><h3>{esc(x["title"])}</h3><dl><dt>Why it happens</dt><dd>{esc(x["why"])}</dd>'
@@ -589,7 +606,7 @@ def chapter_body(ch, m, c, page, idx, flat, chapters, C, crumbs_html, icon, url,
     quiz = ''.join(
         f'<fieldset class="cr-aq" data-answer="{z["answer"]}" data-topic="{esc(z["topic"])}"><legend>{i + 1}. {esc(z["q"])}</legend>'
         + ''.join(f'<label><input type="radio" name="a{i}" value="{j}"> {esc(o)}</label>' for j, o in enumerate(z['options']))
-        + f'<p class="cr-aq-ex" hidden>{esc(z["explain"])}</p></fieldset>' for i, z in enumerate(a['quiz']))
+        + f'<p class="cr-aq-ex" hidden>{esc(z["explain"])}</p></fieldset>' for i, z in enumerate(spread(a['quiz'])))
     assessment = f"""
 <section id="assessment" class="cr-s"><h2 class="display">Assessment</h2>
   <p class="cr-note">Different from the practice questions. Answer all {len(a['quiz'])}, then check: pass mark {a['pass_mark']} of {len(a['quiz'])}.

@@ -387,6 +387,19 @@ MODULES = [
 
 # chapter (module slug, chapter slug) -> content module in tools/courses/data-architecture/ and its status
 CONTENT = {
+    ('lakehouse-databricks', 'hadoop-lakehouse-case-study'): ('ch_hadoop_case', 'review'),
+    ('lakehouse-databricks', 'optimize-vacuum-clustering'): ('ch_delta_maintenance', 'review'),
+    ('lakehouse-databricks', 'merge-cdc-scd2'): ('ch_merge_scd2', 'review'),
+    ('lakehouse-databricks', 'schema-evolution-cdf'): ('ch_schema_cdf', 'review'),
+    ('lakehouse-databricks', 'iceberg-hudi-comparison'): ('ch_table_formats', 'review'),
+    ('lakehouse-databricks', 'lake-warehouse-lakehouse'): ('ch_lakehouse_basics', 'review'),
+    ('lakehouse-databricks', 'delta-lake-internals'): ('ch_delta_internals', 'review'),
+    ('lakehouse-databricks', 'databricks-emr-glue'): ('ch_dbx_emr_glue', 'review'),
+    ('lakehouse-databricks', 'lakehouse-security-cost'): ('ch_lakehouse_security_cost', 'review'),
+    ('lakehouse-databricks', 'lakehouse-ops-monitoring'): ('ch_lakehouse_ops', 'review'),
+    ('lakehouse-databricks', 'unity-catalog'): ('ch_unity_catalog', 'review'),
+    ('lakehouse-databricks', 'auto-loader-photon'): ('ch_autoloader_photon', 'review'),
+    ('lakehouse-databricks', 'databricks-compute'): ('ch_dbx_compute', 'review'),
     ('real-time-cdc', 'transaction-monitoring-case-study'): ('ch_txn_monitoring', 'review'),
     ('real-time-cdc', 'local-kafka-pyflink-mongodb-lab'): ('ch_local_stack_lab', 'review'),
     ('real-time-cdc', 'batch-microbatch-continuous'): ('ch_batch_microbatch', 'review'),

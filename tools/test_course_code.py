@@ -61,6 +61,26 @@ LABS = {
                           (['-m', 'unittest', 'test_models.py'], None, False)],
     'local_stack': [(['stack_lab.py'], 'stack_lab', False), (['-m', 'unittest', 'test_pipeline.py'], None, False)],
     'txn_monitoring': [(['monitor_lab.py'], 'monitor_lab', False), (['-m', 'unittest', 'test_monitor.py'], None, False)],
+    'lakehouse_basics': [(['lake_lab.py'], 'lake_lab', True)],
+    'delta_log': [(['log_lab.py'], 'log_lab', False), (['real_log.py'], 'real_log', True),
+                  (['-m', 'unittest', 'test_deltalog.py'], None, False)],
+    'table_formats': [(['rowlevel_lab.py'], 'rowlevel_lab', False), (['iceberg_lab.py'], 'iceberg_lab', True),
+                      (['-m', 'unittest', 'test_rowlevel.py'], None, False)],
+    'delta_schema': [(['schema_lab.py'], 'schema_lab', True)],
+    'delta_merge': [(['merge_lab.py'], 'merge_lab', True)],
+    'delta_maintenance': [(['maint_lab.py'], 'maint_lab', True)],
+    'compute_model': [(['compute_lab.py'], 'compute_lab', False), (['-m', 'unittest', 'test_compute.py'], None, False)],
+    'autoloader_model': [(['autoloader_lab.py'], 'autoloader_lab', False),
+                         (['-m', 'unittest', 'test_autoloader.py'], None, False)],
+    'uc_model': [(['uc_lab.py'], 'uc_lab', False), (['-m', 'unittest', 'test_catalog.py'], None, False)],
+    'ops_model': [(['ops_lab.py'], 'ops_lab', False), (['-m', 'unittest', 'test_ops.py'], None, False)],
+    'billing_model': [(['billing_lab.py'], 'billing_lab', False), (['-m', 'unittest', 'test_billing.py'], None, False)],
+    'platform_decision': [(['decision_lab.py'], 'decision_lab', False),
+                          (['-m', 'unittest', 'test_decision.py'], None, False)],
+    'hadoop_migration': [(['migrate_lab.py'], 'migrate_lab', True)],
+    'lakehouse_pipeline': [(['ingest_lab.py'], 'ingest_lab', True), (['nightly_lab.py'], 'nightly_lab', True),
+                           (['governed_lab.py'], 'governed_lab', True), (['usage_lab.py'], 'usage_lab', True),
+                           (['-m', 'unittest', 'test_pipeline.py'], None, True)],
     'de_agent': [(['run_demo.py'], 'run_demo', False), (['-m', 'unittest', 'test_agent.py'], None, False)],
 }
 
@@ -77,7 +97,7 @@ def main(update: bool) -> int:
                 print(f'SKIP  {label} (PySpark is not installed)')
                 skipped += 1
                 continue
-            env = dict(os.environ, PYSPARK_PYTHON=sys.executable, PYTHONIOENCODING='utf-8')
+            env = dict(os.environ, PYSPARK_PYTHON=sys.executable, PYTHONIOENCODING='utf-8', PYTHONUNBUFFERED='1')
             p = subprocess.run([sys.executable] + args, cwd=folder, capture_output=True, text=True,
                                encoding='utf-8', env=env, timeout=900)
             if p.returncode != 0:
@@ -89,7 +109,9 @@ def main(update: bool) -> int:
                 continue
             out = p.stdout.replace('\r\n', '\n')
             # PySpark's shutdown on Windows prints taskkill confirmations to stdout; they are not lab output
-            out = ''.join(l for l in out.splitlines(True) if not l.startswith('SUCCESS: The process with PID'))
+            # spark.jars.packages makes Ivy print its settings path (a local path) to stdout; also not lab output
+            out = ''.join(l for l in out.splitlines(True)
+                          if not l.startswith(('SUCCESS: The process with PID', ':: loading settings ::')))
             path = os.path.join(folder, 'expected', name + '.out')
             if update or not os.path.exists(path):
                 open(path, 'w', encoding='utf-8', newline='\n').write(out)
