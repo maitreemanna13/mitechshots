@@ -14,7 +14,7 @@ SUMMARY = [
  ['MongoDB', '<code>flink-sql-connector-mongodb</code> 2.0.0-1.20.0', 'SQL only (no Python DataStream API)', 'At-least-once; idempotent with a primary key', 'Plan-checked'],
  ['OpenSearch', 'no connector release for Flink 1.20 or 2.x', '-', '-', 'Use the alternative below'],
  ['Kinesis Data Streams', '<code>flink-sql-connector-aws-kinesis-streams</code> 5.1.0-1.20', 'DataStream and SQL', 'At-least-once', 'Plan-checked'],
- ['Amazon Data Firehose', '<code>flink-sql-connector-aws-kinesis-firehose</code> 5.1.0-1.20', 'DataStream and SQL', 'Not stated in the docs; design for duplicates', 'Plan-checked'],
+ ['Amazon Data Firehose', '<code>flink-sql-connector-aws-kinesis-firehose</code> 5.1.0-1.20', 'DataStream and SQL', 'At-least-once with checkpointing (from Flink\'s AsyncSinkBase); design for duplicates', 'Plan-checked'],
 ]
 
 DETAILS = {

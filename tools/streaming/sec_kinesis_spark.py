@@ -303,6 +303,7 @@ PIPES.append(('dynamodb', 'Kinesis → aggregation → DynamoDB', 'Running per-a
 from decimal import Decimal
 
 import boto3
+from botocore.exceptions import ClientError
 from pyspark.sql import SparkSession, functions as F
 from kinesis_job import REGION, transactions, checkpoint
 
@@ -312,13 +313,17 @@ spark = SparkSession.builder.appName("kinesis-dynamodb").getOrCreate()
 def write_partition(rows):
     table = boto3.resource("dynamodb", region_name=REGION).Table("account_daily_totals")
     for r in rows:
-        # one item per account and day;
-        # the batch id guard makes a replayed batch a no-op
-        table.update_item(
-            Key={"account_id": r.account_id, "day": r.day},
-            UpdateExpression="ADD txn_count :n, total_amount :a SET last_batch = :b",
-            ConditionExpression="attribute_not_exists(last_batch) OR last_batch < :b",
-            ExpressionAttributeValues={":n": r.txn_count, ":a": Decimal(str(r.amount)), ":b": r.batch_id})
+        # one item per account and day; last_batch makes a replay safe
+        try:
+            table.update_item(
+                Key={"account_id": r.account_id, "day": r.day},
+                UpdateExpression="ADD txn_count :n, total_amount :a SET last_batch = :b",
+                ConditionExpression="attribute_not_exists(last_batch) OR last_batch < :b",
+                ExpressionAttributeValues={":n": r.txn_count, ":a": Decimal(str(r.amount)), ":b": r.batch_id})
+        except ClientError as e:
+            # this batch was already applied to this item: skip it
+            if e.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
 
 
 def upsert_batch(batch, batch_id):

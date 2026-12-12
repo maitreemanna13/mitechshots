@@ -16,15 +16,15 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, 'streaming'))
 from docmerge import load, save
 from page_streaming import render, strip_generated, renumber
-from ui import p, note, code, out, refs, run_tested
+from ui import p, note, code, refs
 import kinesis_moved
+import sec_firehose
 from sec_kinesis_streams import fundamentals_section, producers_section, consumers_section
 from sec_kinesis_spark import spark_section
 from sec_kinesis_flink import flink_section, managed_flink_section, practice_section
 
 ROOT = os.path.dirname(HERE)
 PAGE = os.path.join(ROOT, 'AWS Kinesis Reference.html')
-KAFKA = 'Streaming%20Kafka%20Kinesis%20Reference.html'
 TD = '<sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">'
 
 CORRECTIONS = [
@@ -45,7 +45,6 @@ CORRECTIONS = [
 
 
 BOTO3_DOCS = 'https://docs.aws.amazon.com/boto3/latest/reference/services/kinesis'
-FH_DOCS = 'https://docs.aws.amazon.com/firehose/latest/dev'
 VERIFIED_SPLIT = '11 December 2026'
 
 
@@ -67,35 +66,12 @@ def boto3_section():
     return ('kinesis-boto3', 'Python Producers and Consumers with boto3', blocks)
 
 
-def lambda_section():
-    src, out_text = run_tested('firehose_transform', 'transform.py')
-    blocks = [
-     p('Amazon Data Firehose (formerly Kinesis Data Firehose) can invoke a Lambda function to transform records before '
-       'delivery (flattening JSON, filtering bad records, adding fields) without standing up a separate consumer. '
-       'The handler below keeps good records, drops zero amounts and marks unparseable records as failed:'),
-     code(src, 'tested', 'python', 'transform.py'),
-     out(out_text),
-     p('Each returned record must carry the same <code>recordId</code> it arrived with, a <code>result</code> and the '
-       'transformed <code>data</code>, base64-encoded. <code>result</code> is one of <code>Ok</code>, '
-       '<code>Dropped</code> (removed on purpose) or <code>ProcessingFailed</code>; Firehose treats <code>Ok</code> and '
-       '<code>Dropped</code> as successfully processed and delivers failed records to the '
-       '<code>processing-failed</code> folder in your S3 bucket. Request and response are each limited to 6 MB, '
-       'and an invocation can run for up to 5 minutes.'),
-     refs([('Transform source data in Amazon Data Firehose', FH_DOCS + '/data-transformation.html'),
-           ('Required parameters for data transformation', FH_DOCS + '/data-transformation-status-model.html'),
-           ('Handle failure in data transformation', FH_DOCS + '/data-transformation-failure-handling.html')],
-          VERIFIED_SPLIT),
-     p(f'Comparing Kinesis with Kafka? See <a href="{KAFKA}#compare">Kinesis vs Kafka</a> on the Apache Kafka reference.'),
-    ]
-    return ('firehose-lambda', 'Firehose Lambda Transformation', blocks)
-
-
 # (insert before this existing h2 id, [section builders])
 PLAN = [
  ('firehose', [fundamentals_section, boto3_section, producers_section, consumers_section,
                spark_section, flink_section, managed_flink_section]),
- ('ops', [lambda_section]),
- ('faq', [practice_section]),
+ ('ops', sec_firehose.SECTIONS),
+ ('faq', [practice_section, sec_firehose.practice_section]),
 ]
 
 

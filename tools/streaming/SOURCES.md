@@ -103,7 +103,7 @@ https://docs.aws.amazon.com/firehose/latest/dev/limits.html
 | Name | Amazon Data Firehose (formerly Amazon Kinesis Data Firehose; the rename date is not on the pages checked) |
 | Sources seen in docs | Direct PUT, Kinesis Data Streams, Amazon MSK |
 | Destinations | S3, Redshift, OpenSearch Service, OpenSearch Serverless, Splunk, Apache Iceberg Tables, HTTP endpoints, and third-party providers including Datadog, Dynatrace, LogicMonitor, MongoDB, New Relic, Coralogix and Elastic (the docs say "such as", so the list may not be complete) |
-| Buffer interval | 60 to 900 seconds |
+| Buffer interval | 60 to 900 seconds on this page; the buffering page says 0 to 900 (see Phase 6) |
 | PutRecordBatch | 500 records or 4 MiB per call, whichever is smaller |
 | Max record size | 1,000 KiB before base64 encoding |
 | Direct PUT quota | 500,000 records/s, 2,000 requests/s and 5 MiB/s in the three large Regions; 100,000 records/s, 1,000 requests/s and 1 MiB/s elsewhere |
@@ -445,7 +445,7 @@ Flink docs, the Kafka 4.0 upgrade notes, and Spark 4.1.4 Structured Streaming do
 | JDBC sink | at-least-once; upsert with a primary key (PostgreSQL `ON CONFLICT DO UPDATE`) |
 | MongoDB sink | at-least-once |
 | Kinesis sink | at-least-once; SQL partition key is the PARTITION BY fields joined with `|` |
-| Firehose sink | no delivery guarantee stated in the docs (the page says so) |
+| Firehose sink | no guarantee stated on the connector page; at-least-once from the AsyncSinkBase Javadoc (see Phase 6) |
 | Iceberg | commits after each checkpoint |
 | S3 FileSink | part files finalised on checkpoint; `flink-s3-fs-hadoop` is the plugin that supports FileSink |
 | OpenSearch Ingestion | MSK and MSK Serverless supported as sources |
@@ -474,7 +474,7 @@ Found by running, not stated in the docs (the page labels them as observations):
   validate options.
 
 Not verified, so not claimed on the page: a default Flink Kafka transaction timeout; a "Watermarks" tab in the web
-UI; Spark "real-time mode"; any guarantee for the Firehose sink.
+UI; Spark "real-time mode".
 
 ## Phase 5: Kinesis Data Streams, PySpark and Flink with Kinesis, Managed Flink (verified 2026-12-11)
 
@@ -531,3 +531,33 @@ Found by running, not stated in the docs (labelled on the page as observations):
 Not verified, so not claimed on the page: which Glue versions support streaming beyond the streaming page's
 note; the Python version of Managed Flink 2.2; a trust-policy principal other than the documented example; Glue
 streaming real-time mode details.
+
+## Phase 6: Amazon Data Firehose (verified 2026-12-12)
+
+Sources: Firehose Developer Guide (create-name, configure-source, buffering, basic-deliver, retry, limits,
+create-destination, data-transformation and its status and failure pages, record-format-conversion,
+dynamic-partitioning, s3-prefixes, s3-object-name, encryption, controlling-access, CloudWatch metrics and best
+practices, vpc, Iceberg destination and considerations, HTTP request and response format), the Firehose API
+Reference, the botocore 1.44.23 service model, boto3 put_record and put_record_batch, Flink 1.20 Firehose connector
+(DataStream and SQL) and the AsyncSinkBase Javadoc, Spark 3.5.0 Structured Streaming guide, Databricks Auto Loader
+schema docs, and the Firehose pricing page. The page links each one next to the section that uses it.
+
+| Fact | Value |
+|---|---|
+| Source types | DirectPut, KinesisStreamAsSource, MSKAsSource; DatabaseAsSource is marked preview |
+| Buffer hints | per-destination table on the page, from the buffering page; hints apply per shard or partition |
+| Retry duration defaults | Redshift 3,600 s, OpenSearch 300 s, Iceberg 300 s, Snowflake 60 s; range 0 to 7,200 s |
+| S3 unavailable | Direct PUT: 24 h, then data is lost; Kinesis and MSK: until source retention |
+| Duplicates from Firehose retries | possible for all destinations except S3, Iceberg tables and Snowflake |
+| HTTP endpoint | only 200 is success; 413 is a permanent failure and the batch is not sent to the error bucket |
+| Lambda result field | `data`; `kafkaRecordValue` for an MSK source |
+| Format conversion | S3 only; buffer at least 64 MB; `CompressionFormat` UNCOMPRESSED |
+| Dynamic partitioning | S3 only; set at creation; 500 active partitions, 2,500 on request |
+| Flink sink | `KinesisFirehoseSink` extends `AsyncSinkBase`: at-least-once with checkpointing |
+
+Conflicts between official pages:
+- Buffer interval: 0 to 900 s (buffering page) or 60 to 900 s (quotas page). The page shows both.
+- Direct PUT quotas: the boto3 `put_record` page gives different figures from the quotas page. The quotas page is used.
+
+Not verified, so not claimed on the page: default retry durations for Splunk and HTTP endpoints; ingestion prices
+beyond the 5 KB rounding; the rename date; behaviour of any example against a real AWS account.

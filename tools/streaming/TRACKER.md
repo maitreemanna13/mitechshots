@@ -26,6 +26,11 @@ hash): `FLINK_PYTHON=<venv python with apache-flink==1.20.6> FLINK_JARS=<;-separ
 tools/streaming_code/flink_kafka/record.py`. The venv's `Scripts` folder must be first on PATH, because Flink starts
 its Python workers with plain `python`.
 
+Phase 6 example folders. `firehose_client/` and `firehose_transform/` run with their unit tests at every build.
+`spark_firehose/` is recorded with `python record.py` (local PySpark 3.5.0 and Delta 3.2.0). `flink_firehose/` is
+recorded with `FLINK_PYTHON` and `FLINK_JARS` as for `flink_kinesis/`. `firehose_config/` is recorded with
+`PYTHONPATH=<folder with botocore 1.44+> python record.py`, because older service models lack the Iceberg destination.
+
 Before committing, also restore `tools/content_dates.json`, `tools/og_cards.json` and `tools/og_hashes.json`,
 and delete the untracked daily-tech-shot files the build created. Only the two pages, `tools/page_streaming.py`,
 `tools/page_kinesis.py`, `tools/page_pyflink.py`, `PyFlink Reference.html`, `tools/streaming/**`, `tools/streaming_code/**`, `CHANGELOG.md` and the approved
@@ -65,15 +70,15 @@ Legend: Done · Partial · Not started. Counts are from the built page, not from
 | 6 Kinesis Data Streams | Done (fake Kinesis, no AWS) | `AWS Kinesis Reference.html`: `streams`, `kinesis-fundamentals`, `kinesis-boto3`, `kinesis-producers`, `kinesis-consumers` | Limits and quotas re-verified 11 Dec 2026 (27-row concept table, capacity modes, keys, iterators, KCL leases, Lambda ESM parameters, EFO). Producer (batching, partial-failure retry, full-jitter backoff) and consumer (iterators, expiry, checkpoints, resharding parent-first, dedup) tested against an in-memory fake Kinesis with 11 unit tests; create-stream lab, VPC endpoint policy and Lambda handler static-checked; boto3 polling marked educational only |
 | 7 PySpark with Kinesis | Done (no AWS) | `spark-kinesis` | Platform matrix for EMR (awslabs connector), Glue, Databricks and open-source Spark (14 aspects); reader per platform; IAM; processing, dedup and restart-from-checkpoint run on local Spark 3.5.0 with connector-shaped rows (recorded); 10 pipelines static-checked; Kafka offsets vs sequence numbers |
 | 8 Flink with Kinesis, Managed Flink | Done (no AWS) | `flink-kinesis`, `managed-flink`, `kinesis-practice` | Connector matrix; SQL source, dedup and window run locally (recorded); 7 sink pipelines plan-checked with real jars; legacy DataStream job plan-checked; Java source illustrative; EFO known issues. Managed Flink: architecture, runtimes, Python packaging, properties, IAM (trust + permissions, VPC), create-application JSON, CLI deploy, checkpoints and snapshots, scaling and KPUs, metrics, cost example, 9-step guide. 15 practice questions |
-| 9 Amazon Data Firehose | Partial | `AWS Kinesis Reference.html`: `firehose`, `firehose-lambda` | Moved to the Kinesis page on 2026-12-11. The Lambda transform is now a tested example (3 unit tests) with Ok, Dropped and ProcessingFailed records. Deep dive is Phase 6 |
+| 9 Amazon Data Firehose | Done (no AWS) | `AWS Kinesis Reference.html`: `firehose`, `firehose-architecture`, `-destinations`, `-producers`, `-lambda`, `-spark`, `-flink`, `-readers`, `-practice` | Producer tested against an in-memory fake (13 unit tests); Lambda transform tested (9 unit tests); 7 CreateDeliveryStream requests checked against the botocore 1.44.23 service model; PySpark foreachBatch writer (failure, restart, duplicates) and S3 reader (Bronze, Silver) run on local Spark and recorded; PyFlink job plan-checked with the real connector jars; Auto Loader, EMR job, alarms and IAM policies static-checked; 12 practice questions |
 | 10 Comparisons | Not started | | Phase 7; existing `compare`, `kappa` kept |
 | 11 Projects | Not started | | Phase 7 |
 | 12 Production scenarios | Not started | | Phase 7 |
 | 13 Capacity planning | Partial | `kafka-partitioning` | Kafka sizing done; Kinesis, Spark, Flink and cost are Phase 7 |
-| 14 Practice and interview | Partial | | 75 Kafka practice questions, 15 Flink questions and 15 Kinesis questions. Interview sections are Phase 8 |
+| 14 Practice and interview | Partial | | 75 Kafka practice questions, 15 Flink questions, 15 Kinesis questions and 12 Firehose questions. Interview sections are Phase 8 |
 | 15 UI | Partial | `build_site.py` GUIDE_JS | Difficulty badges, expandable answers, code status badges, doc links with dates and SVG diagrams. Contents filter added to the shared guide script (approved 2026-12-11; appears on guides with 12+ sections). Copy buttons already existed on every guide. The site has no dark mode |
-| 16 Code quality | Ongoing | `tools/streaming/ui.py` (labels `local-spark-kinesis` and `local-flink-kinesis` added in Phase 5) | Python marked tested, local or static is compiled at build, static YAML is parsed; tested code runs with its unit tests at build; slow Spark examples are recorded by `spark_kafka/record.py` and the build fails if their code changed since recording |
-| 17 Example repository | Partial | `tools/streaming_code/` | `kafka_semantics/`, `kafka_sizing/`, `cdc_apply/`, `schema_compat/`, `spark_kafka/` (processing, cdc_delta, multisink, record), `firehose_transform/`, `flink_kafka/` (pipeline, job, SQL, use cases, plan checks, record), `kinesis_client/` (fake Kinesis, producer, consumer, tests), `spark_kinesis/` (decode, local run, record), `flink_kinesis/` (SQL pipelines, local run, plan checks, DataStream job, record) |
+| 16 Code quality | Ongoing | `tools/streaming/ui.py` (labels `local-spark-kinesis` and `local-flink-kinesis` added in Phase 5; `local-spark-firehose`, `recorded` and `schema` in Phase 6) | Python marked tested, local or static is compiled at build, static YAML is parsed; tested code runs with its unit tests at build; slow Spark examples are recorded by `spark_kafka/record.py` and the build fails if their code changed since recording |
+| 17 Example repository | Partial | `tools/streaming_code/` | `kafka_semantics/`, `kafka_sizing/`, `cdc_apply/`, `schema_compat/`, `spark_kafka/` (processing, cdc_delta, multisink, record), `firehose_client/`, `firehose_transform/`, `firehose_config/`, `spark_firehose/`, `flink_firehose/`, `flink_kafka/` (pipeline, job, SQL, use cases, plan checks, record), `kinesis_client/` (fake Kinesis, producer, consumer, tests), `spark_kinesis/` (decode, local run, record), `flink_kinesis/` (SQL pipelines, local run, plan checks, DataStream job, record) |
 
 ## Content counts (Phase 1, from the built page on 2026-12-11)
 
@@ -190,3 +195,23 @@ SEO audit: 6 problems, the same pre-existing SQL question titles as before.
 5. **AWS account.** Phase 5 code that talks to AWS (streams, EMR, Glue, Databricks, Managed Flink) was
    static- or plan-checked only. Running it needs an AWS account and creates paid resources, so it waits for
    the owner's approval.
+
+## Content counts (Phase 6, from the built page on 2026-12-12)
+
+| | Phase 6 sections |
+|---|---|
+| Generated sections | 8: 7 new, and `firehose-lambda` rewritten (21 sections on the page, was 14) |
+| SVG diagrams | 2 |
+| Tables | 13 |
+| Practice questions | 12 (3 beginner, 4 intermediate, 4 advanced, 1 architect) |
+| Tested code blocks | 3 (producer 13 unit tests, Lambda 9 unit tests, configuration checker) |
+| Tested locally (recorded, hash-checked) | 3 (Spark writer, Spark run, Spark reader) |
+| Plan-checked code blocks | 1 (PyFlink job) |
+| Schema-checked configurations | 7 |
+| Static-checked code blocks | 7 |
+| Documentation links | 41, all returned 200 on 2026-12-12 |
+
+- Words: about 10,300 in the Phase 6 sections (code included) and 25,100 on the page.
+- HTML file: 1,044 KB, up from 757 KB.
+- Checks: no missing internal anchors, no horizontal page overflow at 1280 px and 390 px, SEO audit unchanged (6 known problems).
+- Fixed in this phase: the Phase 5 Spark-to-DynamoDB example did not catch `ConditionalCheckFailedException`.

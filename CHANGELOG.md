@@ -3,6 +3,36 @@
 Work for the "completely free learning platform" brief happens on the branch `feature/free-learning-platform`.
 Nothing on this branch is live until the owner approves a deploy.
 
+## Unreleased (feature/streaming-reference): Amazon Data Firehose, Phase 6
+
+### Added
+- **Seven sections on `AWS Kinesis Reference.html`:**
+  - architecture: sources, buffering, format conversion, prefixes, dynamic partitioning, failures, encryption,
+    IAM, metrics, latency and cost;
+  - destinations: S3, Redshift, OpenSearch Service and Serverless, Iceberg, HTTP endpoints and partners, with
+    complete configurations and a list of stores that Firehose does not support;
+  - producing with boto3: batching, partial failures, bounded retries, newline-delimited JSON, alarms;
+  - PySpark to Firehose with `foreachBatch`, including a failed and restarted run;
+  - Flink to Firehose with the official connector;
+  - reading Firehose output from S3 with Spark and Auto Loader;
+  - 12 practice questions.
+- **Example code:** `tools/streaming_code/firehose_client/`, `firehose_config/`, `spark_firehose/` and
+  `flink_firehose/`.
+- **Three code labels** in `tools/streaming/ui.py`: local Spark with Firehose-shaped files, recorded offline runs,
+  and configurations checked against the AWS API model.
+
+### Changed
+- `firehose-lambda` now shows a complete handler: validation, cleansing, derived columns, masking, partition keys
+  and logging (9 unit tests).
+- PyFlink page: the Firehose sink is now listed as at-least-once, based on Flink's `AsyncSinkBase` documentation.
+
+### Fixed
+- Spark to DynamoDB example (Phase 5): a replayed micro-batch raised `ConditionalCheckFailedException` and stopped
+  the query on every restart. The example now treats that error as "already written".
+
+### Known limits
+- Nothing ran against AWS.
+
 ## Unreleased (feature/streaming-reference): Kinesis with Spark and Flink, Phase 5
 
 ### Added
