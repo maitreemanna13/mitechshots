@@ -229,7 +229,23 @@ JS = r'''
     groups.forEach(function (g) { if (g.ds.length > 2) tools(g.h, g.ds); });
   }
 
-  function run() { colour(); questionSets(); chapters(); }
+  // ---- code and tables that scroll sideways can be reached with the Tab key and scrolled with the arrow keys
+  var ro = null, watched = window.WeakSet ? new WeakSet() : null;
+  function scrollers() {
+    if (!window.ResizeObserver || !watched) return;
+    // the observer reports after layout, also when a closed answer opens or the window changes its width
+    if (!ro) ro = new ResizeObserver(function (es) {
+      es.map(function (e) { return [e.target, e.target.scrollWidth > e.target.clientWidth + 1 && e.target.clientWidth > 0]; }).forEach(function (x) {
+        if (x[1] && getComputedStyle(x[0]).overflowX !== 'visible') x[0].setAttribute('tabindex', '0'); else x[0].removeAttribute('tabindex');
+      });
+    });
+    all('doc-page pre, doc-page table, doc-page .mt-scroll-x').forEach(function (x) {
+      if (watched.has(x)) return;
+      watched.add(x); ro.observe(x);
+    });
+  }
+
+  function run() { colour(); questionSets(); chapters(); scrollers(); }
   var tries = 0;
   function ready() {                                    // the page runtime renders the guide late and may render it again
     if (!document.getElementById('mt-toc') && tries++ < 60) return setTimeout(ready, 100);
@@ -271,5 +287,6 @@ CSS = '''
     .mt-qbar .mt-qall { color: #a9471f; }
     .mt-qstat { font-size: 14px; color: #66594a; }
     .mt-qbar button:focus-visible, .mt-toc-more:focus-visible, .mt-toc-hide:focus-visible { outline: 3px solid rgba(169,71,31,.45); outline-offset: 2px; }
+    doc-page pre:focus-visible, doc-page table:focus-visible, .mt-scroll-x:focus-visible { outline: 3px solid #a9471f; outline-offset: 2px; }
     @media print { .mt-qbar, .mt-toc-more, .mt-toc-hide { display: none; } }
 '''

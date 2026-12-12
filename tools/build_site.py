@@ -640,14 +640,16 @@ GUIDE_JS = r'''(function () {
 
   // a table wider than the column (many columns of sample data) scrolls sideways on its own
   function wideTables() {
-    Array.prototype.forEach.call(document.querySelectorAll('doc-page table'), function (t) {
+    Array.prototype.filter.call(document.querySelectorAll('doc-page table'), function (t) {
       var parent = t.parentNode;
-      if (!parent || (parent.classList && parent.classList.contains('mt-scroll-x'))) return;
+      if (!parent || (parent.classList && parent.classList.contains('mt-scroll-x'))) return false;
       // the visible column is the sheet's .fit box inside doc-page's shadow root, not doc-page itself
       var dp = document.querySelector('doc-page');
       var fit = dp && dp.shadowRoot && dp.shadowRoot.querySelector('.fit');
       var col = parent === dp && fit ? fit : parent;
-      if (t.getBoundingClientRect().width <= col.getBoundingClientRect().width + 1) return;
+      return t.getBoundingClientRect().width > col.getBoundingClientRect().width + 1;
+    }).forEach(function (t) {      // measured first, changed afterwards
+      var parent = t.parentNode;
       var wrap = document.createElement('div');
       wrap.className = 'mt-scroll-x';
       wrap.style.overflowX = 'auto';
@@ -672,6 +674,7 @@ GUIDE_JS = r'''(function () {
 
   // a Copy button on every code block
   function copyButtons() {
+    var made = [];
     Array.prototype.forEach.call(document.querySelectorAll('doc-page pre'), function (pre) {
       var parent = pre.parentNode;
       if (!parent || (parent.classList && parent.classList.contains('mt-code'))) return;
@@ -682,7 +685,7 @@ GUIDE_JS = r'''(function () {
       var b = document.createElement('button');
       b.type = 'button'; b.className = 'mt-copy'; b.textContent = 'Copy';
       b.setAttribute('aria-label', 'Copy code to clipboard');
-      b.style.top = (pre.offsetTop + 10) + 'px';
+      made.push([b, pre]);
       b.addEventListener('click', function () {
         var text = pre.innerText.replace(/\s+$/, '') + '\n';
         function done(ok) { b.textContent = ok ? 'Copied' : 'Press Ctrl+C'; setTimeout(function () { b.textContent = 'Copy'; }, 1600); }
@@ -698,6 +701,8 @@ GUIDE_JS = r'''(function () {
       });
       wrap.appendChild(b);
     });
+    // read every position first, then write: mixing the two makes the browser lay out the whole page once per block
+    made.map(function (m) { return m[1].offsetTop; }).forEach(function (y, i) { made[i][0].style.top = (y + 10) + 'px'; });
   }
 
   // deep link (e.g. from site search): scroll to the heading, re-check while late fonts/images shift the layout

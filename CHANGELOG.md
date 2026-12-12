@@ -3,6 +3,13 @@
 Work for the "completely free learning platform" brief happens on the branch `feature/free-learning-platform`.
 Nothing on this branch is live until the owner approves a deploy.
 
+## Unreleased (feature/streaming-reference): two fixes for all study guides
+
+- Copy buttons and wide tables: positions are read once for all blocks. On the Kafka page with a slowed processor, blocking time
+  fell from about 12 s to between 9 and 10 s, and the time in the guide script from 2.5 s to 0.5 s.
+- Code blocks and tables that scroll sideways can be reached with the Tab key and scrolled with the arrow keys. The axe scan
+  (WCAG 2 A and AA) has no findings left on the six guides tested.
+
 ## Unreleased (feature/streaming-reference): validation and download, Phase 9
 
 ### Added

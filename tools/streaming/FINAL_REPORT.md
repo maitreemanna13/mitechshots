@@ -117,7 +117,7 @@ they exist, also without traffic.
 
 ## Pending
 
-1. Shared guide script: ask for the layout once for all Copy buttons, and make scrolling code blocks and tables reachable with
-   the keyboard. Both need the owner's approval, because they affect every guide.
+1. Shared guide script: the two fixes for Copy buttons and keyboard scrolling are approved and tested, see `CHANGELOG.md`. They wait
+   for the owner's approval to publish.
 2. Live runs with a Kafka broker and with AWS, if the owner wants them.
 3. Light and dark mode, as a separate project for the whole site.
