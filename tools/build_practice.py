@@ -4,6 +4,7 @@ Called from build_site.py with its globals. Pages use <base href="/"> like the q
 PRACTICE_JS is appended to site.js and PRACTICE_CSS to site.css; quiz scores go through MT_P.quiz().
 """
 import html, json, random, re, zlib
+import build_pyref
 
 HUB = 'practice/'
 CALC = 'practice/spark-cluster-sizing/'
@@ -190,9 +191,9 @@ def build(ns, quizzes, exercises=(), py_exercises=()):
                 f'<span>{blurb}</span>'
                 f'<small data-quiz-best="{qz["slug"]}" data-total="{len(qz["questions"])}">Not taken yet</small></a>')
 
-    def section(title, note, cards, tag=''):
+    def section(title, note, cards, tag='', id=''):
         tag_html = f' <small>{tag}</small>' if tag else ''
-        return (f'<h2 class="pr-h2">{title}{tag_html}</h2>' + (f'<p class="qa-note">{note}</p>' if note else '') +
+        return (f'<h2 class="pr-h2"' + (f' id="{id}"' if id else '') + f'>{title}{tag_html}</h2>' + (f'<p class="qa-note">{note}</p>' if note else '') +
                 f'<div class="pr-cards">{cards}</div>')
 
     sql_cards = ''
@@ -207,7 +208,11 @@ def build(ns, quizzes, exercises=(), py_exercises=()):
     sql_cards += ('<a class="pr-card" href="questions/sql/"><span class="lvl lvl-3">Question bank</span><strong>SQL interview questions</strong>'
                   '<span>Scenario, interview answer, explanation and tested SQL for each question. Mark them done as you go.</span>'
                   '<small>Progress saved in My learning</small></a>')
-    py_cards = ''
+    bank = build_pyref.lib.questions()
+    coding = sum(q['coding'] for q in bank)
+    py_cards = (f'<a class="pr-card" href="python/practice/"><span class="lvl lvl-3">Question bank</span><strong>Python for data engineers: coding practice</strong>'
+                f'<span>{len(bank)} questions by topic and level: {coding} coding exercises, find the bug, predict the output and pipeline design. '
+                'Most code runs in your browser.</span><small>Progress saved in this browser</small></a>')
     if py_exercises:
         py_cards += (f'<a class="pr-card" href="{PYEX_HUB}"><span class="lvl lvl-4">Run Python</span><strong>Python exercises</strong>'
                      f'<span>{len(py_exercises)} problems, including data engineering tasks, where you write a function. '
@@ -226,7 +231,7 @@ def build(ns, quizzes, exercises=(), py_exercises=()):
                '<small>Results saved in My learning</small></a>')
     sections = section('Quizzes', '', qc_card) + section('SQL', '', sql_cards)
     if py_cards:
-        sections += section('Python', '', py_cards)
+        sections += section('Python', '', py_cards, id='python')
     sections += section('Spark', '', spark_cards)
     if cert_cards:
         sections += section('Certification practice', 'Original questions written by MiTechShots for revision. They are not real exam '
@@ -247,7 +252,7 @@ def build(ns, quizzes, exercises=(), py_exercises=()):
     ld_obj = {'@context': 'https://schema.org', '@type': 'CollectionPage', 'name': 'Practice', 'description': desc,
               'url': BASE_URL + HUB, 'mainEntity': {'@type': 'ItemList', 'itemListElement': [
                   {'@type': 'ListItem', 'position': n + 1, 'url': BASE_URL + u} for n, u in
-                  enumerate(([EX_HUB] if exercises else []) + ([PYEX_HUB] if py_exercises else []) + [quiz_url(q) for q in quizzes] + [CALC, 'questions/sql/'])]}}
+                  enumerate(([EX_HUB] if exercises else []) + ['python/practice/'] + ([PYEX_HUB] if py_exercises else []) + [quiz_url(q) for q in quizzes] + [CALC, 'questions/sql/'])]}}
     doc = head(f'Practice: quizzes and calculators · {SITE}', desc, page=HUB,
                ld_html=ld(ld_obj) + ld(breadcrumb_ld([('Home', ''), ('Practice', HUB)]))) + \
         f'\n<body data-track="interview">\n{header()}{body}\n{footer()}'
@@ -538,7 +543,7 @@ PRACTICE_CSS = r'''
 .qz-dom-top { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
 .qz-dom-top small { color: var(--muted); font-weight: 700; white-space: nowrap; }
 .qz-dom .dash-track span { background: var(--rust); }
-.pr-h2 { font-family: var(--serif); font-size: 28px; margin: 44px 0 6px; display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+.pr-h2 { font-family: var(--serif); font-size: 28px; margin: 44px 0 6px; scroll-margin-top: 90px; display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
 .pr-h2 small { font-family: var(--sans); font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; padding: 4px 10px; border-radius: 999px; background: var(--mustard); color: var(--ink); }
 
 /* calculator */
