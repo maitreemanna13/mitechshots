@@ -1,0 +1,411 @@
+#section production | Production-Grade Python | reference
+#intro From a script on a laptop to a package that is tested, versioned, scanned, scheduled and deployed.
+#env Python 3.14, uv 0.13, Ruff, mypy, Docker, GitHub Actions, Airflow 3. Configuration files are shown as text and were not deployed.
+#revise
+- One virtual environment per project. Declare dependencies in `pyproject.toml`, lock exact versions.
+- Code in `src/`, tests in `tests/`, configuration outside the code.
+- Secrets come from a secret manager at run time. Never from Git, never in logs.
+- Exit code 0 means success, anything else means failure. Schedulers rely on it.
+- CI runs the linter, the type checker, the tests and a dependency scan on each pull request.
+- Never unpickle or `yaml.load` data that you do not control.
+#link python/testing/ | Testing and data quality
+#link Git Reference.html | Git guide
+#link DevOps for Data Engineering Reference.html | DevOps for data engineering
+#link Apache Airflow Reference.html | Apache Airflow guide
+@@ environments-dependencies | Virtual environments, pip, uv and pyproject.toml | Easy
+%what A virtual environment isolates the packages of a project. `pyproject.toml` declares what you need; a lock file records the exact versions that were installed.
+%why The job behaves the same on your laptop, in CI and in production.
+%table
+Task | pip | uv
+Create an environment | `python -m venv .venv` | `uv venv` (done by `uv sync`)
+Activate, Linux and macOS | `source .venv/bin/activate` | Not needed with `uv run`
+Activate, Windows | `.venv\Scripts\Activate.ps1` | Not needed with `uv run`
+Add a package | `pip install polars`, then edit the file | `uv add polars`
+Install the locked versions | `pip install -r requirements.txt` | `uv sync --locked`
+Run a command | `python -m orders` | `uv run python -m orders`
+Install a Python version | Separate installer | `uv python install 3.14`
+%code text toml
+# pyproject.toml
+[project]
+name = "orders-etl"
+version = "1.4.0"
+requires-python = ">=3.12"
+dependencies = ["polars>=1.30", "boto3>=1.40", "pydantic>=2.11,<3"]
+
+[project.scripts]
+orders-etl = "orders_etl.cli:main"          # creates the command "orders-etl"
+
+[dependency-groups]
+dev = ["pytest>=9", "pytest-cov", "ruff", "mypy", "pip-audit"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.ruff]
+line-length = 120
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S"]    # errors, imports, likely bugs, modern syntax, security
+
+[tool.mypy]
+strict = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-markers"
+%table
+File | Purpose | In Git?
+`pyproject.toml` | What the project needs, and tool settings | Yes
+`uv.lock` | Exact versions with hashes | Yes
+`requirements.txt` | Pinned list for pip: `uv export`, or `pip freeze` | Yes, when pip is used
+`.venv/` | The installed packages | No
+%bad
+- `pip install` into the system Python.
+- Unpinned versions in production: the job breaks on a day when nobody changed it.
+- `pip freeze` as the only source: you can no longer tell what you need from what came along.
+%q
+- A library or an application: who pins exact versions? || The application, with a lock file. A library states ranges, so that it can be installed next to others.
+%doc
+Python Packaging User Guide | https://packaging.python.org/en/latest/guides/writing-pyproject-toml/
+uv projects | https://docs.astral.sh/uv/guides/projects/
+@@ project-structure | Project structure, modules, __init__.py and __main__ | Easy
+%what A package is a folder with modules. `__init__.py` runs on import and defines what the package offers. `__main__.py` runs with `python -m package`.
+%why New colleagues find their way, and tests import the code without path tricks.
+%code text text
+orders-etl/
+├── pyproject.toml
+├── uv.lock
+├── README.md                  how to run, configure and rerun
+├── Dockerfile
+├── .github/workflows/ci.yml
+├── config/
+│   ├── dev.toml
+│   └── prod.toml              no secrets here
+├── src/orders_etl/
+│   ├── __init__.py            version, public names
+│   ├── __main__.py            from .cli import main; raise SystemExit(main())
+│   ├── cli.py                 arguments, logging, exit code
+│   ├── settings.py            configuration, read once
+│   ├── extract.py             reads sources
+│   ├── transform.py           pure functions, most tests are here
+│   └── load.py                writes targets
+├── sql/                       queries and table definitions
+├── dags/                      thin Airflow DAGs that call the package
+└── tests/
+    ├── unit/
+    ├── integration/
+    └── data/                  small sample files
+%more
+`if __name__ == "__main__":` separates running from importing. Absolute imports are the clearest choice.
+%morecode run
+import subprocess, sys
+from pathlib import Path
+
+pkg = Path("orders_etl"); pkg.mkdir()
+(pkg / "__init__.py").write_text('from orders_etl.transform import clean\n__all__ = ["clean"]\n__version__ = "1.4.0"\n')
+(pkg / "transform.py").write_text('def clean(text):\n    return text.strip().upper()\nif __name__ == "__main__":\n    print("only when run directly")\n')
+(pkg / "__main__.py").write_text('import sys\nfrom orders_etl import __version__, clean\nprint("version", __version__, clean(sys.argv[1]))\n')
+
+sys.path.insert(0, ".")
+import orders_etl
+print(orders_etl.clean(" pune "), orders_etl.__version__)
+print(subprocess.run([sys.executable, "-m", "orders_etl", " goa "], capture_output=True, text=True).stdout.strip())
+%bad
+- A file named `json.py`, `csv.py` or `logging.py`: it hides the standard module.
+- `from module import *`.
+- Work at import time, such as opening a database connection. Imports must be cheap.
+- Circular imports: two modules import each other. Move the shared part to a third module.
+%q
+- Why the `src` folder? || Tests then use the installed package, not files that happen to be in the working directory. Missing files in the package are found early.
+%doc
+Packages | https://docs.python.org/3/tutorial/modules.html#packages
+src layout | https://packaging.python.org/en/latest/discussions/src-layout-vs-flat-layout/
+@@ config-secrets | Environment variables, configuration and secrets | Intermediate
+%what Defaults in the code, settings per environment in a file, overrides and secret names in environment variables, secret values in a secret manager.
+%why The same build runs in test and production, and no password is in Git.
+%code run
+import os, tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+Path("prod.toml").write_text('bucket = "lake-prod"\nbatch_size = 5000\ndb_secret = "prod/warehouse"\n', encoding="utf-8")
+
+@dataclass(frozen=True)
+class Settings:
+    bucket: str
+    db_secret: str                                   # the name of the secret, not its value
+    batch_size: int = 1000
+    db_password: str = field(default="", repr=False) # never shown in logs
+
+def load_settings(path, env=os.environ, fetch_secret=lambda name: "from-secret-manager"):
+    values = tomllib.loads(Path(path).read_text(encoding="utf-8"))
+    if "ORDERS_BATCH_SIZE" in env:                   # environment wins over the file
+        values["batch_size"] = int(env["ORDERS_BATCH_SIZE"])
+    return Settings(**values, db_password=fetch_secret(values["db_secret"]))
+
+print(load_settings("prod.toml", env={"ORDERS_BATCH_SIZE": "200"}))
+try:
+    Settings(bucket="x")
+except TypeError as e:
+    print("fails at the start:", e)
+%table
+Where | Good for | Not for
+Code | Defaults | Anything that differs per environment
+TOML or YAML in Git | Bucket names, sizes, table lists | Secrets
+Environment variable | Overrides, profile, region | Long-term secrets: they can leak through logs and child processes
+Secret manager | Passwords, API keys, tokens | Ordinary settings
+%bad
+- A `.env` file in Git. Add it to `.gitignore` and commit a `.env.example` without values.
+- Deleting a leaked key in a new commit. It stays in the history: revoke the key.
+- `os.environ.get("BUCKET")` deep in the code: the job fails after an hour with `None`. Read and check all settings at the start.
+%tip `pydantic-settings` does the same with types, `.env` files and clear error messages.
+%q
+- A password was pushed to Git five minutes ago. First step? || Revoke and replace it. Cleaning the history comes second.
+%doc
+The Twelve-Factor App: Config | https://12factor.net/config
+os.environ | https://docs.python.org/3/library/os.html#os.environ
+@@ code-quality | Type checking, Ruff, Black and mypy | Easy
+%what Ruff finds errors and formats code. Black is a formatter with the same style. mypy and Pyright check type hints without running the code.
+%why They find unused variables, wrong argument types and missing `None` checks in seconds.
+%table
+Command | Does
+`ruff check --fix .` | Finds problems and repairs simple ones
+`ruff format .` | Formats the code, nearly the same result as Black
+`mypy src` | Checks types
+`pre-commit run --all-files` | Runs all checks before a commit
+%code run
+import subprocess, sys
+from pathlib import Path
+
+Path("job.py").write_text('''import os
+
+def load(rows: list[dict[str, int]], extra=[]) -> int:
+    total = 0
+    for row in rows:
+        total += row["amount"]
+    return total
+
+def find(rows: list[dict[str, int]], key: int) -> dict[str, int] | None:
+    return next((r for r in rows if r["id"] == key), None)
+
+print(find([{"id": 1}], 2)["id"])
+load("text")
+''', encoding="utf-8")
+
+def tool(*args):
+    out = subprocess.run([sys.executable, "-m", *args], capture_output=True, text=True).stdout
+    return [line for line in out.splitlines() if line.startswith("job.py")]
+
+print(*tool("ruff", "check", "--isolated", "--select", "F,B", "--output-format", "concise", "job.py"), sep="\n")
+print(*tool("mypy", "--cache-dir", "cache", "job.py"), sep="\n")
+%bad
+- `# type: ignore` without an error code and a reason.
+- Turning on strict rules for a whole old project at once. Begin with new modules.
+- Formatting and logic changes in one pull request.
+%q
+- Do type hints change how the program runs? || No. Python does not check them. Tools and libraries such as Pydantic use them.
+%doc
+Ruff | https://docs.astral.sh/ruff/
+mypy | https://mypy.readthedocs.io/en/stable/
+@@ cli-apps | Command-line applications | Intermediate
+%what A job is a command with clear arguments, logs on stderr and an exit code.
+%why Airflow, cron, Docker and people can then all run it the same way.
+%code run
+import argparse, logging, sys
+from datetime import date
+
+log = logging.getLogger("orders")
+
+def build_parser():
+    p = argparse.ArgumentParser(prog="orders-etl", description="Load one day of orders.")
+    p.add_argument("--date", type=date.fromisoformat, required=True, help="business date, YYYY-MM-DD")
+    p.add_argument("--env", choices=["dev", "prod"], default="dev")
+    p.add_argument("--dry-run", action="store_true", help="read and check, do not write")
+    return p
+
+def run(day, env, dry_run):
+    if day > date(2026, 12, 31):
+        raise ValueError(f"no data for {day}")
+    return 120
+
+def main(argv=None):                                   # argv as parameter: easy to test
+    args = build_parser().parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s", stream=sys.stdout)
+    try:
+        rows = run(args.date, args.env, args.dry_run)
+    except Exception:
+        log.error("run failed for %s", args.date)      # production: log.exception, with the traceback
+        return 1
+    log.info("date=%s env=%s rows=%d dry_run=%s", args.date, args.env, rows, args.dry_run)
+    return 0
+
+print("exit", main(["--date", "2026-12-01", "--dry-run"]))
+print("exit", main(["--date", "2027-01-01"]))
+# in the file: if __name__ == "__main__": raise SystemExit(main())
+%bad
+- Catching the exception, logging it and ending with exit code 0. The scheduler shows green.
+- `date.today()` inside the job: reruns of an old day are impossible.
+%q
+- Which argument makes a backfill possible? || The business date.
+%doc
+argparse | https://docs.python.org/3/library/argparse.html
+@@ docker-cicd | Git, Docker, CI/CD and deployment | Intermediate
+%what Git holds the source, CI checks each change, a Docker image contains code and dependencies, and the same image moves from test to production.
+%why What was tested is exactly what runs.
+%code text dockerfile
+FROM python:3.14-slim AS build
+COPY --from=ghcr.io/astral-sh/uv:0.13 /uv /bin/
+WORKDIR /app
+COPY pyproject.toml uv.lock ./
+RUN uv sync --locked --no-dev --no-install-project      # cached while the dependencies stay the same
+COPY README.md ./
+COPY src ./src
+RUN uv sync --locked --no-dev --no-editable
+
+FROM python:3.14-slim
+RUN useradd --create-home app
+USER app
+COPY --from=build /app/.venv /app/.venv
+ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1
+ENTRYPOINT ["orders-etl"]
+%more
+A CI workflow for GitHub Actions. It logs in to AWS with a short-lived token (OIDC), so no key is stored in GitHub.
+%morecode text yaml
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+      - run: uv sync --locked
+      - run: uv run ruff check . && uv run ruff format --check .
+      - run: uv run mypy src
+      - run: uv run pytest --cov=orders_etl
+      - run: uv run pip-audit
+%table
+Git habit | Reason
+Short branches, one topic | Easy review
+Commit message says why | The diff already shows what
+Tag releases | You know what runs in production
+Never commit data, keys or notebooks with output | Size and leaks
+%bad
+- `latest` as image tag in production. Use the version or the commit id.
+- Copying the code before installing dependencies: each change installs everything again.
+- Running the container as root.
+- Secrets in `ENV` or `ARG`: anyone with the image can read them.
+%q
+- How do you roll back a bad release? || Run the previous image tag again. This works only if the tables still fit the old code, so change tables in compatible steps.
+%doc
+uv in Docker | https://docs.astral.sh/uv/guides/integration/docker/
+GitHub Actions: build and test Python | https://docs.github.com/en/actions/tutorials/build-and-test-code/python
+@@ airflow-basics | Airflow DAG basics | Intermediate
+%what A DAG lists tasks and their order. Airflow starts them on a schedule, retries them and shows the state. The business logic stays in your package.
+%why The scheduler answers what ran, what failed, and what to run again.
+%code local needs Apache Airflow 3
+from datetime import datetime, timedelta
+from airflow.sdk import dag, task
+
+@dag(
+    schedule="0 2 * * *",
+    start_date=datetime(2026, 12, 1),
+    catchup=False,                                     # True: runs all missed days
+    max_active_runs=1,
+    default_args={"retries": 2, "retry_delay": timedelta(minutes=5), "execution_timeout": timedelta(hours=1)},
+)
+def orders_daily():
+    @task
+    def extract(ds=None):                              # ds = logical date of the run, "YYYY-MM-DD"
+        from orders_etl.extract import extract_day     # import here: the scheduler reads this file often
+        return extract_day(ds)                         # returns a path, not the data
+
+    @task
+    def load(path, ds=None):
+        from orders_etl.load import replace_partition
+        replace_partition(path, ds)                    # safe to repeat
+
+    load(extract())
+
+orders_daily()
+%table
+Word | Meaning
+Logical date | The period the run belongs to, not the clock time
+XCom | Small values passed between tasks
+Sensor | Waits for a file, a partition or another DAG
+Backfill | Runs for past dates
+%bad
+- API calls or queries at the top level of the DAG file: they run each time the file is parsed.
+- DataFrames in XCom. Pass a path.
+- `datetime.now()` instead of the logical date.
+%q
+- A task runs twice for the same date. What must be true? || The result is the same. The task is idempotent.
+%doc
+Airflow best practices | https://airflow.apache.org/docs/apache-airflow/stable/best-practices.html
+@@ secure-coding | Secure coding and safe deserialisation | Intermediate
+%what Treat each input as hostile: files, API answers, parameters and packages.
+%why A data platform holds the most valuable data of the company, and its jobs have wide permissions.
+%table
+Danger | Unsafe | Safe
+Code execution from data | `pickle.load`, `yaml.load` | JSON, Parquet, `yaml.safe_load`
+Evaluation of text | `eval(text)` | `ast.literal_eval`, or a fixed list of operations
+SQL injection | f-string in SQL | Parameters, and a list of allowed names
+Shell injection | `shell=True` with input | List of arguments
+Path traversal | `folder / name` from outside | Resolve and check the parent
+Archive with bad paths | `tar.extractall(path)` before 3.14 | `filter="data"` (default since 3.14)
+Guessable tokens | `random` | `secrets`
+Comparing signatures | `==` | `hmac.compare_digest`
+%code run
+import ast, json, pickle, sqlite3
+from pathlib import Path
+
+class Evil:                                            # a pickle can call any function when it is loaded
+    def __reduce__(self):
+        return (print, ("this code ran inside pickle.loads",))
+pickle.loads(pickle.dumps(Evil()))
+
+try:
+    json.loads('__import__("os").system("dir")')       # JSON holds only data
+except ValueError as e:
+    print("json:", type(e).__name__)
+print("literal_eval:", ast.literal_eval("[1, 2, {'a': 3}]"))
+
+def safe_path(folder, name):
+    path = (Path(folder) / name).resolve()
+    if not path.is_relative_to(Path(folder).resolve()):
+        raise ValueError(f"path leaves the folder: {name}")
+    return path
+try:
+    safe_path("inbox", "../../etc/passwd")
+except ValueError as e:
+    print(e)
+
+con = sqlite3.connect(":memory:")
+con.execute("CREATE TABLE users(name TEXT)")
+con.execute("INSERT INTO users VALUES ('asha')")
+attack = "x' OR '1'='1"
+print("f-string:", con.execute(f"SELECT * FROM users WHERE name = '{attack}'").fetchall())
+print("parameter:", con.execute("SELECT * FROM users WHERE name = ?", [attack]).fetchall())
+con.close()
+%more
+Dependencies are code from strangers that runs with the rights of your job:
+| Measure | Tool
+| Find known vulnerabilities | `pip-audit`, Dependabot
+| Install only what you reviewed | Lock file with hashes
+| Wait some days before taking new releases | `exclude-newer` in uv
+| Check the spelling of a package name | Typosquatting copies popular names
+| Find secrets in commits | GitHub secret scanning, gitleaks
+%bad
+- `verify=False` in an HTTP client.
+- Logging full records with names, card numbers or tokens.
+- One IAM role with `*` for all jobs.
+%q
+- Is it safe to load a machine learning model from the internet with pickle? || No. Loading can run any code. Use a data-only format such as safetensors.
+%doc
+pickle: security warning | https://docs.python.org/3/library/pickle.html
+OWASP Cheat Sheet Series | https://cheatsheetseries.owasp.org/

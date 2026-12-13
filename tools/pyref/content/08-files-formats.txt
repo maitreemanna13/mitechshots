@@ -1,0 +1,385 @@
+#section files-formats | File Handling and Data Formats | reference
+#intro Read, stream, validate and convert the files that pipelines receive, and write them so that a crash never leaves half a file.
+#env Python 3.14, pandas 3.1, PyArrow 26, fastavro 1.14, PyYAML 6.0, lxml 6.2, openpyxl 3.1
+#revise
+- Always pass `encoding="utf-8"` before Python 3.15; use `utf-8-sig` for files from Excel.
+- Loop over the file object: it streams line by line. `read()` loads everything.
+- Columnar (Parquet, ORC) for analytics; row-based (Avro, JSON Lines) for events and transport.
+- Write to a temporary file in the same folder, then `os.replace`: atomic.
+- Compare row count, control total and checksum between source and target.
+- `yaml.safe_load`, never `yaml.load` with an unsafe loader, and never `pickle` from outside.
+#link Data Lake Reference.html | Data Lake guide
+#link Apache Iceberg Reference.html | Apache Iceberg: schema evolution in tables
+@@ choose-format | Which format, and when | Easy
+%what Row formats store whole records together; columnar formats store each column together, with types and statistics.
+%why The format decides cost and speed: a query on 3 of 50 columns reads a small part of a Parquet file and all of a CSV file.
+%table
+Format | Layout | Types in the file | Good for | Weak at
+CSV, TSV | Row, text | No | Exchange with people and old systems | Types, nested data, quoting rules
+JSON | Row, text | Basic | API payloads, configuration | Large files: one document must be read whole
+JSON Lines | Row, text | Basic | Logs, events, streaming loads | Size
+XML | Tree, text | With an XSD | Banking (ISO 20022), older B2B feeds | Size, parsing speed
+YAML | Tree, text | Basic | Configuration files | Data files
+Excel | Cells | Per cell | Manual input from business users | Automation, more than 1,048,576 rows
+Avro | Row, binary | Yes, with a schema | Kafka messages, schema evolution | Analytics on a few columns
+Parquet | Columnar, binary | Yes | Data lakes, analytics | Changing single rows, tiny files
+ORC | Columnar, binary | Yes | Hive-based platforms | Support outside the Hadoop family
+%bad
+- Parquet for thousands of tiny files: opening them costs more than reading them. Aim for about 128 MB to 1 GB per file in a lake.
+- CSV as the storage layer of a lake: every reader guesses the types again.
+%q
+- Parquet or Avro for a Kafka topic? || Avro: messages are written and read one record at a time, with a registered schema.
+- Why is gzip-compressed CSV slow in Spark? || A gzip file cannot be split, so one task reads all of it. Use Parquet with Snappy or Zstandard.
+%doc
+Parquet documentation | https://parquet.apache.org/docs/
+Avro specification | https://avro.apache.org/docs/
+@@ text-encoding | Text files, encodings and streaming | Easy
+%what `open` gives a file object that streams. Text mode decodes bytes with an encoding; binary mode (`"rb"`) returns bytes.
+%why A wrong encoding gives `UnicodeDecodeError`, or worse, silently wrong names. Streaming keeps memory flat for any file size.
+%syntax
+with open(path, encoding="utf-8", newline="") as f: ...     # text
+with open(path, "rb") as f: ...                             # bytes: images, Parquet, checksums
+open(path, "x")                                             # create; fail if it exists
+%code run
+from pathlib import Path
+
+Path("in.txt").write_bytes("id|name\n1|José\n2|पुणे\n".encode("utf-8-sig"))      # with a byte order mark
+
+with open("in.txt", encoding="utf-8") as f:
+    print(repr(f.readline()))                       # the mark becomes part of the first column name
+with open("in.txt", encoding="utf-8-sig") as f:
+    print(repr(f.readline()))
+
+Path("old.txt").write_bytes("José".encode("cp1252"))
+try:
+    Path("old.txt").read_text(encoding="utf-8")
+except UnicodeDecodeError as e:
+    print(e.reason, "at byte", e.start)
+print(Path("old.txt").read_text(encoding="cp1252"))
+print(Path("old.txt").read_text(encoding="utf-8", errors="replace"))
+
+def chunks(path, size=1024 * 1024):                 # binary streaming, 1 MB at a time
+    with open(path, "rb") as f:
+        while block := f.read(size):
+            yield block
+print(sum(len(b) for b in chunks("in.txt", 8)))
+%bad
+- Relying on the default encoding. Before Python 3.15 it depends on the machine; from 3.15 it is UTF-8.
+- `errors="ignore"` deletes characters without a trace. Use `replace` and count, or reject the file.
+- `f.readlines()` on a large file loads all of it. Loop over `f`.
+%q
+- Which encoding reads a CSV saved by Excel as "CSV UTF-8"? || `utf-8-sig`, which removes the byte order mark.
+%doc
+open | https://docs.python.org/3/library/functions.html#open
+codecs: encodings | https://docs.python.org/3/library/codecs.html#standard-encodings
+@@ csv-robust | CSV and TSV: malformed rows and missing columns | Intermediate
+%what `csv.DictReader` handles quoting. You still have to check the header, the number of fields and the types.
+%why Vendor files change without notice. Good rows should load, bad rows should be kept with the line number and the reason.
+%code run
+import csv
+from pathlib import Path
+
+Path("sales.tsv").write_text("id\tcity\tamount\n1\tPune\t100\n2\tDelhi\n3\tGoa\t50\textra\n4\t\tabc\n", encoding="utf-8")
+EXPECTED = ["id", "city", "amount"]
+
+def read_checked(path, delimiter=","):
+    good, bad = [], []
+    with open(path, encoding="utf-8", newline="") as f:
+        reader = csv.DictReader(f, delimiter=delimiter, restkey="_extra")
+        missing = set(EXPECTED) - set(reader.fieldnames or [])
+        if missing:
+            raise ValueError(f"{path}: missing columns {sorted(missing)}")      # reject the whole file
+        for row in reader:
+            reason = None
+            if "_extra" in row:
+                reason = "too many fields"
+            elif None in row.values():
+                reason = "too few fields"
+            else:
+                try:
+                    row["amount"] = int(row["amount"])
+                except ValueError:
+                    reason = f"bad amount {row['amount']!r}"
+            if reason:
+                bad.append((reader.line_num, reason))
+            else:
+                good.append(row)
+    return good, bad
+
+good, bad = read_checked("sales.tsv", delimiter="\t")
+print(good)
+print(bad)
+
+with open("out.csv", "w", encoding="utf-8", newline="") as f:
+    w = csv.DictWriter(f, fieldnames=EXPECTED)
+    w.writeheader()
+    w.writerows(good)
+print(Path("out.csv").read_text(encoding="utf-8").splitlines())
+%bad
+- Counting lines to count rows: a quoted field may contain line breaks.
+- Leading zeros in codes (`00123`) disappear when a library guesses integers. Read codes as text.
+- Opening exported text in Excel: a cell that starts with `=` runs as a formula. Prefix such values when the file is for people.
+%q
+- What does `DictReader` do with a short row? || It fills the missing fields with `restval`, which is `None` by default.
+%doc
+csv | https://docs.python.org/3/library/csv.html
+@@ json-formats | JSON, nested JSON and JSON Lines | Intermediate
+%what A JSON file is one document. JSON Lines holds one document per line, so it can be streamed and appended to.
+%why Most event and API data is JSON. Nested records have to become rows with typed columns.
+%code run
+import json
+import pandas as pd
+from pathlib import Path
+
+orders = [
+    {"order_id": 1, "customer": {"id": "C1", "city": "Pune"}, "items": [{"sku": "A", "qty": 2}, {"sku": "B", "qty": 1}]},
+    {"order_id": 2, "customer": {"id": "C2", "city": "Delhi"}, "items": []},
+]
+with open("orders.jsonl", "w", encoding="utf-8") as f:
+    for o in orders:
+        f.write(json.dumps(o, ensure_ascii=False) + "\n")
+with open("orders.jsonl", "a", encoding="utf-8") as f:
+    f.write('{"order_id": 3, "customer"\n')                      # a truncated line
+
+def read_jsonl(path):
+    with open(path, encoding="utf-8") as f:
+        for number, line in enumerate(f, 1):
+            try:
+                yield number, json.loads(line), None
+            except json.JSONDecodeError as e:
+                yield number, line.rstrip("\n"), e.msg           # keep the raw text for the dead letter file
+
+records = []
+for number, record, error in read_jsonl("orders.jsonl"):
+    if error:
+        print("line", number, "rejected:", error)
+    else:
+        records.append(record)
+
+lines = pd.json_normalize(records, record_path="items", meta=["order_id", ["customer", "id"]])
+print(lines.to_string(index=False))
+headers = pd.json_normalize(records, sep="_").drop(columns="items")
+print(headers.to_string(index=False))
+%bad
+- `record_path` drops parents with an empty list: order 2 has no line rows. Keep a separate order table.
+- Writing a huge JSON array by hand. Use JSON Lines.
+- Integers above 2^53 lose digits in JavaScript and some other readers. Send such ids as text.
+%q
+- How do you append one record to a JSON array file? || You must rewrite the file. With JSON Lines, you add a line.
+%doc
+pandas.json_normalize | https://pandas.pydata.org/docs/reference/api/pandas.json_normalize.html
+JSON Lines | https://jsonlines.org/
+@@ xml-yaml-excel | XML, YAML and Excel | Intermediate
+%what XML and YAML are trees, Excel is a set of sheets. Each needs a library or a safe loader.
+%why Payment messages arrive as XML, pipeline settings as YAML, and corrections from the business as Excel.
+%code run
+import io
+import pandas as pd
+import yaml
+from xml.etree.ElementTree import iterparse
+
+xml = b"""<Payments xmlns="urn:demo"><Pmt id="1"><Amt Ccy="INR">250.00</Amt></Pmt>
+<Pmt id="2"><Amt Ccy="USD">10.00</Amt></Pmt></Payments>"""
+ns = "{urn:demo}"
+for event, el in iterparse(io.BytesIO(xml), events=("end",)):     # streaming: large files are fine
+    if el.tag == ns + "Pmt":
+        amt = el.find(ns + "Amt")
+        print(el.get("id"), amt.get("Ccy"), amt.text)
+        el.clear()                                                # free the memory of this record
+
+config = yaml.safe_load("""
+tables:
+  - name: orders
+    keys: [order_id]
+    country: "NO"      # quoted: plain NO would become false
+""")
+print(config["tables"][0])
+
+pd.DataFrame({"code": ["001", "002"], "limit": [10, 20]}).to_excel("limits.xlsx", sheet_name="Limits", index=False)
+df = pd.read_excel("limits.xlsx", sheet_name="Limits", dtype={"code": str})
+print(df.to_dict("records"))
+%bad
+- Parsing XML from outside with default settings. Use `defusedxml`, which blocks entity-expansion attacks.
+- `yaml.load(text, Loader=yaml.Loader)` can run code. Use `safe_load`.
+- Reading Excel without `dtype`: codes lose their zeros and dates change type.
+%q
+- Why call `el.clear()` in `iterparse`? || Otherwise the whole tree stays in memory.
+%doc
+xml.etree.ElementTree | https://docs.python.org/3/library/xml.etree.elementtree.html
+PyYAML | https://pyyaml.org/wiki/PyYAMLDocumentation
+pandas.read_excel | https://pandas.pydata.org/docs/reference/api/pandas.read_excel.html
+@@ binary-columnar | Parquet, Avro and ORC | Intermediate
+%what Binary formats with a schema inside. Parquet and ORC are columnar and store minimum and maximum per block; Avro is row-based.
+%why Typed, compressed files. Readers skip columns and blocks they do not need.
+%code run
+from datetime import date
+from decimal import Decimal
+import fastavro
+import pyarrow as pa
+import pyarrow.orc as orc
+import pyarrow.parquet as pq
+
+schema = pa.schema([("id", pa.int64()), ("amount", pa.decimal128(12, 2)), ("day", pa.date32()), ("city", pa.string())])
+table = pa.Table.from_pylist(
+    [{"id": i, "amount": Decimal("10.50") * i, "day": date(2026, 12, 1), "city": "Pune"} for i in range(1, 1001)], schema=schema)
+
+pq.write_table(table, "t.parquet", compression="zstd", row_group_size=250)
+part = pq.read_table("t.parquet", columns=["id", "amount"], filters=[("id", ">", 998)])
+print(part.to_pylist())
+meta = pq.ParquetFile("t.parquet").metadata
+print(meta.num_rows, "rows,", meta.num_row_groups, "row groups, max id of the first:", meta.row_group(0).column(0).statistics.max)
+
+orc.write_table(table, "t.orc")
+print(orc.read_table("t.orc", columns=["id"]).num_rows)
+
+avro_schema = {"type": "record", "name": "Txn", "fields": [
+    {"name": "id", "type": "long"}, {"name": "channel", "type": ["null", "string"], "default": None}]}
+with open("t.avro", "wb") as f:
+    fastavro.writer(f, fastavro.parse_schema(avro_schema), [{"id": 1, "channel": "UPI"}, {"id": 2}])
+with open("t.avro", "rb") as f:
+    print(list(fastavro.reader(f)))
+%bad
+- Reading all columns, then choosing. Pass `columns=` and `filters=` to the reader.
+- Letting every batch infer its own schema. A batch with only nulls gets another type. Pass the schema.
+%tip Sort by the most filtered column before writing. Row-group statistics can then skip most of the file.
+%q
+- What is predicate pushdown? || The reader uses the filter itself and skips blocks whose minimum and maximum exclude a match.
+%doc
+PyArrow: Parquet | https://arrow.apache.org/docs/python/parquet/index.html
+PyArrow: ORC | https://arrow.apache.org/docs/python/orc.html
+fastavro | https://fastavro.readthedocs.io/en/latest/
+@@ convert | Converting between formats | Intermediate
+%what CSV to JSON Lines and Parquet, JSON to Parquet, and many CSV files into one dataset, in batches.
+%why The first step of most lakes: text arrives, typed columnar files leave.
+%code run
+import csv, json
+from pathlib import Path
+import pyarrow as pa
+import pyarrow.csv as pacsv
+import pyarrow.parquet as pq
+
+Path("in").mkdir()
+Path("in/a.csv").write_text("id,code,amount\n1,007,10.5\n2,008,\n", encoding="utf-8")
+Path("in/b.csv").write_text("id,code,amount\n3,009,7\n", encoding="utf-8")
+
+# CSV -> JSON Lines, one row at a time
+with open("in/a.csv", encoding="utf-8", newline="") as src, open("a.jsonl", "w", encoding="utf-8") as dst:
+    for row in csv.DictReader(src):
+        row["id"] = int(row["id"])                                  # CSV has only text: cast here
+        row["amount"] = float(row["amount"]) if row["amount"] else None
+        dst.write(json.dumps(row) + "\n")
+print(Path("a.jsonl").read_text().splitlines())
+
+# many CSV files -> one Parquet file, streamed, with fixed types and a lineage column
+schema = pa.schema([("id", pa.int64()), ("code", pa.string()), ("amount", pa.float64())])
+out_schema = schema.append(pa.field("source_file", pa.string()))
+options = pacsv.ConvertOptions(column_types=schema)
+with pq.ParquetWriter("all.parquet", out_schema) as writer:
+    for path in sorted(Path("in").glob("*.csv")):
+        with pacsv.open_csv(path, convert_options=options) as reader:
+            for batch in reader:                                    # record batches, not the whole file
+                t = pa.Table.from_batches([batch])
+                writer.write_table(t.append_column("source_file", pa.array([path.name] * len(t), pa.string())))
+print(pq.read_table("all.parquet").to_pylist())
+
+# JSON Lines -> Parquet with an explicit schema
+with open("a.jsonl", encoding="utf-8") as f:
+    rows = [json.loads(line) for line in f]
+pq.write_table(pa.Table.from_pylist(rows, schema=schema), "a.parquet")
+print(pq.read_schema("a.parquet").names, pq.read_table("a.parquet").num_rows)
+%bad
+- `pd.concat` of hundreds of large files in memory. Write batch by batch.
+- Losing the file name. Without a lineage column, nobody can trace a bad row back.
+%q
+- Why fix `code` as a string? || Otherwise `007` is read as the number 7.
+%doc
+PyArrow: CSV | https://arrow.apache.org/docs/python/csv.html
+@@ schema-evolution | Schema validation and evolution | Advanced
+%what Compare the incoming columns and types with the expected ones, then apply a rule: accept new nullable columns, reject removed or incompatible ones.
+%why Silent schema drift is a main cause of broken reports. Detect it at the border.
+%code run
+import pyarrow as pa
+
+expected = pa.schema([("id", pa.int64()), ("amount", pa.float64()), ("city", pa.string())])
+incoming = pa.schema([("id", pa.int64()), ("amount", pa.string()), ("channel", pa.string())])
+
+def compare(expected, incoming):
+    e, i = {f.name: f.type for f in expected}, {f.name: f.type for f in incoming}
+    return {"added": sorted(i.keys() - e.keys()), "removed": sorted(e.keys() - i.keys()),
+            "changed": {n: f"{e[n]} -> {i[n]}" for n in e.keys() & i.keys() if e[n] != i[n]}}
+
+drift = compare(expected, incoming)
+print(drift)
+print("load" if not (drift["removed"] or drift["changed"]) else "stop and alert")
+
+# additive evolution: old and new files together
+old = pa.table({"id": [1], "city": ["Pune"]})
+new = pa.table({"id": [2], "city": ["Goa"], "channel": ["UPI"]})
+print(pa.concat_tables([old, new], promote_options="default").to_pylist())
+%table
+Change | Usually safe? | Action
+New nullable column | Yes | Add it to the target, null for old rows
+Wider type (int32 to int64) | Yes, where the format supports it | Cast to the wider type
+Column removed | No | Stop, or fill with null by agreement
+Renamed column | No | It looks like one removed and one added: map it on purpose
+Changed type or meaning | No | New column, or a new version of the dataset
+%bad
+- Matching columns by position. Match by name.
+- Adding every unknown column automatically, including personal data nobody approved.
+%q
+- What is a data contract? || An agreement with the producer about columns, types, meaning and notice of changes, checked by code.
+%doc
+PyArrow schemas | https://arrow.apache.org/docs/python/data.html
+@@ atomic-reconcile | Checksums, atomic writes, discovery and reconciliation | Advanced
+%what Find files by pattern, check that each is complete, write results atomically, and prove that source and target agree.
+%why A reader must never see half a file, and a rerun must not load a file twice.
+%code run
+import csv, hashlib, os, tempfile
+from decimal import Decimal
+from pathlib import Path
+
+def atomic_write(path, text):
+    """Readers see the old file or the new one, never a part."""
+    path = Path(path)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")    # same folder = same disk
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+def sha256(path):
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+atomic_write("sales_20261201.csv", "id,amount\n1,10.10\n2,20.20\n")
+atomic_write("sales_20261201.csv.sha256", sha256("sales_20261201.csv"))
+
+for path in sorted(Path(".").glob("sales_*.csv")):              # discovery by pattern
+    expected = Path(f"{path}.sha256").read_text()
+    print(path.name, "complete:", sha256(path) == expected)
+
+def control_totals(path):
+    rows, total = 0, Decimal(0)
+    with open(path, encoding="utf-8", newline="") as f:
+        for row in csv.DictReader(f):
+            rows += 1
+            total += Decimal(row["amount"])
+    return {"rows": rows, "amount": total}
+
+source, target = control_totals("sales_20261201.csv"), {"rows": 2, "amount": Decimal("30.20")}
+print({k: (source[k], target[k], source[k] - target[k]) for k in source if source[k] != target[k]})
+%bad
+- Writing to `/tmp` and then moving to another disk: that is a copy, not an atomic rename.
+- Picking up a file while the sender still writes it. Wait for a marker or checksum file.
+- Comparing only row counts. Two errors can cancel out; add totals of important columns.
+%tip Object stores such as S3 have no rename, but each upload is all or nothing. There, use table formats or a manifest for many files.
+%q
+- Why `fsync` before the rename? || So the content is on disk before the new name is visible, also after a power failure.
+%doc
+os.replace | https://docs.python.org/3/library/os.html#os.replace
+tempfile | https://docs.python.org/3/library/tempfile.html

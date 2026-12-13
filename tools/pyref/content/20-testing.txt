@@ -1,0 +1,409 @@
+#section testing | Testing and Data Quality | reference
+#intro Test transformations, databases, APIs and AWS code without real systems, and check the data itself on each run.
+#env Python 3.14, pytest 9, moto 5, Pydantic 2, Pandera. Each example runs its own tests and prints the result.
+#revise
+- Tests check code before the release. Data quality checks look at data in each run. You need both.
+- Keep transformations as pure functions: rows in, rows out. They need no mocks.
+- `@pytest.mark.parametrize` turns a table of cases into tests.
+- Fixtures prepare and clean up: `tmp_path`, `monkeypatch`, `capsys`, `caplog` come with pytest.
+- Patch a name where it is used, not where it is defined.
+- Every bug gets a regression test first, then the fix.
+- The test that finds most data engineering bugs: run the load twice and compare.
+#link python/exceptions-logging/ | Exceptions, logging and debugging
+#link python/production/ | Production-grade Python
+#link python/de-patterns/ | Data engineering patterns
+@@ pytest-basics | pytest: first tests, parametrised tests and unittest | Easy
+%what pytest collects functions named `test_*` in files named `test_*.py`. A plain `assert` is enough. `unittest` is the class-based tool of the standard library.
+%why A transformation with ten small tests can be changed without fear.
+%code run
+import sys
+from pathlib import Path
+import pytest
+
+Path("clean.py").write_text('''
+from decimal import Decimal, InvalidOperation
+def to_amount(text):
+    """'1,250.50' -> Decimal. Empty -> None. Raises ValueError for anything else."""
+    if text is None or not text.strip():
+        return None
+    try:
+        return Decimal(text.replace(",", ""))
+    except InvalidOperation:
+        raise ValueError(f"not an amount: {text!r}") from None
+''', encoding="utf-8")
+
+Path("test_clean.py").write_text('''
+from decimal import Decimal
+import pytest
+from clean import to_amount
+
+@pytest.mark.parametrize("text, expected", [
+    ("10", Decimal("10")), ("1,250.50", Decimal("1250.50")), ("-3.10", Decimal("-3.10")), ("", None), ("  ", None), (None, None),
+])
+def test_valid(text, expected):
+    assert to_amount(text) == expected
+
+@pytest.mark.parametrize("text", ["abc", "1.2.3", "₹5"])
+def test_invalid(text):
+    with pytest.raises(ValueError, match="not an amount"):
+        to_amount(text)
+''', encoding="utf-8")
+
+class Report:                                               # prints one line per test; on the command line: pytest -v
+    def pytest_runtest_logreport(self, report):
+        if report.when == "call":
+            print(report.outcome, report.nodeid.split("::")[1].encode("ascii", "replace").decode())
+sys.path.insert(0, ".")
+code = pytest.main(["-p", "no:terminal", "-p", "no:cacheprovider", "test_clean.py"], plugins=[Report()])
+print("exit code", int(code), "= all passed")
+%table
+Command | Meaning
+`pytest -q` | Run all tests, short output
+`pytest -k amount -x` | Only names with "amount", stop at the first failure
+`pytest --lf` | Only the tests that failed last time
+`pytest -m "not slow"` | Skip tests marked as slow
+`pytest --cov=etl --cov-branch` | Coverage (needs pytest-cov)
+%more
+The same test with `unittest`, which needs no installation:
+%morecode run
+import io, unittest
+
+def net(gross, tax):
+    return gross - tax
+
+class NetTest(unittest.TestCase):
+    def test_values(self):
+        for gross, tax, expected in [(100, 18, 82), (0, 0, 0)]:
+            with self.subTest(gross=gross):
+                self.assertEqual(net(gross, tax), expected)
+
+result = unittest.TextTestRunner(stream=io.StringIO()).run(unittest.defaultTestLoader.loadTestsFromTestCase(NetTest))
+print(result.testsRun, "test, ok:", result.wasSuccessful())
+%bad
+- `assert result` instead of `assert result == expected`.
+- Comparing floats with `==`. Use `pytest.approx`, or `Decimal` for money.
+- Tests that depend on their order or on today's date.
+%q
+- What is a good first test for an existing script? || Save its current output for a small input and compare with it. Then you can change the code.
+%doc
+pytest | https://docs.pytest.org/en/stable/
+unittest | https://docs.python.org/3/library/unittest.html
+@@ fixtures-mocking | Fixtures, mocks and monkeypatch | Intermediate
+%what A fixture gives a test what it needs and cleans up after it. A mock replaces a dependency and records the calls. `monkeypatch` changes a variable, attribute or function for one test.
+%why Tests then run in milliseconds, without network, database or cloud account.
+%code run
+import sys
+from pathlib import Path
+import pytest
+
+Path("rates.py").write_text('''
+import os
+import httpx
+def get_rate(ccy, client=httpx):
+    url = os.environ["RATES_URL"]
+    r = client.get(f"{url}/{ccy}", timeout=10)
+    r.raise_for_status()
+    return r.json()["rate"]
+def convert(rows, ccy):
+    rate = get_rate(ccy)
+    return [row | {"inr": row["amount"] * rate} for row in rows]
+''', encoding="utf-8")
+
+Path("test_rates.py").write_text('''
+from unittest.mock import Mock
+import httpx, pytest
+import rates
+
+@pytest.fixture
+def url(monkeypatch):
+    monkeypatch.setenv("RATES_URL", "http://test")          # undone after the test
+
+@pytest.fixture
+def out_file(tmp_path):                                     # code before yield: set up, after: clean up
+    f = (tmp_path / "out.csv").open("w", encoding="utf-8")
+    yield f
+    f.close()
+
+def test_get_rate(url):
+    client = Mock()
+    client.get.return_value.json.return_value = {"rate": 80}
+    assert rates.get_rate("USD", client) == 80
+    client.get.assert_called_once_with("http://test/USD", timeout=10)
+
+def test_convert(monkeypatch):
+    monkeypatch.setattr(rates, "get_rate", lambda ccy: 80)  # patch where it is used
+    assert rates.convert([{"amount": 2}], "USD") == [{"amount": 2, "inr": 160}]
+
+def test_api_failure(url):                                  # real httpx client, answers from a function
+    client = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(503)))
+    with pytest.raises(httpx.HTTPStatusError):
+        rates.get_rate("USD", client)
+
+def test_file(out_file):
+    assert out_file.write("id,amount") == 9
+''', encoding="utf-8")
+
+class Report:                                               # prints one line per test
+    def pytest_runtest_logreport(self, report):
+        if report.when == "call":
+            print(report.nodeid.split("::")[1], report.outcome)
+sys.path.insert(0, ".")
+pytest.main(["-p", "no:terminal", "-p", "no:cacheprovider", "test_rates.py"], plugins=[Report()])
+%table
+Fixture | Gives you
+`tmp_path` | An empty folder per test
+`monkeypatch` | Temporary changes, undone automatically
+`capsys` | Captured output
+`caplog` | Captured log records
+%table
+Fixture scope | Created
+`function` | For each test (default)
+`module` | Once per file
+`session` | Once per run, for example a Spark session
+%bad
+- Mocking so much that the test checks only the mocks.
+- `Mock()` accepts any attribute, also misspelt ones. Use `Mock(spec=RealClass)`.
+%q
+- `rates.py` uses `from lib import fetch`. What do you patch? || `rates.fetch`, the name that the code looks up.
+%doc
+pytest fixtures | https://docs.pytest.org/en/stable/how-to/fixtures.html
+unittest.mock | https://docs.python.org/3/library/unittest.mock.html
+@@ testing-etl | Testing an ETL: databases, AWS, incremental loads and idempotency | Advanced
+%what Unit tests cover the transformation. Integration tests run the load against a real but small system: SQLite or a PostgreSQL container, moto for AWS.
+%why The expensive bugs sit between the parts: double loads, lost rows, half-finished runs.
+%code aws
+import csv, io, sqlite3, sys
+from pathlib import Path
+import pytest
+
+Path("etl.py").write_text('''
+import csv, io
+def transform(rows):
+    """Drop rows without a key, keep the last row per key, amounts as int."""
+    missing = {"id", "amount"} - (rows[0].keys() if rows else {"id", "amount"})
+    if missing:
+        raise ValueError(f"missing columns: {sorted(missing)}")
+    return list({r["id"]: (r["id"], int(r["amount"])) for r in rows if r["id"]}.values())
+def load(con, rows):
+    with con:                                                   # commit, or roll back on an error
+        con.executemany("INSERT INTO t VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET amount = excluded.amount", rows)
+def run(s3, con, bucket, key):
+    text = s3.get_object(Bucket=bucket, Key=key)["Body"].read().decode("utf-8")
+    load(con, transform(list(csv.DictReader(io.StringIO(text)))))
+''', encoding="utf-8")
+
+Path("test_etl.py").write_text('''
+import sqlite3
+import boto3, pytest
+from moto import mock_aws
+import etl
+
+@pytest.fixture
+def con():
+    con = sqlite3.connect(":memory:")
+    con.execute("CREATE TABLE t(id TEXT PRIMARY KEY, amount INT NOT NULL CHECK(amount >= 0))")
+    yield con
+    con.close()
+
+@pytest.fixture
+def s3():
+    with mock_aws():
+        s3 = boto3.client("s3", region_name="us-east-1")
+        s3.create_bucket(Bucket="lake")
+        yield s3
+
+def rows(con): return con.execute("SELECT * FROM t ORDER BY id").fetchall()
+
+def test_null_key_is_dropped():   assert etl.transform([{"id": "", "amount": "1"}]) == []
+def test_duplicates_last_wins():  assert etl.transform([{"id": "a", "amount": "1"}, {"id": "a", "amount": "2"}]) == [("a", 2)]
+def test_empty_input():           assert etl.transform([]) == []
+def test_wrong_type():
+    with pytest.raises(ValueError): etl.transform([{"id": "a", "amount": "ten"}])
+def test_missing_column():
+    with pytest.raises(ValueError, match="amount"): etl.transform([{"id": "a"}])
+def test_failed_load_changes_nothing(con):
+    with pytest.raises(sqlite3.IntegrityError): etl.load(con, [("a", 1), ("b", -5)])
+    assert rows(con) == []
+def test_end_to_end_is_idempotent(s3, con):
+    s3.put_object(Bucket="lake", Key="d1.csv", Body=b"id,amount\\na,1\\nb,2\\n")
+    for _ in range(2): etl.run(s3, con, "lake", "d1.csv")
+    assert rows(con) == [("a", 1), ("b", 2)]
+def test_increment(s3, con):
+    s3.put_object(Bucket="lake", Key="d1.csv", Body=b"id,amount\\na,1\\n")
+    s3.put_object(Bucket="lake", Key="d2.csv", Body=b"id,amount\\na,9\\nc,3\\n")
+    for key in ("d1.csv", "d2.csv"): etl.run(s3, con, "lake", key)
+    assert rows(con) == [("a", 9), ("c", 3)]
+def test_missing_file(s3, con):
+    with pytest.raises(s3.exceptions.NoSuchKey): etl.run(s3, con, "lake", "none.csv")
+''', encoding="utf-8")
+
+class Report:
+    def pytest_runtest_logreport(self, report):
+        if report.when == "call":
+            print(report.outcome, report.nodeid.split("::")[1])
+sys.path.insert(0, ".")
+pytest.main(["-p", "no:terminal", "-p", "no:cacheprovider", "test_etl.py"], plugins=[Report()])
+%table
+Test level | Covers | Tools | How many
+Unit | One function | pytest | Many, in milliseconds
+Integration | Code with a database, S3 or Kafka | Containers (Testcontainers), moto | Some
+End to end | The whole pipeline with a small file | Test environment | Few
+Regression | A bug that was fixed | Any of these | One per bug
+%more
+For pandas, compare whole frames: `pd.testing.assert_frame_equal(actual, expected)`. For Spark, use `pyspark.testing.assertDataFrameEqual` with a local session.
+%bad
+- Tests against production data or a shared database.
+- SQLite as a stand-in for PostgreSQL when the SQL uses PostgreSQL features. Use a container.
+- 90% coverage with no test of failures. Coverage shows what ran, not what was checked.
+%q
+- Which three tests would you write first for an incremental load? || Run twice gives the same result; an update arrives; a failure in the middle changes nothing.
+%doc
+moto | https://docs.getmoto.org/en/latest/
+Testcontainers for Python | https://testcontainers-python.readthedocs.io/en/latest/
+@@ pydantic-validation | Pydantic: validate records | Intermediate
+%what You declare fields with types and limits. Pydantic converts the input and reports all errors of a record at once.
+%why One model documents, checks and converts API answers, events and configuration.
+%code run
+from datetime import date
+from decimal import Decimal
+from typing import Annotated, Literal
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+
+class Policy(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    policy_id: Annotated[str, Field(pattern=r"^P\d{4}$")]
+    premium: Annotated[Decimal, Field(gt=0, max_digits=12, decimal_places=2)]
+    status: Literal["ACTIVE", "LAPSED"] = "ACTIVE"
+    start: date
+    end: date
+
+    @field_validator("status", mode="before")
+    @classmethod
+    def upper(cls, v):
+        return v.strip().upper() if isinstance(v, str) else v
+
+    @model_validator(mode="after")
+    def check_period(self):
+        if self.end <= self.start:
+            raise ValueError("end must be after start")
+        return self
+
+ok = Policy.model_validate({"policy_id": "P0001", "premium": "1250.50", "status": " active ", "start": "2026-01-01", "end": "2026-12-31"})
+print(ok.premium, ok.status, ok.start.year)
+print(ok.model_dump_json())
+
+try:
+    Policy.model_validate({"policy_id": "X1", "premium": -5, "start": "2026-01-01", "end": "2026-13-01", "agent": "A"})
+except ValidationError as e:
+    for err in e.errors():
+        print(err["loc"], err["type"])
+%more
+`TypeAdapter(list[Policy]).validate_json(text)` checks a whole list in one call. `model_validate(..., strict=True)` switches off conversion, so `"5"` is not accepted as a number.
+%bad
+- Pydantic v1 names: `parse_obj`, `.dict()`, `@validator`. Use `model_validate`, `model_dump`, `@field_validator`.
+- Validating 100 million rows one by one. Use Pandera, Polars or SQL checks on columns.
+%q
+- A dataclass or a Pydantic model? || A dataclass for data you made yourself. Pydantic at the border, where data from outside comes in.
+%doc
+Pydantic models | https://docs.pydantic.dev/latest/concepts/models/
+@@ pandera-gx | Pandera and Great Expectations: check whole tables | Intermediate
+%what Pandera checks a DataFrame against a schema in code. Great Expectations (GX) manages named expectations, runs them on tables and files, and produces reports.
+%why Column checks are fast and read like documentation.
+%code run
+import pandas as pd
+import pandera.pandas as pa
+
+schema = pa.DataFrameSchema({
+    "claim_id": pa.Column(str, unique=True),
+    "amount": pa.Column(float, pa.Check.in_range(0, 1_000_000)),
+    "status": pa.Column(str, pa.Check.isin(["OPEN", "PAID", "REJECTED"])),
+    "branch": pa.Column(str, nullable=True, required=False),
+}, checks=pa.Check(lambda df: ~((df["status"] == "PAID") & (df["amount"] == 0)), name="paid claims have an amount"), strict=False, coerce=True)
+
+df = pd.DataFrame({"claim_id": ["C1", "C2", "C2", "C4"], "amount": ["100", "-5", "70", "0"], "status": ["OPEN", "PAID", "VOID", "PAID"]})
+try:
+    schema.validate(df, lazy=True)                        # lazy: collect all failures
+except pa.errors.SchemaErrors as e:
+    cases = e.failure_cases.drop_duplicates(["check", "index"])
+    print(cases.groupby("check", sort=True).size().to_string())
+    bad = sorted(int(i) for i in cases["index"].dropna().unique())
+    print("bad rows", bad, "| good rows", [i for i in df.index if i not in bad])
+%table
+ | Pydantic | Pandera | Great Expectations
+Unit | One record | One DataFrame | Tables, files, DataFrames
+Defined in | Python class | Python schema | Python, stored as JSON
+Result | Object or error list | DataFrame or failure table | Validation result and HTML report
+Best for | APIs, events, settings | Inside a Python pipeline | Shared rules across teams
+%more
+GX works in four steps: connect to a data source, define expectations in a suite, run a checkpoint, read the report. The call for one expectation in GX 1.x:
+%morecode local needs the great_expectations package
+import great_expectations as gx
+import pandas as pd
+
+df = pd.DataFrame({"amount": [10, 250, 20]})
+context = gx.get_context()
+batch = context.data_sources.add_pandas("memory").add_dataframe_asset("claims").add_batch_definition_whole_dataframe("all").get_batch(
+    batch_parameters={"dataframe": df})
+result = batch.validate(gx.expectations.ExpectColumnValuesToBeBetween(column="amount", min_value=0, max_value=100))
+print(result.success)
+%bad
+- Checking after the publish step. Bad data is then already in the reports.
+- 300 generated rules that nobody looks at. Start with keys, nulls, row counts and sums.
+%q
+- Where does the check run in a medallion design? || Between the layers: write to a staging table, check, then publish.
+%doc
+Pandera | https://pandera.readthedocs.io/en/stable/
+Great Expectations | https://docs.greatexpectations.io/docs/core/introduction/try_gx
+@@ test-checklist | Which tests does a pipeline need? | Easy
+%what A checklist with the failure each test prevents.
+%why It is quicker to go through a list than to remember each production incident.
+%table
+Test | Input | Expect
+Nulls | Row without a key | Quarantine or drop, as agreed
+Duplicates | Same key twice | One row, the newest
+Invalid types | `"ten"` in a number | Clear error or quarantine, no NULL without notice
+Missing column | File without `amount` | Stop before the load
+Wrong amounts | Negative, 0, 10x too large | Rule or alert
+Empty input | Header only | 0 rows, no crash, and an alert if data was expected
+API failure | 500, 429, timeout | Retries, then a clear error
+Database failure | Error in the second batch | Rollback, nothing half loaded
+Incremental | New, changed and unchanged rows | Only new and changed are written
+Idempotency | Same input twice | Same target
+Time | Month end, leap day, other time zone | Correct day
+%code run
+import sys
+from pathlib import Path
+import pytest
+Path("test_retry.py").write_text('''
+import pytest
+def fetch(call, attempts=3):
+    for n in range(attempts):
+        try: return call()
+        except ConnectionError:
+            if n == attempts - 1: raise
+def failing(times):
+    left = iter([ConnectionError("down")] * times)
+    def call():
+        if e := next(left, None): raise e
+        return "data"
+    return call
+def test_recovers():       assert fetch(failing(2)) == "data"
+def test_gives_up():
+    with pytest.raises(ConnectionError): fetch(failing(3))
+def test_bug_is_not_retried():
+    calls = []
+    def bug(): calls.append(1); raise KeyError("x")
+    with pytest.raises(KeyError): fetch(bug)
+    assert len(calls) == 1
+''', encoding="utf-8")
+class Report:
+    def pytest_runtest_logreport(self, report):
+        if report.when == "call": print(report.outcome, report.nodeid.split("::")[1])
+pytest.main(["-p", "no:terminal", "-p", "no:cacheprovider", "test_retry.py"], plugins=[Report()])
+%bad
+- Testing only the good case.
+%tip Run the fast tests on each commit, and the integration tests on each pull request.
+%q
+- The load worked, but the source sent yesterday's file again. Which check finds it? || A freshness check on the newest event date, or a checksum of the file in the manifest.
+%doc
+pytest: good practices | https://docs.pytest.org/en/stable/explanation/goodpractices.html

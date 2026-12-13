@@ -1,0 +1,236 @@
+#section collections | Collections Module | reference
+#intro Specialised containers from the standard library for counting, grouping, queues, sliding windows and layered settings.
+#env Python 3.14 (works on 3.10+)
+#revise
+- `Counter` counts, `defaultdict` groups, `deque` queues and windows, `ChainMap` layers settings.
+- Reading a missing key from a `defaultdict` creates it. Use `.get()` or `in` to look without adding.
+- `deque(maxlen=n)` drops the oldest item by itself.
+- `Counter.most_common(k)` gives the top k; ties keep first-seen order.
+- A plain dict is enough for a lookup; use a special type only when it removes code.
+@@ when-special | Plain dict or a specialised collection? | Easy
+%what `collections` adds types that build one habit into the container: counting, default values, fast ends, named fields or layers.
+%why The right type removes the "if key not in d" code where bugs hide, and it tells the reader what you are doing.
+%table
+Need | Use | A plain dict or list is enough when
+Count things | `Counter` | You already know the keys
+Group into lists or sums | `defaultdict` | There is one place that adds keys: `setdefault`
+Queue or last N items | `deque` | You only append and loop
+Record with field names | `typing.NamedTuple` or `dataclass` | The data stays JSON-like
+Settings with fallbacks | `ChainMap` | One merge at start-up: `a \| b`
+Order-sensitive comparison | `OrderedDict` | Insertion order alone matters: dict keeps it
+Custom dict behaviour | `UserDict` | You can validate in a function
+%bad
+- Using `OrderedDict` only to keep insertion order. Plain dicts do that since Python 3.7.
+- Returning a `defaultdict` from a public function: callers add keys by reading. Return `dict(d)`.
+%q
+- Which type would you choose for a frequency table? || `Counter`.
+- Which type for the last 100 response times? || `deque(maxlen=100)`.
+%doc
+collections | https://docs.python.org/3/library/collections.html
+@@ counter | Counter: frequencies and duplicates | Easy
+%what A dict subclass that counts hashable items. Missing keys count as 0. Counters can be added and subtracted.
+%why Transaction frequencies, duplicate keys and source-to-target comparison in one line each.
+%syntax
+Counter(iterable);  c[key];  c.most_common(3);  c.update(more);  c.total()
+c1 + c2;  c1 - c2;  c1 & c2               # results keep positive counts only
+%code run
+from collections import Counter
+
+channels = ["UPI", "CARD", "UPI", "NEFT", "UPI", "CARD"]
+c = Counter(channels)
+print(c.most_common(2), c["CASH"], c.total())
+
+ids = ["T1", "T2", "T1", "T3", "T2", "T1"]
+print("duplicates:", {k: n for k, n in Counter(ids).items() if n > 1})
+
+source = Counter([("T1", 100), ("T2", 50), ("T2", 50)])
+target = Counter([("T1", 100), ("T2", 50)])
+print("missing in target:", dict(source - target))     # sees the lost duplicate; a set would not
+
+value = Counter()
+for t in [{"cust": "C1", "amount": 250}, {"cust": "C2", "amount": 90}, {"cust": "C1", "amount": 10}]:
+    value[t["cust"]] += t["amount"]                    # works as a running sum too
+print(value.most_common(1))
+%bad
+- Counting lists or dicts: they are unhashable. Convert to tuples.
+- `c1 - c2` hides negative counts. Use `c1.subtract(c2)` to keep them.
+%tip To count a huge file, call `c.update(line_batch)` as you stream. Memory grows with distinct keys, not with rows.
+%q
+- What does `Counter("aab")["z"]` return? || 0, and it does not add the key.
+- What is the cost of `most_common(k)`? || O(n log k) with a heap; O(n log n) without `k`.
+%doc
+Counter | https://docs.python.org/3/library/collections.html#collections.Counter
+@@ defaultdict | defaultdict: grouping | Easy
+%what A dict that calls a factory such as `list`, `int` or `set` to create the value of a missing key.
+%why Grouping transactions by customer takes two lines, with no key check.
+%code run
+from collections import defaultdict
+
+txns = [("C1", "UPI", 250), ("C2", "CARD", 90), ("C1", "CARD", 40)]
+
+by_customer = defaultdict(list)
+channels = defaultdict(set)
+totals = defaultdict(lambda: {"n": 0, "amount": 0})
+for cust, channel, amount in txns:
+    by_customer[cust].append(amount)
+    channels[cust].add(channel)
+    totals[cust]["n"] += 1
+    totals[cust]["amount"] += amount
+
+print(dict(by_customer))
+print({k: sorted(v) for k, v in channels.items()})
+print(dict(totals))
+
+print("C9" in by_customer, by_customer["C9"], "C9" in by_customer)   # reading created the key
+%bad
+- `if by_customer["C9"]:` creates an empty group. Test with `"C9" in by_customer`.
+- `defaultdict([])` fails: pass the function `list`, not an instance.
+- A lambda factory cannot be pickled, so it fails with multiprocessing. Use a named function.
+%q
+- How do you stop a `defaultdict` from creating more keys? || Convert it with `dict(d)`, or set `d.default_factory = None`.
+- `defaultdict` or `setdefault`? || `setdefault` is fine for one place; `defaultdict` is clearer for repeated grouping.
+%doc
+defaultdict | https://docs.python.org/3/library/collections.html#collections.defaultdict
+@@ deque | deque: queues and sliding windows | Intermediate
+%what A double-ended queue. Adding and removing at both ends is O(1); reading the middle is O(n).
+%why Work queues, "last N events" windows and rate limits. `list.pop(0)` does the same in O(n).
+%syntax
+d = deque(maxlen=3);  d.append(x);  d.appendleft(x);  d.pop();  d.popleft();  d.rotate(1)
+%code run
+from collections import deque
+
+def moving_average(values, size):
+    window, total = deque(), 0
+    for v in values:
+        window.append(v)
+        total += v
+        if len(window) > size:
+            total -= window.popleft()         # O(1) per step, no re-sum
+        yield round(total / len(window), 2)
+
+print(list(moving_average([10, 20, 30, 40], 3)))
+
+recent = deque(maxlen=3)                       # the context before an error
+for line in ["read a", "read b", "parse c", "load d", "ERROR e"]:
+    if line.startswith("ERROR"):
+        print("before the error:", list(recent))
+    recent.append(line)
+
+jobs = deque(["extract", "transform", "load"])
+while jobs:
+    print(jobs.popleft(), end=" ")
+print()
+%bad
+- A bounded deque drops the oldest item silently. That is right for a window and wrong for a work queue.
+- Sharing it between threads with check-then-act code. Single appends and pops are thread-safe; use `queue.Queue` when threads must wait.
+%q
+- Complexity of `list.pop(0)` and `deque.popleft()`? || O(n) and O(1).
+- What happens on `append` when `maxlen` is reached? || The item at the other end is dropped.
+%doc
+deque | https://docs.python.org/3/library/collections.html#collections.deque
+@@ namedtuple | namedtuple and typing.NamedTuple | Easy
+%what A tuple whose fields also have names. It is immutable, hashable when its values are, and as small as a tuple.
+%why A readable composite key or a light record for millions of rows.
+%code run
+from typing import NamedTuple
+
+class Txn(NamedTuple):                      # preferred: types and defaults
+    txn_id: str
+    customer_id: str
+    amount: float
+    currency: str = "INR"
+
+t = Txn("T1", "C001", 250.0)
+print(t.amount, t[1], t.currency)
+print(t._replace(amount=300.0))             # a changed copy
+print(t._asdict())
+
+rows = [("T2", "C002", 80.0, "INR"), ("T3", "C001", 40.0, "USD")]
+print([Txn._make(r).currency for r in rows])
+print(t == ("T1", "C001", 250.0, "INR"))    # it is still a tuple
+%bad
+- Equality ignores the type: two different namedtuples with the same values are equal. Use a frozen `dataclass` when that matters.
+- Adding a field in the middle breaks code that unpacks by position.
+%q
+- namedtuple or dataclass? || namedtuple for small immutable tuples and keys; dataclass for validation, methods, mutable fields or inheritance.
+%doc
+typing.NamedTuple | https://docs.python.org/3/library/typing.html#typing.NamedTuple
+@@ ordereddict-user | OrderedDict, UserDict and UserList | Intermediate
+%what `OrderedDict` adds `move_to_end`, `popitem(last=False)` and order-sensitive equality. `UserDict` and `UserList` are base classes for your own containers.
+%why `OrderedDict` makes a small LRU cache. `UserDict` gives a config or row type whose rules apply to every way of writing a key.
+%code run
+from collections import OrderedDict, UserDict, UserList
+
+class LRU:
+    def __init__(self, size):
+        self.size, self.data = size, OrderedDict()
+    def get(self, key, load):
+        if key in self.data:
+            self.data.move_to_end(key)             # mark as recently used
+            return self.data[key]
+        self.data[key] = load(key)
+        if len(self.data) > self.size:
+            self.data.popitem(last=False)          # drop the oldest
+        return self.data[key]
+
+cache = LRU(2)
+for k in ["a", "b", "a", "c"]:
+    cache.get(k, str.upper)
+print(list(cache.data))
+
+class Row(UserDict):                               # case-insensitive column names
+    def __setitem__(self, key, value):
+        super().__setitem__(key.strip().lower(), value)
+    def __getitem__(self, key):
+        return super().__getitem__(key.strip().lower())
+
+r = Row({" TXN_ID ": "T1"}, Amount=250)            # the rule also applies in __init__ and update
+print(r["txn_id"], r["AMOUNT"], dict(r))
+
+class Batch(UserList):
+    def append(self, row):
+        if "id" not in row:
+            raise ValueError("row has no id")
+        super().append(row)
+
+b = Batch()
+b.append({"id": 1})
+print(len(b))
+%bad
+- Subclassing `dict` directly: `update` and the constructor bypass your `__setitem__`. `UserDict` does not have this problem.
+- Writing your own LRU for a pure function. `functools.lru_cache` already does it.
+%q
+- `OrderedDict(a=1, b=2) == OrderedDict(b=2, a=1)`? || `False`: order counts between two OrderedDicts. With plain dicts it is `True`.
+%doc
+OrderedDict | https://docs.python.org/3/library/collections.html#collections.OrderedDict
+UserDict | https://docs.python.org/3/library/collections.html#collections.UserDict
+@@ chainmap | ChainMap: layered configuration | Intermediate
+%what One view over several dicts. A read returns the first match from left to right; a write goes only to the first dict.
+%why Command line over environment over file over defaults is how most jobs resolve settings.
+%code run
+from collections import ChainMap
+
+defaults = {"batch_size": 500, "mode": "append", "region": "ap-south-1"}
+file_cfg = {"batch_size": 1000}
+cli = {"mode": "merge"}
+
+cfg = ChainMap(cli, file_cfg, defaults)
+print(cfg["mode"], cfg["batch_size"], cfg["region"])
+
+defaults["region"] = "eu-west-1"                 # a live view, not a copy
+print(cfg["region"])
+
+job = cfg.new_child({"batch_size": 50})          # an override for one table
+print(job["batch_size"], cfg["batch_size"])
+
+source = next(i for i, layer in enumerate(cfg.maps) if "batch_size" in layer)
+print("batch_size comes from layer", source)
+%bad
+- A layer that holds `None` hides the value below it. Leave unset options out: `{k: v for k, v in vars(args).items() if v is not None}`.
+- Nested dicts are not merged.
+%tip Log the final settings, and the layer each came from, at start-up. Never log secrets.
+%q
+- Where does `cfg["x"] = 1` write? || Into the first mapping only.
+- ChainMap or `a | b`? || `a | b` takes a snapshot; ChainMap stays live and can tell you which layer gave the value.
+%doc
+ChainMap | https://docs.python.org/3/library/collections.html#collections.ChainMap

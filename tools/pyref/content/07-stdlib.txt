@@ -1,0 +1,346 @@
+#section standard-library | Essential Standard Library | reference
+#intro Thirty-five modules you can use without installing anything, grouped by job: purpose, main functions, an example and the data engineering use.
+#env Python 3.14 (`itertools.batched` needs 3.12+, `batched(strict=)` 3.13+)
+#revise
+- `itertools.groupby` groups only neighbouring items: sort by the same key first.
+- `itertools.batched(rows, 500)` makes batches for bulk inserts.
+- Store timestamps in UTC; convert with `zoneinfo` only for display or business dates.
+- Measure with `time.perf_counter()`, never with `time.time()`.
+- Pass a list to `subprocess.run`, with `check=True`, and avoid `shell=True`.
+- `hashlib.file_digest` hashes a file without loading it into memory.
+- `logging` and `argparse` belong in every script that runs on a schedule.
+@@ itertools | itertools: lazy building blocks | Intermediate
+%what Functions that combine and cut iterators without building lists.
+%why Batching, grouping sorted files, running totals and joining many files into one stream, in constant memory.
+%table
+Function | Result | Data engineering use
+`chain(a, b)`, `chain.from_iterable(xs)` | One stream from several | Read many files as one
+`groupby(it, key)` | Runs of equal keys | Group a file sorted by key, without loading it
+`islice(it, n)` | The first n items | Preview a large stream
+`batched(it, n)` | Tuples of n items | Bulk inserts, API batches
+`accumulate(it, func)` | Running results | Running totals and maxima
+`product(a, b)` | Every pair | Date × region backfill plan
+`combinations(xs, 2)` | Unordered pairs | Compare every pair of sources
+`permutations(xs, 2)` | Ordered pairs | Transfer routes between accounts
+`zip_longest`, `pairwise`, `takewhile` | Aligned, neighbours, prefix | Uneven columns, gaps between events, header lines
+%code run
+from itertools import (accumulate, batched, chain, combinations, groupby, islice, pairwise, permutations, product)
+
+monday, tuesday = [("C1", 10), ("C2", 5)], [("C1", 7)]
+stream = sorted(chain(monday, tuesday))                          # groupby needs sorted input
+print({k: sum(a for _, a in g) for k, g in groupby(stream, key=lambda r: r[0])})
+
+print(list(batched(range(7), 3)))
+print(list(accumulate([100, -30, 50])), list(accumulate([3, 1, 5], max)))
+print(list(islice((n * n for n in range(10**9)), 3)))            # stops after three
+print(list(product(["2026-12-01", "2026-12-02"], ["IN", "US"])))
+print(list(combinations("ABC", 2)), len(list(permutations("ABC", 2))))
+print([b - a for a, b in pairwise([100, 103, 110])])             # gaps between sequence numbers
+%bad
+- `groupby` on unsorted data gives the same key several times.
+- The inner groups of `groupby` share one iterator. Use each group before moving to the next.
+- `product` of large inputs grows very fast: 1,000 × 1,000 is a million pairs.
+%q
+- `batched` on Python 3.11? || Use a small helper with `islice`, or `more_itertools.batched`.
+- How do you get the first five rows of a generator? || `list(islice(gen, 5))`.
+%doc
+itertools | https://docs.python.org/3/library/itertools.html
+@@ files-paths | pathlib, os, sys, shutil, glob and tempfile | Easy
+%what `pathlib` handles paths as objects. `os` and `sys` describe the system and the process, `shutil` copies and moves, `glob` finds by pattern, `tempfile` makes temporary files.
+%why Landing folders, archives, work directories and exit codes for the scheduler.
+%table
+Module | Important functions | Data engineering use
+`pathlib` | `Path`, `glob`, `rglob`, `read_text`, `mkdir`, `stat` | Every file path
+`os` | `environ`, `replace`, `fsync`, `cpu_count`, `scandir` | Settings, atomic rename, worker count
+`sys` | `argv`, `exit`, `stdin`, `stderr`, `path` | Exit codes, streaming from a pipe
+`shutil` | `copy2`, `move`, `rmtree`, `disk_usage`, `copyfileobj` | Archive files, check free space
+`glob` | `glob`, `iglob` with `recursive=True` | Pattern search when you have text paths
+`tempfile` | `TemporaryDirectory`, `NamedTemporaryFile` | Work area that cleans itself up
+%code run
+import glob, os, shutil, sys, tempfile
+from pathlib import Path
+
+with tempfile.TemporaryDirectory() as tmp:             # deleted at the end
+    landing, archive = Path(tmp, "landing"), Path(tmp, "archive")
+    landing.mkdir()
+    archive.mkdir(parents=True, exist_ok=True)
+    for n in (1, 2):
+        (landing / f"sales_2026120{n}.csv").write_text("id\n1\n", encoding="utf-8")
+    (landing / "notes.txt").write_text("x", encoding="utf-8")
+
+    for f in sorted(landing.glob("sales_*.csv")):
+        print(f.name, f.stem, f.suffix, f.stat().st_size > 0)
+        shutil.move(f, archive / f.name)
+
+    print(len(glob.glob(f"{tmp}/**/*.csv", recursive=True)), [p.name for p in landing.iterdir()])
+    print(shutil.disk_usage(tmp).free > 0)
+
+print(os.environ.get("LAKE_ROOT", "not set"), os.cpu_count() >= 1)
+print("a warning", file=sys.stderr)                    # logs go to stderr, data to stdout
+%bad
+- Joining paths with `+`. Use `Path(folder) / name`.
+- `glob` returns files in no guaranteed order. Sort them.
+- `shutil.rmtree` on a path from a variable that may be empty. Check it first.
+%q
+- How do you find files in all subfolders? || `Path(root).rglob("*.parquet")`.
+- How does a script report failure to Airflow or cron? || A non-zero exit code: `sys.exit(1)`, or an uncaught exception.
+%doc
+pathlib | https://docs.python.org/3/library/pathlib.html
+shutil | https://docs.python.org/3/library/shutil.html
+tempfile | https://docs.python.org/3/library/tempfile.html
+@@ dates-times | datetime, zoneinfo, time and calendar | Intermediate
+%what `datetime` holds dates and times, `zoneinfo` adds real time zones, `time` measures and sleeps, `calendar` answers month questions.
+%why Partitions, watermarks and daily cut-offs fail at midnight, at month end and when clocks change.
+%table
+Module | Important functions | Data engineering use
+`datetime` | `now(UTC)`, `fromisoformat`, `strptime`, `strftime`, `timedelta`, `astimezone` | Watermarks, partition dates
+`zoneinfo` | `ZoneInfo("Asia/Kolkata")` | Business date in local time
+`time` | `perf_counter`, `monotonic`, `sleep` | Durations, waiting between retries
+`calendar` | `monthrange`, `isleap` | Month-end runs
+%code run
+import calendar, time
+from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+event = datetime.fromisoformat("2026-12-01T20:15:00Z")          # "Z" works from Python 3.11
+ist = event.astimezone(ZoneInfo("Asia/Kolkata"))
+print(event.date(), "->", ist.date(), ist.isoformat())           # the business date differs
+
+print(datetime.now(UTC).tzinfo, f"{event:%Y/%m/%d/%H}")
+print(datetime.strptime("01/12/2026 20:15", "%d/%m/%Y %H:%M"))     # any other format; the result is naive
+first = date(2026, 12, 13).replace(day=1)
+print(first - timedelta(days=1), calendar.monthrange(2028, 2)[1])
+
+days = [date(2026, 12, 1) + timedelta(days=n) for n in range(3)]  # backfill range
+print([d.isoformat() for d in days])
+
+try:
+    datetime(2026, 12, 1) < event
+except TypeError as e:
+    print(e)
+
+start = time.perf_counter()
+time.sleep(0.01)
+print(time.perf_counter() - start >= 0.009)
+%bad
+- `datetime.utcnow()`: deprecated since Python 3.12, and the result has no time zone. Use `datetime.now(UTC)`.
+- Adding 24 hours to get "the same time tomorrow" in a zone with daylight saving. Add a day to the local time.
+- Formatting with `%m` for minutes. Minutes are `%M`.
+%tip On Windows and slim containers, install the `tzdata` package: `zoneinfo` has no data of its own there.
+%q
+- Why store UTC? || It has no clock changes, so ordering and differences are always right.
+- What is a naive datetime? || One without a time zone. It cannot be compared with an aware one.
+%doc
+datetime | https://docs.python.org/3/library/datetime.html
+zoneinfo | https://docs.python.org/3/library/zoneinfo.html
+@@ text-data | re, json, csv, configparser and uuid | Easy
+%what Read and write the text formats that most sources send, and create unique identifiers.
+%why These four formats appear before any DataFrame library is loaded: configuration, small files, API payloads, logs.
+%table
+Module | Important functions | Data engineering use
+`re` | `compile`, `fullmatch`, `finditer`, `sub` | File name rules, log parsing
+`json` | `loads`, `dumps`, `load`, `dump`, `default=` | API payloads, JSON Lines, configuration
+`csv` | `DictReader`, `DictWriter` | Delimited files with correct quoting
+`configparser` | `ConfigParser`, `getint`, `getboolean` | INI settings files
+`uuid` | `uuid4`, `uuid5`, `uuid7` (3.14+) | Batch ids, repeatable surrogate keys
+%code run
+import configparser, csv, io, json, re, uuid
+from datetime import date
+from decimal import Decimal
+
+text = 'id,name,amount\n1,"Rao, Asha",250.50\n2,Ravi,\n'
+rows = list(csv.DictReader(io.StringIO(text)))
+print(rows[0], repr(rows[1]["amount"]))                     # quoted comma kept; empty is ""
+
+def encode(value):                                          # types that JSON does not know
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, date):
+        return value.isoformat()
+    raise TypeError(f"cannot serialise {type(value).__name__}")
+line = json.dumps({"amount": Decimal("250.50"), "day": date(2026, 12, 1), "city": "पुणे"}, default=encode, ensure_ascii=False)
+print(line, json.loads('{"x": 0.1}', parse_float=Decimal))
+
+cfg = configparser.ConfigParser()
+cfg.read_string("[load]\nbatch = 500\ndry_run = yes\n")
+print(cfg.getint("load", "batch") + 1, cfg.getboolean("load", "dry_run"))
+
+NAMESPACE = uuid.UUID("12345678-1234-5678-1234-567812345678")
+print(uuid.uuid5(NAMESPACE, "IN|C001") == uuid.uuid5(NAMESPACE, "IN|C001"), uuid.uuid4().version)
+print(re.fullmatch(r"orders_(\d{8})\.csv", "orders_20261201.csv").group(1))
+%bad
+- `line.split(",")` on CSV. Quoted commas and line breaks break it.
+- Opening a CSV file without `newline=""`: the writer adds blank lines on Windows.
+- `float` for money from JSON. Use `parse_float=Decimal`.
+%q
+- `uuid4` or `uuid5` for a surrogate key? || `uuid5` gives the same key for the same business key, so reruns match. `uuid4` is random.
+- `json.load` or `json.loads`? || `load` reads a file object; `loads` reads a string.
+%doc
+csv | https://docs.python.org/3/library/csv.html
+json | https://docs.python.org/3/library/json.html
+configparser | https://docs.python.org/3/library/configparser.html
+uuid | https://docs.python.org/3/library/uuid.html
+@@ numbers-stats | math, statistics and decimal | Easy
+%what `math` for floating-point functions, `statistics` for averages and spread, `decimal` for exact decimal arithmetic.
+%why Threshold checks, simple anomaly detection on row counts, and money.
+%table
+Module | Important functions | Data engineering use
+`math` | `isclose`, `isnan`, `ceil`, `fsum`, `log10` | Compare totals, number of batches
+`statistics` | `mean`, `median`, `stdev`, `quantiles` | Volume checks without pandas
+`decimal` | `Decimal`, `quantize`, `localcontext` | Amounts, tax, interest
+%code run
+import math
+import statistics as st
+from decimal import Decimal, ROUND_HALF_EVEN
+
+print(math.isclose(0.1 + 0.2, 0.3), math.ceil(1050 / 500), math.fsum([0.1] * 10) == 1.0)
+
+daily_rows = [1000, 1020, 980, 1010, 995]
+today = 400
+z = (today - st.mean(daily_rows)) / st.stdev(daily_rows)
+print(f"median {st.median(daily_rows)}, z-score {z:.1f}, alert: {abs(z) > 3}")
+
+cent = Decimal("0.01")
+share = (Decimal("100.00") / 3).quantize(cent, ROUND_HALF_EVEN)
+parts = [share, share, Decimal("100.00") - 2 * share]        # the last part takes the remainder
+print(parts, sum(parts))
+%bad
+- Comparing floats with `==`. Use `math.isclose`, with `abs_tol` when a value can be zero.
+- Rounding each part of a split amount: the sum no longer matches. Give the remainder to one part.
+%q
+- Why is the median useful for volume checks? || One extreme day does not move it.
+%doc
+statistics | https://docs.python.org/3/library/statistics.html
+math | https://docs.python.org/3/library/math.html
+@@ ordering | heapq, bisect, queue and operator | Intermediate
+%what `heapq` keeps the smallest item ready, `bisect` searches sorted lists, `queue` passes work between threads, `operator` provides operators as functions.
+%why Top-N over a stream, merging sorted files, range lookups (slabs, date ranges) and worker pools.
+%table
+Module | Important functions | Data engineering use
+`heapq` | `heappush`, `heappop`, `nlargest`, `merge` | Top N, merge sorted partitions
+`bisect` | `bisect_right`, `insort` | Slab or validity-range lookup
+`queue` | `Queue(maxsize)`, `PriorityQueue`, `put`, `get` | Producer and consumer threads
+`operator` | `itemgetter`, `attrgetter`, `add` | Sort keys, `reduce`
+%code run
+import heapq, queue
+from bisect import bisect_right
+from operator import itemgetter
+
+txns = [{"id": "T1", "amount": 50}, {"id": "T2", "amount": 900}, {"id": "T3", "amount": 300}]
+print([t["id"] for t in heapq.nlargest(2, txns, key=itemgetter("amount"))])      # O(n log k)
+
+part_a, part_b = [1, 4, 9], [2, 3, 10]                     # already sorted files
+print(list(heapq.merge(part_a, part_b)))                   # streams; does not load both
+
+limits, rates = [0, 10_000, 50_000], ["low", "medium", "high"]
+print([rates[bisect_right(limits, x) - 1] for x in (500, 10_000, 75_000)])
+
+q = queue.PriorityQueue()
+for job in [(2, "reports"), (1, "payments"), (3, "archive")]:
+    q.put(job)
+print([q.get()[1] for _ in range(q.qsize())])
+%bad
+- `bisect` on an unsorted list: wrong answers, no error.
+- An unbounded `Queue` between a fast reader and a slow writer fills the memory. Set `maxsize`.
+- Equal priorities compare the next tuple item, which fails for dicts. Add a counter: `(priority, n, item)`.
+%q
+- `nlargest(k)` or `sorted()[:k]`? || The heap is better when k is much smaller than n. For k close to n, sort.
+%doc
+heapq | https://docs.python.org/3/library/heapq.html
+bisect | https://docs.python.org/3/library/bisect.html
+queue | https://docs.python.org/3/library/queue.html
+operator | https://docs.python.org/3/library/operator.html
+@@ hash-compress | hashlib, gzip, zipfile and tarfile | Intermediate
+%what Checksums and compression from the standard library.
+%why Prove that a file arrived complete, detect changed rows, and read vendor archives without unpacking them by hand.
+%table
+Module | Important functions | Data engineering use
+`hashlib` | `sha256`, `file_digest` (3.11+) | File checksums, row hashes
+`gzip` | `open(..., "rt")` | Stream compressed CSV and JSON Lines
+`zipfile` | `ZipFile`, `namelist`, `open` | Vendor deliveries
+`tarfile` | `open`, `extractall(filter="data")` | Archives from Linux systems
+%code run
+import gzip, hashlib, io, tarfile, zipfile
+from pathlib import Path
+
+data = "id,amount\n" + "".join(f"{i},100\n" for i in range(1000))
+Path("a.csv").write_text(data, encoding="utf-8", newline="\n")
+with open("a.csv", "rb") as f:
+    print(hashlib.file_digest(f, "sha256").hexdigest()[:12])      # reads in chunks
+
+def row_hash(row, columns):                                       # change detection for SCD loads
+    text = "\x1f".join("\\N" if row[c] is None else str(row[c]) for c in columns)
+    return hashlib.sha256(text.encode()).hexdigest()[:12]
+print(row_hash({"a": "x", "b": None}, ["a", "b"]) != row_hash({"a": "x", "b": ""}, ["a", "b"]))
+
+with gzip.open("a.csv.gz", "wt", encoding="utf-8") as f:
+    f.write(data)
+with gzip.open("a.csv.gz", "rt", encoding="utf-8") as f:
+    print(next(f).strip(), Path("a.csv.gz").stat().st_size < Path("a.csv").stat().st_size)
+
+with zipfile.ZipFile("a.zip", "w", zipfile.ZIP_DEFLATED) as z:
+    z.write("a.csv")
+with zipfile.ZipFile("a.zip") as z, z.open("a.csv") as raw:       # no unpacking to disk
+    print(z.namelist(), sum(1 for _ in io.TextIOWrapper(raw, encoding="utf-8")))
+
+with tarfile.open("a.tar.gz", "w:gz") as t:
+    t.add("a.csv")
+with tarfile.open("a.tar.gz") as t:
+    t.extractall("out", filter="data")                            # blocks paths outside "out"
+print(Path("out/a.csv").exists())
+%bad
+- Joining fields without a separator for a hash: `("ab", "c")` and `("a", "bc")` collide. Nulls also need their own mark.
+- Python's `hash()` for stored keys: text hashes change on every run. Use `hashlib`.
+- Unpacking an archive from outside without a filter, or without a limit on the unpacked size.
+%q
+- Is MD5 acceptable for a checksum? || To detect accidental damage, yes. Against tampering, use SHA-256. Never hash passwords with either.
+%doc
+hashlib | https://docs.python.org/3/library/hashlib.html
+gzip | https://docs.python.org/3/library/gzip.html
+zipfile | https://docs.python.org/3/library/zipfile.html
+tarfile | https://docs.python.org/3/library/tarfile.html
+@@ scripts-processes | argparse, subprocess, logging and concurrent.futures | Intermediate
+%what The modules that turn a function into an operable job: options, external commands, logs and parallel work.
+%why Schedulers call scripts with arguments, read their exit code and collect their logs.
+%table
+Module | Important functions | Data engineering use
+`argparse` | `ArgumentParser`, `add_argument`, `type=`, `choices=` | `--date`, `--table`, `--dry-run`
+`subprocess` | `run(..., check=True, capture_output=True, timeout=)` | Call `aws`, `spark-submit`, `dbt`
+`logging` | `getLogger`, `basicConfig`, `exception` | Job logs (see [Exceptions and logging](python/exceptions-logging/))
+`concurrent.futures` | `ThreadPoolExecutor`, `map`, `as_completed` | Parallel downloads (see [Concurrency](python/concurrency/))
+`collections`, `functools` | see their own sections | [Collections](python/collections/), [Functions](python/functions/)
+`dataclasses`, `typing` | see [OOP](python/oop/) and [Advanced](python/advanced/) | Settings and typed records
+%code run
+import argparse, logging, subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date
+
+parser = argparse.ArgumentParser(description="Load one table for one day")
+parser.add_argument("--table", required=True)
+parser.add_argument("--date", type=date.fromisoformat, required=True)
+parser.add_argument("--mode", choices=["append", "merge"], default="append")
+parser.add_argument("--dry-run", action="store_true")
+args = parser.parse_args(["--table", "orders", "--date", "2026-12-01", "--dry-run"])
+print(args.table, args.date, args.mode, args.dry_run)
+
+logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s", stream=sys.stdout)
+logging.info("loading %s", args.table)
+
+done = subprocess.run([sys.executable, "-c", "print('42 rows')"], check=True, capture_output=True, text=True, timeout=30)
+print(done.returncode, done.stdout.strip())
+try:
+    subprocess.run([sys.executable, "-c", "raise SystemExit(3)"], check=True)
+except subprocess.CalledProcessError as e:
+    print("command failed with exit code", e.returncode)
+
+with ThreadPoolExecutor(max_workers=4) as pool:
+    print(list(pool.map(str.upper, ["a", "b", "c"])))        # results keep the input order
+%bad
+- `subprocess.run(f"rm {name}", shell=True)`: a file name can contain a command. Pass a list.
+- Leaving out `check=True`: the failed command looks like success.
+- `type=bool` in argparse: `--flag False` becomes `True`. Use `action="store_true"` or `BooleanOptionalAction`.
+%q
+- Why add a `timeout` to `subprocess.run`? || A hanging command would block the job for ever.
+%doc
+argparse | https://docs.python.org/3/library/argparse.html
+subprocess | https://docs.python.org/3/library/subprocess.html

@@ -1,0 +1,608 @@
+<h2 id="py-refresher">1. Python Refresher: What Data Engineers Must Know Cold</h2>
+  <p>Python is the glue of data engineering: Spark jobs, Airflow DAGs, API extractors, tests and automation. Most production bugs come from a few language rules people half-remember, so start there.</p>
+  <h3 id="py-refresher--mutability-and-references">Mutability and references</h3>
+  <p>Variables are <strong>names pointing at objects</strong>. Lists, dicts and sets are mutable, so two names can point at, and change, the same object:</p>
+  <pre>batch = [&quot;order_1&quot;, &quot;order_2&quot;]
+backup = batch            # same object, not a copy
+backup.append(&quot;order_3&quot;)
+print(batch)              # changed too
+
+safe = list(batch)        # a real (shallow) copy
+safe.append(&quot;order_4&quot;)
+print(batch, safe, sep=&quot;\n&quot;)</pre><div>Output</div><pre>[&#x27;order_1&#x27;, &#x27;order_2&#x27;, &#x27;order_3&#x27;]
+[&#x27;order_1&#x27;, &#x27;order_2&#x27;, &#x27;order_3&#x27;]
+[&#x27;order_1&#x27;, &#x27;order_2&#x27;, &#x27;order_3&#x27;, &#x27;order_4&#x27;]</pre>
+  <h3 id="py-refresher--the-mutable-default-argument-trap">The mutable default argument trap</h3>
+  <pre>def add_tag(tag, tags=[]):  # the list is created ONCE, when the function is defined
+    tags.append(tag)
+    return tags
+
+print(add_tag(&quot;pii&quot;), add_tag(&quot;finance&quot;))  # both calls share one list
+
+def add_tag_fixed(tag, tags=None):
+    tags = [] if tags is None else tags
+    tags.append(tag)
+    return tags
+
+print(add_tag_fixed(&quot;pii&quot;), add_tag_fixed(&quot;finance&quot;))</pre><div>Output</div><pre>[&#x27;pii&#x27;, &#x27;finance&#x27;] [&#x27;pii&#x27;, &#x27;finance&#x27;]
+[&#x27;pii&#x27;] [&#x27;finance&#x27;]</pre>
+  <h3 id="py-refresher--comprehensions-dicts-and-sets">Comprehensions, dicts and sets</h3>
+  <pre>rows = [{&quot;id&quot;: 1, &quot;city&quot;: &quot;Pune&quot;, &quot;amt&quot;: 120}, {&quot;id&quot;: 2, &quot;city&quot;: &quot;Delhi&quot;, &quot;amt&quot;: 80},
+        {&quot;id&quot;: 3, &quot;city&quot;: &quot;Pune&quot;, &quot;amt&quot;: 50}]
+
+pune_ids = [r[&quot;id&quot;] for r in rows if r[&quot;city&quot;] == &quot;Pune&quot;]
+amount_by_id = {r[&quot;id&quot;]: r[&quot;amt&quot;] for r in rows}
+cities = {r[&quot;city&quot;] for r in rows}
+
+totals = {}
+for r in rows:
+    totals[r[&quot;city&quot;]] = totals.get(r[&quot;city&quot;], 0) + r[&quot;amt&quot;]
+
+print(pune_ids, amount_by_id, sorted(cities), totals, sep=&quot;\n&quot;)
+print(&quot;in both:&quot;, {&quot;Pune&quot;, &quot;Delhi&quot;} &amp; {&quot;Pune&quot;, &quot;Mumbai&quot;}, &quot;| only left:&quot;, {&quot;Pune&quot;, &quot;Delhi&quot;} - {&quot;Pune&quot;, &quot;Mumbai&quot;})</pre><div>Output</div><pre>[1, 3]
+{1: 120, 2: 80, 3: 50}
+[&#x27;Delhi&#x27;, &#x27;Pune&#x27;]
+{&#x27;Pune&#x27;: 170, &#x27;Delhi&#x27;: 80}
+in both: {&#x27;Pune&#x27;} | only left: {&#x27;Delhi&#x27;}</pre>
+  <h3 id="py-refresher--identity-vs-equality-truthiness-unpacking">Identity vs equality, truthiness, unpacking</h3>
+  <pre>a, b = [1, 2], [1, 2]
+print(a == b, a is b)  # equal values, different objects; use &quot;is&quot; only for None
+first, *middle, last = [10, 20, 30, 40]
+print(first, middle, last)
+for name, value in [(&quot;rows&quot;, 0), (&quot;files&quot;, 3)]:
+    print(f&quot;{name:&gt;6}: {value or &#x27;none&#x27;}&quot;)  # 0, &quot;&quot;, [], None and {} are all falsy</pre><div>Output</div><pre>True False
+10 [20, 30] 40
+  rows: none
+ files: 3</pre>
+  <div><strong>Say this in the interview</strong><p>"Names point at objects; lists and dicts are mutable, so I copy when I need independence and never use a mutable default argument. I use comprehensions for clear transformations, sets for membership and set algebra, is only for None, and I remember that zero and empty containers are falsy."</p></div>
+
+  <h2 id="py-functional">2. Functional Programming</h2>
+  <p>Functional style treats functions as values and avoids hidden state. In data engineering it gives you <strong>reusable transformations</strong>, <strong>lazy pipelines</strong> that process data larger than memory, and <strong>decorators</strong> that add retries, timing or logging without touching business logic. It is also how Spark thinks: <code>map</code>, <code>filter</code>, <code>reduce</code> over distributed data.</p>
+  <h3 id="py-functional--map-filter-reduce-and-lambda">map, filter, reduce and lambda</h3>
+  <pre>from functools import reduce
+
+amounts = [&quot;120.50&quot;, &quot;80&quot;, &quot;bad&quot;, &quot;45.25&quot;]
+
+def to_float(s):
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+clean = list(filter(lambda x: x is not None, map(to_float, amounts)))
+total = reduce(lambda acc, x: acc + x, clean, 0.0)
+print(clean, total)</pre><div>Output</div><pre>[120.5, 80.0, 45.25] 245.75</pre>
+  <p>In everyday code, comprehensions are usually clearer than <code>map</code>/<code>filter</code> with lambdas; know both, because interviewers and Spark use the functional vocabulary.</p>
+  <h3 id="py-functional--closures-and-function-factories">Closures and function factories</h3>
+  <pre>def make_validator(min_value, max_value):
+    def validate(x):  # remembers min_value and max_value
+        return min_value &lt;= x &lt;= max_value
+    return validate
+
+valid_amount = make_validator(0, 10_000)
+valid_age = make_validator(18, 120)
+print(valid_amount(250), valid_amount(-5), valid_age(17))</pre><div>Output</div><pre>True False False</pre>
+  <h3 id="py-functional--decorators-retries-with-exponential-backoff">Decorators: retries with exponential backoff</h3>
+  <p>External APIs and databases fail transiently. A decorator wraps any function with retry logic, so extraction code stays clean:</p>
+  <pre>import functools, time
+
+def retry(times=3, base_delay=0.01, exceptions=(ConnectionError,)):
+    def decorator(func):
+        @functools.wraps(func)  # keep the original name and docstring
+        def wrapper(*args, **kwargs):
+            for attempt in range(1, times + 1):
+                try:
+                    return func(*args, **kwargs)
+                except exceptions as e:
+                    if attempt == times:
+                        raise
+                    wait = base_delay * 2 ** (attempt - 1)
+                    print(f&quot;attempt {attempt} failed ({e}); retrying in {wait:.2f}s&quot;)
+                    time.sleep(wait)
+        return wrapper
+    return decorator
+
+calls = {&quot;n&quot;: 0}
+
+@retry(times=4)
+def fetch_page(page):
+    calls[&quot;n&quot;] += 1
+    if calls[&quot;n&quot;] &lt; 3:
+        raise ConnectionError(&quot;timeout&quot;)
+    return {&quot;page&quot;: page, &quot;rows&quot;: 500}
+
+print(fetch_page(7), &quot;| function name:&quot;, fetch_page.__name__)</pre><div>Output</div><pre>attempt 1 failed (timeout); retrying in 0.01s
+attempt 2 failed (timeout); retrying in 0.02s
+{&#x27;page&#x27;: 7, &#x27;rows&#x27;: 500} | function name: fetch_page</pre>
+  <h3 id="py-functional--generators-lazy-pipelines-for-data-bigger-than-memory">Generators: lazy pipelines for data bigger than memory</h3>
+  <p>A generator yields one item at a time, so a chain of generators processes a 50 GB file with constant memory. Each stage pulls from the previous one only when needed:</p>
+  <pre>import io
+
+raw = io.StringIO(&quot;id,amount\n1,120\n2,abc\n3,80\n4,300\n&quot;)  # stands in for a huge file
+
+def read_lines(f):
+    next(f)                                   # skip header
+    for line in f:
+        yield line.rstrip(&quot;\n&quot;).split(&quot;,&quot;)
+
+def parse(rows):
+    for id_, amount in rows:
+        try:
+            yield int(id_), float(amount)
+        except ValueError:
+            print(f&quot;  skipped bad row id={id_}&quot;)
+
+def only_large(rows, threshold):
+    return (r for r in rows if r[1] &gt;= threshold)  # generator expression
+
+pipeline = only_large(parse(read_lines(raw)), 100)
+print(type(pipeline).__name__)                # nothing has run yet
+print(list(pipeline))</pre><div>Output</div><pre>generator
+  skipped bad row id=2
+[(1, 120.0), (4, 300.0)]</pre>
+  <h3 id="py-functional--itertools-and-functools-in-data-work">itertools and functools in data work</h3>
+  <pre>from itertools import groupby, islice, chain
+from functools import lru_cache, partial
+
+events = [(&quot;u1&quot;, &quot;click&quot;), (&quot;u1&quot;, &quot;buy&quot;), (&quot;u2&quot;, &quot;click&quot;), (&quot;u2&quot;, &quot;click&quot;), (&quot;u3&quot;, &quot;buy&quot;)]
+for user, grp in groupby(events, key=lambda e: e[0]):  # input must be sorted by key
+    print(user, [action for _, action in grp])
+
+def batches(iterable, size):  # micro-batches for bulk API calls or inserts
+    it = iter(iterable)
+    while chunk := list(islice(it, size)):
+        yield chunk
+
+print(list(batches(range(1, 8), 3)))
+print(list(islice(chain(&quot;ab&quot;, &quot;cd&quot;), 3)))
+
+@lru_cache(maxsize=1024)
+def fx_rate(currency):                        # cache slow lookups
+    print(f&quot;  looking up {currency}&quot;)
+    return {&quot;USD&quot;: 83.2, &quot;EUR&quot;: 90.1}[currency]
+
+print(fx_rate(&quot;USD&quot;), fx_rate(&quot;USD&quot;), fx_rate.cache_info().hits, &quot;cache hit&quot;)
+round2 = partial(round, ndigits=2)
+print(round2(3.14159))</pre><div>Output</div><pre>u1 [&#x27;click&#x27;, &#x27;buy&#x27;]
+u2 [&#x27;click&#x27;, &#x27;click&#x27;]
+u3 [&#x27;buy&#x27;]
+[[1, 2, 3], [4, 5, 6], [7]]
+[&#x27;a&#x27;, &#x27;b&#x27;, &#x27;c&#x27;]
+  looking up USD
+83.2 83.2 1 cache hit
+3.14</pre>
+  <p><code>lru_cache</code> never expires. That is fine for a short run, but in a service a cached FX rate goes stale: add the date to the arguments, or call <code>cache_clear()</code> on a schedule.</p>
+  <p>Python 3.12 adds <code>itertools.batched(iterable, n)</code>, which does the same as the <code>batches</code> helper; the helper works on any Python 3.8+.</p>
+  <div><strong>Say this in the interview</strong><p>"I use functions as values: closures for configurable validators, decorators for cross-cutting concerns like retries with exponential backoff, and generators to build lazy pipelines that stream data larger than memory. itertools and functools give me grouping, batching, caching and partial application without extra libraries."</p></div>
+
+  <h2 id="py-modules">3. Modules, Packages, Errors and Exceptions</h2>
+  <h3 id="py-modules--structuring-a-pipeline-project">Structuring a pipeline project</h3>
+  <pre>sales_pipeline/
+├── pyproject.toml            # dependencies, versions, tool config
+├── src/sales_pipeline/
+│   ├── __init__.py
+│   ├── config.py             # settings from environment variables
+│   ├── extract.py            # one module per responsibility
+│   ├── transform.py
+│   ├── load.py
+│   └── main.py  # entry point: python -m sales_pipeline.main
+└── tests/
+    ├── test_transform.py
+    └── conftest.py           # shared pytest fixtures</pre>
+  <ul><li>A <strong>module</strong> is one <code>.py</code> file; a <strong>package</strong> is a folder of modules with <code>__init__.py</code></li><li>Code under <code>if __name__ == "__main__":</code> runs only when the file is executed, not when it is imported, so modules stay importable by tests</li><li>Pin dependencies in a virtual environment (<code>venv</code>, <code>uv</code> or <code>poetry</code>) so every environment runs the same versions</li><li>Keep secrets out of code: read them from environment variables or a secrets manager</li></ul>
+  <h3 id="py-modules--exceptions-catch-narrowly-fail-loudly-clean-up-always">Exceptions: catch narrowly, fail loudly, clean up always</h3>
+  <pre>class DataQualityError(Exception):
+    &quot;&quot;&quot;Raised when a batch fails validation.&quot;&quot;&quot;
+
+def validate(batch):
+    bad = [r for r in batch if r.get(&quot;amount&quot;) is None or r[&quot;amount&quot;] &lt; 0]
+    if bad:
+        raise DataQualityError(f&quot;{len(bad)} invalid rows, first: {bad[0]}&quot;)
+    return batch
+
+def load(batch):
+    try:
+        rows = validate(batch)
+    except DataQualityError as e:
+        print(&quot;quarantined batch:&quot;, e)
+        return 0
+    else:  # runs only if no exception
+        print(&quot;loaded&quot;, len(rows), &quot;rows&quot;)
+        return len(rows)
+    finally:  # always runs: close connections, release locks
+        print(&quot;cleanup done&quot;)
+
+load([{&quot;amount&quot;: 10}, {&quot;amount&quot;: 5}])
+load([{&quot;amount&quot;: 10}, {&quot;amount&quot;: -3}])</pre><div>Output</div><pre>loaded 2 rows
+cleanup done
+quarantined batch: 1 invalid rows, first: {&#x27;amount&#x27;: -3}
+cleanup done</pre>
+  <h3 id="py-modules--chaining-causes-and-context-managers">Chaining causes and context managers</h3>
+  <pre>from contextlib import contextmanager
+import json
+
+def parse_config(text):
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as e:
+        raise ValueError(&quot;config file is not valid JSON&quot;) from e  # keep the original cause
+
+try:
+    parse_config(&quot;{bad json&quot;)
+except ValueError as e:
+    print(type(e).__name__, &quot;-&gt;&quot;, e, &quot;| caused by:&quot;, type(e.__cause__).__name__)
+
+@contextmanager
+def stage(name):
+    print(f&quot;[start] {name}&quot;)
+    try:
+        yield
+        print(f&quot;[ok] {name}&quot;)
+    except Exception as e:
+        print(f&quot;[failed] {name}: {e}&quot;)
+        raise
+    finally:
+        print(f&quot;[end] {name}&quot;)
+
+with stage(&quot;transform&quot;):
+    total = sum([1, 2, 3])</pre><div>Output</div><pre>ValueError -&gt; config file is not valid JSON | caused by: JSONDecodeError
+[start] transform
+[ok] transform
+[end] transform</pre>
+  <h3 id="py-modules--logging-not-print">Logging, not print</h3>
+  <pre>import logging, sys
+
+log = logging.getLogger(&quot;sales_pipeline&quot;)
+handler = logging.StreamHandler(sys.stdout)
+handler.setFormatter(logging.Formatter(&quot;%(levelname)s %(name)s: %(message)s&quot;))
+log.addHandler(handler)
+log.setLevel(logging.INFO)
+
+log.info(&quot;extracted %d rows from %s&quot;, 1200, &quot;orders&quot;)
+log.debug(&quot;not shown at INFO level&quot;)
+try:
+    1 / 0
+except ZeroDivisionError:
+    log.error(&quot;transform failed&quot;, exc_info=False)</pre><div>Output</div><pre>INFO sales_pipeline: extracted 1200 rows from orders
+ERROR sales_pipeline: transform failed</pre>
+  <div><strong>Say this in the interview</strong><p>"I structure pipelines as packages with one module per responsibility, an entry point guarded by __name__ == '__main__', pinned dependencies and secrets from the environment. I catch specific exceptions, define custom ones such as DataQualityError, chain causes with raise from, clean up in finally or a context manager, and use logging with levels instead of print."</p></div>
+
+  <h2 id="py-oop">4. Object-Oriented Programming for Pipelines</h2>
+  <p>OOP organises code around objects that combine data and behaviour. Its four pillars are <strong>encapsulation</strong> (hide internal state), <strong>abstraction</strong> (expose a simple interface), <strong>inheritance</strong> (reuse and specialise) and <strong>polymorphism</strong> (one interface, many implementations). In data engineering, OOP shines when building a <em>framework</em>: many sources and sinks that all plug into the same pipeline.</p>
+  <h3 id="py-oop--a-small-etl-framework-with-abstract-base-classes">A small ETL framework with abstract base classes</h3>
+  <pre>from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+
+class Extractor(ABC):
+    @abstractmethod
+    def extract(self) -&gt; list[dict]: ...
+
+class Loader(ABC):
+    @abstractmethod
+    def load(self, rows: list[dict]) -&gt; int: ...
+
+class ListExtractor(Extractor):  # stands in for an API or database extractor
+    def __init__(self, rows):
+        self._rows = rows  # &quot;private&quot; by convention
+    def extract(self):
+        return list(self._rows)
+
+class MemoryLoader(Loader):
+    def __init__(self):
+        self.table = []
+    def load(self, rows):
+        self.table.extend(rows)
+        return len(rows)
+
+@dataclass
+class Pipeline:
+    name: str
+    extractor: Extractor  # composition: a pipeline HAS an extractor
+    loader: Loader
+    transforms: list = field(default_factory=list)
+
+    def run(self):
+        rows = self.extractor.extract()
+        for t in self.transforms:
+            rows = t(rows)
+        n = self.loader.load(rows)
+        return f&quot;{self.name}: {n} rows loaded&quot;
+
+def drop_negative(rows):
+    return [r for r in rows if r[&quot;amount&quot;] &gt;= 0]
+
+def add_tax(rows):
+    return [{**r, &quot;amount_with_tax&quot;: round(r[&quot;amount&quot;] * 1.18, 2)} for r in rows]
+
+sink = MemoryLoader()
+p = Pipeline(&quot;orders&quot;, ListExtractor([{&quot;id&quot;: 1, &quot;amount&quot;: 100}, {&quot;id&quot;: 2, &quot;amount&quot;: -5}]),
+             sink, [drop_negative, add_tax])
+print(p.run())
+print(sink.table)
+
+try:
+    Extractor()
+except TypeError as e:
+    print(&quot;cannot instantiate an abstract class:&quot;, str(e).split(&quot;with&quot;)[0].strip())</pre><div>Output</div><pre>orders: 1 rows loaded
+[{&#x27;id&#x27;: 1, &#x27;amount&#x27;: 100, &#x27;amount_with_tax&#x27;: 118.0}]
+cannot instantiate an abstract class: Can&#x27;t instantiate abstract class Extractor</pre>
+  <h3 id="py-oop--dataclasses-properties-and-dunder-methods">Dataclasses, properties and dunder methods</h3>
+  <pre>from dataclasses import dataclass
+from decimal import Decimal
+
+@dataclass(frozen=True, order=True)
+class Money:
+    amount: Decimal                           # float is not exact for money
+    currency: str = &quot;INR&quot;
+
+    def __add__(self, other):  # operator overloading
+        if self.currency != other.currency:
+            raise ValueError(&quot;currency mismatch&quot;)
+        return Money(self.amount + other.amount, self.currency)
+
+class Batch:
+    def __init__(self, rows):
+        self._rows = rows
+    def __len__(self):
+        return len(self._rows)
+    def __iter__(self):
+        return iter(self._rows)
+    @property
+    def total(self):  # computed attribute
+        return sum(r for r in self._rows)
+
+print(Money(Decimal(&quot;10.50&quot;)) + Money(Decimal(&quot;4.25&quot;)), Money(Decimal(5)) &lt; Money(Decimal(7)))
+b = Batch([3, 4, 5])
+print(len(b), list(b), b.total)</pre><div>Output</div><pre>Money(amount=Decimal(&#x27;14.75&#x27;), currency=&#x27;INR&#x27;) True
+3 [3, 4, 5] 12</pre>
+  <table><thead><tr><th>Pattern</th><th>When to use in data code</th></tr></thead><tbody><tr><td>Composition over inheritance</td><td>A pipeline <em>has</em> an extractor and a loader; swap them without subclassing the pipeline</td></tr><tr><td>Abstract base class</td><td>Define the contract every source or sink must implement</td></tr><tr><td>Dataclass</td><td>Configuration objects, records, results: less boilerplate, immutable with frozen=True</td></tr><tr><td>Factory</td><td>Build the right extractor from config: <code>{"s3": S3Extractor, "jdbc": JdbcExtractor}[cfg.type]</code></td></tr><tr><td>Strategy</td><td>Pluggable transformations or load modes (append, merge, overwrite)</td></tr></tbody></table>
+  <p>Deep dive: the <a href="Python Reference.html">Python</a> guide covers this in more depth.</p>
+  <div><strong>Say this in the interview</strong><p>"I use OOP where it pays: a framework where every source implements an Extractor interface and every sink a Loader, composed into a Pipeline object, so adding a source means one new class. I prefer composition to deep inheritance, dataclasses for config and records, and abstract base classes to enforce the contract."</p></div>
+
+  <h2 id="py-numpy">5. NumPy</h2>
+  <p>NumPy stores numbers in <strong>contiguous, typed arrays</strong> and runs operations in compiled C loops. Replacing Python loops with array operations (<strong>vectorisation</strong>) is usually 10–100× faster, and pandas, scikit-learn and PySpark's pandas UDFs are all built on it.</p>
+  <pre>import numpy as np, time
+
+prices = np.random.default_rng(7).uniform(100, 200, 1_000_000)
+start = time.perf_counter(); loop = [p * 1.18 for p in prices]; t_loop = time.perf_counter() - start
+start = time.perf_counter(); vec = prices * 1.18;              t_vec = time.perf_counter() - start
+print(f&quot;same result: {np.allclose(loop, vec)}, vectorised faster: {t_vec &lt; t_loop}&quot;)</pre><div>Output</div><pre>same result: True, vectorised faster: True</pre>
+  <h3 id="py-numpy--shapes-broadcasting-and-axes">Shapes, broadcasting and axes</h3>
+  <pre>import numpy as np
+
+sales = np.array([[120, 80, 50],  # rows = stores, columns = days
+                  [200, 150, 90]])
+print(&quot;shape:&quot;, sales.shape, &quot;| total:&quot;, sales.sum())
+print(&quot;per store (axis=1):&quot;, sales.sum(axis=1), &quot;| per day (axis=0):&quot;, sales.sum(axis=0))
+
+fx = np.array([1.0, 83.2])[:, None]  # shape (2, 1): one rate per store
+print(&quot;converted:\n&quot;, sales * fx)  # broadcast across the 3 day columns</pre><div>Output</div><pre>shape: (2, 3) | total: 690
+per store (axis=1): [250 440] | per day (axis=0): [320 230 140]
+converted:
+ [[  120.    80.    50.]
+ [16640. 12480.  7488.]]</pre>
+  <h3 id="py-numpy--boolean-masks-and-vectorised-conditions">Boolean masks and vectorised conditions</h3>
+  <pre>import numpy as np
+
+amounts = np.array([120.0, -5.0, 300.0, np.nan, 45.0])
+valid = ~np.isnan(amounts) &amp; (amounts &gt;= 0)
+print(&quot;valid:&quot;, amounts[valid])
+print(&quot;bucket:&quot;, np.where(amounts &gt;= 100, &quot;high&quot;, &quot;low&quot;))
+print(&quot;mean ignoring NaN:&quot;, np.nanmean(amounts))
+print(&quot;percentiles:&quot;, np.percentile(amounts[valid], [50, 90]))</pre><div>Output</div><pre>valid: [120. 300.  45.]
+bucket: [&#x27;high&#x27; &#x27;low&#x27; &#x27;high&#x27; &#x27;low&#x27; &#x27;low&#x27;]
+mean ignoring NaN: 115.0
+percentiles: [120. 264.]</pre>
+  <h3 id="py-numpy--dtypes-and-memory">dtypes and memory</h3>
+  <pre>import numpy as np
+
+ids = np.arange(1_000_000)
+print(ids.dtype, ids.nbytes // 1024, &quot;KB&quot;)
+small = ids.astype(np.int32)
+print(small.dtype, small.nbytes // 1024, &quot;KB&quot;)
+print(np.array([1, 2, 3]) / 2, np.array([1, 2, 3]) // 2)  # true vs floor division</pre><div>Output</div><pre>int64 7812 KB
+int32 3906 KB
+[0.5 1.  1.5] [0 1 1]</pre>
+  <div><strong>Say this in the interview</strong><p>"NumPy gives typed, contiguous arrays with operations in compiled loops, so I vectorise instead of looping. I rely on broadcasting to combine arrays of different shapes, boolean masks for filtering, np.where for conditional logic, nan-aware functions for missing values, and I choose dtypes deliberately to control memory."</p></div>
+
+  <h2 id="py-pandas">6. pandas for Data Engineering</h2>
+  <p>pandas is a single-machine DataFrame library: perfect for files up to a few gigabytes, API extracts, data validation, tests and prototyping logic later moved to Spark. Its API (and the pandas API on Spark) is something every data engineer is expected to know.</p>
+  <h3 id="py-pandas--load-inspect-and-clean">Load, inspect and clean</h3>
+  <pre>import io
+import pandas as pd
+
+csv = io.StringIO(&quot;&quot;&quot;order_id,customer,order_date,amount,status
+101, asha ,2026-03-01,120.5,DELIVERED
+102,Ravi,2026-03-01,,DELIVERED
+103,Ravi,2026-03-02,200,cancelled
+103,Ravi,2026-03-02,200,cancelled
+104,Meera,2026-03-04,50,DELIVERED
+&quot;&quot;&quot;)
+df = pd.read_csv(csv, parse_dates=[&quot;order_date&quot;])
+print(df.dtypes.to_string(), &quot;\n&quot;)
+
+df = (df.drop_duplicates()
+        .assign(customer=lambda d: d[&quot;customer&quot;].str.strip().str.title(),
+                status=lambda d: d[&quot;status&quot;].str.upper(),
+                amount=lambda d: d[&quot;amount&quot;].fillna(0)))
+print(df.to_string(index=False))
+print(&quot;\nnulls left:&quot;, int(df.isna().sum().sum()), &quot;| rows:&quot;, len(df))</pre><div>Output</div><pre>order_id               int64
+customer                 str
+order_date    datetime64[us]
+amount               float64
+status                   str 
+
+ order_id customer order_date  amount    status
+      101     Asha 2026-03-01   120.5 DELIVERED
+      102     Ravi 2026-03-01     0.0 DELIVERED
+      103     Ravi 2026-03-02   200.0 CANCELLED
+      104    Meera 2026-03-04    50.0 DELIVERED
+
+nulls left: 0 | rows: 4</pre>
+  <h3 id="py-pandas--group-aggregate-and-pivot">Group, aggregate and pivot</h3>
+  <pre>summary = (df.groupby(&quot;customer&quot;, as_index=False)
+             .agg(orders=(&quot;order_id&quot;, &quot;nunique&quot;), revenue=(&quot;amount&quot;, &quot;sum&quot;),
+                  last_order=(&quot;order_date&quot;, &quot;max&quot;)))
+print(summary.to_string(index=False), &quot;\n&quot;)
+print(df.pivot_table(index=&quot;customer&quot;, columns=&quot;status&quot;, values=&quot;amount&quot;,
+                     aggfunc=&quot;sum&quot;, fill_value=0).to_string())</pre><div>Output</div><pre>customer  orders  revenue last_order
+    Asha       1    120.5 2026-03-01
+   Meera       1     50.0 2026-03-04
+    Ravi       2    200.0 2026-03-02 
+
+status    CANCELLED  DELIVERED
+customer                      
+Asha            0.0      120.5
+Meera           0.0       50.0
+Ravi          200.0        0.0</pre>
+  <h3 id="py-pandas--joins-with-validation">Joins with validation</h3>
+  <pre>customers = pd.DataFrame({&quot;customer&quot;: [&quot;Asha&quot;, &quot;Ravi&quot;, &quot;Meera&quot;], &quot;city&quot;: [&quot;Pune&quot;, &quot;Delhi&quot;, &quot;Pune&quot;]})
+merged = df.merge(customers, on=&quot;customer&quot;, how=&quot;left&quot;, validate=&quot;many_to_one&quot;, indicator=True)
+print(merged[[&quot;order_id&quot;, &quot;customer&quot;, &quot;city&quot;, &quot;_merge&quot;]].to_string(index=False))
+
+dup_dim = pd.concat([customers, customers.iloc[[0]]])
+try:
+    df.merge(dup_dim, on=&quot;customer&quot;, validate=&quot;many_to_one&quot;)
+except pd.errors.MergeError as e:
+    print(&quot;\ncaught:&quot;, str(e)[:60])</pre><div>Output</div><pre> order_id customer  city _merge
+      101     Asha  Pune   both
+      102     Ravi Delhi   both
+      103     Ravi Delhi   both
+      104    Meera  Pune   both
+
+caught: Merge keys are not unique in right dataset; not a many-to-on</pre>
+  <p><code>validate="many_to_one"</code> fails fast when the dimension has duplicate keys, instead of silently multiplying rows. <code>indicator=True</code> shows which side each row came from.</p>
+  <h3 id="py-pandas--time-series-resample-and-rolling">Time series: resample and rolling</h3>
+  <pre>import numpy as np
+ts = pd.DataFrame({&quot;ts&quot;: pd.date_range(&quot;2026-03-01&quot;, periods=10, freq=&quot;12h&quot;),
+                   &quot;amount&quot;: [10, 20, 15, 30, 25, 5, 40, 35, 20, 10]}).set_index(&quot;ts&quot;)
+daily = ts.resample(&quot;D&quot;).sum()
+daily[&quot;rolling_3d&quot;] = daily[&quot;amount&quot;].rolling(3, min_periods=1).mean().round(1)
+daily[&quot;pct_change&quot;] = daily[&quot;amount&quot;].pct_change().mul(100).round(1)
+print(daily.to_string())</pre><div>Output</div><pre>            amount  rolling_3d  pct_change
+ts                                        
+2026-03-01      30        30.0         NaN
+2026-03-02      45        37.5        50.0
+2026-03-03      30        35.0       -33.3
+2026-03-04      75        50.0       150.0
+2026-03-05      30        45.0       -60.0</pre>
+  <h3 id="py-pandas--performance-and-memory">Performance and memory</h3>
+  <pre>big = pd.DataFrame({&quot;city&quot;: np.random.default_rng(1).choice([&quot;Pune&quot;, &quot;Delhi&quot;, &quot;Mumbai&quot;], 300_000),
+                    &quot;amount&quot;: np.random.default_rng(2).uniform(1, 500, 300_000)})
+before = big.memory_usage(deep=True).sum() / 1e6
+big[&quot;city&quot;] = big[&quot;city&quot;].astype(&quot;category&quot;)
+after = big.memory_usage(deep=True).sum() / 1e6
+print(f&quot;memory: {before:.1f} MB -&gt; {after:.1f} MB with category dtype&quot;)
+
+# vectorised beats apply: same answer, no Python loop per row
+big[&quot;tax_vec&quot;] = np.where(big[&quot;amount&quot;] &gt; 100, big[&quot;amount&quot;] * 0.18, 0)
+print(&quot;rows:&quot;, len(big), &quot;| taxed rows:&quot;, int((big[&quot;tax_vec&quot;] &gt; 0).sum()))</pre><div>Output</div><pre>memory: 6.3 MB -&gt; 2.7 MB with category dtype
+rows: 300000 | taxed rows: 240449</pre>
+  <table><thead><tr><th>Tip</th><th>Why</th></tr></thead><tbody><tr><td>Use vectorised operations, not <code>apply</code> with Python functions</td><td>apply loops in Python; vectorised ops run in C</td></tr><tr><td><code>category</code> dtype for repeated strings</td><td>Stores codes instead of repeated strings</td></tr><tr><td>Read only needed columns: <code>usecols=</code>; parse types up front</td><td>Less memory and fewer surprises</td></tr><tr><td>Large files: <code>chunksize=</code> or Parquet with column selection</td><td>Process in pieces; Parquet is columnar and typed</td></tr><tr><td>Beyond one machine</td><td>Move the same logic to Spark, Polars or DuckDB</td></tr></tbody></table>
+  <div><strong>Say this in the interview</strong><p>"I load with explicit types, clean with method chains (drop_duplicates, assign, string methods), aggregate with named aggregations, and merge with validate to catch duplicate keys. For time series I use resample and rolling. For performance I vectorise, use category dtypes, read only needed columns and switch to Parquet, chunks or Spark when data outgrows memory."</p></div>
+
+  <h2 id="py-visualisation">7. Data Visualisation</h2>
+  <p>Data engineers visualise data to <strong>check it</strong> (distributions, gaps, spikes after a load), to <strong>monitor</strong> pipelines (volumes and freshness over time) and to <strong>explain</strong> results. matplotlib is the base library; seaborn adds statistical charts; Plotly adds interactivity; BI tools take over for business dashboards.</p>
+  <table><thead><tr><th>Question</th><th>Chart</th></tr></thead><tbody><tr><td>How does a value change over time?</td><td>Line chart</td></tr><tr><td>How do categories compare?</td><td>Bar chart (sorted)</td></tr><tr><td>How is a value distributed? Outliers?</td><td>Histogram or box plot</td></tr><tr><td>Are two measures related?</td><td>Scatter plot</td></tr><tr><td>Did the daily load volume drop?</td><td>Line chart of row counts with a threshold line</td></tr></tbody></table>
+  <ul><li>Start the y-axis at zero for bars; label axes and units; remove chart junk</li><li>One message per chart, stated in the title</li><li>Use colour for meaning (highlight one series), not decoration</li></ul>
+  <p>The chart below is produced by the project in the next section with matplotlib:</p>
+  <img src="assets/pyref-stock-project.png" alt="ALPHA price with 20 and 50 day moving averages, and drawdown below">
+  <pre>import matplotlib.pyplot as plt
+
+a = prices[&quot;ALPHA&quot;]
+fig, axes = plt.subplots(2, 1, figsize=(9, 6), sharex=True, gridspec_kw={&quot;height_ratios&quot;: [2, 1]})
+axes[0].plot(a.index, a, label=&quot;ALPHA close&quot;)
+axes[0].plot(a.index, a.rolling(20).mean(), label=&quot;20-day MA&quot;)
+axes[0].plot(a.index, a.rolling(50).mean(), label=&quot;50-day MA&quot;)
+axes[0].legend(); axes[0].set_ylabel(&quot;Price&quot;)
+drawdown = (a / a.cummax() - 1) * 100
+axes[1].fill_between(drawdown.index, drawdown, 0)
+axes[1].set_ylabel(&quot;Drawdown %&quot;)
+fig.savefig(&quot;alpha.png&quot;, dpi=150, bbox_inches=&quot;tight&quot;)</pre>
+
+  <h2 id="py-project">8. Project: Navigating the Stock Market with Python</h2>
+  <p>This project ties the module together: load prices, compute returns and risk, find trading signals, backtest a simple strategy, and chart the result. It uses <strong>synthetic prices for three fictional tickers</strong> so it runs anywhere with a fixed seed; swapping in real data only changes <code>load_prices()</code>.</p>
+  <p>Educational analysis only, not investment advice. Real market data has gaps, splits and dividends that must be handled before analysis.</p>
+  <h3 id="py-project--step-1-load-and-inspect">Step 1: load and inspect</h3>
+  <pre>import numpy as np, pandas as pd
+
+def load_prices():
+    &quot;&quot;&quot;Synthetic daily closes for three fictional tickers (geometric Brownian motion, fixed seed).
+    In a real project, replace this with a market data API or your broker&#x27;s export.&quot;&quot;&quot;
+    rng = np.random.default_rng(42)
+    days = pd.bdate_range(&quot;2025-01-01&quot;, &quot;2025-12-31&quot;)  # business days
+    params = {&quot;ALPHA&quot;: (0.0006, 0.018), &quot;BETA&quot;: (0.0002, 0.012), &quot;GAMMA&quot;: (0.0009, 0.028)}
+    data = {}
+    for ticker, (mu, sigma) in params.items():
+        daily_log_returns = rng.normal(mu, sigma, len(days))
+        data[ticker] = 100 * np.exp(np.cumsum(daily_log_returns))
+    return pd.DataFrame(data, index=days).round(2)
+
+prices = load_prices()
+print(prices.shape, prices.index.min().date(), &quot;to&quot;, prices.index.max().date())
+print(prices.head(3).to_string())</pre><div>Output</div><pre>(261, 3) 2025-01-01 to 2025-12-31
+             ALPHA    BETA   GAMMA
+2025-01-01  100.61   99.70  103.90
+2025-01-02   98.80  100.00  103.44
+2025-01-03  100.21   99.35  107.69</pre>
+  <h3 id="py-project--step-2-returns-cumulative-growth-and-volatility">Step 2: returns, cumulative growth and volatility</h3>
+  <pre>returns = prices.pct_change().dropna()
+summary = pd.DataFrame({
+    &quot;total_return_%&quot;: ((prices.iloc[-1] / prices.iloc[0] - 1) * 100).round(1),
+    &quot;avg_daily_%&quot;:    (returns.mean() * 100).round(3),
+    &quot;annual_vol_%&quot;:   (returns.std() * np.sqrt(252) * 100).round(1),  # 252 trading days
+})
+summary[&quot;return_per_risk&quot;] = (summary[&quot;total_return_%&quot;] / summary[&quot;annual_vol_%&quot;]).round(2)
+print(summary.to_string())</pre><div>Output</div><pre>       total_return_%  avg_daily_%  annual_vol_%  return_per_risk
+ALPHA            -7.4       -0.015          26.9            -0.28
+BETA             12.6        0.053          19.2             0.66
+GAMMA           -21.3       -0.051          45.4            -0.47</pre>
+  <h3 id="py-project--step-3-maximum-drawdown">Step 3: maximum drawdown</h3>
+  <p>Drawdown is the fall from the highest price seen so far; the maximum drawdown is the worst peak-to-trough loss, a key risk measure:</p>
+  <pre>running_peak = prices.cummax()
+drawdown = prices / running_peak - 1
+worst = pd.DataFrame({&quot;max_drawdown_%&quot;: (drawdown.min() * 100).round(1),
+                      &quot;worst_day&quot;: drawdown.idxmin().dt.date})
+print(worst.to_string())</pre><div>Output</div><pre>       max_drawdown_%   worst_day
+ALPHA           -23.3  2025-12-11
+BETA            -15.6  2025-09-05
+GAMMA           -53.5  2025-11-06</pre>
+  <h3 id="py-project--step-4-correlation-for-diversification">Step 4: correlation for diversification</h3>
+  <pre>print(returns.corr().round(2).to_string())</pre><div>Output</div><pre>       ALPHA  BETA  GAMMA
+ALPHA   1.00  0.01  -0.08
+BETA    0.01  1.00   0.04
+GAMMA  -0.08  0.04   1.00</pre>
+  <p>Low correlations between assets mean they do not move together, which reduces portfolio risk. These series were generated independently, so their correlations are near zero; real stocks in one market are usually positively correlated.</p>
+  <h3 id="py-project--step-5-moving-average-crossover-signals">Step 5: moving-average crossover signals</h3>
+  <p>A "golden cross" is when the 20-day moving average crosses above the 50-day; a "death cross" is the opposite. Detect crossings by comparing today's state with yesterday's:</p>
+  <pre>a = prices[&quot;ALPHA&quot;].to_frame(&quot;close&quot;)
+a[&quot;ma20&quot;] = a[&quot;close&quot;].rolling(20).mean()
+a[&quot;ma50&quot;] = a[&quot;close&quot;].rolling(50).mean()
+a = a.dropna()
+above = a[&quot;ma20&quot;] &gt; a[&quot;ma50&quot;]
+crosses = a[above != above.shift()].iloc[1:]  # state changed, skip first row
+crosses = crosses.assign(signal=np.where(above[crosses.index], &quot;golden cross (buy)&quot;, &quot;death cross (sell)&quot;))
+print(crosses[[&quot;close&quot;, &quot;ma20&quot;, &quot;ma50&quot;, &quot;signal&quot;]].round(2).head(6).to_string())
+print(&quot;signals in 2025:&quot;, len(crosses))</pre><div>Output</div><pre>             close    ma20    ma50              signal
+2025-04-30  106.05  108.54  108.80  death cross (sell)
+2025-07-22   95.07   95.76   95.72  golden cross (buy)
+2025-07-24   93.44   95.22   95.46  death cross (sell)
+2025-08-07   93.28   94.68   94.50  golden cross (buy)
+2025-08-12   92.27   94.37   94.39  death cross (sell)
+2025-09-18  100.69   94.03   93.99  golden cross (buy)
+signals in 2025: 9</pre>
+  <h3 id="py-project--step-6-backtest-the-strategy-vs-buy-and-hold">Step 6: backtest the strategy vs buy-and-hold</h3>
+  <pre>position = above.astype(int).shift(1).fillna(0)  # act the day AFTER a signal: no look-ahead bias
+daily_ret = a[&quot;close&quot;].pct_change().fillna(0)
+strategy = (1 + daily_ret * position).cumprod()
+buy_hold = (1 + daily_ret).cumprod()
+print(f&quot;strategy growth:     {strategy.iloc[-1]:.3f}x&quot;)
+print(f&quot;buy and hold growth: {buy_hold.iloc[-1]:.3f}x&quot;)
+print(f&quot;days invested:       {int(position.sum())} of {len(position)}&quot;)</pre><div>Output</div><pre>strategy growth:     0.830x
+buy and hold growth: 0.833x
+days invested:       82 of 212</pre>
+  <p>Reading the result: the crossover strategy ended almost level with buy-and-hold (0.830× vs 0.833×) while invested on only 82 of 212 trading days, so it carried market risk for far less time. Nine signals in one year also show its weakness: in sideways markets the averages cross back and forth (whipsaws), and each round trip would cost fees.</p>
+  <p>The one-day <code>shift</code> is essential: using today's signal on today's return is look-ahead bias, the most common backtesting mistake. A fair comparison would also include trading costs and test on data the rules were not tuned on.</p>
+  <h3 id="py-project--taking-it-to-production">Taking it to production</h3>
+  <table><thead><tr><th>Step</th><th>How</th></tr></thead><tbody><tr><td>Real data</td><td>A market data API or vendor files; handle splits, dividends, holidays and missing days</td></tr><tr><td>Storage</td><td>Partitioned Parquet or a Delta/Iceberg table by date and ticker</td></tr><tr><td>Scheduling</td><td>An Airflow DAG that runs after market close</td></tr><tr><td>Scale</td><td>Thousands of tickers: Spark with grouped pandas UDFs (applyInPandas) per ticker</td></tr><tr><td>Quality</td><td>Checks for missing days, zero or negative prices, extreme jumps</td></tr><tr><td>Serving</td><td>A dashboard of returns, volatility, drawdown and signals</td></tr></tbody></table>
+  <div><strong>Say this in the interview</strong><p>"I built a stock analysis pipeline in Python: load daily prices, compute returns, annualised volatility, maximum drawdown and correlations with pandas and NumPy, detect moving-average crossovers, and backtest the strategy against buy-and-hold while avoiding look-ahead bias with a one-day shift. In production the same logic runs on Parquet or Delta tables, scheduled by Airflow, scaled with Spark per ticker."</p></div>

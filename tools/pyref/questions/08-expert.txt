@@ -1,0 +1,420 @@
+@@ lru-method-leak | lru_cache on a method | Expert | bug | 18 | object-memory | 2
+%code
+from functools import lru_cache
+
+class Report:
+    def __init__(self, rows):
+        self.rows = rows                       # 500 MB
+    @lru_cache(maxsize=None)
+    def total(self, column):
+        return sum(r[column] for r in self.rows)
+%answer The cache belongs to the class and stores `self` as part of the key, so no `Report` is ever freed, including its rows. Use `functools.cached_property` for values without parameters, keep a dict on the object, or cache a function outside the class.
+%solution
+import gc, weakref
+from functools import lru_cache
+
+class Leaks:
+    @lru_cache(maxsize=None)
+    def total(self): return 1
+
+class Fine:
+    def __init__(self): self._totals = {}
+    def total(self, column="x"):
+        if column not in self._totals:
+            self._totals[column] = 1
+        return self._totals[column]
+
+for cls in (Leaks, Fine):
+    obj = cls(); obj.total(); ref = weakref.ref(obj)
+    del obj; gc.collect()
+    print(cls.__name__, "freed:", ref() is None)
+@@ exactly-once-sink | Exactly once into a database | Expert | component | 16 | kafka-consumer | 3
+%ask Write a class `Sink(db)` with `write(partition, offset, rows)`. `db` is a dict with `"data"` (id to row) and `"offsets"` (partition to last stored offset). A batch whose `offset` is not higher than the stored one is skipped. Data and offset must change together: if a row is invalid (no `id`), nothing may change and `ValueError` is raised.
+%input `offset` is the position of the last message of the batch.
+%output `write` returns the number of rows written, 0 for a skipped batch.
+%limits After a restart, a new `Sink` with the same `db` must go on correctly.
+%fn Sink
+%starter
+class Sink:
+    def __init__(self, db):
+        self.db = db
+
+    def write(self, partition, offset, rows):
+        ...
+%setup
+def play(*batches, restart_after=None):
+    db, out = {"data": {}, "offsets": {}}, []
+    sink = Sink(db)
+    for n, b in enumerate(batches):
+        if n == restart_after:
+            sink = Sink(db)
+        try:
+            out.append(sink.write(*b))
+        except ValueError:
+            out.append("error")
+    return out, {k: r["v"] for k, r in db["data"].items()}, db["offsets"]
+A = (0, 4, [{"id": 1, "v": "a"}, {"id": 2, "v": "b"}])
+%tests
+play(A, A)
+play(A, (0, 9, [{"id": 1, "v": "new"}, {"v": "no id"}]))
+%hidden
+play(A, A, (1, 2, [{"id": 3, "v": "c"}]), restart_after=1)
+play((0, 0, [{"id": 1, "v": "a"}]))
+%hint Check the offset first, then check all rows, and only then change something.
+%hint Offset 0 is valid: compare with `None` or with -1.
+%solution
+class Sink:
+    def __init__(self, db):
+        self.db = db
+
+    def write(self, partition, offset, rows):
+        if offset <= self.db["offsets"].get(partition, -1):
+            return 0
+        if any("id" not in r for r in rows):
+            raise ValueError("row without id")
+        self.db["data"].update({r["id"]: r for r in rows})        # in a real database both lines
+        self.db["offsets"][partition] = offset                     # belong to one transaction
+        return len(rows)
+%trap
+class Sink:
+    def __init__(self, db): self.db = db
+    def write(self, p, o, rows):
+        if self.db["offsets"].get(p) and o <= self.db["offsets"][p]: return 0
+        for r in rows:
+            if "id" not in r: raise ValueError
+            self.db["data"][r["id"]] = r
+        self.db["offsets"][p] = o
+        return len(rows)
+%explain Storing the offset in the target, in the same transaction as the data, makes replays harmless without a distributed transaction. At start, the consumer seeks to the stored offset and ignores the offsets in Kafka.
+%time O(rows)
+%space O(1) extra
+@@ scd2-merge-intervals | Repair a broken history | Expert | de | 19 | scd | 3
+%ask A type 2 table for one customer has repeated neighbours with the same city and gaps. Write `repair(versions)` that sorts by `frm`, joins neighbours with the same city, and lets each version end where the next one starts. The last one stays open (`None`). If two versions have the same `frm`, the one that comes later in the input wins.
+%input A list of `(city, frm)`, dates as ISO text.
+%output A list of `(city, frm, to)`.
+%limits One pass after sorting.
+%fn repair
+%starter
+def repair(versions):
+    ...
+%tests
+repair([("Pune", "2026-01-01"), ("Pune", "2026-02-01"), ("Goa", "2026-03-01")])
+repair([("Goa", "2026-03-01"), ("Pune", "2026-01-01")])
+%hidden
+repair([("Pune", "2026-01-01"), ("Goa", "2026-01-01"), ("Pune", "2026-02-01")])
+repair([])
+repair([("A", "2026-01-01"), ("B", "2026-02-01"), ("A", "2026-02-01"), ("A", "2026-03-01")])
+%hint A dict `{frm: city}` solves the repeated start dates.
+%hint Then keep only entries whose city differs from the one before.
+%solution
+def repair(versions):
+    by_start = {frm: city for city, frm in versions}
+    kept = []
+    for frm in sorted(by_start):
+        if not kept or kept[-1][0] != by_start[frm]:
+            kept.append((by_start[frm], frm))
+    ends = [frm for _, frm in kept[1:]] + [None]
+    return [(city, frm, to) for (city, frm), to in zip(kept, ends)]
+%trap
+def repair(versions):
+    v = sorted(versions, key=lambda x: x[1])
+    v = [x for i, x in enumerate(v) if i == 0 or v[i - 1][0] != x[0]]
+    return [(c, f, v[i + 1][1] if i + 1 < len(v) else None) for i, (c, f) in enumerate(v)]
+%explain The order matters: first decide which version wins per start date, then remove neighbours without a change. Deriving `to` from the next row guarantees that there are no gaps and no overlaps. In SQL use `LAG` to find changes and `LEAD` for the end date.
+%time O(n log n)
+%space O(n)
+@@ free-threaded-counter | Counting without a GIL | Expert | explain | 17 | concurrency-basics | 1
+%ask A module counts events with `stats[key] += 1` in 16 threads. It has worked for years. Will it work in a free-threaded build of Python?
+%answer It was never correct: `+=` is read, add, write, and a thread switch in between can lose an update. With the GIL this happens rarely; without it, threads really run at the same time, and lost updates become frequent. Use a lock, or let each thread count in its own `Counter` and add them at the end.
+@@ rate-limiter-bucket | Token bucket | Expert | component | 14 | rate-limit-retry | 3
+%ask Write a class `Bucket(rate, capacity, now)`. `allow(n=1)` returns `True` and takes `n` tokens if enough are there, otherwise it returns `False` and takes nothing. The bucket starts full, gets `rate` tokens per second, and never holds more than `capacity`.
+%input `now()` returns seconds and never goes back.
+%output `True` or `False`.
+%limits No threads and no timer.
+%fn Bucket
+%starter
+class Bucket:
+    def __init__(self, rate, capacity, now):
+        ...
+%setup
+def play(rate, capacity, *calls):
+    clock = [0]
+    b, out = Bucket(rate, capacity, lambda: clock[0]), []
+    for t, n in calls:
+        clock[0] = t
+        out.append(b.allow(n))
+    return out
+%tests
+play(1, 2, (0, 1), (0, 1), (0, 1), (1, 1), (1, 1))
+play(2, 10, (0, 10), (4, 8), (4, 1))
+%hidden
+play(1, 5, (100, 5), (100, 1))
+play(0.5, 1, (0, 1), (1, 1), (2, 1))
+play(1, 5, (0, 6), (0, 5))
+%hint Calculate the tokens only when `allow` is called: time since the last call x rate.
+%solution
+class Bucket:
+    def __init__(self, rate, capacity, now):
+        self.rate, self.capacity, self.now = rate, capacity, now
+        self.tokens, self.last = capacity, now()
+
+    def allow(self, n=1):
+        t = self.now()
+        self.tokens = min(self.capacity, self.tokens + (t - self.last) * self.rate)
+        self.last = t
+        if n > self.tokens:
+            return False
+        self.tokens -= n
+        return True
+%trap
+class Bucket:
+    def __init__(self, rate, capacity, now):
+        self.rate, self.cap, self.now, self.tokens, self.last = rate, capacity, now, capacity, now()
+    def allow(self, n=1):
+        t = self.now()
+        self.tokens += (t - self.last) * self.rate; self.last = t
+        if n > self.tokens: return False
+        self.tokens -= n
+        return True
+%explain The capacity allows short bursts, and the rate limits the average. Several processes need a shared bucket, for example in Redis with a small script that does the same steps as one unit.
+%time O(1)
+%space O(1)
+@@ external-sort | Sort a file larger than memory | Expert | component | 22 | sort-search | 3
+%ask Write `external_sort(lines, limit, folder)` that yields all lines in sorted order, but keeps at most `limit` lines in memory while reading. Sorted parts are written to files in `folder`.
+%input An iterable of lines that end with `\n`, a limit of at least 1, and a `Path`.
+%output The lines, one at a time.
+%limits Use one file per part, and `heapq.merge` at the end. Close all files.
+%fn external_sort
+%starter
+import heapq
+from pathlib import Path
+
+def external_sort(lines, limit, folder):
+    ...
+%setup
+import tempfile
+def play(text, limit):
+    folder = Path(tempfile.mkdtemp())
+    out = [line.strip() for line in external_sort((c + "\n" for c in text), limit, folder)]
+    return "".join(out), len(list(folder.iterdir()))
+%tests
+play("dbace", 2)
+play("", 3)
+%hidden
+play("zyxwvutsrqponm", 4)
+play("aab", 10)
+%hint `itertools.batched(lines, limit)` gives the parts.
+%hint An open text file is an iterable of lines, so `heapq.merge(*files)` works directly.
+%solution
+import heapq
+from itertools import batched
+from pathlib import Path
+
+def external_sort(lines, limit, folder):
+    parts = []
+    for n, batch in enumerate(batched(lines, limit)):
+        path = folder / f"part-{n:05d}.txt"
+        with path.open("w", encoding="utf-8", newline="\n") as f:
+            f.writelines(sorted(batch))
+        parts.append(path)
+    files = [p.open(encoding="utf-8") for p in parts]
+    try:
+        yield from heapq.merge(*files)
+    finally:
+        for f in files:
+            f.close()
+%trap
+def external_sort(lines, limit, folder):
+    yield from sorted(lines)
+%explain Databases and Spark sort in the same way when memory is full ("spill"). With thousands of parts, merge in several rounds, because the number of open files is limited.
+%time O(n log n)
+%space O(limit + number of parts)
+@@ plan-memory-join | Join two files that do not fit | Expert | design | 18 | large-data | 3
+%ask You must join two unsorted files of 60 GB each on one machine with 16 GB of memory, without an engine such as DuckDB. Which two algorithms are possible?
+%answer (1) Partitioned hash join: write both files into, say, 32 parts by `hash(key) % 32`. Equal keys are now in parts with the same number. Join part by part, each needs about 2 GB. (2) Sort-merge join: sort both files externally, then walk through both at once. The first is usually faster; a very frequent key breaks it, because its part does not fit. In practice use DuckDB or Spark, which do exactly this.
+@@ decorator-generator-trap | Timing a generator | Expert | bug | 6 | decorators | 2
+%code
+@timed                              # logs the duration of the call
+def read_rows(path):
+    with open(path) as f:
+        yield from f
+# log: read_rows took 0.0000 s, although the file has 20 GB
+%answer Calling a generator function only creates the generator; the work happens later. Write a wrapper that is itself a generator and measures until the last item, or time the code that consumes it.
+%solution
+import functools, time
+
+def timed_generator(func):
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        start, count = time.perf_counter(), 0
+        try:
+            for item in func(*args, **kwargs):
+                count += 1
+                yield item
+        finally:
+            print(func.__name__, count, "rows,", "over 0.02 s:", time.perf_counter() - start > 0.02)
+    return wrapper
+
+@timed_generator
+def read_rows():
+    for n in range(3):
+        time.sleep(0.01)
+        yield n
+
+print(sum(read_rows()))
+@@ spark-shuffle-read | Read the plan | Expert | explain | 12 | joins-windows | 3
+%ask A plan shows `Exchange hashpartitioning(cust_id, 200)` twice, then `SortMergeJoin`, then `Exchange hashpartitioning(cust_id, region, 200)` and `HashAggregate`. How many shuffles are there, and which one could you remove?
+%answer Three: both sides of the join and the aggregation. If the smaller side fits in memory, a broadcast removes the two join shuffles. After a join on `cust_id` the data is already partitioned by `cust_id`, which is also enough to group by `cust_id, region`; Spark normally reuses this, so check why it does not, for example different partition numbers or an explicit `repartition`.
+@@ multi-part-watermark | Watermark over several partitions | Expert | component | 16 | spark-flink | 2
+%ask Write a class `Watermark(partitions, lateness)`. `advance(partition, t)` stores the highest event time of a partition and returns the watermark: the minimum over all partitions minus `lateness`. As long as one partition has sent nothing, return `None`. The watermark must never go back.
+%input Partition numbers from a given list, integer times.
+%output An integer or `None`.
+%limits A partition can be marked as idle with `idle(partition)`. It then does not count until it sends an event again.
+%fn Watermark
+%starter
+class Watermark:
+    def __init__(self, partitions, lateness):
+        ...
+%setup
+def play(partitions, lateness, *steps):
+    w, out = Watermark(partitions, lateness), []
+    for s in steps:
+        out.append(w.advance(*s) if isinstance(s, tuple) else w.idle(s))
+    return out
+%tests
+play([0, 1], 5, (0, 100), (1, 50), (1, 120))
+play([0, 1], 0, (0, 100), 1, (0, 110))
+%hidden
+play([0, 1], 0, (0, 100), 1, (0, 110), (1, 20), (1, 130))
+play([0], 5, (0, 10), (0, 7))
+%hint Keep the highest time per partition and a set of idle partitions.
+%hint Store the last watermark and return `max(old, new)`.
+%solution
+class Watermark:
+    def __init__(self, partitions, lateness):
+        self.highest = dict.fromkeys(partitions)
+        self.lateness, self.sleeping, self.current = lateness, set(), None
+
+    def idle(self, partition):
+        self.sleeping.add(partition)
+
+    def advance(self, partition, t):
+        self.sleeping.discard(partition)
+        old = self.highest[partition]
+        self.highest[partition] = t if old is None else max(old, t)
+        active = [h for p, h in self.highest.items() if p not in self.sleeping]
+        if None not in active:
+            new = min(active) - self.lateness
+            self.current = new if self.current is None else max(self.current, new)
+        return self.current
+%trap
+class Watermark:
+    def __init__(self, partitions, lateness):
+        self.h, self.l = dict.fromkeys(partitions), lateness
+    def idle(self, p): self.h.pop(p)
+    def advance(self, p, t):
+        self.h[p] = max(self.h.get(p) or t, t)
+        return None if None in self.h.values() else min(self.h.values()) - self.l
+%explain One quiet partition holds back all windows, which is why Flink has `withIdleness`. A watermark that goes back would reopen windows whose results were already sent.
+%time O(partitions) per event
+%space O(partitions)
+@@ window-frame-default | The surprising running total | Expert | explain | 12 | joins-windows | 3
+%ask `sum("amt").over(Window.partitionBy("cust").orderBy("day"))` gives the same total for two rows of the same day. Why, and how do you get a true running total?
+%answer With `orderBy`, the default frame is `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`, and `RANGE` includes all rows with the same order value. Use `.rowsBetween(Window.unboundedPreceding, Window.currentRow)` and add a second sort column, so that the order is fixed. SQL databases use the same default.
+@@ polars-null-logic | Nulls in a filter | Intermediate | predict | 11 | polars-basics | 3
+%packages polars
+%code
+import polars as pl
+df = pl.DataFrame({"city": ["Pune", None, "Goa"], "amt": [1, None, 3]})
+print(df.filter(pl.col("city") != "Pune").height)
+print(df.filter(pl.col("city").ne_missing("Pune")).height)
+print(df["amt"].mean(), df["amt"].null_count())
+%explain Like in SQL, a comparison with null gives null, and `filter` keeps only rows that are true. `ne_missing` treats null as a normal value. Aggregations skip nulls. pandas behaves differently: there, `NaN != "Pune"` is true.
+@@ pandas-memory-category | Shrink a DataFrame | Easy | optimise | 10 | performance | 2
+%packages pandas
+%code
+df = pd.read_csv("sales.csv")           # 12 columns, 3 are needed; "country" has 5 different values
+%answer Read only what you need and name the types: `usecols`, `dtype={"country": "category", "qty": "int32"}`, `parse_dates`. Categories store each text once and a small number per row. Save the result as Parquet, which keeps the types.
+%solution
+import io
+import pandas as pd
+csv = "country,qty,note\n" + "IN,1,long text\n" * 10_000
+plain = pd.read_csv(io.StringIO(csv))
+slim = pd.read_csv(io.StringIO(csv), usecols=["country", "qty"], dtype={"country": "category", "qty": "int32"})
+print("at least 5x smaller:", plain.memory_usage(deep=True).sum() > 5 * slim.memory_usage(deep=True).sum())
+@@ athena-cost | An expensive Athena query | Intermediate | optimise | 15 | glue-emr-athena | 3
+%code
+SQL = "SELECT * FROM events_csv WHERE date_format(event_time, '%Y-%m-%d') = '2026-12-01'"
+# scans 4 TB each time
+%answer Athena bills by the data that is read. Store Parquet partitioned by day, name only the columns you need, and filter on the partition column itself (`WHERE dt = '2026-12-01'`): a function on a column prevents partition pruning. Set a limit per query in the workgroup.
+@@ s3-conditional-write | Two writers, one object | Advanced | explain | 15 | s3-objects | 2
+%ask Two jobs may write `state.json` at the same time. How do you stop one from overwriting the other without a database?
+%answer With conditional writes. `put_object(..., IfNoneMatch="*")` succeeds only if the object does not exist. `IfMatch=etag` succeeds only if it is still the version you have read. The loser gets an error (412), reads again and decides. For more than a small state file use DynamoDB or a table format.
+@@ graphql-or-rest-page | Choose the page size | Easy | explain | 14 | pagination | 2
+%ask An API allows 100 requests per minute and 1 to 500 items per page. You need 200,000 items. How many requests and minutes does it take with 50 and with 500 items per page?
+%answer With 50 items: 4,000 requests, at least 40 minutes. With 500 items: 400 requests, at least 4 minutes. Use the largest page the API handles reliably, and filter by change date, so that you do not need all items each day.
+@@ httpx-async-client | One client per request | Intermediate | optimise | 14 | requests-httpx | 2
+%code
+def fetch(url):
+    with httpx.Client() as client:          # new connection and new TLS handshake for each call
+        return client.get(url).json()
+%answer Create one client and use it for all calls: it keeps connections open, and each following request saves several round trips. The same holds for `requests.Session` and for boto3 clients. Close it at the end of the job.
+@@ embedding-upsert | Keep the vector index fresh | Advanced | design | 23 | embeddings-vector | 3
+%ask 2 million documents are embedded; 10,000 change each day. How do you keep the index correct and cheap?
+%answer Treat it like an incremental load. Split each document, calculate a hash per piece, and embed only pieces with a new hash. Write with a fixed id (document id, piece number, model version). Delete pieces that no longer exist, or old text will still be found. If you change the model, build a second index and switch over when it is complete.
+@@ tool-loop-limit | Stop an agent in time | Intermediate | component | 23 | tools-agents-mcp | 2
+%ask Write `run_agent(model, tools, question, max_steps)`. `model(history)` returns `{"tool": name, "args": {...}}` or `{"text": answer}`. Run the tool, add `(name, result)` to the history, and go on. An unknown tool or a tool error becomes a result such as `"error: ..."`, so that the model can react.
+%input Functions and a dict of tools. The history starts with `[("user", question)]`.
+%output The answer, or `"STOPPED"` after `max_steps` calls of the model.
+%limits Errors of tools must not stop the loop.
+%fn run_agent
+%starter
+def run_agent(model, tools, question, max_steps=5):
+    ...
+%setup
+def rows(table):
+    if table != "orders":
+        raise ValueError("no such table")
+    return 42
+def play(*answers, max_steps=5):
+    seen, left = [], list(answers)
+    def model(history):
+        seen[:] = history
+        return left.pop(0) if left else {"tool": "rows", "args": {"table": "orders"}}
+    return run_agent(model, {"rows": rows}, "How many?", max_steps), seen
+%tests
+play({"tool": "rows", "args": {"table": "orders"}}, {"text": "42 rows"})
+play(max_steps=2)[0]
+%hidden
+play({"tool": "drop", "args": {}}, {"text": "sorry"})
+play({"tool": "rows", "args": {"table": "x"}}, {"text": "no table"})
+%hint Loop with `for _ in range(max_steps)`.
+%hint For both error cases use the text of the exception: `f"error: {e}"`, and `f"error: unknown tool {name}"`.
+%solution
+def run_agent(model, tools, question, max_steps=5):
+    history = [("user", question)]
+    for _ in range(max_steps):
+        reply = model(history)
+        if "text" in reply:
+            return reply["text"]
+        name = reply["tool"]
+        if name not in tools:
+            result = f"error: unknown tool {name}"
+        else:
+            try:
+                result = tools[name](**reply["args"])
+            except Exception as e:
+                result = f"error: {e}"
+        history.append((name, result))
+    return "STOPPED"
+%trap
+def run_agent(model, tools, question, max_steps=5):
+    h = [("user", question)]
+    for _ in range(max_steps):
+        r = model(h)
+        if "text" in r: return r["text"]
+        h.append((r["tool"], tools[r["tool"]](**r["args"])))
+    return "STOPPED"
+%explain The limit of steps is also a limit of cost. The dict of tools is an allowlist: the model can only use what is in it. Tools that change something need an approval as well.
+%time O(steps)
+%space O(steps)

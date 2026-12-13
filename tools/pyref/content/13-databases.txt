@@ -1,0 +1,344 @@
+#section databases | Python Database Connectivity | packages
+#intro Connect, read in batches, write safely and load incrementally, with the same pattern for every database.
+#env SQLAlchemy 2.1, psycopg 3.3, PyMongo 4.10, redis-py 8.2. SQLite examples run as shown; server examples are labelled.
+#revise
+- Values go into parameters, never into the SQL text. Table names come from your own allowed list.
+- One transaction per unit of work: commit at the end, roll back on any error.
+- Placeholders differ: `?` (SQLite, DuckDB), `%s` (psycopg, MySQL), `:name` (SQLAlchemy, Oracle).
+- Read large tables with a server-side cursor and `fetchmany`.
+- Bulk load: PostgreSQL `COPY`, Redshift `COPY` from S3, MongoDB `bulk_write`.
+- Store the watermark in the same transaction as the data.
+- Credentials come from a secrets manager or the environment.
+#link Incremental Load Reference.html | Incremental Load guide
+#link MongoDB Reference.html | MongoDB guide
+#link AWS Redshift Reference.html | Amazon Redshift guide
+@@ dbapi | DB-API, transactions and parameters | Easy
+%what Most Python drivers follow the DB-API: `connect`, `cursor`, `execute`, `fetch*`, `commit`, `rollback`. Learn it once with SQLite, then change the driver.
+%why The pattern is the same for PostgreSQL, MySQL, Oracle and Redshift. Parameters stop SQL injection.
+%code run
+import sqlite3
+from contextlib import closing
+
+with closing(sqlite3.connect("bank.db")) as conn:
+    conn.execute("CREATE TABLE txn (id TEXT PRIMARY KEY, cust TEXT, amount INTEGER CHECK (amount > 0))")
+
+    rows = [("T1", "C1", 100), ("T2", "C2", 50)]
+    with conn:                                                         # commits, or rolls back on an error
+        conn.executemany("INSERT INTO txn VALUES (?, ?, ?)", rows)
+
+    try:
+        with conn:
+            conn.execute("INSERT INTO txn VALUES (?, ?, ?)", ("T3", "C1", 70))
+            conn.execute("INSERT INTO txn VALUES (?, ?, ?)", ("T4", "C1", -5))    # breaks the rule
+    except sqlite3.IntegrityError as e:
+        print("rolled back:", e)
+    print(conn.execute("SELECT count(*) FROM txn").fetchone()[0], "rows")
+
+    attack = "C1' OR '1'='1"
+    print(len(conn.execute(f"SELECT * FROM txn WHERE cust = '{attack}'").fetchall()), "rows leaked by string building")
+    print(len(conn.execute("SELECT * FROM txn WHERE cust = ?", (attack,)).fetchall()), "rows with a parameter")
+%bad
+- f-strings or `%` formatting to put values into SQL.
+- Forgetting `commit`: the rows vanish when the connection closes.
+- One commit per row: thousands of slow disk writes. Commit per batch.
+%q
+- Can a table name be a parameter? || No. Check it against an allowed list, or quote it with the driver's tool, such as `psycopg.sql.Identifier`.
+%doc
+PEP 249 (DB-API 2.0) | https://peps.python.org/pep-0249/
+sqlite3 | https://docs.python.org/3/library/sqlite3.html
+@@ read-batches | Read millions of rows in batches | Intermediate
+%what A normal cursor may load the whole result into memory. A server-side cursor keeps it on the server, and you fetch one batch at a time.
+%why Extracting 50 million rows with a few hundred megabytes of memory.
+%code run
+import sqlite3
+from contextlib import closing
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+def fetch_batches(conn, query, params=(), size=10_000):
+    with closing(conn.cursor()) as cur:
+        cur.execute(query, params)
+        names = [d[0] for d in cur.description]
+        while rows := cur.fetchmany(size):
+            yield names, rows
+
+with closing(sqlite3.connect(":memory:")) as conn:
+    conn.execute("CREATE TABLE txn (id INTEGER PRIMARY KEY, amount REAL)")
+    conn.executemany("INSERT INTO txn VALUES (?, ?)", ((i, i * 1.5) for i in range(25_000)))
+
+    schema = pa.schema([("id", pa.int64()), ("amount", pa.float64())])
+    with pq.ParquetWriter("txn.parquet", schema) as writer:
+        for names, rows in fetch_batches(conn, "SELECT id, amount FROM txn WHERE id >= ? ORDER BY id", (0,)):
+            columns = dict(zip(names, zip(*rows)))
+            writer.write_table(pa.table(columns, schema=schema))
+            print("wrote", len(rows))
+print(pq.read_metadata("txn.parquet").num_rows, "rows in the file")
+%more
+In psycopg a **named** cursor is a server-side cursor. It lives inside a transaction, so keep that connection open until the last batch.
+%morecode local needs a PostgreSQL server
+import os
+import psycopg
+
+with psycopg.connect(os.environ["PG_DSN"]) as conn:
+    with conn.cursor(name="txn_export") as cur:              # the name makes it server-side
+        cur.itersize = 10_000
+        cur.execute("SELECT id, amount FROM txn WHERE created_at >= %s", ("2026-12-01",))
+        for row in cur:                                      # fetched in groups of itersize
+            ...
+%bad
+- `fetchall()` on a large table.
+- `OFFSET 1000000` to page: the server reads and throws away a million rows. Continue from the last key: `WHERE id > ? ORDER BY id LIMIT ?`.
+- A long extract on a busy primary database. Use a replica.
+%q
+- How do you read one table in parallel? || Split a numeric or date key into ranges and give each worker one range.
+%doc
+psycopg: server-side cursors | https://www.psycopg.org/psycopg3/docs/advanced/cursors.html#server-side-cursors
+@@ postgres-mysql | PostgreSQL and MySQL: bulk load and upsert | Intermediate
+%what `COPY` streams rows into PostgreSQL much faster than inserts. `ON CONFLICT` (PostgreSQL, SQLite) and `ON DUPLICATE KEY UPDATE` (MySQL) insert or update.
+%why Load into a staging table, then upsert into the target in one transaction. A rerun gives the same result.
+%code run
+import sqlite3                                   # SQLite shares PostgreSQL's ON CONFLICT syntax
+from contextlib import closing
+
+UPSERT = """
+INSERT INTO customer (id, city, updated_at) VALUES (:id, :city, :updated_at)
+ON CONFLICT (id) DO UPDATE SET city = excluded.city, updated_at = excluded.updated_at
+WHERE excluded.updated_at > customer.updated_at          -- an older record never wins
+"""
+with closing(sqlite3.connect(":memory:")) as conn:
+    conn.execute("CREATE TABLE customer (id TEXT PRIMARY KEY, city TEXT, updated_at TEXT)")
+    batch = [{"id": "C1", "city": "Pune", "updated_at": "2026-12-01"}, {"id": "C2", "city": "Goa", "updated_at": "2026-12-01"}]
+    late = [{"id": "C1", "city": "Delhi", "updated_at": "2026-12-03"}, {"id": "C2", "city": "Old", "updated_at": "2026-11-01"}]
+    for rows in (batch, late, late):                     # the repeated batch changes nothing
+        with conn:
+            conn.executemany(UPSERT, rows)
+    print(conn.execute("SELECT * FROM customer ORDER BY id").fetchall())
+%more
+The same load on PostgreSQL, with `COPY` into a temporary table and one transaction, and on MySQL.
+%morecode local needs PostgreSQL and MySQL servers
+import os
+import psycopg
+import mysql.connector                                   # pip install mysql-connector-python
+
+def load_postgres(rows):
+    with psycopg.connect(os.environ["PG_DSN"]) as conn, conn.cursor() as cur:      # commits at the end of the block
+        cur.execute("CREATE TEMP TABLE stage (LIKE customer) ON COMMIT DROP")
+        with cur.copy("COPY stage (id, city, updated_at) FROM STDIN") as copy:
+            for r in rows:
+                copy.write_row((r["id"], r["city"], r["updated_at"]))
+        cur.execute("""INSERT INTO customer SELECT * FROM stage
+                       ON CONFLICT (id) DO UPDATE SET city = EXCLUDED.city, updated_at = EXCLUDED.updated_at
+                       WHERE EXCLUDED.updated_at > customer.updated_at""")
+        return cur.rowcount
+
+def load_mysql(rows):
+    conn = mysql.connector.connect(host=os.environ["MYSQL_HOST"], user=os.environ["MYSQL_USER"], password=os.environ["MYSQL_PASSWORD"], database="bank")
+    try:
+        with conn.cursor() as cur:
+            cur.executemany("""INSERT INTO customer (id, city) VALUES (%s, %s) AS new
+                               ON DUPLICATE KEY UPDATE city = new.city""", [(r["id"], r["city"]) for r in rows])
+        conn.commit()
+    except mysql.connector.Error:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+%bad
+- Two rows with the same key in one PostgreSQL upsert statement: an error. Deduplicate the stage first.
+- Updating without a time check: a late, older file overwrites new data.
+%q
+- Why a staging table? || The load is fast, the checks run in SQL, and the target changes in one short transaction.
+%doc
+psycopg: COPY | https://www.psycopg.org/psycopg3/docs/basic/copy.html
+MySQL Connector/Python | https://dev.mysql.com/doc/connector-python/en/
+@@ sqlalchemy | SQLAlchemy: engine, pool and DataFrames | Intermediate
+%what One API for many databases. The engine owns a connection pool; `engine.begin()` gives a connection inside a transaction.
+%why Opening a connection is slow and databases limit how many you may have. A pool reuses them. pandas uses the same engine.
+%code run
+import pandas as pd
+from sqlalchemy import URL, create_engine, text
+
+engine = create_engine("sqlite:///shop.db")
+df = pd.DataFrame({"id": [1, 2, 3], "city": ["Pune", "Goa", "Pune"], "amount": [10.0, 20.0, 5.0]})
+
+with engine.begin() as conn:                                              # commit or roll back
+    df.to_sql("sales", conn, if_exists="replace", index=False, chunksize=10_000)
+    updated = conn.execute(text("UPDATE sales SET amount = amount + :extra WHERE city = :city"), {"extra": 1, "city": "Pune"})
+    print(updated.rowcount, "updated")
+
+with engine.connect() as conn:
+    print(pd.read_sql(text("SELECT city, SUM(amount) AS total FROM sales GROUP BY city ORDER BY city"), conn).to_dict("records"))
+    parts = pd.read_sql(text("SELECT * FROM sales WHERE amount > :low"), conn, params={"low": 5}, chunksize=2)
+    print([len(p) for p in parts])
+
+url = URL.create("postgresql+psycopg", username="etl", password="p@ss/word", host="db", database="bank")   # escapes the password
+print(url)                                                                 # the password is hidden in logs
+engine.dispose()
+%more
+Typical pool settings for a server database. Size the pool for the database, not for the number of threads.
+%morecode local needs a database server
+import os
+from sqlalchemy import create_engine
+
+engine = create_engine(
+    os.environ["WAREHOUSE_URL"],
+    pool_size=5,             # connections kept open
+    max_overflow=5,          # extra ones at peak times
+    pool_pre_ping=True,      # replace dead connections before use
+    pool_recycle=1800,       # renew after 30 minutes, before a firewall cuts them
+    pool_timeout=30,         # seconds to wait for a free connection
+)
+%bad
+- Creating an engine for each query. Create one per process.
+- `to_sql` for millions of rows into a warehouse. Write Parquet to S3 and use `COPY`.
+- Sharing an engine across `fork`. Create it in each worker process.
+%q
+- What does `pool_pre_ping` do? || It tests a connection before giving it out, so a restarted database does not cause an error in your query.
+%doc
+SQLAlchemy engines | https://docs.sqlalchemy.org/en/21/core/engines.html
+Connection pooling | https://docs.sqlalchemy.org/en/21/core/pooling.html
+@@ incremental | Incremental load with a watermark | Advanced
+%what Remember the highest `updated_at` already loaded, read only newer rows, upsert them, and save the new watermark in the same transaction.
+%why Full reloads stop being possible at some size. The order of the steps decides whether data is lost or repeated.
+%code run
+import sqlite3
+from contextlib import closing
+
+def setup(conn):
+    conn.executescript("""
+        CREATE TABLE source (id INTEGER PRIMARY KEY, amount INTEGER, updated_at TEXT);
+        CREATE TABLE target (id INTEGER PRIMARY KEY, amount INTEGER, updated_at TEXT);
+        CREATE TABLE watermark (table_name TEXT PRIMARY KEY, value TEXT);
+        INSERT INTO source VALUES (1, 100, '2026-12-01 10:00'), (2, 50, '2026-12-01 11:00');
+    """)
+
+def load(conn, overlap="-5 minutes", fail=False):
+    low = conn.execute("SELECT datetime(value, ?) FROM watermark WHERE table_name = 'source'", (overlap,)).fetchone()
+    low = low[0] if low else "1900-01-01"
+    high = conn.execute("SELECT max(updated_at) FROM source").fetchone()[0]           # fixed upper limit for this run
+    rows = conn.execute("SELECT id, amount, updated_at FROM source WHERE updated_at > ? AND updated_at <= ?", (low, high)).fetchall()
+    with conn:                                                                        # data and watermark together
+        conn.executemany("""INSERT INTO target VALUES (?, ?, ?)
+                            ON CONFLICT (id) DO UPDATE SET amount = excluded.amount, updated_at = excluded.updated_at
+                            WHERE excluded.updated_at >= target.updated_at""", rows)
+        if fail:
+            raise RuntimeError("crash before commit")
+        conn.execute("INSERT OR REPLACE INTO watermark VALUES ('source', ?)", (high,))
+    return len(rows)
+
+with closing(sqlite3.connect(":memory:")) as conn:
+    setup(conn)
+    print("first run:", load(conn))
+    conn.execute("UPDATE source SET amount = 75, updated_at = '2026-12-02 09:00' WHERE id = 2")
+    conn.execute("INSERT INTO source VALUES (3, 30, '2026-12-02 09:30')")
+    conn.commit()
+    try:
+        load(conn, fail=True)
+    except RuntimeError as e:
+        print(e, "| watermark still", conn.execute("SELECT value FROM watermark").fetchone()[0])
+    print("second run:", load(conn), conn.execute("SELECT id, amount FROM target").fetchall())
+    print("third run:", load(conn), "row read again by the overlap, no duplicates")
+%bad
+- Using the job's clock as the watermark. Clocks differ, and open transactions commit later. Use the source's own maximum and a small overlap.
+- Saving the watermark before the data is committed: a crash then loses rows for ever.
+- Expecting to see deletes. A watermark cannot; you need CDC, soft deletes or a regular key comparison.
+%q
+- Why read again the last few minutes? || Rows with an earlier timestamp may be committed late. The upsert makes the repetition harmless.
+%doc
+SQLite UPSERT | https://www.sqlite.org/lang_upsert.html
+@@ mongo-redis | MongoDB and Redis | Intermediate
+%what PyMongo works with documents as dicts; `bulk_write` sends many operations at once. Redis is a fast key-value store for caches, locks and counters.
+%why MongoDB is a frequent source and serving store. Redis holds small lookups and "already processed" marks.
+%code run
+import mongomock                                    # in-memory stand-in; production: pymongo.MongoClient(uri)
+from pymongo import UpdateOne
+import fakeredis                                    # in-memory stand-in; production: redis.Redis(...)
+
+customers = mongomock.MongoClient()["bank"]["customers"]
+
+def upsert_many(coll, rows, size=1000):
+    matched = inserted = 0
+    for i in range(0, len(rows), size):
+        ops = [UpdateOne({"_id": r["id"]}, {"$set": {"city": r["city"]}, "$setOnInsert": {"created": r["day"]}}, upsert=True) for r in rows[i:i + size]]
+        result = coll.bulk_write(ops, ordered=False)          # go on after a failed document
+        matched += result.matched_count
+        inserted += result.upserted_count
+    return {"matched": matched, "inserted": inserted}
+
+print(upsert_many(customers, [{"id": 1, "city": "Pune", "day": "2026-12-01"}, {"id": 2, "city": "Goa", "day": "2026-12-01"}]))
+print(upsert_many(customers, [{"id": 1, "city": "Delhi", "day": "2026-12-05"}]), customers.find_one({"_id": 1}))
+print([d["_id"] for d in customers.find({"city": {"$in": ["Goa", "Delhi"]}}, {"_id": 1}).sort("_id", 1).batch_size(500)])
+
+r = fakeredis.FakeRedis(decode_responses=True)
+def first_time(event_id, hours=24):
+    return bool(r.set(f"seen:{event_id}", 1, nx=True, ex=hours * 3600))        # set only if missing, with expiry
+print([first_time(e) for e in ["E1", "E2", "E1"]])
+%bad
+- Many single `update_one` calls: one network trip each.
+- Upserting on a field without a unique index: two workers can insert the same key twice.
+- Reading a string from the web straight into a filter. A dict such as `{"$gt": ""}` changes the query; check the type.
+%q
+- What does `ordered=False` change? || The server continues after an error and may run operations in parallel. You get all errors at the end.
+%doc
+PyMongo bulk writes | https://www.mongodb.com/docs/languages/python/pymongo-driver/current/crud/bulk-write/
+redis-py | https://redis.readthedocs.io/en/stable/
+@@ redshift-secrets | Redshift, retries and credentials | Advanced
+%what Load Redshift with `COPY` from S3, not with inserts. Retry lost connections around the whole transaction. Fetch passwords at run time.
+%why Row-by-row inserts into a columnar warehouse are extremely slow, and leaked passwords in code are a common security incident.
+%code run
+import sqlite3, time
+
+class Transient(Exception): ...
+
+def in_transaction(connect, work, attempts=3, is_transient=lambda e: isinstance(e, Transient), sleep=time.sleep):
+    """Run work(conn) in one transaction. On a lost connection: new connection, whole transaction again."""
+    for attempt in range(1, attempts + 1):
+        conn = connect()
+        try:
+            result = work(conn)
+            conn.commit()
+            return result
+        except Exception as e:
+            conn.rollback()
+            if attempt == attempts or not is_transient(e):
+                raise
+            print(f"attempt {attempt}: {e}, reconnecting")
+            sleep(0)                                # production: exponential backoff with jitter
+        finally:
+            conn.close()
+
+failures = iter([True, False])
+def work(conn):
+    if next(failures):
+        raise Transient("connection reset")
+    return conn.execute("SELECT 42").fetchone()[0]
+print(in_transaction(lambda: sqlite3.connect(":memory:"), work))
+%more
+Redshift: `redshift_connector` with IAM login needs no password. The delete and insert in one transaction make the load repeatable.
+%morecode local needs a Redshift workgroup, an S3 bucket and IAM permissions
+import redshift_connector                            # pip install redshift_connector
+
+def merge_day(day: str) -> None:
+    conn = redshift_connector.connect(
+        iam=True, host="etl-wg.123456789012.ap-south-1.redshift-serverless.amazonaws.com", database="dw",
+        is_serverless=True, serverless_work_group="etl-wg")
+    try:
+        with conn.cursor() as cur:
+            cur.execute("CREATE TEMP TABLE stage (LIKE fact_txn)")
+            cur.execute(f"""COPY stage FROM 's3://lake/silver/txn/dt={day}/'
+                            IAM_ROLE 'arn:aws:iam::123456789012:role/redshift-copy' FORMAT AS PARQUET""")
+            cur.execute("DELETE FROM fact_txn USING stage WHERE fact_txn.txn_id = stage.txn_id")
+            cur.execute("INSERT INTO fact_txn SELECT * FROM stage")
+        conn.commit()
+    finally:
+        conn.close()
+%bad
+- Passwords in code, in notebooks or in Git history. Rotate any password that was ever committed.
+- `day` above comes from the scheduler as a validated date, never from user text, because `COPY` paths cannot be parameters.
+- Retrying only the failed statement: the earlier part of the transaction is gone.
+%tip Use a separate database user per job, with only the rights it needs.
+%q
+- How should a job get its password? || From a secrets manager through its own role, at start-up, kept in memory only.
+%doc
+Redshift COPY | https://docs.aws.amazon.com/redshift/latest/dg/r_COPY.html
+Redshift Python connector | https://docs.aws.amazon.com/redshift/latest/mgmt/python-redshift-driver.html

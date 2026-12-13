@@ -1,0 +1,610 @@
+#section de-patterns | Data Engineering Python Patterns | packages
+#intro Working patterns for loads, quality, history, recovery and orchestration, with banking, insurance and retail data.
+#env Python 3.14, standard library (SQLite as the target), pandas 3, PyArrow. All examples ran as shown.
+#revise
+- Full load: simple, safe for small tables. Incremental: needs a watermark, a key and a plan for late data.
+- Move the watermark only after the write has succeeded, in the same transaction when possible.
+- Idempotent means: run it twice, get the same result. Upsert by key, or replace a whole partition.
+- SCD1 overwrites, SCD2 closes the old row and adds a new one.
+- CDC: order by the log position, keep the last change per key, handle deletes.
+- Bad rows go to quarantine with a reason. The load stops only above a threshold.
+- Reconcile counts and sums after each load, and store the result.
+#link python/pyspark/ | PySpark essentials (MERGE and SCD2 at scale)
+#link Delta Lake Reference.html | Delta Lake guide
+#link Data Modelling Reference.html | Data modelling guide
+#link Apache Airflow Reference.html | Apache Airflow guide
+@@ full-incremental | Full load, incremental load and watermarks | Intermediate
+%what A full load replaces the target. An incremental load reads only what changed since the last watermark, the highest change time or id already loaded.
+%why Reading 5,000 changed rows instead of 50 million saves time, money and load on the source.
+%code run
+import sqlite3
+
+con = sqlite3.connect(":memory:", autocommit=True)
+con.executescript("""
+CREATE TABLE src_policy(policy_id TEXT PRIMARY KEY, premium INT, updated_at TEXT);
+CREATE TABLE tgt_policy(policy_id TEXT PRIMARY KEY, premium INT, updated_at TEXT);
+CREATE TABLE watermark(table_name TEXT PRIMARY KEY, value TEXT);
+INSERT INTO src_policy VALUES ('P1', 100, '2026-12-01 09:00'), ('P2', 200, '2026-12-01 10:00');
+""")
+
+def full_load(con):
+    con.execute("BEGIN")
+    con.execute("DELETE FROM tgt_policy")                        # readers see the old or the new table, never an empty one
+    n = con.execute("INSERT INTO tgt_policy SELECT * FROM src_policy").rowcount
+    con.execute("COMMIT")
+    return n
+
+def incremental_load(con, table="policy"):
+    row = con.execute("SELECT value FROM watermark WHERE table_name = ?", [table]).fetchone()
+    low = row[0] if row else "1900-01-01 00:00"
+    high = con.execute("SELECT max(updated_at) FROM src_policy").fetchone()[0]        # fix the upper limit first
+    con.execute("BEGIN")
+    try:
+        n = con.execute("""INSERT INTO tgt_policy SELECT * FROM src_policy WHERE updated_at > ? AND updated_at <= ?
+                           ON CONFLICT(policy_id) DO UPDATE SET premium = excluded.premium, updated_at = excluded.updated_at""", [low, high]).rowcount
+        con.execute("INSERT INTO watermark VALUES (?, ?) ON CONFLICT DO UPDATE SET value = excluded.value", [table, high])
+        con.execute("COMMIT")                                    # data and watermark together
+    except Exception:
+        con.execute("ROLLBACK")
+        raise
+    return n
+
+print("first run", incremental_load(con), "| second run", incremental_load(con))
+con.execute("UPDATE src_policy SET premium = 250, updated_at = '2026-12-02 08:00' WHERE policy_id = 'P2'")
+con.execute("INSERT INTO src_policy VALUES ('P3', 300, '2026-12-02 09:00')")
+print("after changes", incremental_load(con), con.execute("SELECT policy_id, premium FROM tgt_policy ORDER BY 1").fetchall())
+print("full load", full_load(con))
+con.close()
+%table
+ | Full load | Incremental load
+Best for | Small tables, no change column | Large tables with a reliable change column
+Deletes in the source | Seen | Not seen, need CDC or a key comparison
+Repair after an error | Run again | Reset the watermark and run again
+Cost | Grows with the table | Grows with the changes
+%bad
+- Saving the watermark before the write. A crash then skips rows for ever.
+- Using the job's clock as the watermark. Use the highest value read from the source.
+- Rows committed late with an older `updated_at` are missed. Read again a short overlap, for example 15 minutes, and upsert.
+%q
+- The source deletes rows. What does the incremental load do? || Nothing. The target keeps them until you compare keys or use CDC.
+%doc
+SQLite UPSERT | https://www.sqlite.org/lang_upsert.html
+@@ metadata-driven | Metadata-driven and configuration-driven pipelines | Advanced
+%what One generic job reads a list of sources and their settings. A new table is a new line of configuration, not a new script.
+%why 200 tables with one tested code path are easier to run than 200 scripts.
+%code run
+import csv, json, tomllib
+from pathlib import Path
+
+CONFIG = """
+[[source]]
+name = "accounts"
+kind = "csv"
+path = "accounts.csv"
+key = ["account_id"]
+mode = "full"
+
+[[source]]
+name = "claims"
+kind = "jsonl"
+path = "claims.jsonl"
+key = ["claim_id"]
+mode = "incremental"
+enabled = true
+
+[[source]]
+name = "old_branches"
+kind = "csv"
+path = "x.csv"
+key = ["id"]
+mode = "full"
+enabled = false
+"""
+Path("accounts.csv").write_text("account_id,balance\nA1,500\nA2,700\n", encoding="utf-8")
+Path("claims.jsonl").write_text('{"claim_id": "C1", "amount": 900}\n', encoding="utf-8")
+
+READERS = {}
+def reader(kind):
+    def register(f):
+        READERS[kind] = f
+        return f
+    return register
+
+@reader("csv")
+def read_csv(src):
+    with open(src["path"], newline="", encoding="utf-8") as f:
+        yield from csv.DictReader(f)
+@reader("jsonl")
+def read_jsonl(src):
+    with open(src["path"], encoding="utf-8") as f:
+        yield from map(json.loads, f)
+
+def validate(cfg):                                            # fail before the first load, with all errors at once
+    errors = [f"{s.get('name', '?')}: unknown kind {s.get('kind')!r}" for s in cfg["source"] if s.get("kind") not in READERS]
+    errors += [f"{s['name']}: no key" for s in cfg["source"] if not s.get("key")]
+    if errors:
+        raise ValueError("; ".join(errors))
+
+cfg = tomllib.loads(CONFIG)
+validate(cfg)
+for src in cfg["source"]:
+    if src.get("enabled", True):
+        rows = list(READERS[src["kind"]](src))
+        print(src["name"], src["mode"], len(rows), rows[0])
+%bad
+- Table or column names from configuration put straight into SQL. Check them against a list of allowed names.
+- `eval` on expressions in the configuration.
+- So many options that the configuration becomes a programming language.
+%tip Keep the configuration in Git and review it like code. Keep run state (watermarks, status) in a table.
+%q
+- What belongs in configuration and what in code? || Values that differ per source go in configuration. Logic stays in code, with tests.
+%doc
+tomllib | https://docs.python.org/3/library/tomllib.html
+@@ validation-quality | Data validation and quality rules | Intermediate
+%what Rules are data: a name, a check and a severity. Each row passes or goes to quarantine with the reasons. The batch fails when too many rows are bad.
+%why One bad row should not stop a million good ones, and a broken file should not be loaded quietly.
+%code run
+from collections import Counter
+from decimal import Decimal, InvalidOperation
+
+def is_amount(v):
+    try:
+        return Decimal(v) > 0
+    except (InvalidOperation, TypeError):
+        return False
+
+RULES = [                                                     # (name, check, severity)
+    ("policy_id missing", lambda r: bool(r.get("policy_id")), "error"),
+    ("amount not a positive number", lambda r: is_amount(r.get("amount")), "error"),
+    ("unknown currency", lambda r: r.get("ccy") in {"INR", "USD"}, "error"),
+    ("no branch", lambda r: bool(r.get("branch")), "warn"),
+]
+
+def check(rows, max_bad=0.5):
+    good, quarantine, counts = [], [], Counter()
+    for n, row in enumerate(rows, 1):
+        failed = [(name, sev) for name, test, sev in RULES if not test(row)]
+        counts.update(name for name, _ in failed)
+        reasons = [name for name, sev in failed if sev == "error"]
+        if reasons:
+            quarantine.append({"line": n, "reasons": reasons, "row": row})
+        else:
+            good.append(row)
+    if rows and len(quarantine) / len(rows) > max_bad:
+        raise ValueError(f"{len(quarantine)} of {len(rows)} rows are bad: {dict(counts)}")
+    return good, quarantine, counts
+
+rows = [{"policy_id": "P1", "amount": "100.50", "ccy": "INR", "branch": "PUN"},
+        {"policy_id": "", "amount": "abc", "ccy": "INR", "branch": "PUN"},
+        {"policy_id": "P3", "amount": "70", "ccy": "USD", "branch": None}]
+good, bad, counts = check(rows)
+print([r["policy_id"] for r in good])
+print(bad)
+print(dict(counts))
+%table
+Dimension | Rule example
+Completeness | Key is not null, row count above 0
+Uniqueness | One row per `txn_id`
+Validity | Amount is positive, currency in a list
+Consistency | Policy end is after its start
+Timeliness | Newest event is less than 2 hours old
+Accuracy | Sum equals the control total of the source
+%bad
+- Dropping bad rows without a trace.
+- Stopping at the first error per row. Report all reasons at once.
+%q
+- What is the difference between a row rule and a batch rule? || A row rule looks at one record. A batch rule looks at the whole load, such as row count or duplicates.
+%doc
+Data Quality guide: Great Expectations | https://docs.greatexpectations.io/docs/core/introduction/
+@@ schema-evolution | Schema validation and schema evolution | Advanced
+%what Compare the incoming schema with the expected one and decide per change: accept, warn or stop.
+%why Sources change without notice. A new column is harmless; a column that turns into text is not.
+%code run
+import pyarrow as pa
+
+expected = pa.schema([("txn_id", pa.string()), ("amount", pa.decimal128(12, 2)), ("qty", pa.int32()), ("branch", pa.string())])
+incoming = pa.schema([("txn_id", pa.string()), ("amount", pa.string()), ("qty", pa.int64()), ("channel", pa.string())])
+
+SAFE = {(pa.int32(), pa.int64()), (pa.float32(), pa.float64()), (pa.date32(), pa.timestamp("us"))}      # widening only
+
+def compare(old, new):
+    for f in new:
+        if f.name not in old.names:
+            yield "add", f.name, "ok: add the column, old rows get NULL"
+        elif (was := old.field(f.name).type) != f.type:
+            yield "type", f.name, f"{'ok: widen' if (was, f.type) in SAFE else 'STOP:'} {was} -> {f.type}"
+    for name in old.names:
+        if name not in new.names:
+            yield "missing", name, "warn: fill with NULL, ask the source team"
+
+changes = list(compare(expected, incoming))
+for c in changes:
+    print(*c, sep=" | ")
+
+older = pa.table({"txn_id": ["T1"], "qty": pa.array([1], pa.int32())})
+newer = pa.table({"txn_id": ["T2"], "qty": pa.array([2], pa.int64()), "channel": ["UPI"]})
+print(pa.concat_tables([older, newer], promote_options="permissive").to_pylist())        # reads old and new files together
+%table
+Change | Usual decision
+New nullable column | Accept
+Wider type (int to bigint) | Accept
+Column missing | Warn, fill with NULL
+Narrower or different type | Stop
+Renamed column | Stop: looks like one missing and one new column
+%bad
+- Inferring the schema from each file. One file with empty values changes the type.
+- Accepting a changed type by casting with `errors="coerce"`: bad values turn into NULL without a message.
+%q
+- Why is a rename dangerous? || The old column fills with NULL and reports keep running with wrong numbers.
+%doc
+PyArrow schemas | https://arrow.apache.org/docs/python/data.html#schemas
+@@ duplicates | Duplicate detection and deduplication | Easy
+%what First define what a duplicate is: an identical row, or the same business key. Then decide which row wins.
+%why Retries, replays and double exports make duplicates normal in every pipeline.
+%code run
+import hashlib, json
+import pandas as pd
+
+df = pd.DataFrame([("T1", "C1", 100, "09:00"), ("T1", "C1", 100, "09:00"), ("T2", "C1", 50, "09:05"), ("T2", "C1", 55, "09:20"), ("T3", "C2", 70, "09:30")],
+                  columns=["txn_id", "cust", "amount", "updated"])
+print("same key:", df.duplicated("txn_id", keep=False).sum(), "rows | identical:", df.duplicated().sum())
+
+latest = df.sort_values("updated", kind="stable").drop_duplicates("txn_id", keep="last").sort_values("txn_id")      # newest wins
+print(latest.to_string(index=False))
+
+def row_hash(row, skip=("updated",)):                  # no natural key: compare the content
+    text = json.dumps({k: row[k] for k in sorted(row) if k not in skip}, default=str)
+    return hashlib.sha256(text.encode()).hexdigest()[:12]
+hashes = [row_hash(r) for r in df.to_dict("records")]
+print(len(hashes), "rows,", len(set(hashes)), "different contents")
+%more
+In SQL and Spark the same rule is a window function:
+%morecode text sql
+SELECT * FROM (
+  SELECT t.*, row_number() OVER (PARTITION BY txn_id ORDER BY updated DESC, file_name DESC) AS rn
+  FROM txn t
+) x
+WHERE rn = 1;
+%bad
+- `drop_duplicates()` without a sort: which row stays is accidental.
+- Ties in the sort column. Add a second column, so that each run picks the same row.
+- Removing duplicates that are real: two equal payments on one day may both be valid.
+%q
+- Why is `DISTINCT` a poor fix for duplicates? || It hides the cause, and it fails as soon as one column differs, such as the load time.
+%doc
+pandas drop_duplicates | https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.drop_duplicates.html
+@@ reconciliation-audit | Reconciliation and audit logging | Intermediate
+%what Reconciliation compares source and target: counts, sums and keys. An audit table stores one row per run.
+%why It answers the question "Is the data complete?" before a business user asks it.
+%code run
+import sqlite3, uuid
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from decimal import Decimal
+
+def reconcile(source, target, key, amount):
+    s, t = {r[key]: r for r in source}, {r[key]: r for r in target}
+    return {
+        "source_rows": len(source), "target_rows": len(target),
+        "difference": sum((r[amount] for r in source), Decimal(0)) - sum((r[amount] for r in target), Decimal(0)),
+        "missing": sorted(s.keys() - t.keys()), "unexpected": sorted(t.keys() - s.keys()),
+        "changed": sorted(k for k in s.keys() & t.keys() if s[k][amount] != t[k][amount]),
+    }
+
+con = sqlite3.connect(":memory:", autocommit=True)
+con.execute("CREATE TABLE audit(run_id TEXT, job TEXT, status TEXT, rows_in INT, rows_out INT, started TEXT, ended TEXT, error TEXT)")
+
+@contextmanager
+def audited(con, job):
+    run = {"id": str(uuid.uuid4()), "rows_in": 0, "rows_out": 0}
+    now = lambda: datetime.now(timezone.utc).isoformat(timespec="seconds")
+    con.execute("INSERT INTO audit(run_id, job, status, started) VALUES (?, ?, 'RUNNING', ?)", [run["id"], job, now()])
+    status, error = "SUCCESS", None
+    try:
+        yield run
+    except Exception as e:
+        status, error = "FAILED", repr(e)
+        raise
+    finally:
+        con.execute("UPDATE audit SET status = ?, rows_in = ?, rows_out = ?, ended = ?, error = ? WHERE run_id = ?",
+                    [status, run["rows_in"], run["rows_out"], now(), error, run["id"]])
+
+bank = [{"id": "T1", "amt": Decimal("10.10")}, {"id": "T2", "amt": Decimal("20.00")}, {"id": "T3", "amt": Decimal("5.00")}]
+ours = [{"id": "T1", "amt": Decimal("10.10")}, {"id": "T2", "amt": Decimal("2.00")}]
+try:
+    with audited(con, "payments") as run:
+        run["rows_in"], run["rows_out"] = len(bank), len(ours)
+        report = reconcile(bank, ours, "id", "amt")
+        print(report)
+        if report["difference"]:
+            raise ValueError(f"difference of {report['difference']}")
+except ValueError:
+    pass
+print(con.execute("SELECT job, status, rows_in, rows_out, error FROM audit").fetchall())
+con.close()
+%bad
+- Comparing only counts. Two wrong rows can cancel each other out.
+- Summing money as `float`. Differences of 0.01 appear from nowhere.
+- Writing the audit row in the same transaction as the data: a rollback removes the failure record too.
+%q
+- Counts match but the sums differ. What do you check? || Changed amounts by key, then rounding, currency and sign.
+%doc
+contextlib | https://docs.python.org/3/library/contextlib.html
+@@ idempotency-manifest | Idempotency, checkpoints and file manifests | Advanced
+%what Idempotent: a second run gives the same result as the first. A manifest records each file with its checksum and status, so a restart continues where the last run stopped.
+%why Schedulers retry, people rerun, and files arrive twice.
+%code run
+import csv, hashlib, sqlite3
+from pathlib import Path
+
+con = sqlite3.connect(":memory:", autocommit=True)
+con.executescript("""CREATE TABLE manifest(sha TEXT PRIMARY KEY, name TEXT, rows INT);
+                     CREATE TABLE sales(file TEXT, line INT, sku TEXT, qty INT, PRIMARY KEY(file, line));""")
+
+def load_file(path):
+    with open(path, "rb") as f:
+        sha = hashlib.file_digest(f, "sha256").hexdigest()
+    if con.execute("SELECT 1 FROM manifest WHERE sha = ?", [sha]).fetchone():
+        return "skipped"
+    con.execute("BEGIN")
+    try:
+        con.execute("DELETE FROM sales WHERE file = ?", [path.name])                       # a corrected file replaces its old rows
+        with open(path, newline="", encoding="utf-8") as f:
+            rows = [(path.name, n, r["sku"], int(r["qty"])) for n, r in enumerate(csv.DictReader(f), 1)]
+        con.executemany("INSERT INTO sales VALUES (?, ?, ?, ?)", rows)
+        con.execute("INSERT INTO manifest VALUES (?, ?, ?)", [sha, path.name, len(rows)])  # rows and checkpoint in one commit
+        con.execute("COMMIT")
+        return f"loaded {len(rows)}"
+    except Exception as e:
+        con.execute("ROLLBACK")
+        return f"failed: {e}"
+
+inbox = Path("inbox"); inbox.mkdir()
+(inbox / "a.csv").write_text("sku,qty\nS1,2\nS2,1\n", encoding="utf-8")
+(inbox / "b.csv").write_text("sku,qty\nS1,x\n", encoding="utf-8")
+for run in (1, 2):
+    print(f"run {run}:", {p.name: load_file(p) for p in sorted(inbox.glob("*.csv"))})
+    (inbox / "b.csv").write_text("sku,qty\nS1,5\n", encoding="utf-8")                     # the sender corrects the file
+print(con.execute("SELECT sku, sum(qty) FROM sales GROUP BY sku ORDER BY sku").fetchall())
+con.close()
+%table
+Target | Idempotent write
+Database table with a key | Upsert (`MERGE`, `ON CONFLICT`)
+Partitioned files | Overwrite the whole partition of the run date
+Append-only log | Store a run id, and delete or ignore rows of an earlier attempt
+API call | Idempotency key in the request
+%bad
+- `INSERT` without a key: each retry adds the rows again.
+- Using `now()` in the transformation. Pass the run date as a parameter.
+- Recognising files only by name. A corrected file often has the same name.
+%q
+- A job fails after writing the data and before writing the manifest. What happens on restart? || Both are in one transaction here, so neither exists and the file is loaded again. With separate systems, the write itself must be idempotent.
+%doc
+hashlib.file_digest | https://docs.python.org/3/library/hashlib.html#hashlib.file_digest
+@@ cdc | CDC processing | Advanced
+%what Change data capture sends each insert, update and delete from the database log, in order. You apply only the last change per key.
+%why Near real-time copies, including deletes, with little load on the source.
+%code run
+events = [                                            # shape of Debezium: op c = create, u = update, d = delete
+    {"lsn": 101, "op": "c", "id": 1, "after": {"id": 1, "city": "Pune"}},
+    {"lsn": 103, "op": "u", "id": 1, "after": {"id": 1, "city": "Delhi"}},
+    {"lsn": 102, "op": "c", "id": 2, "after": {"id": 2, "city": "Goa"}},
+    {"lsn": 104, "op": "d", "id": 2, "after": None},
+    {"lsn": 103, "op": "u", "id": 1, "after": {"id": 1, "city": "Delhi"}},      # sent twice
+]
+
+def apply_changes(target, versions, events):
+    last = {}
+    for e in events:                                  # last change per key, by log position, not by arrival
+        if e["id"] not in last or e["lsn"] > last[e["id"]]["lsn"]:
+            last[e["id"]] = e
+    for key, e in last.items():
+        if e["lsn"] <= versions.get(key, -1):
+            continue                                  # old or repeated
+        if e["op"] == "d":
+            target.pop(key, None)
+        else:
+            target[key] = e["after"]
+        versions[key] = e["lsn"]                      # kept for deletes too, or an old event brings the row back
+    return target
+
+target, versions = {}, {}
+print(apply_changes(target, versions, events))
+print(apply_changes(target, versions, events), "after replay")
+print(apply_changes(target, versions, [events[2]]), "after a late old event")
+%bad
+- Ordering by a timestamp with second precision. Use the log sequence number (LSN, SCN or binlog position).
+- Physical deletes without a trace. Analysts often want `is_deleted` and `deleted_at`.
+- Forgetting the first snapshot: the log holds only changes since a certain time.
+%q
+- Why remember the version of a deleted key? || A late update with a lower position would otherwise create the row again.
+%doc
+Debezium PostgreSQL connector | https://debezium.io/documentation/reference/stable/connectors/postgresql.html
+@@ scd | Slowly changing dimensions: type 1 and type 2 | Advanced
+%what Type 1 overwrites the value. Type 2 keeps history: each version has `valid_from`, `valid_to` and `is_current`.
+%why A premium must be reported under the city where the customer lived at that time.
+%code run
+from datetime import date
+
+OPEN = date(9999, 12, 31)
+def scd1(dim, incoming):
+    return dim | {r["id"]: r for r in incoming}
+
+def scd2(dim, incoming, as_of, tracked=("city", "segment")):
+    """dim: list of rows. Returns a new list. Safe to run twice for the same date."""
+    out = [dict(r) for r in dim]
+    current = {r["id"]: r for r in out if r["is_current"]}
+    for new in incoming:
+        old = current.get(new["id"])
+        if old and all(old[c] == new[c] for c in tracked):
+            continue                                                       # nothing changed
+        if old and old["valid_from"] == as_of:
+            old.update(new)                                                # second change on the same day: correct the row
+            continue
+        if old:
+            old.update(valid_to=as_of, is_current=False)                   # valid_to is exclusive
+        out.append({**new, "valid_from": as_of, "valid_to": OPEN, "is_current": True})
+    return out
+
+day1 = [{"id": 1, "city": "Pune", "segment": "Retail"}, {"id": 2, "city": "Goa", "segment": "Retail"}]
+day2 = [{"id": 1, "city": "Delhi", "segment": "Retail"}, {"id": 2, "city": "Goa", "segment": "Retail"}]
+dim = scd2([], day1, date(2026, 12, 1))
+dim = scd2(dim, day2, date(2026, 12, 5))
+dim = scd2(dim, day2, date(2026, 12, 5))                                   # rerun: no change
+for r in sorted(dim, key=lambda r: (r["id"], r["valid_from"])):
+    print(r["id"], r["city"], r["valid_from"], r["valid_to"], r["is_current"])
+
+def city_on(dim, cust, day):
+    return next((r["city"] for r in dim if r["id"] == cust and r["valid_from"] <= day < r["valid_to"]), None)
+print(city_on(dim, 1, date(2026, 12, 3)), city_on(dim, 1, date(2026, 12, 5)))
+%table
+ | Type 1 | Type 2
+History | Lost | Kept
+Rows per key | 1 | 1 per version
+Join to facts | By business key | By key and date, or by surrogate key
+Use for | Corrections, phone numbers | City, segment, agent, price
+%bad
+- `valid_to` inclusive in one job and exclusive in another: gaps or double matches.
+- Comparing with `!=` in SQL when columns can be NULL. Use `IS DISTINCT FROM`.
+- Two open rows per key after a failed run. Test it: one `is_current` per key.
+%q
+- Which check proves that a type 2 table is sound? || One current row per key, and no overlapping periods.
+%doc
+Slowly changing dimension (Kimball Group) | https://www.kimballgroup.com/data-warehouse-business-intelligence-resources/kimball-techniques/dimensional-modeling-techniques/type-2/
+@@ late-arrivals | Late-arriving data | Advanced
+%what An event that happened on Monday arrives on Wednesday. Keep two dates: the event date and the load date.
+%why Daily totals are wrong until the late rows are added to the day they belong to.
+%code run
+from collections import defaultdict
+from datetime import date, timedelta
+
+sales = {}                                           # target: key -> row
+totals = {}                                          # daily total per store
+
+def load(batch, load_date, allowed_days=3):
+    touched, too_late = set(), []
+    for r in batch:
+        if load_date - r["event_date"] > timedelta(days=allowed_days):
+            too_late.append(r["id"])                 # separate process: the book is closed
+            continue
+        sales[r["id"]] = r | {"load_date": load_date}
+        touched.add((r["store"], r["event_date"]))
+    for store, day in sorted(touched):               # calculate only the days that changed, from the detail rows
+        totals[store, day] = sum(r["qty"] for r in sales.values() if (r["store"], r["event_date"]) == (store, day))
+    return [f"{s} {d:%d %b}" for s, d in sorted(touched)], too_late
+
+d = lambda n: date(2026, 12, n)
+print(load([{"id": 1, "store": "S1", "event_date": d(1), "qty": 5}], d(1)))
+print(load([{"id": 2, "store": "S1", "event_date": d(3), "qty": 2}, {"id": 3, "store": "S1", "event_date": d(1), "qty": 4}], d(3)))
+print(load([{"id": 4, "store": "S1", "event_date": d(1), "qty": 9}], d(9)))
+print({f"{s} {day:%d %b}": q for (s, day), q in totals.items()})
+%table
+Case | Treatment
+Late fact, within the allowed time | Recalculate the affected days
+Late fact, book is closed | Correction entry in the open period
+Fact before its dimension row | Insert a placeholder dimension row, fill it later
+Late dimension change | Split the type 2 period, correct the facts
+%bad
+- Partitioning only by load date, then filtering reports by event date: each report reads everything.
+- Adding the late quantity to the old total. A retry adds it twice. Calculate from the detail rows.
+%q
+- Which date do you partition by? || Event date for analysis. Keep the load date as a column, for audits and reruns.
+%doc
+Kimball: late arriving facts | https://www.kimballgroup.com/data-warehouse-business-intelligence-resources/kimball-techniques/dimensional-modeling-techniques/late-arriving-fact/
+@@ recovery-dependencies | Retry, recovery and dependencies | Advanced
+%what Run tasks in the order of their dependencies, retry temporary errors, skip what depends on a failure, and continue from the first task that is not done.
+%why This is what an orchestrator does. Knowing it helps you read Airflow and Dagster.
+%code run
+from graphlib import TopologicalSorter
+
+class Temporary(Exception): ...
+
+def run_pipeline(tasks, needs, done, attempts=3):
+    """done: set of finished tasks, kept between runs (the checkpoint)."""
+    failed = set()
+    for name in TopologicalSorter(needs).static_order():
+        if name in done:
+            print(f"{name:10} already done")
+        elif needs.get(name, set()) & failed:
+            failed.add(name)
+            print(f"{name:10} skipped")
+        else:
+            for n in range(1, attempts + 1):
+                try:
+                    tasks[name]()
+                    done.add(name)
+                    print(f"{name:10} ok after {n} attempt(s)")
+                    break
+                except Temporary:
+                    if n == attempts:
+                        failed.add(name)
+                except Exception as e:                 # a bug does not get better with a retry
+                    failed.add(name)
+                    print(f"{name:10} FAILED {e!r}")
+                    break
+    return not failed
+
+flaky = iter([Temporary("timeout"), None])
+def extract():
+    if e := next(flaky, None):
+        raise e
+broken = [True]
+def transform():
+    if broken[0]:
+        raise KeyError("amount")
+tasks = {"extract": extract, "transform": transform, "publish": lambda: None}
+needs = {"extract": set(), "transform": {"extract"}, "publish": {"transform"}}
+done = set()
+print("first run:", run_pipeline(tasks, needs, done))
+broken[0] = False                                      # the code is fixed
+print("second run:", run_pipeline(tasks, needs, done))
+%bad
+- Retrying a `KeyError` ten times.
+- One task that does everything: each retry starts from zero.
+- Continuing after a failure and publishing half of the data.
+%q
+- When do you build this yourself? || Hardly ever. Use Airflow, Dagster, Prefect or Step Functions. The idea matters more than the code.
+%doc
+graphlib | https://docs.python.org/3/library/graphlib.html
+@@ batch-streaming-dlq | Batch or streaming, and where bad records go | Intermediate
+%what Batch works on a closed set of data, streaming on an endless one. Both need keys, idempotent writes and a place for records that fail.
+%why Most needs are met by small batches every few minutes, with far less operating effort.
+%code run
+import json
+from itertools import batched
+
+def micro_batches(lines, size, write, dead):           # the same function serves a file, a queue or a topic
+    written = 0
+    for batch in batched(lines, size):
+        rows = []
+        for line in batch:
+            try:
+                r = json.loads(line)
+                rows.append((r["id"], float(r["amount"])))
+            except (ValueError, KeyError, TypeError) as e:
+                dead.append({"error": type(e).__name__, "raw": line})       # dead letter: raw text and reason
+        write(rows)
+        written += len(rows)
+    return written
+
+target, dead = {}, []
+lines = ['{"id": 1, "amount": "10"}', '{"id": 2}', 'broken', '{"id": 3, "amount": 7}', '{"id": 1, "amount": "12"}']
+print(micro_batches(lines, 2, target.update, dead), target)
+print(dead)
+
+replayed = micro_batches(['{"id": 2, "amount": 5}'], 2, target.update, dead)      # after correcting the record
+print(replayed, sorted(target.items()))
+%table
+ | Batch | Streaming
+Delay | Minutes to hours | Seconds or less
+Restart | Run the period again | From the stored offset or checkpoint
+Completeness | Known at the end | Estimated with a watermark
+Cost | Only while it runs | Always on
+Choose when | Reports, large joins, reconciliation | Fraud checks, alerts, live views
+%bad
+- Streaming because it sounds modern, for a report that is read once a day.
+- A dead-letter store that nobody reads. Alert on its growth.
+%q
+- "We need real time." What do you ask? || Who acts on the data, and how fast. Often five minutes are enough.
+%doc
+itertools.batched | https://docs.python.org/3/library/itertools.html#itertools.batched

@@ -1,0 +1,240 @@
+#section numpy-polars-arrow-duckdb | NumPy, Polars, PyArrow and DuckDB | packages
+#intro The fast single-machine toolbox: arrays, lazy DataFrames, columnar memory and SQL on files. Includes a decision matrix with pandas and PySpark.
+#env NumPy 2.5, Polars 2.2, PyArrow 26, DuckDB 2.0 on Python 3.14
+#revise
+- NumPy: one type per array, operations without loops, broadcasting of shapes.
+- Polars: build expressions, stay lazy with `scan_parquet`, call `collect()` once.
+- Polars 2: lazy queries run on the streaming engine. Row order after joins and group-bys is not guaranteed; sort or use `maintain_order`.
+- PyArrow: the shared columnar memory, and the tool for Parquet files, schemas and datasets.
+- DuckDB: SQL directly on Parquet, CSV and DataFrames, also larger than memory.
+- Filters and column lists reach the Parquet reader (pushdown) only when you stay lazy.
+#link Python for Data Engineers Reference.html#py-numpy | Worked examples: NumPy
+@@ decision-matrix | Which engine? A decision matrix | Intermediate
+%what Six tools that overlap. Data size, the team's language and the place where the job runs decide.
+%why Choosing Spark for 2 GB wastes money; choosing pandas for 200 GB wastes a week.
+%table
+ Tool | Best for | Comfortable size | Cores | Larger than memory | Language | Avoid when
+NumPy | Numeric arrays, custom maths | Memory | Mostly one | Memory-mapped files | Python | Data is tabular with mixed types
+pandas | Small tables, files from people, ecosystem | Up to about 1 GB | Mostly one | Chunks by hand | Python | Data is near the size of memory
+Polars | Fast DataFrame pipelines on one machine | 1 to 100 GB | All | Streaming engine | Python expressions | A library needs pandas objects
+PyArrow | Parquet, schemas, moving data between tools | Datasets of files | All for IO | Record batches | Python | You need rich joins and windows
+DuckDB | SQL analytics on local or S3 files | 1 to 100s of GB | All | Spills to disk | SQL | Many writers at the same time
+PySpark | Clusters, lake tables, streaming | 100 GB and more | Many machines | Yes | Python and SQL | Data fits on one machine
+%more
+The sizes assume a laptop or a server with 16 to 64 GB of memory and Parquet input. Measure with your own data: wide rows, many distinct keys and large joins move the limits.
+%bad
+- Converting back and forth between engines in every step. Pick one for the pipeline and convert at the edges.
+%q
+- A 30 GB Parquet folder, one server, the team knows SQL. Which tool? || DuckDB.
+- The output must be a Delta table that 40 jobs share. Which tool? || Spark or Databricks: governance and concurrent writers matter more than size.
+%doc
+Polars user guide | https://docs.pola.rs/
+DuckDB documentation | https://duckdb.org/docs/
+@@ numpy-arrays | NumPy arrays: shape, indexing and types | Easy
+%what An array is a block of values of one type with a shape. Axis 0 runs down the rows, axis 1 across the columns.
+%why pandas, Arrow and machine learning libraries build on it, and numeric columns become arrays.
+%code run
+import numpy as np
+
+sales = np.array([[120, 80, 50], [200, 150, 90]])        # 2 stores x 3 days
+print(sales.shape, sales.ndim, sales.dtype.kind, sales.nbytes // sales.size, "bytes per value")
+print(sales[1, 0], sales[:, 1], sales[0, -2:])
+print("per store", sales.sum(axis=1), "per day", sales.sum(axis=0))
+
+view = sales[0]                                          # slicing gives a view
+view[0] = 999
+print(sales[0, 0])
+copy = sales[[0]]                                        # a list or a mask gives a copy
+copy[0, 0] = 1
+print(sales[0, 0], sales.reshape(3, 2).shape)
+
+print(np.array([200], dtype=np.uint8) + np.array([100], dtype=np.uint8))     # overflow wraps around
+%bad
+- Changing a slice and being surprised that the original changed. Call `.copy()`.
+- Small integer types overflow without an error.
+- An array of type `object` has no speed advantage.
+%q
+- How much memory do a million `float64` values need? || 8 MB.
+%doc
+NumPy basics | https://numpy.org/doc/stable/user/basics.html
+@@ numpy-vector | Broadcasting, vectorisation and masks | Intermediate
+%what Operations work on whole arrays. Broadcasting stretches a dimension of size 1 to match. A Boolean mask selects the values where it is true.
+%why Currency conversion, scoring and outlier rules on millions of values, without a loop.
+%code run
+import numpy as np
+
+amounts = np.array([[100.0, 200.0, 50.0], [10.0, np.nan, 30.0]])     # rows: INR, USD
+rates = np.array([1.0, 84.0])[:, None]                               # shape (2, 1)
+inr = amounts * rates                                                # (2, 3) * (2, 1) -> (2, 3)
+print(inr.tolist())
+
+print(np.nansum(inr), np.isnan(inr).sum())                           # sum() would give nan
+print(inr[inr > 150].tolist())
+print(np.where(np.isnan(inr), 0, inr).sum(axis=1))
+print(np.select([inr >= 2000, inr >= 100], ["high", "medium"], default="low").tolist())
+
+values = np.random.default_rng(7).normal(100, 10, 10_000)            # seeded: repeatable
+z = (values - values.mean()) / values.std()
+print("outliers:", int((np.abs(z) > 3).sum()), "| p95:", round(float(np.percentile(values, 95)), 1))
+%bad
+- `arr == np.nan` is always false. Use `np.isnan`.
+- Shapes `(3,)` and `(3, 1)` give a 3 × 3 result. Check `.shape` when a result is too big.
+- `np.vectorize` is a Python loop with a nicer name.
+%q
+- When can two dimensions be broadcast? || When they are equal, or one of them is 1.
+%doc
+Broadcasting | https://numpy.org/doc/stable/user/basics.broadcasting.html
+@@ polars-basics | Polars: DataFrames and expressions | Intermediate
+%what Polars describes work as expressions such as `pl.col("amount").sum()`, and runs them in parallel in Rust. There is no index.
+%why Fast on all cores, strict about types, and the code reads like a query plan.
+%code run
+import polars as pl
+
+pl.Config.set_tbl_hide_dataframe_shape(True)
+t = pl.DataFrame({
+    "cust": ["C1", "C1", "C2", "C2"], "day": ["2026-12-01", "2026-12-03", "2026-12-01", "2026-12-02"],
+    "amount": [100, 300, 50, None],
+})
+out = (
+    t.with_columns(pl.col("day").str.to_date(), pl.col("amount").fill_null(0))
+     .filter(pl.col("amount") > 0)
+     .group_by("cust")
+     .agg(pl.len().alias("txns"), pl.col("amount").sum().alias("total"), pl.col("day").max().alias("last_day"))
+     .sort("cust")                                       # group_by has no fixed order
+)
+print(out)
+
+ranked = t.drop_nulls().with_columns(
+    pl.col("amount").rank("dense", descending=True).over("cust").alias("rank"),                   # window function
+    pl.col("amount").cum_sum().over("cust", order_by="day").alias("running"),
+    pl.when(pl.col("amount") >= 100).then(pl.lit("high")).otherwise(pl.lit("low")).alias("band"),
+)
+print(ranked.rows())
+
+seg = pl.DataFrame({"cust": ["C1", "C3"], "segment": ["Gold", "Gold"]})
+print(t.join(seg, on="cust", how="left", validate="m:1", maintain_order="left")["segment"].to_list())
+print(t.join(seg, on="cust", how="anti").height)
+%bad
+- Writing pandas habits: `df["x"] = ...` and `apply`. Use `with_columns` and expressions.
+- `map_elements` with a Python function: one core and slow. Look for a native expression first.
+- `null` and `NaN` are different in Polars: `fill_null` does not change `NaN`.
+%q
+- What does `.over("cust")` mean? || It calculates per customer and keeps every row: a SQL window.
+%doc
+Expressions | https://docs.pola.rs/user-guide/concepts/expressions-and-contexts/
+Coming from pandas | https://docs.pola.rs/user-guide/migration/pandas/
+@@ polars-lazy | Polars: lazy execution, pushdown and streaming | Advanced
+%what `scan_*` and `.lazy()` build a plan. The optimiser moves filters and column lists down to the file reader, and `collect()` or `sink_parquet()` runs it.
+%why A query over a 50 GB folder then reads only the needed columns and row groups, in batches.
+%code run
+import polars as pl
+
+pl.DataFrame({"id": range(100_000), "city": ["Pune", "Goa"] * 50_000, "amount": [1.5] * 100_000, "note": ["x" * 20] * 100_000}).write_parquet("t.parquet")
+
+q = (pl.scan_parquet("t.parquet")                         # nothing is read yet
+       .filter(pl.col("city") == "Pune")
+       .group_by("city").agg(pl.col("amount").sum()))
+plan = q.explain()
+print("reads 2 of 4 columns:", "PROJECT 2/4" in plan, "| filter inside the scan:", "SELECTION" in plan)
+print(q.collect().rows())
+
+(pl.scan_parquet("t.parquet").filter(pl.col("id") < 10).select("id", "amount")
+   .sink_parquet("small.parquet"))                        # writes without building a DataFrame
+print(pl.read_parquet("small.parquet").shape)
+
+left = pl.LazyFrame({"k": [0, 1, 2], "l": ["a", "b", "c"]})
+right = pl.LazyFrame({"k": [2, 1, 0], "r": ["x", "y", "z"]})
+print(left.join(right, on="k", how="left", maintain_order="left").collect()["k"].to_list())
+%table
+Step | Eager | Lazy
+Read | `read_parquet`: whole file | `scan_parquet`: plan only
+Filter | After reading | While reading (predicate pushdown)
+Columns | All are loaded | Only those used (projection pushdown)
+Run | Every line | Once, at `collect()` or `sink_*`
+Engine in Polars 2 | In-memory | Streaming by default; `collect(engine="in-memory")` to change
+%bad
+- Upgrading to Polars 2 with code that expects the old row order after a lazy join, group-by or unpivot. Nothing fails; the order is just different.
+- Calling `collect()` after each step. You lose the pushdown every time.
+- `read_parquet(...).lazy()`: the file is already in memory.
+%q
+- How do you see what the optimiser did? || `q.explain()` prints the plan.
+%doc
+Lazy API | https://docs.pola.rs/user-guide/concepts/lazy-api/
+Upgrade guide for Polars 2 | https://docs.pola.rs/releases/upgrade/2/
+@@ pyarrow-core | PyArrow: tables, schemas, record batches and datasets | Intermediate
+%what Arrow is a standard memory format for columns. A table has a schema and chunked columns, a record batch is one chunk, and a dataset is many files seen as one table.
+%why Tools exchange data without converting it, and datasets give partition pruning on plain files.
+%code run
+import pyarrow as pa
+import pyarrow.compute as pc
+import pyarrow.dataset as ds
+import pyarrow.parquet as pq
+
+schema = pa.schema([pa.field("id", pa.int64(), nullable=False), ("day", pa.string()), ("amount", pa.float64())])
+table = pa.table({"id": [1, 2, 3], "day": ["2026-12-01", "2026-12-01", "2026-12-02"], "amount": [10.0, None, 5.0]}, schema=schema)
+print(table.num_rows, table.schema.field("id"), pc.sum(table["amount"]).as_py(), table["amount"].null_count)
+
+ds.write_dataset(table, "lake", format="parquet", partitioning=ds.partitioning(pa.schema([("day", pa.string())]), flavor="hive"),
+                 existing_data_behavior="delete_matching")               # rewrites only these partitions
+lake = ds.dataset("lake", format="parquet", partitioning="hive")
+print(sorted(lake.files))
+one_day = lake.to_table(columns=["id", "amount"], filter=ds.field("day") == "2026-12-02")      # opens one folder only
+print(one_day.to_pylist())
+
+with pq.ParquetWriter("stream.parquet", schema) as writer:               # constant memory
+    for start in range(0, 6, 3):
+        batch = pa.record_batch({"id": range(start, start + 3), "day": ["d"] * 3, "amount": [1.0] * 3}, schema=schema)
+        writer.write_batch(batch)
+print(sum(b.num_rows for b in pq.ParquetFile("stream.parquet").iter_batches(batch_size=2)))
+print(table.to_pandas().dtypes.astype(str).to_dict())
+%bad
+- Partitioning by a column with many values, such as a customer id: thousands of tiny files.
+- `existing_data_behavior` at its default raises an error when files exist; `overwrite_or_ignore` can leave old files next to new ones.
+%q
+- What does `delete_matching` make possible? || A rerun for one day replaces that day's folder: an idempotent load.
+- Why is Arrow called zero-copy? || Two tools can read the same memory, so nothing is converted or copied.
+%doc
+Tabular datasets | https://arrow.apache.org/docs/python/dataset.html
+Parquet | https://arrow.apache.org/docs/python/parquet/index.html
+@@ duckdb-sql | DuckDB: SQL on local files and DataFrames | Intermediate
+%what An analytical database inside your Python process. It queries Parquet, CSV, JSON and DataFrames in place, and can spill to disk.
+%why Profiling a file, testing warehouse SQL locally and replacing small Spark jobs.
+%code run
+import duckdb
+import pandas as pd
+
+pd.DataFrame({"txn_id": range(1, 7), "cust": ["C1", "C1", "C2", "C2", "C2", "C3"], "amount": [10, 40, 5, 25, 15, 60]}).to_csv("txns.csv", index=False)
+customers = pd.DataFrame({"cust": ["C1", "C2"], "segment": ["Gold", "Silver"]})
+
+with duckdb.connect() as con:                          # in memory; give a path to keep the data
+    con.execute("COPY (SELECT * FROM 'txns.csv') TO 'txns.parquet' (FORMAT parquet, COMPRESSION zstd)")
+    top = con.execute("""
+        SELECT t.cust, c.segment, t.txn_id, t.amount
+        FROM 'txns.parquet' t
+        LEFT JOIN customers c USING (cust)             -- a pandas DataFrame, found by its name
+        WHERE t.amount >= ?
+        QUALIFY row_number() OVER (PARTITION BY t.cust ORDER BY t.amount DESC) = 1
+        ORDER BY t.cust
+    """, [10]).fetchall()
+    print(top)
+    frame = con.execute("SELECT cust, sum(amount) AS total FROM 'txns.parquet' GROUP BY cust ORDER BY total DESC").df()
+    print(frame.to_dict("records"))
+    print(con.execute("SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM 'txns.csv')").fetchall())
+%table
+Task | Command
+Many files with the file name | `SELECT * FROM read_parquet('lake/**/*.parquet', filename = true)`
+Hive partitions | `read_parquet('lake/**/*.parquet', hive_partitioning = true)`
+CSV with fixed types | `read_csv('f.csv', types = {'code': 'VARCHAR'})`
+Quick profile | `SUMMARIZE SELECT * FROM 'f.parquet'`
+Result as Arrow or Polars | `.to_arrow_table()`, `.pl()`
+Limit memory | `SET memory_limit = '4GB'`
+%bad
+- One connection in several threads: an error since DuckDB 2.0. Give each thread `con.cursor()`.
+- Building SQL with f-strings. Use `?` parameters.
+- Two processes writing to the same database file. One writer process at a time.
+%tip A file created by DuckDB 2 cannot be opened by older versions. Share data as Parquet, not as a `.duckdb` file.
+%q
+- How can DuckDB query a DataFrame by its name? || It looks up the name among the variables of the calling Python code.
+%doc
+DuckDB Python API | https://duckdb.org/docs/current/clients/python/overview
+Migrating to DuckDB 2.0 | https://duckdb.org/docs/2.0/operations_manual/migration

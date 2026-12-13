@@ -1,0 +1,292 @@
+#section data-structures | Python Data Structures | reference
+#intro Choose the right container, then filter, group, sort and reshape transaction and customer records without any library.
+#env Python 3.14 (works on 3.10+)
+#revise
+- List for order, dict for lookup by key, set for uniqueness and membership, tuple for fixed records and composite keys.
+- `x in list` is O(n); `x in set` and `x in dict` are O(1) on average.
+- Dicts keep insertion order. Sets do not promise any order.
+- `sorted()` returns a new list; `list.sort()` sorts in place and returns `None`. Both are stable.
+- `{**a, **b}` and `a | b`: the right side wins.
+- `dict.fromkeys(items)` removes duplicates and keeps the order.
+- Taking from the front of a list is O(n). Use `collections.deque`.
+#link DSA for Data Engineers Reference.html | DSA for Data Engineers
+@@ choose-structure | Which structure, and what it costs | Easy
+%what Lists and tuples are ordered arrays. Dicts and sets are hash tables. The choice decides whether a lookup scans everything or jumps to the answer.
+%why One `in` test against a list inside a loop turns a one-second job into hours at a million rows.
+%table
+Structure | Ordered | Mutable | Duplicates | Use it for
+`list` | yes | yes | yes | Batches, results, anything you append to
+`tuple` | yes | no | yes | Fixed records, composite keys, several return values
+`dict` | insertion order | yes | keys unique | Lookups, joins, grouping, JSON objects
+`set` | no | yes | no | Membership, deduplication, comparing key sets
+`frozenset` | no | no | no | A set used as a key or a constant
+%code run
+from time import perf_counter
+
+ids = list(range(200_000))
+wanted = list(range(199_000, 199_300))
+id_set = set(ids)                     # O(n) once, then O(1) per lookup
+
+start = perf_counter(); slow = sum(i in ids for i in wanted); t_list = perf_counter() - start
+start = perf_counter(); fast = sum(i in id_set for i in wanted); t_set = perf_counter() - start
+print(slow == fast, "set at least 100x faster:", t_list > 100 * t_set)
+%more
+| Operation | list | deque | dict / set |
+| Index by position | O(1) | O(n) in the middle | not available |
+| Append at the end | O(1) amortised | O(1) | O(1) average |
+| Insert or pop at the front | O(n) | O(1) | not available |
+| Membership test | O(n) | O(n) | O(1) average, O(n) worst case |
+| Delete by value or key | O(n) | O(n) | O(1) average |
+| Sort | O(n log n) | not available | `sorted()` gives a list |
+A set or dict costs several times the memory of a list, because it keeps a hash table with free slots.
+%bad
+- Testing membership in a list inside a loop: O(n × m). Build a set first.
+- Relying on the order of a set. Sort before writing files or comparing output.
+%q
+- You must check 10 million events against 50,000 blocked cards. Which structure? || Put the blocked cards in a set: one O(1) test per event.
+- Why can a tuple be smaller than a list with the same items? || It is one fixed-size allocation with no spare room for growth.
+%doc
+Time complexity (Python wiki) | https://wiki.python.org/moin/TimeComplexity
+Data structures tutorial | https://docs.python.org/3/tutorial/datastructures.html
+@@ lists-tuples | Lists, tuples and unpacking | Easy
+%what A list is a growable array; a tuple is a fixed one. Unpacking assigns the items to names in one step, and `*rest` takes whatever is left.
+%why CSV rows, query results and function results are sequences. Unpacking gives each field a name.
+%syntax
+items.append(x);  items.extend(xs);  items.insert(0, x);  items.pop();  items[-1];  items[1:3]
+a, b = b, a                              # swap
+first, *rest = items
+def stats(xs): return min(xs), max(xs)   # returns a tuple
+%code run
+row = ("T1", "C001", 250.0, "UPI", "Pune")
+txn_id, customer_id, amount, *extra = row
+print(txn_id, amount, extra)
+
+header, *body, trailer = ["HDR|20261201", "T1|250", "T2|80", "TRL|2"]
+expected = int(trailer.split("|")[1])
+print("rows match the trailer:", len(body) == expected)
+
+batch = [1, 2, 3]
+batch.extend([4, 5])      # adds the items
+batch.append([6, 7])      # adds one item, which is a list
+print(batch, batch[-1])
+result = [3, 1, 2].sort()
+print(result)             # in-place methods return None
+%bad
+- `rows = rows.sort()` sets `rows` to `None`. Use `rows = sorted(rows)`.
+- `(5)` is an integer. A one-item tuple needs a comma: `(5,)`.
+- `insert(0, x)` or `pop(0)` in a loop: O(n) each time. Use a `deque`.
+%q
+- What is the difference between `append` and `extend`? || `append` adds one object; `extend` adds each item of an iterable.
+- How do you swap two variables? || `a, b = b, a`.
+%doc
+Sequence types | https://docs.python.org/3/library/stdtypes.html#sequence-types-list-tuple-range
+@@ dicts | Dictionaries: lookup, defaults and merging | Easy
+%what A dict maps hashable keys to values, and keeps insertion order. `d[key]` raises `KeyError` when the key is missing; `d.get(key, default)` does not.
+%why A dict is an in-memory join index: build it once from the small table, then look up each row of the large one.
+%syntax
+d.get(k, default);  d.setdefault(k, []);  d.pop(k, None);  k in d
+d.items();  d.keys();  d.values()        # live views
+a | b;  {**a, **b}                       # a new dict: the right side wins
+a |= b                                   # update a in place
+%code run
+customers = [
+    {"customer_id": "C001", "name": "Asha", "segment": "Gold"},
+    {"customer_id": "C002", "name": "Ravi", "segment": "Silver"},
+]
+transactions = [
+    {"txn_id": "T1", "customer_id": "C001", "amount": 250},
+    {"txn_id": "T2", "customer_id": "C009", "amount": 90},
+]
+by_id = {c["customer_id"]: c for c in customers}        # index once: O(n)
+
+for t in transactions:                                  # a LEFT JOIN: O(m)
+    match = by_id.get(t["customer_id"], {})
+    print(t["txn_id"], match.get("name"), match.get("segment", "UNKNOWN"))
+
+defaults = {"mode": "append", "retries": 3, "opts": {"a": 1}}
+override = {"mode": "merge", "opts": {"b": 2}}
+print(defaults | override)                              # nested dicts are replaced, not merged
+%bad
+- `by_id` keeps only the last row of a duplicated key. Check that `len(by_id) == len(customers)`.
+- Adding or deleting keys while looping over the dict raises `RuntimeError`. Loop over `list(d)`.
+- Expecting `a | b` to merge nested dicts. Write a recursive merge.
+%tip Use `d[key]` for required fields and `.get` only for optional ones. A `KeyError` near the source beats a `None` three steps later.
+%q
+- How do you invert `{"IN": 91, "US": 1}`? || `{v: k for k, v in d.items()}`. The values must be unique and hashable.
+- Since when is dict order guaranteed? || Python 3.7.
+%doc
+Mapping types | https://docs.python.org/3/library/stdtypes.html#mapping-types-dict
+@@ sets-hashability | Sets, frozensets and hashability | Easy
+%what A set holds unique hashable items and supports union, intersection and difference. An object is hashable when its hash never changes and equal objects have equal hashes.
+%why Comparing keys between source and target, finding new and deleted records, and checking required columns are set operations.
+%syntax
+a | b          # union
+a & b          # in both
+a - b          # only in a
+a ^ b          # in exactly one
+a <= b         # subset
+frozenset(a)   # a hashable set
+%code run
+source = {"T1", "T2", "T3", "T5"}
+target = {"T1", "T2", "T4"}
+print("missing in target:", sorted(source - target))
+print("unexpected:       ", sorted(target - source))
+
+required = {"txn_id", "amount", "currency"}
+header = ["txn_id", "amount", "city"]
+print("missing columns:", required - set(header), "| valid:", required <= set(header))
+
+baskets = [["milk", "bread"], ["bread", "milk"], ["eggs"]]
+print("distinct baskets:", len({frozenset(b) for b in baskets}))   # order does not matter
+%bad
+- `{}` is an empty dict. An empty set is `set()`.
+- Defining `__eq__` on a class without `__hash__`: the instances become unhashable.
+- Using a set when duplicates carry meaning. Use `Counter` to compare counts too.
+%q
+- What does `{1, 1.0, True}` contain? || One item, `1`: the three are equal and have the same hash.
+- How do you compare two rowsets including duplicates? || `Counter(a) == Counter(b)`.
+%doc
+Set types | https://docs.python.org/3/library/stdtypes.html#set-types-set-frozenset
+hashable (glossary) | https://docs.python.org/3/glossary.html#term-hashable
+@@ comprehensions | List, dict and set comprehensions | Easy
+%what A comprehension builds a collection from an iterable in one expression, with optional filters. With round brackets it is a lazy generator expression.
+%why Most row-level mapping, filtering and indexing fits in one readable line, and usually runs faster than an append loop.
+%syntax
+[expr for x in items if condition]
+{key: value for x in items}
+{expr for x in items}
+(expr for x in items)               # generator: nothing is stored
+[a if test else b for x in items]   # choose a value, not a filter
+%code run
+txns = [
+    {"id": "T1", "cust": "C1", "amount": 250, "status": "OK"},
+    {"id": "T2", "cust": "C2", "amount": 900, "status": "FAILED"},
+    {"id": "T3", "cust": "C1", "amount": 1200, "status": "OK"},
+]
+print([t["id"] for t in txns if t["status"] == "OK"])
+print({t["id"]: t["amount"] for t in txns})
+print(sorted({t["cust"] for t in txns}))
+print(["high" if t["amount"] > 1000 else "normal" for t in txns])
+print(sum(t["amount"] for t in txns if t["status"] == "OK"))   # no temporary list
+
+nested = {"C1": [1, 2], "C2": [3]}
+print([(c, n) for c, ns in nested.items() for n in ns])        # loops read left to right
+%bad
+- Three or more clauses in one comprehension. Use a loop or a helper function.
+- Using a comprehension only for its side effects, such as `[print(x) for x in xs]`.
+- Building a list just to pass it to `sum`, `any` or `max`. A generator expression is enough.
+%tip Python 3.15 allows unpacking in comprehensions: `[*part for part in parts]` flattens one level. Do not use it while a job still runs on 3.14.
+%q
+- Where does an `if ... else` go? || Before the `for`, as part of the value. A filtering `if` goes at the end.
+- What happens to a duplicate key in a dict comprehension? || The last value silently wins.
+%doc
+Comprehensions | https://docs.python.org/3/tutorial/datastructures.html#list-comprehensions
+@@ sorting | Sorting with custom keys | Easy
+%what `sorted` and `list.sort` take a `key` function that is called once per item. The sort is stable: equal keys keep their original order.
+%why Latest-record-wins logic, top-N lists and deterministic output files all depend on a correct sort key.
+%code run
+from operator import itemgetter
+
+txns = [
+    {"cust": "C2", "amount": 300, "day": "2026-12-02"},
+    {"cust": "C1", "amount": 300, "day": "2026-12-01"},
+    {"cust": "C1", "amount": 900, "day": None},
+]
+by_cust_then_amount = sorted(txns, key=lambda t: (t["cust"], -t["amount"]))   # ascending, then descending
+print([(t["cust"], t["amount"]) for t in by_cust_then_amount])
+
+nulls_last = sorted(txns, key=lambda t: (t["day"] is None, t["day"] or ""))
+print([t["day"] for t in nulls_last])
+
+rows = sorted(txns, key=itemgetter("cust"))                    # two stable passes:
+rows.sort(key=itemgetter("amount"), reverse=True)              # the last key is the main one
+print([(t["amount"], t["cust"]) for t in rows])
+
+order = {"HIGH": 0, "MEDIUM": 1, "LOW": 2}
+print(sorted(["LOW", "HIGH", "MEDIUM"], key=order.__getitem__))
+%bad
+- Sorting mixed types or `None` values: `TypeError`. Put a null flag first in the key.
+- Sorting numbers stored as text: `"10" < "9"`. Cast first.
+- Sorting everything to find the largest item. `max(items, key=...)` is O(n).
+%q
+- How do you sort descending on a text column, then ascending on a number? || Two stable passes: first by the number, then by the text with `reverse=True`.
+- What is the cost of sorting? || O(n log n), and close to O(n) when the data is already mostly sorted.
+%doc
+Sorting techniques | https://docs.python.org/3/howto/sorting.html
+@@ dedupe-group | Removing duplicates, grouping and searching | Intermediate
+%what Three patterns cover most record work: a set of seen keys, a dict of the best row per key, and a dict of lists per group.
+%why These are `DISTINCT`, `ROW_NUMBER() = 1` and `GROUP BY` without a database.
+%code run
+txns = [
+    {"id": "T1", "cust": "C1", "amount": 250, "updated": "2026-12-01"},
+    {"id": "T2", "cust": "C2", "amount": 80, "updated": "2026-12-01"},
+    {"id": "T1", "cust": "C1", "amount": 275, "updated": "2026-12-03"},   # correction
+]
+print(list(dict.fromkeys(t["id"] for t in txns)))          # unique, in order
+
+seen, first = set(), []
+for t in txns:                                             # keep the first of each id
+    if t["id"] not in seen:
+        seen.add(t["id"])
+        first.append(t)
+
+latest = {}
+for t in txns:                                             # keep the newest of each id
+    if t["id"] not in latest or t["updated"] > latest[t["id"]]["updated"]:
+        latest[t["id"]] = t
+print([t["amount"] for t in first], [t["amount"] for t in latest.values()])
+
+groups = {}
+for t in latest.values():
+    groups.setdefault(t["cust"], []).append(t["amount"])
+print({c: sum(v) for c, v in groups.items()})
+
+print(next((t for t in txns if t["amount"] > 260), None))  # first match, or None
+%bad
+- Deduplicating on the whole record when only a timestamp differs. Choose a business key.
+- `>` against `>=` decides which row wins a tie. Pick one on purpose, and add a tie-breaker.
+- `[t for t in txns if ...][0]` scans everything and fails when nothing matches. Use `next(..., default)`.
+%q
+- How much memory does the "seen" set need? || One entry per distinct key. For billions of keys, deduplicate in a database or in Spark.
+- Why does `dict.fromkeys` keep the order while `set` does not? || Dicts guarantee insertion order.
+%doc
+dict.fromkeys | https://docs.python.org/3/library/stdtypes.html#dict.fromkeys
+@@ nested-flatten | Nested structures and flattening | Intermediate
+%what Nested data mixes dicts and lists, as JSON does. Flattening turns nested keys into columns (`address_city`) and repeats the parent for each item of a list.
+%why API and event payloads are nested; most warehouse tables are not.
+%code run
+def flatten(obj, prefix=""):
+    """Nested dicts become one dict with joined keys. Lists are left as they are."""
+    out = {}
+    for key, value in obj.items():
+        name = f"{prefix}{key}"
+        if isinstance(value, dict) and value:
+            out |= flatten(value, f"{name}_")
+        else:
+            out[name] = value
+    return out
+
+order = {
+    "order_id": 1,
+    "customer": {"id": "C1", "address": {"city": "Pune"}},
+    "items": [{"sku": "A", "qty": 2}, {"sku": "B", "qty": 1}],
+}
+flat = flatten(order)
+print(flat)
+
+items = flat.pop("items")
+rows = [flat | flatten(item, "item_") for item in items]   # one row per item
+for r in rows:
+    print(r)
+
+city = order.get("customer", {}).get("address", {}).get("city")   # safe access
+print(city)
+%bad
+- Exploding two lists of one record together: a 3-item and a 4-item list give 12 rows. Use one child table per list.
+- Name clashes after flattening, such as `a_b` next to `a: {b: ...}`. Check for them.
+- An empty list gives no rows, so the parent disappears. Decide whether you need the outer version.
+%q
+- How do you flatten `[[1, 2], [3]]` by one level? || `[x for part in data for x in part]` or `list(itertools.chain.from_iterable(data))`.
+- Why not use `sum(lists, [])`? || It copies the growing list each time: O(n²).
+%doc
+pandas.json_normalize | https://pandas.pydata.org/docs/reference/api/pandas.json_normalize.html

@@ -1,0 +1,302 @@
+#section streaming | Python for Streaming Data Engineering | packages
+#intro Produce and consume transaction events from Python, control offsets, handle bad messages, and know when to hand over to Spark or Flink.
+#env confluent-kafka 2.16. Producer and consumer examples ran against the mock broker built into the library, not a real cluster.
+#revise
+- `produce()` only queues a message. Check the delivery callback, and call `flush()` before exit.
+- Safe producer: `acks=all` and `enable.idempotence=true`.
+- Commit offsets after the work is done: at least once. Make the write idempotent.
+- One partition is read by one consumer of a group: partitions limit the parallelism.
+- A message that always fails belongs in a dead-letter topic, with its topic, partition and offset.
+- `poll()` regularly, or the group thinks the consumer is dead (`max.poll.interval.ms`).
+#link Streaming Kafka Kinesis Reference.html | Apache Kafka and stream processing guide
+#link AWS Kinesis Reference.html | Kinesis and Firehose guide
+#link PyFlink Reference.html | PyFlink guide
+#link Streaming Interview Reference.html | Streaming interview questions
+@@ kafka-producer | Kafka producer: keys, acks and delivery reports | Intermediate
+%what The producer collects messages in memory and sends them in batches. A callback reports for each message whether it arrived.
+%why Without the callback, lost messages go unnoticed. The key decides the partition, and with it the order.
+%code run
+import json
+from confluent_kafka import Producer
+
+producer = Producer({
+    "bootstrap.servers": "unused", "test.mock.num.brokers": 1, "log_level": 0,       # mock broker, for this example only
+    "acks": "all",                       # wait for all in-sync replicas
+    "enable.idempotence": True,          # no duplicates from the client's own retries
+    "compression.type": "lz4",
+    "linger.ms": 20,                     # wait up to 20 ms to fill a batch
+})
+delivered, failed = [], []
+def report(err, msg):
+    (failed if err else delivered).append(msg.key().decode())
+
+for e in [{"txn_id": f"T{i}", "cust": f"C{i % 2}", "amount": 100 + i} for i in range(4)]:
+    while True:
+        try:
+            producer.produce("txns", key=e["cust"], value=json.dumps(e), on_delivery=report)
+            break
+        except BufferError:              # local queue is full: let it drain
+            producer.poll(0.5)
+    producer.poll(0)                     # runs waiting callbacks
+
+left = producer.flush(30)
+print("delivered", len(delivered), "failed", len(failed), "still queued", left)
+if failed or left:
+    raise SystemExit("some events were not delivered")
+%table
+Setting | Effect
+`acks=0` / `1` / `all` | No confirmation / leader only / all in-sync replicas
+`linger.ms`, `batch.size` | Larger batches: more throughput, a little more delay
+`delivery.timeout.ms` | Total time for a message, with all retries
+%bad
+- Calling `flush()` after each message: throughput falls to one message per round trip.
+- Exiting without `flush()`: the last messages are lost.
+- No key, then expecting order per customer.
+%q
+- What does the idempotent producer not protect from? || Your application sending the same event twice, for example after a restart.
+%doc
+confluent-kafka Python | https://docs.confluent.io/kafka-clients/python/current/overview.html
+@@ kafka-consumer | Kafka consumer: groups, batches and offsets | Intermediate
+%what Consumers with one `group.id` share the partitions. An offset is the position of the group in a partition; committing it says "done up to here".
+%why The moment of the commit decides between lost and repeated messages.
+%code run
+import json, time
+from confluent_kafka import Consumer, KafkaException, Producer
+
+producer = Producer({"bootstrap.servers": "unused", "test.mock.num.brokers": 1, "log_level": 0})
+broker = next(iter(producer.list_topics(timeout=10).brokers.values()))
+for i in range(6):
+    producer.produce("txns", key=f"C{i % 2}", value=json.dumps({"txn_id": f"T{i}", "amount": i * 10}))
+producer.flush(10)
+
+consumer = Consumer({
+    "bootstrap.servers": f"{broker.host}:{broker.port}", "log_level": 0,
+    "group.id": "silver-loader",
+    "auto.offset.reset": "earliest",      # where to start when the group has no offset yet
+    "enable.auto.commit": False,          # we commit ourselves, after the write
+})
+target = {}                               # stands in for a table with a primary key
+
+def write(rows):
+    target.update({r["txn_id"]: r["amount"] for r in rows})      # upsert: a repeated message does no harm
+
+consumer.subscribe(["txns"])
+try:
+    stop = time.monotonic() + 30
+    while len(target) < 6 and time.monotonic() < stop:           # a service would loop until it gets a stop signal
+        messages = consumer.consume(num_messages=500, timeout=1.0)
+        rows = []
+        for m in messages:
+            if m.error():
+                raise KafkaException(m.error())
+            rows.append(json.loads(m.value()))
+        if rows:
+            write(rows)                                          # 1. write
+            consumer.commit(asynchronous=False)                  # 2. then commit
+finally:
+    consumer.close()                                             # leaves the group at once
+print(sorted(target.items()))
+%table
+Order | After a crash | Name
+Commit, then write | Messages can be lost | At most once
+Write, then commit | Messages can be repeated | At least once
+Write and offset in one transaction, or idempotent write | Correct result | Effectively once
+%bad
+- Auto-commit with slow processing: offsets are committed for messages that were not yet written.
+- More consumers than partitions: the extra ones get nothing.
+- Work longer than `max.poll.interval.ms` between polls: the group removes the consumer and the messages come again.
+%q
+- Two groups read one topic. Do they share messages? || No. Each group gets every message; only members of one group share.
+%doc
+Kafka consumer (Confluent) | https://docs.confluent.io/platform/current/clients/consumer.html
+@@ serialisation-registry | Serialisation and Schema Registry | Intermediate
+%what Kafka stores bytes. JSON is easy to read; Avro and Protobuf are small and typed. A Schema Registry stores the schema, and each message carries only its id.
+%why Consumers keep working when producers add fields, and an incompatible change is refused before it reaches the topic.
+%code run
+import io, json
+import fastavro
+
+V1 = fastavro.parse_schema({"type": "record", "name": "Txn", "fields": [
+    {"name": "txn_id", "type": "string"}, {"name": "amount", "type": "double"}]})
+V2 = fastavro.parse_schema({"type": "record", "name": "Txn", "fields": [
+    {"name": "txn_id", "type": "string"}, {"name": "amount", "type": "double"}, {"name": "channel", "type": "string", "default": "UNKNOWN"}]})
+
+def encode(schema, record):
+    buffer = io.BytesIO()
+    fastavro.schemaless_writer(buffer, schema, record)
+    return buffer.getvalue()
+def decode(data, writer_schema, reader_schema):
+    return fastavro.schemaless_reader(io.BytesIO(data), writer_schema, reader_schema)
+
+event = {"txn_id": "T1", "amount": 250.0}
+data = encode(V1, event)
+print("avro", len(data), "bytes, json", len(json.dumps(event).encode()), "bytes")
+print("new reader, old data:", decode(data, V1, V2))                       # backward compatible: the default fills in
+print("old reader, new data:", decode(encode(V2, event | {"channel": "UPI"}), V2, V1))      # forward compatible: the field is skipped
+%more
+With a registry, the client fetches and stores schemas for you.
+%morecode local needs Kafka and a Schema Registry
+import os
+from confluent_kafka import Producer
+from confluent_kafka.schema_registry import SchemaRegistryClient
+from confluent_kafka.schema_registry.avro import AvroSerializer
+from confluent_kafka.serialization import MessageField, SerializationContext
+
+SCHEMA = """{"type": "record", "name": "Txn", "fields": [
+  {"name": "txn_id", "type": "string"}, {"name": "amount", "type": "double"}]}"""
+registry = SchemaRegistryClient({"url": os.environ["SCHEMA_REGISTRY_URL"]})
+serialise = AvroSerializer(registry, SCHEMA, conf={"auto.register.schemas": False})      # schemas are registered by CI
+producer = Producer({"bootstrap.servers": os.environ["KAFKA_BROKERS"], "acks": "all"})
+producer.produce("txns", key="C1", value=serialise({"txn_id": "T1", "amount": 250.0}, SerializationContext("txns", MessageField.VALUE)))
+producer.flush(30)
+%table
+Compatibility mode | Allowed change | Who upgrades first
+BACKWARD (default) | Delete a field, add a field with a default | Consumers
+FORWARD | Add a field, delete a field with a default | Producers
+FULL | Only fields with defaults | Either
+%bad
+- Reading registry messages with plain `json.loads` or `fastavro`: the first five bytes are a marker and the schema id.
+- Adding a required field without a default.
+%q
+- Why not let producers register schemas by themselves in production? || A faulty release could change the contract for everyone.
+%doc
+Schema evolution and compatibility | https://docs.confluent.io/platform/current/schema-registry/fundamentals/schema-evolution.html
+@@ errors-dlq | Error handling and dead-letter queues | Advanced
+%what Temporary failures are retried; a message that can never work goes to a dead-letter topic with the reason, and the stream goes on.
+%why One poison message otherwise blocks its partition for ever.
+%code run
+import json
+from dataclasses import dataclass
+
+@dataclass
+class Message:                                   # shape of a Kafka message, for a test without a broker
+    topic: str; partition: int; offset: int; value: bytes
+
+class Temporary(Exception): ...
+
+def process(messages, sink, dead_letter, attempts=3):
+    for m in messages:
+        for attempt in range(1, attempts + 1):
+            try:
+                event = json.loads(m.value)
+                if event["amount"] <= 0:
+                    raise ValueError("amount must be positive")
+                sink(event)
+                break
+            except Temporary:
+                if attempt == attempts:
+                    raise                         # target is down: stop, do not commit, let the job restart
+            except (ValueError, KeyError, TypeError) as e:      # JSON errors are ValueErrors
+                dead_letter({"error": repr(e), "source": f"{m.topic}[{m.partition}]@{m.offset}", "raw": m.value.decode("utf-8", "replace")})
+                break
+
+written, dead, hiccup = [], [], iter([True, False])
+def sink(event):
+    if event["txn_id"] == "T2" and next(hiccup):
+        raise Temporary("target busy")
+    written.append(event["txn_id"])
+
+values = [b'{"txn_id": "T1", "amount": 5}', b'{"txn_id": "T2", "amount": 7}', b"not json", b'{"txn_id": "T4", "amount": -1}', b'{"txn_id": "T5", "amount": 1}']
+process([Message("txns", 0, n, v) for n, v in enumerate(values)], sink, dead.append)
+print(written)
+for d in dead:
+    print(d)
+%bad
+- Sending everything to the dead-letter topic while the database is down. Only bad messages belong there.
+- Committing past a message before its dead-letter record is confirmed.
+- No alert and no replay tool: the dead-letter topic becomes a bin.
+%q
+- What breaks when you replay dead letters? || The order. Make the target ignore older versions of a record.
+%doc
+Dead-letter queues in Kafka (Confluent) | https://www.confluent.io/learn/kafka-dead-letter-queue/
+@@ kinesis-firehose | Kinesis and Firehose from Python | Intermediate
+%what Kinesis producers send up to 500 records and 10 MB per call and must resend what failed. Firehose batches events and writes files to S3 without a consumer.
+%why The managed option on AWS. The partial-failure rule is the detail most producers get wrong.
+%code aws
+import json, time
+from itertools import batched
+import boto3
+
+kinesis = boto3.client("kinesis")
+kinesis.create_stream(StreamName="txns", ShardCount=2)
+
+def send(stream, events, *, attempts=6, sleep=time.sleep):
+    for chunk in batched(events, 500):
+        pending = [{"Data": json.dumps(e).encode(), "PartitionKey": e["cust"]} for e in chunk]
+        for attempt in range(attempts):
+            out = kinesis.put_records(StreamName=stream, Records=pending)
+            if not out["FailedRecordCount"]:
+                break
+            pending = [r for r, o in zip(pending, out["Records"]) if "ErrorCode" in o]
+            sleep(min(5, 0.1 * 2 ** attempt))
+        else:
+            raise RuntimeError(f"{len(pending)} records not accepted")
+
+send("txns", [{"cust": f"C{i % 7}", "n": i} for i in range(1200)])
+
+def read_once(stream):                                       # for learning; production: KCL, Lambda, Spark or Flink
+    for shard in kinesis.list_shards(StreamName=stream)["Shards"]:
+        it = kinesis.get_shard_iterator(StreamName=stream, ShardId=shard["ShardId"], ShardIteratorType="TRIM_HORIZON")["ShardIterator"]
+        while it:
+            out = kinesis.get_records(ShardIterator=it, Limit=1000)
+            yield from (json.loads(r["Data"]) for r in out["Records"])
+            it = out.get("NextShardIterator") if out["Records"] else None
+rows = list(read_once("txns"))
+print(len(rows), len({r["n"] for r in rows}))
+%more
+For Firehose, add a newline to each record, send with `put_record_batch`, and resend the entries with an `ErrorCode`. See the messaging example in [AWS with Boto3](python/aws-boto3/).
+%bad
+- Trusting HTTP 200. Read `FailedRecordCount`.
+- Resending the whole batch after a partial failure: duplicates.
+%q
+- What happens to the order after a partial failure? || Records that are sent again arrive later than others. Use `put_record` with `SequenceNumberForOrdering` when strict order matters.
+%doc
+Developing Kinesis producers | https://docs.aws.amazon.com/streams/latest/dev/developing-producers-with-sdk.html
+@@ spark-flink | PySpark Structured Streaming and PyFlink | Intermediate
+%what Spark processes small batches with the DataFrame API; Flink processes event by event with large managed state. Both support event time and watermarks.
+%why A plain consumer is fine for simple writes. Windows, joins and state at scale need an engine.
+%code spark
+import json
+from pathlib import Path
+from pyspark.sql import SparkSession, functions as F
+
+spark = SparkSession.builder.getOrCreate()
+Path("in").mkdir()
+Path("in/a.json").write_text("\n".join(json.dumps(e) for e in [
+    {"cust": "C1", "amount": 10, "ts": "2026-12-01T10:01:00"}, {"cust": "C1", "amount": 20, "ts": "2026-12-01T10:04:00"},
+    {"cust": "C2", "amount": 5, "ts": "2026-12-01T10:07:00"}]), encoding="utf-8")
+
+events = spark.readStream.schema("cust STRING, amount INT, ts TIMESTAMP").json("in")     # Kafka: format("kafka") + from_json
+totals = (events.withWatermark("ts", "10 minutes")                                       # how late an event may arrive
+                .groupBy(F.window("ts", "5 minutes"), "cust").agg(F.sum("amount").alias("total")))
+q = totals.writeStream.format("memory").queryName("out").outputMode("complete").trigger(availableNow=True).start()
+q.awaitTermination()
+spark.sql("SELECT date_format(window.start, 'HH:mm') AS start, cust, total FROM out ORDER BY 1, 2").show()
+%more
+The same window in Flink SQL from Python:
+%morecode local needs PyFlink, the Kafka connector JAR and a broker
+from pyflink.table import EnvironmentSettings, TableEnvironment
+
+t_env = TableEnvironment.create(EnvironmentSettings.in_streaming_mode())
+t_env.execute_sql("""
+    CREATE TABLE txns (cust STRING, amount INT, ts TIMESTAMP(3), WATERMARK FOR ts AS ts - INTERVAL '10' MINUTE)
+    WITH ('connector' = 'kafka', 'topic' = 'txns', 'properties.bootstrap.servers' = 'broker:9092',
+          'properties.group.id' = 'totals', 'scan.startup.mode' = 'earliest-offset', 'format' = 'json')""")
+t_env.execute_sql("""
+    SELECT window_start, cust, SUM(amount) AS total
+    FROM TABLE(TUMBLE(TABLE txns, DESCRIPTOR(ts), INTERVAL '5' MINUTES))
+    GROUP BY window_start, window_end, cust""").print()
+%table
+Need | Choose
+Write events to a table, light checks | Python consumer, or a managed connector
+Windows and joins, seconds of delay are fine, team knows Spark | Structured Streaming
+Milliseconds, large state, complex event patterns | Flink
+Only S3 files on AWS | Firehose
+%bad
+- A window aggregation without a watermark: the state grows until memory is full.
+- Processing time instead of event time: late events land in the wrong window.
+%q
+- What does a watermark of 10 minutes do? || The engine keeps a window open until it has seen events 10 minutes past its end. Later events may be dropped.
+%doc
+Structured Streaming | https://spark.apache.org/docs/latest/streaming/index.html
+PyFlink | https://nightlies.apache.org/flink/flink-docs-stable/docs/dev/python/overview/

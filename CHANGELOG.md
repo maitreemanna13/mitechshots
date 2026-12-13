@@ -3,6 +3,23 @@
 Work for the "completely free learning platform" brief happens on the branch `feature/free-learning-platform`.
 Nothing on this branch is live until the owner approves a deploy.
 
+## Unreleased (feature/python-reference): complete Python reference
+
+### Added
+- **Python for Data Engineers** (same URL) is now the entry page for 23 sections, 252 practice questions, 40 interview questions,
+  28 cheat sheets and a package table: 50 new pages under `python/`.
+- A Python playground in the browser on these pages. It loads only when a reader presses Run, and nothing is sent to a server.
+- An optional dark view on the Python pages. Light stays the default.
+- `tools/build_pyref.py` and `tools/pyref/`: text sources, recorded outputs, tests, tracker and final report.
+
+### Changed
+- `Python Reference.html`: eight code corrections, among them paginated S3 listings, file encoding and `Decimal` for money.
+- The original article stays on the entry page with its old anchors. Its output now matches pandas 3.
+
+### Known limits
+- 54 of 185 code examples do not run in the browser: 41 show recorded output, 13 are labelled as not run. Details are in
+  `tools/pyref/FINAL_REPORT.md`.
+
 ## Unreleased (feature/streaming-reference): two fixes for all study guides
 
 - Copy buttons and wide tables: positions are read once for all blocks. On the Kafka page with a slowed processor, blocking time

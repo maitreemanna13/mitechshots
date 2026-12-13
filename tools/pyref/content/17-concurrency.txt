@@ -1,0 +1,347 @@
+#section concurrency | Multithreading, Multiprocessing and Asyncio | reference
+#intro Choose between threads, processes, asyncio and Spark, and write concurrent code that fails loudly, respects rate limits and does not corrupt shared data.
+#env Python 3.14, standard library. Timings are rounded and depend on the machine.
+#revise
+- Waiting for network or disk: threads or asyncio. Heavy Python calculation: processes. Data that does not fit one machine: Spark.
+- The GIL lets one thread run Python bytecode at a time. It is released while waiting for I/O and inside most NumPy, PyArrow and DuckDB work.
+- Prefer `ThreadPoolExecutor` and `ProcessPoolExecutor` over raw `Thread` and `Process`.
+- An exception in a worker appears only when you read the result. Always read it.
+- `counter += 1` is not safe across threads. Use a lock, a queue, or return values instead of sharing.
+- Process arguments and results are pickled. Send file names, not data.
+- Limit concurrency with `max_workers` or a semaphore. Pools and databases have limits too.
+#link python/performance/ | Performance and memory
+#link python/streaming/ | Python for streaming
+#link python/pyspark/ | PySpark essentials
+@@ concurrency-basics | Concurrency, parallelism and the GIL | Easy
+%what Concurrency means several tasks are in progress; parallelism means several run at the same instant. The GIL (global interpreter lock) lets only one thread execute Python bytecode at a time in the standard build.
+%why It explains why 8 threads speed up 100 API calls but not a slow Python loop.
+%code run
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+def io_task(_):                       # waiting: the GIL is released
+    time.sleep(0.2)
+def cpu_task(_):                      # calculating: the GIL is held
+    return sum(i * i for i in range(1_500_000))
+
+def seconds(task, workers):
+    start = time.perf_counter()
+    with ThreadPoolExecutor(workers) as pool:
+        list(pool.map(task, range(4)))
+    return time.perf_counter() - start
+
+print("I/O: 4 threads are", "about 4x faster" if seconds(io_task, 1) / seconds(io_task, 4) > 3 else "no faster")
+print("CPU: 4 threads are", "about 4x faster" if seconds(cpu_task, 1) / seconds(cpu_task, 4) > 3 else "not 4x faster")
+%table
+Workload | Limited by | Example | Use
+I/O-bound | Network, disk, database | API calls, S3 downloads, queries | Threads or asyncio
+CPU-bound, pure Python | One CPU core | Parsing, hashing, complex rules | Processes
+CPU-bound, native code | All cores already | Polars, DuckDB, PyArrow | Nothing: they use threads inside
+Larger than one machine | Memory and cores | Terabytes of Parquet | Spark
+%more
+Free-threaded Python runs without the GIL, so threads can use all cores. It is a separate build (`python3.14t`), officially supported since 3.14 (PEP 779) and not the default.
+| Check | Code
+| Is this a free-threaded build? | `sysconfig.get_config_var("Py_GIL_DISABLED")`
+| Is the GIL on now? | `sys._is_gil_enabled()`
+| Cost | Single-threaded code is roughly 5 to 10% slower, depending on the platform
+| Risk | Importing an extension that is not ready turns the GIL on again
+Race conditions become easier to hit without the GIL. Code that was "safe by luck" needs locks.
+%bad
+- "Python threads are useless". They are the normal choice for I/O.
+- Relying on the GIL for correctness. It protects the interpreter, not your data.
+%q
+- Does the GIL stop two threads from downloading at the same time? || No. A thread releases the GIL while it waits for the network.
+%doc
+Free-threading HOWTO | https://docs.python.org/3/howto/free-threading-python.html
+GIL in the glossary | https://docs.python.org/3/glossary.html#term-global-interpreter-lock
+@@ thread-pool | Threads and ThreadPoolExecutor | Easy
+%what A pool keeps a fixed number of threads and gives them tasks. `submit` returns a future; `map` returns results in input order.
+%why The simplest way to speed up downloads, API calls and S3 reads, with normal blocking libraries.
+%code run
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+def download(name):                             # stands in for requests.get or s3.download_file
+    time.sleep(0.05)
+    if name == "c.csv":
+        raise ConnectionError("connection reset")
+    return len(name) * 100
+
+files = ["a.csv", "b.csv", "c.csv", "d.csv"]
+done, failed = {}, {}
+with ThreadPoolExecutor(max_workers=8, thread_name_prefix="dl") as pool:
+    futures = {pool.submit(download, f): f for f in files}
+    for future in as_completed(futures):        # in order of completion
+        name = futures[future]
+        try:
+            done[name] = future.result()        # an exception of the worker is raised here
+        except ConnectionError as e:
+            failed[name] = str(e)
+print(sorted(done.items()), failed)
+
+with ThreadPoolExecutor(2) as pool:             # map: results in input order, the first error stops the loop
+    print(list(pool.map(str.upper, ["x", "y", "z"])))
+%table
+Call | Use it when
+`pool.map(f, items)` | All must succeed, order matters
+`submit` + `as_completed` | Each failure is handled on its own
+`map(..., buffersize=100)` | Millions of inputs: only 100 are queued (3.14)
+`future.result(timeout=30)` | You cannot wait for ever
+%more
+Raw threads are rarely needed. `daemon=True` threads are stopped abruptly at exit, also in the middle of a write.
+%morecode run
+import threading
+results = []
+def work(n):
+    results.append(n * n)                       # append on a list is atomic
+threads = [threading.Thread(target=work, args=(n,)) for n in range(3)]
+for t in threads:
+    t.start()
+for t in threads:
+    t.join()
+print(sorted(results))
+%bad
+- `submit` without reading `result()`: errors vanish.
+- 500 workers against a database that accepts 100 connections.
+- A timeout on `result()` does not stop the thread. Set a timeout in the call itself.
+%tip Start with 8 to 32 workers for network calls, measure, and watch for HTTP 429 and connection errors.
+%q
+- What does `as_completed` give you that `map` does not? || Results as soon as they are ready, and separate handling of each failure.
+%doc
+concurrent.futures | https://docs.python.org/3/library/concurrent.futures.html
+@@ process-pool | Processes and ProcessPoolExecutor | Intermediate
+%what Each process has its own interpreter, memory and GIL, so Python code runs on all cores. Arguments and results travel as pickled bytes.
+%why The way to speed up Python-heavy parsing and rules on one machine.
+%code run
+import csv, os, tempfile
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+def total_of(path):                              # must be at module level, so that it can be pickled
+    with open(path, newline="", encoding="utf-8") as f:
+        return Path(path).name, sum(int(r["amount"]) for r in csv.DictReader(f))      # small result goes back
+
+if __name__ == "__main__":                       # required: child processes import this file
+    folder = Path("data"); folder.mkdir()
+    for n in range(4):
+        (folder / f"{n}.csv").write_text("amount\n" + "\n".join(str(n * i) for i in range(1000)), encoding="utf-8")
+    files = sorted(map(str, folder.glob("*.csv")))
+    with ProcessPoolExecutor(max_workers=2, max_tasks_per_child=50) as pool:
+        for name, total in pool.map(total_of, files, chunksize=2):       # chunksize: fewer, larger messages
+            print(name, total)
+%table
+Start method | Behaviour | Default on
+`spawn` | Fresh interpreter, imports your module | Windows, macOS
+`forkserver` | Forks from a clean helper process | Linux since 3.14
+`fork` | Copies the parent, unsafe with threads | Linux before 3.14
+%more
+`InterpreterPoolExecutor` (3.14) runs several interpreters, each with its own GIL, in one process. It starts faster than processes, but not every extension module supports it.
+%bad
+- Missing `if __name__ == "__main__":` leads to a `RuntimeError` or endless process starts.
+- Sending a 2 GB DataFrame to workers. Pickling costs more than the work: send the path.
+- Lambdas and nested functions cannot be pickled.
+- Opening a database connection in the parent and using it in the child.
+%q
+- A pool makes the job slower. Why? || The tasks are too small: starting processes and pickling cost more than the work. Use larger chunks.
+%doc
+multiprocessing | https://docs.python.org/3/library/multiprocessing.html
+@@ asyncio-basics | asyncio: async, await, tasks and gather | Intermediate
+%what One thread runs many coroutines. At each `await`, a coroutine that waits gives control to another. It needs libraries built for it, such as `httpx`, `asyncpg` or `aiobotocore`.
+%why Thousands of open connections cost little memory. Good for API collectors.
+%code run
+import asyncio
+
+async def fetch(name, delay):                  # stands in for: await client.get(url)
+    await asyncio.sleep(delay)
+    if name == "bad":
+        raise ConnectionError("503")
+    return f"{name} ok"
+
+async def main():
+    print(await asyncio.gather(fetch("a", 0.05), fetch("b", 0.01)))           # concurrent, results in input order
+
+    results = await asyncio.gather(fetch("a", 0), fetch("bad", 0), return_exceptions=True)
+    print([r if isinstance(r, str) else repr(r) for r in results])            # failures come back as values
+
+    try:
+        async with asyncio.TaskGroup() as tg:                                 # one failure cancels the others
+            tg.create_task(fetch("bad", 0))
+            slow = tg.create_task(fetch("slow", 5))
+    except* ConnectionError as group:
+        print("failed:", group.exceptions, "| slow cancelled:", slow.cancelled())
+
+    try:
+        async with asyncio.timeout(0.05):
+            await fetch("slow", 5)
+    except TimeoutError:
+        print("timed out")
+
+asyncio.run(main())
+%table
+Need | Use
+Run all, stop at the first failure | `asyncio.TaskGroup` (3.11)
+Run all, collect failures | `gather(..., return_exceptions=True)`
+Time limit | `asyncio.timeout(seconds)` (3.11)
+Call a blocking function | `await asyncio.to_thread(func, arg)`
+%bad
+- `requests.get` or `time.sleep` inside a coroutine: the whole loop stops.
+- Calling `fetch()` without `await`: nothing runs, and Python warns that the coroutine was never awaited.
+- `create_task` without keeping a reference: the task may be garbage-collected before it ends.
+- `asyncio.run` in a notebook, where a loop is already running. Use `await main()` there.
+%q
+- Does asyncio speed up a calculation? || No. It runs on one thread, and a calculation blocks all other coroutines.
+%doc
+asyncio | https://docs.python.org/3/library/asyncio.html
+Coroutines and tasks | https://docs.python.org/3/library/asyncio-task.html
+@@ rate-limits | API concurrency and rate limits | Advanced
+%what A semaphore limits how many calls run at once. A rate limiter limits how many start per second. Most APIs need both.
+%why Fast clients get blocked with HTTP 429. Staying just below the limit is the quickest way to finish.
+%code run
+import asyncio, time
+
+class RateLimit:
+    """Spaces calls evenly: at most `per_second` starts per second."""
+    def __init__(self, per_second):
+        self.gap, self.next, self.lock = 1 / per_second, 0.0, asyncio.Lock()
+    async def wait(self):
+        async with self.lock:
+            now = time.monotonic()
+            start = max(now, self.next)
+            self.next = start + self.gap
+        await asyncio.sleep(start - now)
+
+async def main():
+    running = peak = 0
+    slots, rate = asyncio.Semaphore(5), RateLimit(per_second=100)
+
+    async def call(page):
+        nonlocal running, peak
+        async with slots:
+            await rate.wait()
+            running += 1
+            peak = max(peak, running)
+            await asyncio.sleep(0.1)                # the request
+            running -= 1
+            return page
+
+    start = time.monotonic()
+    pages = await asyncio.gather(*(call(n) for n in range(20)))
+    print(len(pages), "pages, at most", peak, "at once, slower than 0.35 s:", time.monotonic() - start > 0.35)
+
+asyncio.run(main())
+%more
+With threads, `ThreadPoolExecutor(max_workers=5)` is the concurrency limit. Retry with waiting and `Retry-After` are covered in [REST APIs](python/apis/#rate-limit-retry).
+%bad
+- `gather` over 100,000 coroutines at once. Use a queue with a few workers, or `batched`.
+- A limit per process while ten processes share one API key.
+%q
+- A limit of 10 calls per second, each takes 2 seconds. How many must run at once to use it fully? || 20: rate multiplied by duration.
+%doc
+asyncio synchronisation | https://docs.python.org/3/library/asyncio-sync.html
+@@ locks-races-deadlocks | Race conditions, locks, deadlocks and queues | Advanced
+%what A race condition: the result depends on the order of threads. A lock lets one thread at a time into a block. A deadlock: two threads wait for each other for ever.
+%why Wrong counters and duplicated rows appear only under load, so they are found late.
+%code run
+import threading, time
+from concurrent.futures import ThreadPoolExecutor
+
+class Unsafe:
+    total = 0
+    def add(self):
+        seen = self.total                 # read
+        time.sleep(0.001)                 # another thread runs here
+        self.total = seen + 1             # write: the other update is lost
+
+class Safe(Unsafe):
+    def __init__(self):
+        self.lock = threading.Lock()
+    def add(self):
+        with self.lock:                   # released also when an exception is raised
+            super().add()
+
+for counter in (Unsafe(), Safe()):
+    with ThreadPoolExecutor(8) as pool:
+        for _ in range(40):
+            pool.submit(counter.add)
+    print(type(counter).__name__, "correct" if counter.total == 40 else "lost updates")
+%more
+A queue avoids shared state: producers put work in, consumers take it out. `maxsize` slows the producer down when consumers are behind (back-pressure).
+%morecode run
+import queue, threading
+
+work, written = queue.Queue(maxsize=10), []
+def writer():                                     # the only thread that touches the target
+    while True:
+        try:
+            item = work.get()
+        except queue.ShutDown:                    # raised once the queue is closed and empty (3.13)
+            return
+        written.append(item)
+
+consumer = threading.Thread(target=writer)
+consumer.start()
+for n in range(100):
+    work.put(n)                                   # waits while the queue is full
+work.shutdown()
+consumer.join()
+print(len(written), written[-1])
+%table
+Tool | Use
+`Lock` | Protect a short read-change-write
+`Semaphore(n)` | At most n at once
+`Event` | Tell threads to stop
+`Queue` | Hand work from one thread to another
+`threading.local()` | One connection or session per thread
+%bad
+- Thread 1 takes lock A then B, thread 2 takes B then A: deadlock. Always take locks in the same order, or use one lock.
+- Holding a lock during a network call: all threads wait.
+- A task in a pool that waits for another task in the same full pool: deadlock.
+%q
+- How do you avoid most locks? || Do not share state. Let each task return its result and combine the results in one thread.
+%doc
+threading | https://docs.python.org/3/library/threading.html
+queue | https://docs.python.org/3/library/queue.html
+@@ choose-concurrency | Threads, processes, asyncio or Spark? | Intermediate
+%what Decide by what the job waits for, then by size.
+%why The wrong model adds complexity and no speed.
+%table
+ | Threads | Processes | asyncio | Spark
+Best for | Blocking I/O | Pure Python calculation | Very many connections | Data larger than one machine
+Uses several cores | Only outside the GIL | Yes | No | Yes, many machines
+Typical number | 8 to 32 | Number of cores | Hundreds to thousands | Hundreds of cores
+Data sharing | Same memory, needs locks | Pickled copies | Same thread, no locks between awaits | Shuffle over the network
+Start-up cost | Low | Medium | Very low | High (seconds to minutes)
+Libraries | Any | Any | Only async ones | Spark API
+Main danger | Race conditions | Pickling, memory per process | Blocking the loop | Shuffle, skew, cost
+%table
+Job | Choice
+Download 5,000 S3 objects | Threads, one shared boto3 client
+Call an API for 200,000 customers | asyncio with a semaphore, or threads
+Parse 300 odd text files with Python rules | Processes, one file per task
+Aggregate 50 GB of Parquet | DuckDB or Polars: already parallel
+Join 5 TB with 2 TB | Spark
+%code run
+from concurrent.futures import ThreadPoolExecutor, ProcessPoolExecutor
+
+def choose(*, waits_for_io, connections=1, gigabytes=0, engine_is_native=False):
+    if gigabytes > 500:
+        return "Spark"
+    if engine_is_native:
+        return "no extra concurrency"
+    if not waits_for_io:
+        return "processes"
+    return "asyncio" if connections > 500 else "threads"
+
+print(choose(waits_for_io=True, connections=20))
+print(choose(waits_for_io=False))
+print(choose(waits_for_io=True, connections=5000))
+print(choose(waits_for_io=False, gigabytes=50, engine_is_native=True))
+print(choose(waits_for_io=False, gigabytes=5000))
+%bad
+- Starting Spark for a 200 MB file.
+- A process pool around pandas or Polars calls that already use all cores.
+%tip The limit of 500 GB is a rule of thumb. It depends on the query, the memory and the deadline.
+%q
+- 100 files, each needs 1 s of download and 4 s of Python parsing. What do you use? || Processes, because most of the time is calculation. Or download with threads and parse with processes.
+%doc
+Concurrent execution | https://docs.python.org/3/library/concurrency.html

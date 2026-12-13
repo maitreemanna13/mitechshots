@@ -1,0 +1,328 @@
+#section dsa | Data Structures and Algorithms | reference
+#intro The patterns that coding rounds and data jobs share: hashing, two pointers, windows, heaps, binary search, graphs and a little dynamic programming.
+#env Python 3.14, standard library only. All examples run in the browser.
+#revise
+- Need to look something up? Use a dict or a set.
+- Sorted input: binary search or two pointers.
+- Longest or smallest stretch: sliding window. Sum of a range: prefix sums.
+- Top K: a heap of size K, O(n log k).
+- Dependencies between tasks: topological sort.
+- First say the brute-force answer and its cost, then improve it.
+- Check empty input, one element, duplicates, ties and negative numbers.
+#link DSA for Data Engineers Reference.html | DSA for Data Engineers: 50 problems by pattern
+#link python/performance/#complexity | Time complexity and Big O
+@@ choose-pattern | Which pattern fits? | Easy
+%what Most questions are one of a dozen patterns. The wording tells you which.
+%why Recognising the pattern is half of the solution.
+%table
+Wording | Pattern | Typical cost
+"Seen before", "duplicates", "count per" | Hash map or set | O(n)
+"Sorted array", "pair with sum" | Two pointers | O(n)
+"Longest or shortest subarray with ..." | Sliding window | O(n)
+"Sum between i and j", many queries | Prefix sums | O(n) once, O(1) per query
+"Top K", "K largest", "merge sorted files" | Heap | O(n log k)
+"Find in sorted", "first version that fails" | Binary search | O(log n)
+"Valid brackets", "undo", "next greater" | Stack | O(n)
+"Shortest path", "levels" | Breadth-first search (queue) | O(V + E)
+"Order of tasks", "cycle" | Topological sort | O(V + E)
+"Number of ways", "best total with choices" | Dynamic programming | Often O(n) or O(n x m)
+%code run
+def two_sum(nums, target):                 # hash map instead of a loop in a loop
+    seen = {}
+    for i, n in enumerate(nums):
+        if target - n in seen:
+            return seen[target - n], i
+        seen[n] = i
+    return None
+print(two_sum([8, 3, 11, 4], 7), two_sum([1], 2))
+%bad
+- Starting to type before the input, the output and the limits are clear.
+%q
+- The input has 10 million rows. Which costs are acceptable? || O(n) and O(n log n). O(n²) would need 10¹⁴ steps.
+%doc
+Python data structures | https://docs.python.org/3/tutorial/datastructures.html
+@@ hashing-counting | Hash maps, sets, frequency counting and grouping | Easy
+%what A dict maps a key to a value in O(1) on average. `Counter` counts, `defaultdict` groups, a set answers "is it there?".
+%why Joins, group-by and deduplication are hash tables inside.
+%code run
+from collections import Counter, defaultdict
+
+clicks = [("C1", "home"), ("C2", "pay"), ("C1", "pay"), ("C1", "pay")]
+print(Counter(page for _, page in clicks).most_common(1))
+
+pages = defaultdict(list)
+for cust, page in clicks:
+    pages[cust].append(page)
+print(dict(pages))
+
+def hash_join(left, right, key):                    # build on the smaller side, probe with the larger one
+    index = defaultdict(list)
+    for r in right:
+        index[r[key]].append(r)
+    return [l | r for l in left for r in index.get(l[key], [])]
+print(hash_join([{"id": 1, "amt": 5}, {"id": 9, "amt": 7}], [{"id": 1, "city": "Pune"}], "id"))
+
+def first_unique(events):
+    counts = Counter(events)
+    return next((e for e in events if counts[e] == 1), None)
+print(first_unique(["a", "b", "a", "c"]))
+%bad
+- Lists as dict keys: not hashable. Use a tuple.
+- `index[key]` on a `defaultdict` while probing adds empty keys. Use `.get`.
+%q
+- What limits a hash join? || The build side must fit in memory. Otherwise partition both sides first, as Spark does.
+%doc
+collections.Counter | https://docs.python.org/3/library/collections.html#collections.Counter
+@@ two-pointers-window | Two pointers, sliding window and prefix sums | Intermediate
+%what Two pointers walk through sorted data. A window grows on the right and shrinks on the left. Prefix sums store running totals.
+%why They replace nested loops over arrays, time series and sorted files with one pass.
+%code run
+from collections import Counter, deque
+from itertools import accumulate
+
+def merge_join(a, b):                               # both sorted by a unique key: O(n + m), no extra memory
+    i = j = 0; out = []
+    while i < len(a) and j < len(b):
+        if a[i][0] == b[j][0]:
+            out.append((a[i][0], a[i][1], b[j][1])); i += 1; j += 1
+        elif a[i][0] < b[j][0]:
+            i += 1
+        else:
+            j += 1
+    return out
+print(merge_join([(1, "a"), (3, "c"), (4, "d")], [(1, 10), (2, 20), (4, 40)]))
+
+def longest_distinct(s):                            # variable window
+    last, start, best = {}, 0, 0
+    for i, ch in enumerate(s):
+        if last.get(ch, -1) >= start:
+            start = last[ch] + 1
+        last[ch] = i
+        best = max(best, i - start + 1)
+    return best
+print(longest_distinct("abcabcbb"))
+
+def burst(times, limit, seconds):                   # time window: more than `limit` events in `seconds`?
+    window = deque()
+    for t in times:
+        window.append(t)
+        while window[0] <= t - seconds:
+            window.popleft()
+        if len(window) > limit:
+            return t
+    return None
+print(burst([1, 2, 30, 61, 62, 63, 64], limit=3, seconds=10))
+
+sales = [5, 3, 8, 2, 6]
+prefix = [0, *accumulate(sales)]
+print(prefix, "days 1 to 3:", prefix[4] - prefix[1])
+
+def subarrays_with_sum(nums, k):                    # prefix sums and a hash map, works with negative numbers
+    seen, total, found = Counter({0: 1}), 0, 0
+    for n in nums:
+        total += n
+        found += seen[total - k]
+        seen[total] += 1
+    return found
+print(subarrays_with_sum([1, 2, 3, -3, 3], 3))
+%bad
+- A sum window on negative numbers: it fails, because a longer window is not always larger. Use prefix sums.
+- Off by one in prefix sums. Start with 0.
+%q
+- Why is the sliding window O(n), although it has a loop in a loop? || Each element enters and leaves the window at most once.
+%doc
+itertools.accumulate | https://docs.python.org/3/library/itertools.html#itertools.accumulate
+@@ stacks-queues-heaps | Stacks, queues, heaps and top K | Intermediate
+%what Stack: last in, first out (a list). Queue: first in, first out (`deque`). Heap: the smallest element is always in front (`heapq`).
+%why Heaps give the top K of a huge stream with K items in memory, and merge sorted files.
+%code run
+import heapq
+from collections import Counter, deque
+
+def balanced(text):
+    stack, pairs = [], {")": "(", "]": "[", "}": "{"}
+    for ch in text:
+        if ch in pairs.values():
+            stack.append(ch)
+        elif ch in pairs and (not stack or stack.pop() != pairs[ch]):
+            return False
+    return not stack
+print(balanced('{"a": [1, (2)]}'), balanced("([)]"))
+
+def top_k(stream, k):                               # O(n log k) time, O(k) memory
+    heap = []
+    for item in stream:
+        if len(heap) < k:
+            heapq.heappush(heap, item)
+        elif item > heap[0]:
+            heapq.heapreplace(heap, item)
+    return sorted(heap, reverse=True)
+print(top_k(((i * 37) % 101 for i in range(1000)), 3))
+print(heapq.nsmallest(2, Counter("banana").items(), key=lambda kv: (-kv[1], kv[0])))       # ties in a fixed order
+
+print(list(heapq.merge([1, 4, 9], [2, 3, 10], [5])))      # sorted files: only one row per file in memory
+
+queue = deque([1, 2, 3])
+queue.append(4)
+print(queue.popleft(), list(queue))
+%bad
+- Sorting everything to get three rows.
+- Records in a heap when the numbers are equal: Python then compares the records and fails for dicts. Add a counter: `(score, n, record)`.
+%q
+- How do you get the K smallest with a heap of size K? || Keep the largest of them in front, with negated values or `heapq.heappush_max` (3.14), and replace it when a smaller value arrives.
+%doc
+heapq | https://docs.python.org/3/library/heapq.html
+@@ sort-search | Sorting and binary search | Easy
+%what `sorted` is stable and O(n log n). `bisect` finds a position in a sorted list in O(log n).
+%why Range lookups, such as a rate valid on a date, are binary searches.
+%code run
+from bisect import bisect_right
+
+rows = [("Pune", 30), ("Goa", 50), ("Pune", 90), ("Delhi", 50)]
+print(sorted(rows, key=lambda r: (-r[1], r[0])))                    # amount descending, then city
+
+starts = ["2026-01-01", "2026-04-01", "2026-10-01"]                 # valid from
+rates = [8.5, 8.0, 7.5]
+def rate_on(day):
+    i = bisect_right(starts, day) - 1
+    return rates[i] if i >= 0 else None
+print(rate_on("2026-04-01"), rate_on("2026-09-30"), rate_on("2025-12-31"))
+
+def first_bad(n, is_bad):                                           # which run introduced the error?
+    low, high = 1, n + 1
+    while low < high:
+        mid = (low + high) // 2
+        if is_bad(mid):
+            high = mid
+        else:
+            low = mid + 1
+    return low if low <= n else None
+checks = []
+print(first_bad(1000, lambda run: checks.append(run) or run >= 617), "found with", len(checks), "checks")
+
+def merge_intervals(spans):
+    out = []
+    for start, end in sorted(spans):
+        if out and start <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], end)
+        else:
+            out.append([start, end])
+    return out
+print(merge_intervals([(5, 8), (1, 3), (2, 4), (8, 9)]))
+%bad
+- Binary search on unsorted data: wrong result without an error.
+- `list.sort()` returns `None`.
+%q
+- What does "stable" mean? || Rows with equal keys keep their order. So you can sort by a second key first, then by the main key.
+%doc
+bisect | https://docs.python.org/3/library/bisect.html
+Sorting techniques | https://docs.python.org/3/howto/sorting.html
+@@ linked-trees-graphs | Linked lists, trees and graphs | Intermediate
+%what A linked list node points to the next one. A tree has one parent per node. A graph has nodes and edges without such a limit.
+%why Lineage, task dependencies and organisation hierarchies are graphs and trees.
+%code run
+from collections import deque
+
+class Node:
+    def __init__(self, value, next=None):
+        self.value, self.next = value, next
+def reverse(head):
+    previous = None
+    while head:
+        head.next, previous, head = previous, head, head.next
+    return previous
+def values(head):
+    while head:
+        yield head.value
+        head = head.next
+print(list(values(reverse(Node(1, Node(2, Node(3)))))))
+
+tree = {"id": "CEO", "reports": [{"id": "CFO", "reports": []}, {"id": "CTO", "reports": [{"id": "DE lead", "reports": []}]}]}
+def flatten(node, level=0):                                  # depth first, recursive
+    yield level, node["id"]
+    for child in node["reports"]:
+        yield from flatten(child, level + 1)
+print(list(flatten(tree)))
+
+lineage = {"raw": ["silver"], "silver": ["gold_sales", "gold_risk"], "gold_sales": ["report"], "gold_risk": ["report"], "report": []}
+def affected(graph, start):                                  # breadth first: nearest tables first
+    seen, queue, order = {start}, deque([start]), []
+    while queue:
+        for nxt in graph[queue.popleft()]:
+            if nxt not in seen:                              # without this, a cycle never ends
+                seen.add(nxt); queue.append(nxt); order.append(nxt)
+    return order
+print(affected(lineage, "raw"))
+
+def topo_order(graph):                                       # Kahn: start with tasks that need nothing
+    waiting = {n: 0 for n in graph}
+    for targets in graph.values():
+        for t in targets:
+            waiting[t] += 1
+    ready, order = deque(n for n, c in waiting.items() if c == 0), []
+    while ready:
+        node = ready.popleft(); order.append(node)
+        for t in graph[node]:
+            waiting[t] -= 1
+            if waiting[t] == 0:
+                ready.append(t)
+    if len(order) != len(graph):
+        raise ValueError("cycle")
+    return order
+print(topo_order(lineage))
+%bad
+- Deep recursion: Python stops at about 1,000 levels. Use your own stack or queue.
+- Forgetting the `seen` set.
+%q
+- How do you detect a cycle in a DAG definition? || A topological sort cannot place all nodes.
+%doc
+graphlib | https://docs.python.org/3/library/graphlib.html
+@@ recursion-dp | Recursion and basic dynamic programming | Advanced
+%what Recursion solves a problem with smaller copies of itself. Dynamic programming stores the results of these copies, so each is calculated once.
+%why Nested JSON needs recursion. Dynamic programming is common in interviews and rare in pipelines.
+%code run
+from functools import cache
+
+def flatten(value, path=""):                        # nested JSON to columns
+    if isinstance(value, dict):
+        for k, v in value.items():
+            yield from flatten(v, f"{path}.{k}" if path else k)
+    elif isinstance(value, list):
+        for i, v in enumerate(value):
+            yield from flatten(v, f"{path}[{i}]")
+    else:
+        yield path, value
+print(dict(flatten({"id": 1, "addr": {"city": "Pune"}, "tags": ["a", "b"]})))
+
+@cache
+def ways(steps):                                    # climb with 1 or 2 steps: top down, with memory
+    return 1 if steps <= 1 else ways(steps - 1) + ways(steps - 2)
+print(ways(10), "calculated", ways.cache_info().misses, "times")
+
+def fewest_coins(coins, amount):                    # bottom up
+    best = [0] + [float("inf")] * amount
+    for a in range(1, amount + 1):
+        best[a] = min((best[a - c] + 1 for c in coins if c <= a), default=float("inf"))
+    return best[amount] if best[amount] < float("inf") else None
+print(fewest_coins([1, 5, 12], 15), fewest_coins([5], 3))
+
+def max_run(gains):                                 # Kadane: best sum of neighbouring days
+    best = current = gains[0]
+    for g in gains[1:]:
+        current = max(g, current + g)
+        best = max(best, current)
+    return best
+print(max_run([3, -5, 4, -1, 6, -9]))
+%table
+Problem | State | Time
+Fibonacci, climbing steps | Best for step i | O(n)
+Coin change | Fewest coins for amount a | O(amount x coins)
+Edit distance (fuzzy match) | Cost for the first i and j letters | O(n x m)
+Kadane | Best sum that ends here | O(n)
+%bad
+- No base case: `RecursionError`.
+- A greedy choice for coin change: with coins 1, 5 and 12, greedy needs 4 coins for 15, the best is 3.
+%q
+- When is dynamic programming possible? || When the best answer is built from best answers of smaller parts, and these parts repeat.
+%doc
+functools.cache | https://docs.python.org/3/library/functools.html#functools.cache

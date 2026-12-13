@@ -1,0 +1,299 @@
+#section apis | REST APIs and Data Ingestion | packages
+#intro From one GET request to a full pipeline: pagination, rate limits, retries, validation and Parquet output.
+#env httpx 0.29, requests 2.34, Pydantic 2.14. The examples run against a simulated server, so no network is needed.
+#revise
+- Always set a timeout. `requests` has none by default; `httpx` uses 5 seconds.
+- `raise_for_status()` turns 4xx and 5xx into exceptions.
+- Reuse one `Session` or `Client`: it keeps connections open.
+- GET, PUT and DELETE can be repeated safely; POST needs an idempotency key.
+- Cursor pagination is stable while data changes; offset pagination can skip or repeat rows.
+- On 429, wait as long as `Retry-After` says.
+- Save the raw response first, then parse it.
+@@ http-basics | HTTP methods and status codes | Easy
+%what A request has a method, a URL, headers and perhaps a body. The answer has a status code, headers and a body.
+%why The status code decides the next step: go on, retry, refresh the token or stop.
+%table
+Method | Purpose | Safe to repeat?
+GET | Read | Yes
+PUT | Replace the whole resource | Yes
+DELETE | Remove | Yes
+PATCH | Change some fields | Depends on the API
+POST | Create, or start an action | No, unless you send an idempotency key
+%table
+Code | Meaning | What the job does
+200, 201, 204 | Success (204 has no body) | Continue
+301, 302, 308 | Moved | Follow it, and update the URL
+400, 422 | Bad request | Stop: fix the request
+401 | Not authenticated | Refresh the token once, then stop
+403, 404 | Forbidden, not found | Stop and check
+429 | Too many requests | Wait, then retry
+500, 502, 503, 504 | Server problem | Retry with backoff
+%bad
+- Treating 200 as proof of success. Some APIs return 200 with an error inside the body.
+- Calling `.json()` on a 204 answer or on an HTML error page.
+%q
+- What does idempotent mean? || Doing it twice has the same effect as doing it once.
+%doc
+HTTP methods (MDN) | https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Methods
+HTTP status codes (MDN) | https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status
+@@ requests-httpx | requests and httpx | Easy
+%what `requests` is the classic synchronous client. `httpx` has nearly the same interface, adds async, HTTP/2 and a default timeout.
+%why Choose `requests` for simple scripts, `httpx` when you need concurrency or easy tests.
+%syntax
+requests.get(url, params={...}, headers={...}, timeout=(5, 30))       # connect, read
+client.post(url, json={...});  client.put(...);  client.patch(...);  client.delete(...)
+r.status_code;  r.headers["content-type"];  r.json();  r.content;  r.raise_for_status()
+%code run
+import httpx
+
+def server(request: httpx.Request) -> httpx.Response:              # a simulated API
+    if request.headers.get("Authorization") != "Bearer t0ken":
+        return httpx.Response(401, json={"error": "no token"})
+    if request.method == "POST":
+        return httpx.Response(201, json={"created": True})
+    return httpx.Response(200, json={"city": request.url.params.get("city"), "rows": [1, 2]})
+
+with httpx.Client(base_url="https://api.example.com", headers={"Authorization": "Bearer t0ken"},
+                  timeout=httpx.Timeout(10, connect=3), transport=httpx.MockTransport(server)) as client:   # drop transport= in production
+    r = client.get("/v1/orders", params={"city": "Navi Mumbai"})
+    r.raise_for_status()
+    print(r.url, r.json())
+    print(client.post("/v1/orders", json={"id": 1}, headers={"Idempotency-Key": "ord-1"}).status_code)
+    try:
+        client.get("/v1/orders", headers={"Authorization": ""}).raise_for_status()
+    except httpx.HTTPStatusError as e:
+        print("error:", e.response.status_code, e.response.json())
+%bad
+- `requests.get(url)` without a timeout can wait for ever.
+- Building the query string by hand. `params=` encodes spaces and symbols.
+- `verify=False` to silence a certificate error. Install the right certificate instead.
+%q
+- Why use a `Client` or `Session`? || Connection reuse (no new TLS handshake per call), shared headers and one place for settings.
+%doc
+httpx | https://www.python-httpx.org/
+requests | https://requests.readthedocs.io/en/latest/
+@@ auth | Authentication: API keys and OAuth 2.0 | Intermediate
+%what An API key is a fixed secret in a header. OAuth 2.0 gives a short-lived access token; jobs use the client-credentials flow.
+%why Tokens expire in the middle of long extractions. The client has to renew them by itself.
+%code run
+import time
+import httpx
+
+class TokenAuth(httpx.Auth):
+    """Client-credentials flow: gets a token, keeps it, renews it before it expires or after one 401."""
+    requires_response_body = True
+    def __init__(self, token_url, client_id, client_secret, clock=time.time):
+        self.token_url, self.form, self.clock = token_url, {"grant_type": "client_credentials", "client_id": client_id, "client_secret": client_secret}, clock
+        self.token, self.expires = None, 0
+    def renew(self):
+        response = yield httpx.Request("POST", self.token_url, data=self.form)
+        response.raise_for_status()
+        body = response.json()
+        self.token, self.expires = body["access_token"], self.clock() + body["expires_in"] - 60     # one minute early
+    def auth_flow(self, request):
+        if self.token is None or self.clock() >= self.expires:
+            yield from self.renew()
+        request.headers["Authorization"] = f"Bearer {self.token}"
+        response = yield request
+        if response.status_code == 401:                                                             # revoked early
+            yield from self.renew()
+            request.headers["Authorization"] = f"Bearer {self.token}"
+            yield request
+
+state = {"issued": 0, "valid": None}
+def server(request):
+    if request.url.path == "/token":
+        state["issued"] += 1
+        state["valid"] = f"tok{state['issued']}"
+        return httpx.Response(200, json={"access_token": state["valid"], "expires_in": 3600})
+    ok = request.headers["Authorization"] == f"Bearer {state['valid']}"
+    return httpx.Response(200 if ok else 401, json={"ok": ok})
+
+auth = TokenAuth("https://auth.example.com/token", "etl-job", "secret-from-a-vault")
+with httpx.Client(auth=auth, transport=httpx.MockTransport(server)) as client:
+    print(client.get("https://api.example.com/a").json(), client.get("https://api.example.com/b").json(), "tokens:", state["issued"])
+    state["valid"] = "revoked"
+    print(client.get("https://api.example.com/c").json(), "tokens:", state["issued"])
+%bad
+- Asking for a new token for each request: many providers limit this.
+- Keys in the URL: they end up in logs. Send them in a header.
+- Logging request headers with the token inside.
+%q
+- Which OAuth flow suits a nightly job? || Client credentials: no user is present.
+%doc
+OAuth 2.0 client credentials (RFC 6749) | https://datatracker.ietf.org/doc/html/rfc6749#section-4.4
+httpx authentication | https://www.python-httpx.org/advanced/authentication/
+@@ pagination | Pagination: page, offset, cursor and link | Intermediate
+%what Large results come in pages. The API tells you how to get the next one: a number, an offset, a cursor or a link.
+%why A stop condition that is slightly wrong loses the last page, or loops for ever.
+%code run
+DATA = list(range(1, 8))
+
+def api(limit=3, cursor=None, offset=0):                          # simulated endpoint
+    start = int(cursor) if cursor else offset
+    items = DATA[start:start + limit]
+    more = start + limit < len(DATA)
+    return {"items": items, "next_cursor": str(start + limit) if more else None}
+
+def by_cursor(fetch, max_pages=10_000):
+    cursor, seen = None, set()
+    for _ in range(max_pages):
+        page = fetch(cursor=cursor)
+        yield from page["items"]
+        cursor = page["next_cursor"]
+        if not cursor:
+            return
+        if cursor in seen:
+            raise RuntimeError(f"the API repeated the cursor {cursor!r}")
+        seen.add(cursor)
+    raise RuntimeError("too many pages")                           # never stop silently
+
+def by_offset(fetch, limit=3):
+    offset = 0
+    while items := fetch(limit=limit, offset=offset)["items"]:
+        yield from items
+        offset += len(items)                                       # the number received, not the number asked for
+
+print(list(by_cursor(api)))
+print(list(by_offset(api)))
+%table
+Style | Next page | Risk
+Page or offset | `?page=3`, `?offset=200` | Rows inserted or deleted during the run are missed or repeated
+Cursor or token | `next_cursor` from the body | The cursor can expire
+Keyset | `?since_id=last id` | Needs a unique, sorted key
+Link header | `response.links["next"]["url"]` | None in particular
+%bad
+- Stopping when a page is shorter than the limit. Some APIs filter after paging, so short pages appear in the middle.
+- Saving a cursor for tomorrow. It may expire; save the last record's key or time.
+%q
+- How do you make offset paging safe? || Sort by a fixed key, read a closed time range, and deduplicate by id.
+%doc
+requests: Link headers | https://requests.readthedocs.io/en/latest/user/advanced/#link-headers
+@@ rate-limit-retry | Rate limits and retry with backoff | Intermediate
+%what Stay below the allowed rate, wait when the server says so, and retry only temporary errors.
+%why Ignoring limits gets the key blocked, usually during the backfill before a deadline.
+%code run
+import random
+import httpx
+
+RETRY = {429, 500, 502, 503, 504}
+
+def get_json(client, url, *, params=None, attempts=5, base=1.0, cap=60.0, sleep=None):
+    for attempt in range(attempts):
+        wait = None
+        try:
+            r = client.get(url, params=params)
+            if r.status_code not in RETRY:
+                r.raise_for_status()                               # 4xx: raises now, no retry
+                return r.json()
+            retry_after = r.headers.get("Retry-After", "")
+            wait = float(retry_after) if retry_after.isdigit() else None      # it can also be a date
+            reason = f"HTTP {r.status_code}"
+        except httpx.TransportError as e:                          # timeouts, resets, DNS
+            reason = type(e).__name__
+        if attempt == attempts - 1:
+            raise RuntimeError(f"gave up on {url}: {reason}")
+        print(reason, "-> wait", "with jitter" if wait is None else f"{wait}s, as told")
+        sleep(min(cap, wait if wait is not None else random.uniform(0, base * 2 ** attempt)))
+
+script = iter([httpx.Response(429, headers={"Retry-After": "7"}), httpx.ReadTimeout("slow"), httpx.Response(200, json={"ok": 1})])
+def server(request):
+    step = next(script)
+    if isinstance(step, Exception):
+        raise step
+    return step
+
+waits = []
+with httpx.Client(transport=httpx.MockTransport(server)) as client:
+    print(get_json(client, "https://api.example.com/orders", sleep=waits.append))
+print(waits[0], len(waits))
+%bad
+- Retrying a POST that timed out. It may have worked; send an idempotency key.
+- Waiting a fixed second between retries in 50 workers.
+%tip For parallel calls, combine a semaphore (how many at once) with a limiter (how many per second). See [Concurrency](python/concurrency/).
+%q
+- What can `Retry-After` contain? || A number of seconds or an HTTP date.
+%doc
+Retry-After (MDN) | https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Retry-After
+@@ api-pipeline | Complete pipeline: paginated API to Parquet | Advanced
+%what Fetch pages since the last watermark, keep the raw pages, validate each record, write Parquet, store rejects, then move the watermark.
+%why It joins the previous topics, and it can be run again without harm.
+%code run
+import json
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
+import httpx
+import pyarrow as pa
+import pyarrow.parquet as pq
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError
+
+class Order(BaseModel):
+    model_config = ConfigDict(extra="ignore")                     # new API fields do not break the job
+    order_id: int
+    amount: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    currency: str = Field(pattern=r"^[A-Z]{3}$")
+    updated_at: AwareDatetime                                      # rejects times without a zone
+
+SCHEMA = pa.schema([("order_id", pa.int64()), ("amount", pa.decimal128(12, 2)), ("currency", pa.string()),
+                    ("updated_at", pa.timestamp("us", tz="UTC"))])
+
+def pages(client, since):
+    cursor = None
+    while True:
+        r = client.get("/orders", params={"updated_since": since} | ({"cursor": cursor} if cursor else {}))
+        r.raise_for_status()                                       # production: get_json() with retries
+        body = r.json()
+        yield body
+        cursor = body.get("next_cursor")
+        if not cursor:
+            return
+
+def run(client, root, run_id):
+    state = root / "state.json"
+    since = json.loads(state.read_text())["watermark"] if state.exists() else "1970-01-01T00:00:00Z"
+    raw_dir, good, bad = root / "raw" / run_id, {}, []
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    for n, body in enumerate(pages(client, since)):
+        (raw_dir / f"page-{n:05d}.json").write_text(json.dumps(body), encoding="utf-8")      # replay without the API
+        for item in body["items"]:
+            try:
+                order = Order.model_validate(item)
+                if order.order_id not in good or order.updated_at >= good[order.order_id].updated_at:
+                    good[order.order_id] = order                                             # the newest version wins
+            except ValidationError as e:
+                bad.append({"raw": item, "errors": [f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors()]})
+    if bad:
+        (root / f"rejects-{run_id}.json").write_text(json.dumps(bad), encoding="utf-8")
+    if good:
+        rows = [o.model_dump() for o in good.values()]
+        pq.write_table(pa.Table.from_pylist(rows, schema=SCHEMA), root / f"orders-{run_id}.parquet")   # same run id = same file
+        high = max(o.updated_at for o in good.values()).astimezone(UTC).isoformat()
+        state.write_text(json.dumps({"watermark": high}))                                    # last step
+    return {"written": len(good), "rejected": len(bad)}
+
+ITEMS = [
+    {"order_id": 1, "amount": "250.50", "currency": "INR", "updated_at": "2026-12-01T10:00:00Z", "new_field": 1},
+    {"order_id": 2, "amount": "-3", "currency": "inr", "updated_at": "2026-12-01T11:00:00Z"},
+    {"order_id": 1, "amount": "260.00", "currency": "INR", "updated_at": "2026-12-01T12:00:00Z"},
+]
+def server(request):
+    q = request.url.params
+    rows = [i for i in ITEMS if datetime.fromisoformat(i["updated_at"]) > datetime.fromisoformat(q["updated_since"])]
+    start = int(q.get("cursor", 0))
+    return httpx.Response(200, json={"items": rows[start:start + 2], "next_cursor": str(start + 2) if start + 2 < len(rows) else None})
+
+root = Path("lake")
+with httpx.Client(base_url="https://api.example.com", transport=httpx.MockTransport(server)) as client:
+    print(run(client, root, "r1"))
+    print(run(client, root, "r2"))                                  # nothing new
+print(pq.read_table(root / "orders-r1.parquet").to_pylist())
+print(json.loads((root / "rejects-r1.json").read_text())[0]["errors"])
+%bad
+- Moving the watermark before the file is written.
+- Throwing away the raw answer. After a parsing bug you would have to call the API again, if the data is still there.
+- Loading millions of records into one dict, as this small example does. Write per page and deduplicate in the next layer.
+%q
+- The job crashes after the Parquet file is written but before the watermark moves. What happens? || The next run reads the same range again. Writing by key or by run id keeps the result correct.
+%doc
+Pydantic models | https://pydantic.dev/docs/validation/latest/concepts/models/

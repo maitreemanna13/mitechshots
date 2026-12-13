@@ -1,0 +1,625 @@
+@@ sql-injection-fix | Text glued into SQL | Easy | bug | 13 | dbapi | 3
+%code
+def find(con, city):
+    return con.execute(f"SELECT id FROM customer WHERE city = '{city}'").fetchall()
+
+find(con, "x' OR '1'='1")        # returns every customer
+%answer The value becomes part of the statement. Use parameters: the driver sends them separately, so they can never be read as SQL. SQLite uses `?`, psycopg uses `%s`.
+%solution
+import sqlite3
+con = sqlite3.connect(":memory:")
+con.executescript("CREATE TABLE customer(id INT, city TEXT); INSERT INTO customer VALUES (1, 'Pune'), (2, 'Goa');")
+
+def find(con, city):
+    return con.execute("SELECT id FROM customer WHERE city = ?", [city]).fetchall()
+
+print(find(con, "Pune"), find(con, "x' OR '1'='1"))
+con.close()
+@@ one-row-inserts | Slow inserts | Easy | optimise | 13 | read-batches | 3
+%code
+for row in rows:                           # 500,000 rows
+    cur.execute("INSERT INTO sales VALUES (%s, %s)", row)
+    con.commit()
+%answer Each row costs a round trip and a commit. Send batches in one transaction, and for PostgreSQL use `COPY`, which is the fastest way. Expect seconds instead of many minutes.
+%explain With psycopg 3: `with cur.copy("COPY sales FROM STDIN") as copy: for row in rows: copy.write_row(row)`. `executemany` is the simple middle way. For Snowflake and Redshift, write files to S3 and load them with `COPY`.
+@@ fetchall-memory | Reading a large table | Intermediate | bug | 13 | read-batches | 3
+%code
+cur.execute("SELECT * FROM txn")          # 200 million rows
+for row in cur.fetchall():
+    process(row)
+%answer `fetchall` loads everything, and the standard cursor of psycopg already does so at `execute`. Use a server-side cursor and read in batches. Better: read key ranges or days, so that a failed run can continue.
+%explain psycopg: `with con.cursor(name="txn_reader") as cur: cur.itersize = 10_000; cur.execute(...); for row in cur: ...`. The name makes it a server-side cursor.
+@@ upsert-builder | Build an upsert statement | Intermediate | code | 13 | postgres-mysql | 2
+%ask Write `upsert_sql(table, columns, keys)` that returns a PostgreSQL `INSERT ... ON CONFLICT` statement with `%s` placeholders. Columns outside `keys` are updated.
+%input Names. Only letters, digits and `_` are allowed, not starting with a digit; otherwise raise `ValueError`.
+%output One line of SQL as in the examples. If all columns are keys, use `DO NOTHING`.
+%limits Values never appear in the SQL text.
+%fn upsert_sql
+%starter
+import re
+
+def upsert_sql(table, columns, keys):
+    ...
+%tests
+upsert_sql("dim_city", ["id", "name", "pop"], ["id"])
+upsert_sql("link", ["a", "b"], ["a", "b"])
+upsert_sql("t; DROP TABLE x", ["id"], ["id"])
+%hidden
+upsert_sql("t", ["id", "name--"], ["id"])
+upsert_sql("t", ["1id"], ["1id"])
+%hint Check all names with `re.fullmatch(r"[A-Za-z_]\w*", name, re.ASCII)`.
+%hint `EXCLUDED.col` refers to the new value.
+%solution
+import re
+
+def upsert_sql(table, columns, keys):
+    for name in [table, *columns, *keys]:
+        if not re.fullmatch(r"[A-Za-z_]\w*", name, re.ASCII):
+            raise ValueError(f"bad name {name!r}")
+    updates = [f"{c} = EXCLUDED.{c}" for c in columns if c not in keys]
+    action = f"DO UPDATE SET {', '.join(updates)}" if updates else "DO NOTHING"
+    return (f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({', '.join(['%s'] * len(columns))}) "
+            f"ON CONFLICT ({', '.join(keys)}) {action}")
+%trap
+def upsert_sql(table, columns, keys):
+    upd = ", ".join(f"{c} = EXCLUDED.{c}" for c in columns if c not in keys)
+    return (f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({', '.join(['%s'] * len(columns))}) "
+            f"ON CONFLICT ({', '.join(keys)}) " + (f"DO UPDATE SET {upd}" if upd else "DO NOTHING"))
+%explain Names cannot be parameters, so they need a strict check. With psycopg, `sql.Identifier` quotes names safely. MySQL uses `ON DUPLICATE KEY UPDATE`.
+%time O(columns)
+%space O(columns)
+@@ connection-pool-size | How large is the pool? | Advanced | explain | 13 | sqlalchemy | 3
+%ask 20 containers run a job, each with a SQLAlchemy pool of size 10 and 10 extra connections (`max_overflow`). The database allows 200 connections. What can happen?
+%answer In the worst case 20 x 20 = 400 connections are requested, and new ones are refused. Calculate pool size x processes first. Use smaller pools, or a proxy such as PgBouncer or RDS Proxy. Batch jobs often need only one connection per process (`NullPool`).
+@@ isolation-lost-update | Two jobs update one counter | Advanced | bug | 13 | dbapi | 3
+%code
+n = con.execute("SELECT last_no FROM counter").fetchone()[0]
+con.execute("UPDATE counter SET last_no = %s", [n + 1])
+con.commit()
+%answer Two jobs can read the same value and both write `n + 1`: one update is lost. Let the database calculate in one statement: `UPDATE counter SET last_no = last_no + 1 RETURNING last_no`. Or lock the row with `SELECT ... FOR UPDATE`.
+%solution
+import sqlite3
+con = sqlite3.connect(":memory:", autocommit=True)
+con.executescript("CREATE TABLE counter(last_no INT); INSERT INTO counter VALUES (7);")
+print(con.execute("UPDATE counter SET last_no = last_no + 1 RETURNING last_no").fetchall())
+con.close()
+@@ watermark-null | Rows without a timestamp | Intermediate | bug | 13 | incremental | 3
+%code
+SELECT_NEW = "SELECT * FROM policy WHERE updated_at > :watermark"
+# 3 % of the policies have updated_at = NULL and never arrive
+%answer A comparison with NULL is never true. Load these rows as well: `WHERE updated_at > :watermark OR updated_at IS NULL`, with an upsert, or use `COALESCE(updated_at, created_at)`. Count the NULLs in the quality report and ask the source team to fix them.
+@@ redis-use | What is Redis for? | Easy | package | 13 | mongo-redis | 2
+%ask Choose PostgreSQL, MongoDB or Redis: (a) bookings with transactions, (b) product documents with different fields, (c) a lock that expires after ten minutes, (d) a counter for API calls per minute.
+%answer (a) PostgreSQL. (b) MongoDB, or `jsonb` in PostgreSQL. (c) Redis: `SET lock value NX EX 600`. (d) Redis: `INCR` with an expiry. Do not keep the only copy of important data in Redis.
+@@ sqlalchemy-engine-per-call | An engine per query | Intermediate | optimise | 13 | sqlalchemy | 2
+%code
+from sqlalchemy import create_engine, text
+
+def query(sql):
+    engine = create_engine(URL)
+    with engine.connect() as con:
+        return con.execute(text(sql)).all()
+%answer Each call creates a new pool and a new login, which can take longer than the query. Create one engine per process and share it. An engine is safe to use from several threads; a connection is not.
+%solution
+from sqlalchemy import create_engine, text
+
+ENGINE = create_engine("sqlite://")
+
+def query(sql, **params):
+    with ENGINE.connect() as con:
+        return con.execute(text(sql), params).all()
+
+print(query("SELECT :a + 1 AS n", a=4))
+@@ requests-no-timeout | A request without timeout | Easy | bug | 14 | requests-httpx | 3
+%code
+import requests
+data = requests.get("https://api.example.com/orders").json()
+%answer Without `timeout`, `requests` can wait for ever. And without `raise_for_status()`, an error page with status 500 is treated as data. Use a session, a timeout (connect, read) and the status check.
+%explain `r = session.get(url, timeout=(5, 30)); r.raise_for_status(); data = r.json()`. `httpx` has a default timeout of 5 seconds.
+@@ status-code-action | What does the code mean? | Easy | explain | 14 | http-basics | 3
+%ask What should an ingestion job do on 200, 204, 401, 404, 409, 429 and 503?
+%answer 200: process. 204: success without content, so do not parse JSON. 401: get a new token once, then stop. 404: stop, or treat as "no data" if the API defines it so. 409: conflict, read the current state. 429: wait as told by `Retry-After`. 503: retry with growing waits.
+@@ backoff-schedule | Waiting times for retries | Intermediate | code | 14 | rate-limit-retry | 3
+%ask Write `delay(attempt, retry_after=None, base=1, cap=60, rand=random.random)`. `attempt` starts at 0. If the server sent `Retry-After`, use this value, at most `cap`. Otherwise return a random time between 0 and `min(cap, base * 2**attempt)`.
+%input `retry_after` is text such as `"30"` or `None`. An HTTP date is not supported and is ignored, as if the header were missing.
+%output Seconds as a number.
+%limits `rand` returns a value from 0 to 1 and is replaced in tests.
+%fn delay
+%starter
+import random
+
+def delay(attempt, retry_after=None, base=1, cap=60, rand=random.random):
+    ...
+%tests
+[delay(n, rand=lambda: 1) for n in range(8)]
+delay(0, retry_after="30")
+%hidden
+delay(3, rand=lambda: 0.5)
+delay(0, retry_after="600")
+delay(2, retry_after="Wed, 21 Oct 2026 07:28:00 GMT", rand=lambda: 1)
+%hint `retry_after.isdigit()` tells whether it is a number of seconds.
+%solution
+import random
+
+def delay(attempt, retry_after=None, base=1, cap=60, rand=random.random):
+    if retry_after and retry_after.isdigit():
+        return min(cap, int(retry_after))
+    return rand() * min(cap, base * 2 ** attempt)
+%trap
+import random
+def delay(attempt, retry_after=None, base=1, cap=60, rand=random.random):
+    if retry_after: return int(retry_after)
+    return base * 2 ** attempt
+%explain The random part ("full jitter") spreads the retries of many clients over time. The cap stops waits of hours. Also limit the total time of all attempts.
+%time O(1)
+%space O(1)
+@@ offset-pagination-gap | Pages that skip rows | Advanced | explain | 14 | pagination | 3
+%ask An API with `page=1, 2, 3 ...` sorted by "newest first" is read during the day. Some orders are missing and some come twice. Why?
+%answer New orders move all rows to later positions while you read, so rows appear again on the next page; deleted ones make rows slip through. Use a cursor, or filter by a fixed time range and sort by a key that does not change (`created_at`, `id`). Then remove duplicates by id.
+@@ token-refresh | A token that expires during the run | Intermediate | component | 14 | auth | 3
+%ask Write a class `Token(fetch, now, margin=60)` with `get()`. `fetch()` returns `(token, seconds_valid)`. `get()` returns the stored token, and gets a new one when less than `margin` seconds are left.
+%input `fetch` and `now` are functions. `now()` returns seconds.
+%output The token text.
+%limits Do not call `fetch` without need. Do not call it when the object is created.
+%fn Token
+%starter
+class Token:
+    def __init__(self, fetch, now, margin=60):
+        ...
+%setup
+def play(*times, valid=3600):
+    clock, fetched = [0], []
+    def fetch():
+        fetched.append(clock[0])
+        return f"token{len(fetched)}", valid
+    t, out = Token(fetch, lambda: clock[0]), []
+    created = len(fetched)
+    for s in times:
+        clock[0] = s
+        out.append(t.get())
+    return created, out
+%tests
+play(0, 100, 3000)
+play(0, 3539, 3541)
+%hidden
+play(5000, 5001)
+play(0, 10, valid=30)
+%hint Store the time of expiry: `now() + seconds`.
+%solution
+class Token:
+    def __init__(self, fetch, now, margin=60):
+        self.fetch, self.now, self.margin = fetch, now, margin
+        self.token, self.expires = None, 0
+
+    def get(self):
+        if self.token is None or self.expires - self.now() < self.margin:
+            self.token, seconds = self.fetch()
+            self.expires = self.now() + seconds
+        return self.token
+%trap
+class Token:
+    def __init__(self, fetch, now, margin=60):
+        self.fetch, self.now = fetch, now
+        self.token, s = fetch(); self.expires = now() + s
+    def get(self):
+        if self.now() > self.expires:
+            self.token, s = self.fetch(); self.expires = self.now() + s
+        return self.token
+%explain The margin avoids a token that expires between the check and the request. Passing the clock as a function makes the class testable without waiting. With threads, protect `get` with a lock.
+%time O(1)
+%space O(1)
+@@ api-raw-first | Store raw answers first | Intermediate | design | 14 | api-pipeline | 3
+%ask Why should an API pipeline write the raw JSON to storage before it transforms anything?
+%answer Because the API may not give you the same data again. With the raw files you can fix a bug in the transformation and run it again without new calls, prove what was delivered, and find new fields later. Add the request time, the parameters and the run id, and use one folder per day.
+@@ post-retry-duplicate | Retry that pays twice | Advanced | bug | 14 | rate-limit-retry | 3
+%code
+def pay(client, payment):
+    for attempt in range(3):
+        try:
+            return client.post("/payments", json=payment, timeout=5)
+        except httpx.TimeoutException:
+            continue
+%answer After a timeout the payment may already be booked; the next `POST` books it again. Send the same `Idempotency-Key` header with each attempt, if the API supports it. Otherwise ask for the state of the payment before you repeat. Also, the loop ends silently after three failures.
+@@ s3-list-limit | Only 1,000 files were processed | Easy | bug | 15 | s3-objects | 3
+%code
+objects = s3.list_objects_v2(Bucket="lake", Prefix="raw/")["Contents"]
+%answer One call returns at most 1,000 objects. And when the folder is empty, there is no `Contents` key, so you get a `KeyError`. Use a paginator and `page.get("Contents", [])`.
+%explain `for page in s3.get_paginator("list_objects_v2").paginate(Bucket="lake", Prefix="raw/"): for obj in page.get("Contents", []): ...`
+@@ kinesis-partial | Resend only what failed | Intermediate | component | 15 | messaging-streams | 3
+%ask Write `put_all(put, records, attempts)`. `put(records)` returns a list of results in the same order; failed ones contain the key `ErrorCode`. Send failed records again, up to `attempts` calls in total. Return the records that could not be sent.
+%input A function, a list and a number.
+%output A list, empty if all is well.
+%limits No call with an empty list. At most 500 records per call.
+%fn put_all
+%starter
+def put_all(put, records, attempts=3):
+    """Return the records that were not accepted."""
+%setup
+def play(records, fail_times):
+    calls, left = [], dict(fail_times)
+    def put(batch):
+        calls.append(len(batch))
+        out = []
+        for r in batch:
+            if left.get(r, 0) > 0:
+                left[r] -= 1
+                out.append({"ErrorCode": "ProvisionedThroughputExceededException"})
+            else:
+                out.append({"SequenceNumber": "1"})
+        return out
+    return put_all(put, records, 3), calls
+%tests
+play(["a", "b", "c"], {"b": 1})
+play(["a", "b"], {"b": 9})
+%hidden
+play([], {})
+play(list(range(1100)), {0: 1})
+%hint `zip(batch, results)` connects each record with its result.
+%hint Handle each block of 500 on its own.
+%solution
+def put_all(put, records, attempts=3):
+    lost = []
+    for start in range(0, len(records), 500):
+        pending = records[start:start + 500]
+        for _ in range(attempts):
+            pending = [r for r, result in zip(pending, put(pending)) if "ErrorCode" in result]
+            if not pending:
+                break
+        lost += pending
+    return lost
+%trap
+def put_all(put, records, attempts=3):
+    for _ in range(attempts):
+        if not any("ErrorCode" in r for r in put(records)):
+            return []
+    return records
+%explain Sending the whole batch again creates duplicates. In production wait between the attempts and raise an error or use a dead-letter store if the result is not empty.
+%time O(records x attempts)
+%space O(500)
+@@ iam-least-privilege | Permissions for a job | Intermediate | design | 15 | sts-roles | 3
+%ask A Glue job reads `s3://lake/raw/orders/` and writes `s3://lake/silver/orders/`. A colleague attaches `AmazonS3FullAccess`. What do you use instead?
+%answer A role for this job with `s3:ListBucket` on the bucket, limited by the condition `s3:prefix`; `s3:GetObject` on `raw/orders/*`; `s3:PutObject` and `s3:DeleteObject` on `silver/orders/*`; and the KMS key actions if the bucket is encrypted. A bug can then not touch other data.
+@@ lambda-or-glue | Where does the code run? | Intermediate | package | 15 | glue-emr-athena | 3
+%ask Choose Lambda, Glue, EMR, ECS/Fargate or Athena: (a) check a 5 MB file when it arrives, (b) a nightly join of 2 TB, (c) a Python job of 40 minutes with 8 GB of memory, (d) an ad-hoc SQL query on S3, (e) many Spark jobs all day with special libraries.
+%answer (a) Lambda, (b) Glue or EMR with Spark, (c) ECS on Fargate, because Lambda stops after 15 minutes, (d) Athena, (e) EMR: more control and lower cost at steady use.
+@@ boto-client-error | React to the error code | Intermediate | bug | 15 | sessions-credentials | 3
+%code
+try:
+    s3.head_object(Bucket=bucket, Key=key)
+    exists = True
+except Exception:
+    exists = False          # also after a missing permission or a network error
+%answer An expired token now looks like a missing file, and the job may load nothing or overwrite data. Check the code: only `404` means "not there", everything else must be raised.
+%explain `except ClientError as e: if e.response["Error"]["Code"] != "404": raise`. Without `s3:ListBucket`, S3 answers 403 also for a missing key.
+@@ dynamodb-float | A float for DynamoDB | Easy | explain | 15 | secrets-dynamodb | 2
+%ask `table.put_item(Item={"id": "1", "amount": 10.5})` raises `TypeError: Float types are not supported`. Why, and what do you write?
+%answer DynamoDB stores exact decimal numbers, and a float is not exact. Use `Decimal("10.5")`. When parsing JSON, use `json.loads(text, parse_float=Decimal)`.
+@@ secrets-cached | A secret per record | Intermediate | optimise | 15 | secrets-dynamodb | 2
+%code
+def handler(event, context):
+    for record in event["Records"]:
+        secret = sm.get_secret_value(SecretId="prod/db")     # one call per record
+        write(record, secret)
+%answer Each call costs time and money, and many of them run into the rate limit. Read the secret once and keep it in memory for some minutes, outside the handler. If the login fails, read it again once, because the password may have been rotated.
+@@ presigned-url | A file for a partner | Intermediate | explain | 15 | s3-objects | 2
+%ask A partner without an AWS account must download one file today. How do you do it without making the bucket public?
+%answer Create a presigned URL: `s3.generate_presigned_url("get_object", Params={...}, ExpiresIn=3600)`. Whoever has the URL can read this one object until it expires. It has the rights of the role that signed it and ends with that role's session. Do not put it in logs.
+@@ kafka-commit-order | Commit before or after? | Intermediate | explain | 16 | kafka-consumer | 3
+%ask A consumer writes to a database. Compare "commit the offset, then write" with "write, then commit the offset". Which one do you choose for payments?
+%answer Commit first: after a crash, messages are lost (at most once). Write first: after a crash, they come again (at least once). For payments write first, and make the write idempotent with the payment id as key. Storing the offset in the same database transaction as the data is even stricter.
+@@ kafka-key-order | Events in the wrong order | Intermediate | bug | 16 | kafka-producer | 3
+%code
+producer.produce("accounts", value=json.dumps(event))       # "closed" arrives before "opened"
+%answer Without a key, messages are spread over the partitions, and Kafka keeps the order only within one partition. Use the account id as key. Note that adding partitions later changes which partition a key goes to.
+@@ lag-grows | Consumer lag grows | Advanced | design | 16 | kafka-consumer | 3
+%ask The lag of a consumer group grows every morning. It has 6 partitions and 6 consumers. What do you check and change?
+%answer First find the slow part: usually the write to the target, one row at a time. Write in batches. More consumers do not help, because there is one per partition: more partitions are needed for that, which changes the key order. Also check one hot partition, rebalances caused by slow polls, and whether the lag is gone by noon and simply acceptable.
+@@ dedupe-stream | Duplicates in a stream | Advanced | component | 16 | errors-dlq | 3
+%ask Write a class `Dedup(ttl)` with `is_new(event_id, ts)`. It returns `False` if the id was seen at most `ttl` seconds ago. Older ids are forgotten.
+%input Times (`ts`) never decrease.
+%output `True` or `False`. Seeing a duplicate does not extend its time.
+%limits Memory must depend on the events within `ttl`, not on all events.
+%fn Dedup
+%starter
+from collections import OrderedDict
+
+class Dedup:
+    def __init__(self, ttl):
+        ...
+%setup
+def play(ttl, *events):
+    d = Dedup(ttl)
+    return [d.is_new(*e) for e in events]
+def size_after(n):
+    d = Dedup(10)
+    for i in range(n):
+        d.is_new(i, i)
+    return max(len(v) for v in vars(d).values() if hasattr(v, "__len__")) <= 12
+%tests
+play(10, ("a", 0), ("a", 5), ("b", 6), ("a", 11))
+size_after(1000)
+%hidden
+play(10, ("a", 0), ("a", 10), ("a", 11))
+%hint Insertion order is time order: remove old entries from the front.
+%solution
+from collections import OrderedDict
+
+class Dedup:
+    def __init__(self, ttl):
+        self.ttl, self.seen = ttl, OrderedDict()
+
+    def is_new(self, event_id, ts):
+        while self.seen and next(iter(self.seen.values())) < ts - self.ttl:
+            self.seen.popitem(last=False)
+        if event_id in self.seen:
+            return False
+        self.seen[event_id] = ts
+        return True
+%trap
+class Dedup:
+    def __init__(self, ttl): self.ttl, self.seen = ttl, {}
+    def is_new(self, i, ts):
+        old = self.seen.get(i); self.seen[i] = ts
+        return old is None or ts - old > self.ttl
+%explain Spark does the same with `dropDuplicatesWithinWatermark`. The time limit is a promise: duplicates that arrive later pass through, so the target should still upsert by key.
+%time O(1) on average per event
+%space O(events within ttl)
+@@ schema-registry-change | May this field change? | Intermediate | explain | 16 | serialisation-registry | 2
+%ask The mode is `BACKWARD`. Which changes does the registry accept: (a) new field with a default, (b) new field without a default, (c) removing a field, (d) `int` to `string`?
+%answer (a) and (c) are accepted. (b) is refused: a new reader cannot fill the field for old messages. (d) is refused: Avro allows `int` to `long`, `float` or `double`, but not to `string`. Update the consumers first, then the producers.
+@@ window-count | Tumbling window with late events | Advanced | de | 16 | spark-flink | 3
+%ask Write `windows(events, size, lateness)`. Events are `(event_time, value)` in order of arrival. The watermark is the highest event time seen so far minus `lateness`. An event is dropped if its window has already ended at or before the watermark **before** this event. Return the sum per window start, and the number of dropped events.
+%input Integers. A window covers `[start, start + size)`.
+%output `({start: sum}, dropped)`.
+%limits One pass.
+%fn windows
+%starter
+def windows(events, size, lateness):
+    """Return ({window start: sum}, number of late events dropped)"""
+%tests
+windows([(1, 10), (12, 5), (3, 7), (30, 1), (4, 100)], 10, 5)
+windows([(1, 1), (2, 1), (11, 1)], 10, 0)
+%hidden
+windows([(1, 1), (15, 1), (9, 1)], 10, 5)
+windows([], 10, 5)
+windows([(1, 1), (14, 1), (9, 1)], 10, 5)
+%hint `start = t - t % size`, and the window ends at `start + size`.
+%solution
+def windows(events, size, lateness):
+    sums, dropped, highest = {}, 0, float("-inf")
+    for t, value in events:
+        start = t - t % size
+        if start + size <= highest - lateness:
+            dropped += 1
+            continue
+        sums[start] = sums.get(start, 0) + value
+        highest = max(highest, t)
+    return sums, dropped
+%trap
+def windows(events, size, lateness):
+    sums, dropped, hi = {}, 0, float("-inf")
+    for t, v in events:
+        if t < hi - lateness: dropped += 1; continue
+        s = t - t % size
+        sums[s] = sums.get(s, 0) + v; hi = max(hi, t)
+    return sums, dropped
+%explain The decision depends on the end of the window, not on the event itself: an old event is still useful while its window is open. A larger `lateness` gives more complete results, but they come later and need more state.
+%time O(events)
+%space O(windows)
+@@ poison-message | One message blocks the topic | Intermediate | design | 16 | errors-dlq | 3
+%ask A consumer crashes on one broken message, restarts, reads the same message and crashes again. How do you design the solution?
+%answer Catch errors of the message (parsing, validation) and send it to a dead-letter topic with the reason and its topic, partition and offset. Then commit and go on. Errors of the target, such as a database that is down, are retried and stop the consumer. Alert on the number of dead letters, and write a tool to replay them.
+@@ firehose-newline | One line with all events | Easy | bug | 16 | kinesis-firehose | 2
+%code
+firehose.put_record(DeliveryStreamName="events", Record={"Data": json.dumps(event).encode()})
+# the file in S3: {"id": 1}{"id": 2}{"id": 3}  -> Athena finds one row
+%answer Firehose joins the records without a separator. Add `"\n"` to each record, or switch on the option that adds a delimiter. For analysis, let Firehose convert to Parquet.
+%solution
+import json
+events = [{"id": 1}, {"id": 2}]
+data = b"".join((json.dumps(e) + "\n").encode() for e in events)
+print(len(data.splitlines()))
+@@ threads-cpu | Threads that do not help | Easy | explain | 17 | concurrency-basics | 3
+%ask A function parses large text files in pure Python. With 8 threads it is not faster. Why, and what do you use?
+%answer Only one thread at a time runs Python code because of the GIL, and parsing is calculation, not waiting. Use processes (`ProcessPoolExecutor`) with one file per task, or a native reader such as Polars or DuckDB. A free-threaded Python build would also use all cores.
+@@ future-silent-error | The errors nobody saw | Intermediate | bug | 17 | thread-pool | 3
+%code
+with ThreadPoolExecutor(8) as pool:
+    for key in keys:
+        pool.submit(upload, key)
+print("all uploaded")             # also when every upload failed
+%answer An exception stays inside the future. Keep the futures and call `result()` on each, or use `pool.map` and read all results.
+%solution
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+def upload(key):
+    if key == "b":
+        raise ConnectionError("reset")
+
+with ThreadPoolExecutor(8) as pool:
+    futures = {pool.submit(upload, k): k for k in "abc"}
+    failed = {futures[f]: str(f.exception()) for f in as_completed(futures) if f.exception()}
+print("failed:", failed)
+@@ main-guard | Processes that start processes | Intermediate | bug | 17 | process-pool | 2
+%code
+from concurrent.futures import ProcessPoolExecutor
+def work(n):
+    return n * n
+with ProcessPoolExecutor() as pool:        # RuntimeError on Windows and macOS
+    print(list(pool.map(work, range(4))))
+%answer With the start methods `spawn` and `forkserver`, each child imports the main file and would start its own pool. Put the start into `if __name__ == "__main__":`. The function `work` must be at module level.
+%solution
+from concurrent.futures import ProcessPoolExecutor
+def work(n):
+    return n * n
+def main():
+    with ProcessPoolExecutor() as pool:
+        return list(pool.map(work, range(4)))
+# if __name__ == "__main__": print(main())
+print(callable(main))
+@@ async-blocking | One call stops all others | Intermediate | bug | 17 | asyncio-basics | 3
+%code
+async def load(url):
+    return requests.get(url, timeout=10).json()      # 100 URLs take as long as one after the other
+%answer `requests` blocks the only thread, so no other coroutine can run. Use an async client (`httpx.AsyncClient`) with `await`, or put the blocking call into a thread: `await asyncio.to_thread(requests.get, url)`.
+@@ async-order | Order of asyncio output | Intermediate | predict | 17 | asyncio-basics | 1
+%local Needs `asyncio.run`, which not all browsers support for Python.
+%code
+import asyncio
+async def step(name, seconds):
+    print("start", name, end="; ")
+    await asyncio.sleep(seconds)
+    print("end", name, end="; ")
+    return name
+async def main():
+    print(await asyncio.gather(step("a", 0.05), step("b", 0.01)))
+asyncio.run(main())
+%explain Both start at once. `b` ends first, but `gather` returns the results in the order of its arguments.
+@@ semaphore-gather | Limit concurrent calls | Advanced | component | 17 | rate-limits | 3
+%ask Write `async def fetch_all(fetch, urls, limit)` that calls `await fetch(url)` for all URLs with at most `limit` calls at the same time.
+%input An async function, a list and a number.
+%output Results in the order of `urls`. For a failed call, the exception object is in its place.
+%limits One failure must not stop the others.
+%local Needs `asyncio.run`, which not all browsers support for Python.
+%fn fetch_all
+%starter
+import asyncio
+
+async def fetch_all(fetch, urls, limit):
+    ...
+%setup
+def play(urls, limit):
+    now, peak = [0], [0]
+    async def fetch(url):
+        now[0] += 1; peak[0] = max(peak[0], now[0])
+        await asyncio.sleep(0.01)
+        now[0] -= 1
+        if url == "bad":
+            raise ValueError("404")
+        return url.upper()
+    results = asyncio.run(fetch_all(fetch, urls, limit))
+    return [r if isinstance(r, str) else repr(r) for r in results], peak[0]
+%tests
+play(["a", "b", "c", "d", "e"], 2)
+play(["a", "bad", "c"], 3)
+%hidden
+play([], 3)
+%hint `async with semaphore:` around the call.
+%hint `asyncio.gather(..., return_exceptions=True)`.
+%solution
+import asyncio
+
+async def fetch_all(fetch, urls, limit):
+    slots = asyncio.Semaphore(limit)
+    async def one(url):
+        async with slots:
+            return await fetch(url)
+    return await asyncio.gather(*(one(u) for u in urls), return_exceptions=True)
+%trap
+import asyncio
+async def fetch_all(fetch, urls, limit):
+    return await asyncio.gather(*(fetch(u) for u in urls), return_exceptions=True)
+%explain The semaphore limits the calls that run at the same time, not the calls per second. For "100 per minute" you need a rate limiter as well.
+%time O(urls / limit) waiting rounds
+%space O(urls)
+@@ deadlock-two-locks | Two locks, two threads | Advanced | bug | 17 | locks-races-deadlocks | 2
+%code
+def transfer(a, b, amount):
+    with a.lock:
+        with b.lock:
+            a.balance -= amount
+            b.balance += amount
+# thread 1: transfer(x, y, 10)      thread 2: transfer(y, x, 5)
+%answer Thread 1 holds `x` and waits for `y`; thread 2 holds `y` and waits for `x`. Take the locks always in the same order, for example by account id. Databases have the same problem: update rows in key order.
+%solution
+import threading
+class Account:
+    def __init__(self, id, balance):
+        self.id, self.balance, self.lock = id, balance, threading.Lock()
+
+def transfer(a, b, amount):
+    first, second = sorted((a, b), key=lambda acc: acc.id)
+    with first.lock, second.lock:
+        a.balance -= amount
+        b.balance += amount
+
+x, y = Account(1, 100), Account(2, 100)
+transfer(x, y, 10); transfer(y, x, 5)
+print(x.balance, y.balance)
+@@ choose-model-case | Choose the model | Intermediate | package | 17 | choose-concurrency | 3
+%ask Threads, processes, asyncio, or none? (a) download 2,000 files from S3 with boto3; (b) call an API for 50,000 customers with an async client; (c) resize 10,000 images in Python code; (d) a `group_by` in Polars; (e) 12 database exports that each take 10 minutes.
+%answer (a) threads, (b) asyncio with a semaphore, (c) processes, (d) none, because Polars already uses all cores, (e) threads, as many as the database can stand.
+@@ join-strings | Text built in a loop | Easy | optimise | 18 | faster-python | 2
+%code
+out = ""
+for row in rows:
+    out += ",".join(row) + "\n"
+%answer Text cannot be changed, so each `+=` may copy everything written so far: O(n²) in the worst case. Collect the parts and join once, or write directly to the file.
+%solution
+rows = [["1", "a"], ["2", "b"]]
+out = "".join(",".join(row) + "\n" for row in rows)
+print(repr(out))
+@@ pop-zero | A queue made of a list | Intermediate | optimise | 18 | complexity | 2
+%code
+queue = list(range(300_000))
+while queue:
+    handle(queue.pop(0))
+%answer `pop(0)` moves all other items one place, so the loop is O(n²). `collections.deque` removes from the front in O(1).
+%solution
+from collections import deque
+queue, handled = deque(range(300_000)), 0
+while queue:
+    queue.popleft()
+    handled += 1
+print(handled)
+@@ complexity-quiz | Name the complexity | Easy | explain | 18 | complexity | 2
+%ask Give the time complexity: (a) `x in my_set`, (b) `x in my_list`, (c) `sorted(rows)`, (d) two nested loops over the same list, (e) `bisect_left` on a sorted list, (f) `heapq.heappush`.
+%answer (a) O(1) on average, (b) O(n), (c) O(n log n), (d) O(n²), (e) O(log n), (f) O(log n).
+@@ memory-dict-rows | 1 GB of CSV, 8 GB of memory | Intermediate | explain | 18 | object-memory | 3
+%ask Why does `list(csv.DictReader(f))` need many times the file size, and what are three better ways?
+%answer Each row is a dict with its own table, and each value is a separate object with about 50 bytes of overhead. Better: (1) process row by row or in chunks, (2) columns instead of rows: Polars, PyArrow or pandas, (3) let DuckDB aggregate the file directly.
+@@ leak-global-cache | Memory that only grows | Advanced | bug | 18 | object-memory | 3
+%code
+CACHE = {}
+def enrich(event):
+    if event["cust"] not in CACHE:
+        CACHE[event["cust"]] = load_customer(event["cust"])
+    return event | CACHE[event["cust"]]          # a consumer that runs for months
+%answer The dict never loses an entry, so memory grows with the number of customers, and the data gets old. Limit size and age: `functools.lru_cache(maxsize=50_000)` limits the size; `cachetools.TTLCache` limits both. Find such leaks by comparing two `tracemalloc` snapshots.
+@@ profile-first | Where do you start? | Easy | explain | 18 | profiling | 3
+%ask A job takes 50 minutes. A colleague wants to rewrite the Python loops in Rust. What do you do first?
+%answer Measure. Log the time of each step, then run `cProfile` on the slow one. Often 45 minutes are waiting for a query or for single-row inserts, and no faster loop can help there. Improve the largest part, then measure again.
+@@ chunk-aggregate | Average over chunks | Intermediate | code | 18 | large-data | 3
+%ask Write `average(chunks)` that calculates the average over many chunks. Each chunk is a list of numbers.
+%input An iterable of lists. Lists may be empty.
+%output The average of all numbers, or `None` if there are none.
+%limits Do not join the chunks.
+%fn average
+%starter
+def average(chunks):
+    ...
+%tests
+average([[1, 2, 3], [10]])
+average([[], [4]])
+%hidden
+average(iter([[0] * 1000, [1001]]))
+average([])
+%hint The average of averages is wrong when the chunks have different sizes.
+%hint Carry the sum and the count.
+%solution
+def average(chunks):
+    total = count = 0
+    for chunk in chunks:
+        total += sum(chunk)
+        count += len(chunk)
+    return total / count if count else None
+%trap
+def average(chunks):
+    means = [sum(c) / len(c) for c in chunks if c]
+    return sum(means) / len(means) if means else None
+%explain Sum, count, minimum and maximum can be combined from parts; averages are made from sum and count. Medians and distinct counts cannot be combined this way; engines use a shuffle or an approximation such as HyperLogLog.
+%time O(n)
+%space O(1)
+@@ single-machine-limit | When is one machine not enough? | Advanced | design | 18 | large-data | 3
+%ask A daily job aggregates 100 GB of Parquet in 25 minutes with DuckDB on one large instance. The team wants to move to Spark "because of big data". What do you answer?
+%answer Keep it while it meets the deadline with room to grow: one machine is cheaper and simpler. Move when the run time comes close to the deadline on the largest sensible machine, when joins spill heavily, or when the data grows faster than the hardware. First check for wins such as reading fewer columns and only new partitions.
