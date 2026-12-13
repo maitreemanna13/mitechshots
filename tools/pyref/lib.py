@@ -181,3 +181,54 @@ def questions():
 def load_outputs(name='outputs.json'):
     p = os.path.join(HERE, name)
     return json.load(open(p, encoding='utf-8')) if os.path.exists(p) else {}
+
+# ---------------------------------------------------------------- cheat sheets, package table, interview
+def cheats():
+    """cheats.txt: '@@ id | Title | section slug | run|aws|spark|check', %setup code, %group title, then lines 'code || note'.
+    '\\\\n' in the code is a line break. A note '= value' is the expected result and is verified by crecord.py."""
+    out = []
+    for t in re.split(r'^@@ ', open(os.path.join(HERE, 'cheats.txt'), encoding='utf-8').read().replace('\r\n', '\n'), flags=re.M)[1:]:
+        first, _, body = t.partition('\n')
+        cid, title, sec, mode = split_cells(first)
+        c = {'id': cid, 'title': title, 'sec': sec, 'mode': mode, 'setup': '', 'groups': []}
+        for tag, arg, b in blocks(body, ('setup', 'group')):
+            if tag == 'setup':
+                c['setup'] = b
+                continue
+            rows = []
+            for line in b.split('\n'):
+                if line.strip():
+                    code, sep, note = line.rpartition(' || ')
+                    assert sep, (cid, line)
+                    rows.append((re.sub(r'\\n(?= {4}|except|else|finally|class |def |@|$)', '\n', code.strip()), note.strip()))
+            c['groups'].append((arg, rows))
+        out.append(c)
+    return out
+
+def packages():
+    groups = []
+    for line in open(os.path.join(HERE, 'packages.txt'), encoding='utf-8').read().splitlines():
+        if line.startswith('#group '):
+            groups.append((line[7:].strip(), []))
+        elif line.strip():
+            cells = split_cells(line)
+            assert len(cells) == 6, line
+            groups[-1][1].append(cells)
+    return groups
+
+ROLES = ('Python Developer', 'Data Engineer', 'Senior Data Engineer', 'Lead Data Engineer', 'Data Architect')
+
+def interview():
+    out = []
+    for t in re.split(r'^@@ ', open(os.path.join(HERE, 'interview.txt'), encoding='utf-8').read().replace('\r\n', '\n'), flags=re.M)[1:]:
+        first, _, body = t.partition('\n')
+        iid, title, role, topic = split_cells(first)
+        assert role in ROLES, first
+        d = {'id': iid, 'title': title, 'role': role, 'topic': topic, 'code': '', 'follow': []}
+        for tag, arg, b in blocks(body, ('answer', 'code', 'follow')):
+            if tag == 'follow':
+                d['follow'].append((arg + ' ' + b).strip().split(' || '))
+            else:
+                d[tag] = b if tag == 'code' else (arg + ' ' + b).strip()
+        out.append(d)
+    return out
