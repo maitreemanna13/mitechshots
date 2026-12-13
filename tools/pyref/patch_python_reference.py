@@ -28,6 +28,11 @@ FIX = [
  ('def find_user(user_id: int) -&gt; Optional[dict]:', 'def find_user(user_id: int) -&gt; dict | None:'),
  ('\nclass Order:\n    id: int\n    amount: float\n    status: str = "pending"</pre>',
   '\n@dataclass                    # creates __init__ from the hints\nclass Order:\n    id: int\n    amount: Decimal           # float is not exact for money\n    status: str = "pending"</pre>'),
+ # the page ends with a link to the Python part of the Practice page
+ ('supplying reusable setup.</p>\n</doc-page>',
+  'supplying reusable setup.</p>\n\n  <h2 id="practise" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">Practise Python</h2>\n'
+  '  <p style="font-size: 15px; color: #66594a; line-height: 1.65;">Test what you read: exercises that run in your browser, the question bank and practice sets with explanations.</p>\n'
+  '  <p style="margin: 14px 0 40px;"><a href="practice/#python" style="display: inline-block; background: #a9471f; color: #fcf8f1; padding: 12px 24px; border-radius: 999px; font-weight: 700; text-decoration: none;">Practise Python</a></p>\n</doc-page>'),
 ]
 
 path = os.path.join(ROOT, 'Python Reference.html')
