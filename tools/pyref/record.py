@@ -17,9 +17,12 @@ _m = _m(); _m.start()
 '''
 SPARK_PRE = '''import warnings; warnings.filterwarnings("ignore")
 from pyspark.sql import SparkSession
-_s = (SparkSession.builder.master("local[2]").config("spark.ui.enabled", "false").config("spark.ui.showConsoleProgress", "false")
-      .config("spark.sql.shuffle.partitions", "2").config("spark.sql.session.timeZone", "UTC").config("spark.log.level", "OFF").getOrCreate())
-_s.sparkContext.setLogLevel("OFF")
+from delta import configure_spark_with_delta_pip
+_b = (SparkSession.builder.master("local[2]").config("spark.ui.enabled", "false").config("spark.ui.showConsoleProgress", "false")
+      .config("spark.sql.shuffle.partitions", "2").config("spark.sql.session.timeZone", "UTC")
+      .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension")
+      .config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog"))
+configure_spark_with_delta_pip(_b).getOrCreate().sparkContext.setLogLevel("OFF")
 '''
 NOISE = (':: loading settings', 'SUCCESS: The process with PID', 'Setting default log level')
 
@@ -31,6 +34,8 @@ def run(kind, code):
         exe = SPARK if kind == 'spark' else PY
         env = dict(os.environ, PYTHONIOENCODING='utf-8', PYTHONUTF8='1', PYTHONHASHSEED='0', PYTHONWARNINGS='default', NO_COLOR='1',
                    PYTHON_COLORS='0', PYSPARK_PYTHON=exe)
+        if kind == 'spark':                       # use the pyspark package of this environment, not another installation
+            env.pop('SPARK_HOME', None); env.pop('PYTHONPATH', None); env['PYSPARK_DRIVER_PYTHON'] = exe
         try:
             r = subprocess.run([exe, f], cwd=d, capture_output=True, env=env, timeout=240)
         except subprocess.TimeoutExpired:

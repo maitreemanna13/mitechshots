@@ -1,0 +1,262 @@
+#section pyspark | PySpark Essentials | packages
+#intro The PySpark a Python developer needs every week. Cluster sizing, tuning and Databricks are covered in the linked guides.
+#env Tested on PySpark 3.5 and Delta Lake 3.3. The same DataFrame API works on Spark 4; differences are marked.
+#revise
+- Transformations are lazy; an action (`count`, `write`, `collect`) starts a job.
+- Give readers a schema. Inference reads the data twice and guesses.
+- Built-in functions first, pandas UDF second, plain Python UDF last.
+- `collect()` and `toPandas()` bring all rows to the driver.
+- Broadcast the small side of a join to avoid a shuffle.
+- `repartition(n)` shuffles; `coalesce(n)` only merges partitions.
+- `count`, `sum` and other aggregates skip nulls; null keys never join.
+- A stream needs a checkpoint folder of its own.
+#link Spark Databricks Reference.html | Spark and Databricks guide
+#link Databricks Advanced Reference.html | Databricks Advanced guide
+#link practice/spark-cluster-sizing/ | Spark cluster sizing calculator
+#link Delta Lake Reference.html | Delta Lake guide
+@@ session-read-write | SparkSession, schemas, reading and writing | Easy
+%what `SparkSession` is the entry point. A DataFrame is a distributed table with a schema. Readers and writers support Parquet, Delta, CSV, JSON, JDBC and more.
+%why An explicit schema is faster than inference and stops wrong types at the border.
+%code spark
+from pyspark.sql import SparkSession, functions as F
+from pathlib import Path
+
+spark = SparkSession.builder.appName("orders").getOrCreate()
+Path("orders.csv").write_text("id,code,amount,day\n1,007,10.5,2026-12-01\n2,008,bad,2026-12-01\n3,009,7,2026-12-02\n", encoding="utf-8")
+
+schema = "id INT, code STRING, amount DOUBLE, day DATE, _corrupt STRING"
+df = (spark.read.schema(schema).option("header", True)
+        .option("mode", "PERMISSIVE").option("columnNameOfCorruptRecord", "_corrupt").csv("orders.csv")).cache()
+good, bad = df.filter(F.col("_corrupt").isNull()).drop("_corrupt"), df.filter(F.col("_corrupt").isNotNull())
+good.show()
+print("rejected:", [r["_corrupt"] for r in bad.collect()])
+
+good.write.mode("overwrite").partitionBy("day").parquet("silver/orders")
+back = spark.read.parquet("silver/orders").filter(F.col("day") == "2026-12-02")      # reads one folder
+print(back.count(), sorted(p.name for p in Path("silver/orders").glob("day=*")))
+%table
+Read mode | Bad record
+`PERMISSIVE` (default) | Nulls for the bad fields; raw text in the corrupt-record column
+`DROPMALFORMED` | Dropped without a trace: avoid
+`FAILFAST` | The job stops
+%bad
+- `inferSchema=True` in production.
+- `mode("overwrite")` on a partitioned path replaces every partition. Set `spark.sql.sources.partitionOverwriteMode=dynamic` to replace only the ones written.
+%q
+- Why `.cache()` before splitting good and bad rows? || Otherwise the file is read again for each action. Spark also refuses queries that use only the corrupt-record column of a raw file.
+%doc
+Spark SQL guide | https://spark.apache.org/docs/latest/sql-programming-guide.html
+PySpark API | https://spark.apache.org/docs/latest/api/python/reference/pyspark.sql/index.html
+@@ transform-aggregate | Select, filter, withColumn, nulls and groupBy | Easy
+%what Column expressions from `pyspark.sql.functions` describe the work. Spark optimises the plan and runs it on the executors.
+%why These few methods make up most batch jobs.
+%code spark
+from pyspark.sql import SparkSession, functions as F
+
+spark = SparkSession.builder.getOrCreate()
+t = spark.createDataFrame([("C1", "UPI", 100.0), ("C1", "CARD", 300.0), ("C2", "UPI", None), ("C2", None, 50.0)], "cust STRING, channel STRING, amount DOUBLE")
+
+clean = (t.fillna({"channel": "UNKNOWN"})
+          .withColumns({"amount": F.coalesce("amount", F.lit(0.0)),                     # several columns in one step
+                        "band": F.when(F.col("amount") >= 200, "high").otherwise("normal")})
+          .filter(F.col("cust").isNotNull()))
+
+(clean.groupBy("cust")
+      .agg(F.count("*").alias("txns"), F.sum("amount").alias("total"), F.countDistinct("channel").alias("channels"),
+           F.sum(F.when(F.col("band") == "high", 1).otherwise(0)).alias("high_value"))
+      .filter(F.col("total") > 40)                                                      # HAVING
+      .orderBy("cust").show())
+
+clean.groupBy("cust").pivot("channel", ["UPI", "CARD"]).agg(F.sum("amount")).orderBy("cust").show()
+%bad
+- `and`, `or`, `not` on columns. Use `&`, `|`, `~` with brackets.
+- A long loop of `withColumn` calls makes a huge plan. Use `withColumns` or one `select`.
+- `F.col("x") == None` is never true. Use `isNull()`.
+%q
+- `count("*")` or `count("amount")`? || The first counts rows, the second counts non-null amounts.
+- Why give `pivot` a list of values? || Spark then skips an extra job that finds the distinct values.
+%doc
+Functions | https://spark.apache.org/docs/latest/api/python/reference/pyspark.sql/functions.html
+@@ joins-windows | Joins, window functions and deduplication | Intermediate
+%what Joins combine tables by key; a window function calculates over related rows without collapsing them.
+%why Enrichment, latest record per key, top N and change detection.
+%code spark
+from pyspark.sql import SparkSession, Window, functions as F
+
+spark = SparkSession.builder.getOrCreate()
+t = spark.createDataFrame([(1, "C1", 100, "2026-12-01"), (2, "C1", 300, "2026-12-02"), (2, "C1", 320, "2026-12-03"), (3, "C9", 50, "2026-12-01")],
+                          "id INT, cust STRING, amount INT, updated STRING")
+cust = spark.createDataFrame([("C1", "Gold"), ("C2", "Silver")], "cust STRING, segment STRING")
+
+w = Window.partitionBy("id").orderBy(F.col("updated").desc())
+latest = t.withColumn("rn", F.row_number().over(w)).filter("rn = 1").drop("rn")          # newest row per id
+latest.join(F.broadcast(cust), "cust", "left").orderBy("id").show()                       # small table: no shuffle
+print("unknown customers:", latest.join(cust, "cust", "left_anti").count())
+
+by_cust = Window.partitionBy("cust").orderBy("updated", "id")
+(latest.withColumn("running", F.sum("amount").over(by_cust.rowsBetween(Window.unboundedPreceding, Window.currentRow)))
+       .withColumn("previous", F.lag("amount").over(by_cust))
+       .orderBy("cust", "updated").show())
+%table
+Join | Keeps
+`inner` | Matching rows only
+`left` | All left rows, nulls where nothing matches
+`left_semi` | Left rows with a match, left columns only
+`left_anti` | Left rows without a match
+`full` | Everything from both sides
+%bad
+- `dropDuplicates(["id"])` keeps any row. For "the newest", use `row_number`.
+- A window without `partitionBy` moves all rows to one task.
+- `a.join(b, a.id == b.id)` keeps both `id` columns, later "ambiguous". Join on the column name.
+%q
+- Why add `id` to the window's order? || To break ties, so every run gives the same result.
+%doc
+Window functions | https://spark.apache.org/docs/latest/sql-ref-syntax-qry-select-window.html
+@@ nested-explode | Nested data and explode | Intermediate
+%what `from_json` parses text with a schema, dots reach into structs, `explode` makes a row per array item.
+%why Kafka values and API files are JSON text. They must become typed columns.
+%code spark
+from pyspark.sql import SparkSession, functions as F
+
+spark = SparkSession.builder.getOrCreate()
+raw = spark.createDataFrame([
+    ('{"order_id": 1, "customer": {"id": "C1", "city": "Pune"}, "items": [{"sku": "A", "qty": 2}, {"sku": "B", "qty": 1}]}',),
+    ('{"order_id": 2, "customer": {"id": "C2", "city": "Goa"}, "items": []}',), ("{broken",)], "value STRING")
+
+schema = "order_id INT, customer STRUCT<id: STRING, city: STRING>, items ARRAY<STRUCT<sku: STRING, qty: INT>>"
+parsed = raw.withColumn("o", F.from_json("value", schema))
+print("broken:", parsed.filter(F.col("o.order_id").isNull()).count())
+
+lines = (parsed.filter(F.col("o.order_id").isNotNull())
+               .select("o.order_id", F.col("o.customer.id").alias("cust"), F.explode_outer("o.items").alias("i"))
+               .select("order_id", "cust", "i.sku", "i.qty"))
+lines.orderBy("order_id", "sku").show()
+
+parsed.select("o.order_id", F.transform("o.items", lambda x: x["qty"] * 10).alias("tenfold")).filter("order_id = 1").show()   # no explode needed
+%bad
+- `explode` drops parents with an empty or null array. Use `explode_outer`.
+- Two explodes in one query multiply the rows.
+- Ignoring that `from_json` gives null for broken text. Count and quarantine those rows.
+%q
+- How do you get the schema for `from_json`? || Write it by hand, or use a schema registry; `schema_of_json` helps once, during development.
+%doc
+Complex types | https://spark.apache.org/docs/latest/sql-ref-datatypes.html
+@@ udfs | Python UDFs, pandas UDFs and their cost | Intermediate
+%what A UDF runs your Python code inside Spark. A plain UDF handles one row at a time; a pandas UDF gets batches as Series through Arrow.
+%why Rows have to leave the JVM for a Python process and come back, and the optimiser cannot look inside. A UDF on a big table often dominates the run time.
+%code spark
+import pandas as pd
+from pyspark.sql import SparkSession, functions as F
+
+spark = SparkSession.builder.getOrCreate()
+t = spark.createDataFrame([(1, " asha "), (2, None)], "id INT, name STRING")
+
+@F.udf("string")
+def slow_title(s):                                  # one Python call per row; must handle None
+    return None if s is None else s.strip().title()
+
+@F.pandas_udf("string")
+def batch_title(s: pd.Series) -> pd.Series:         # one call per batch
+    return s.str.strip().str.title()
+
+t.select("id", slow_title("name").alias("udf"), batch_title("name").alias("pandas_udf"),
+         F.initcap(F.trim("name")).alias("built_in")).show()          # the right answer: no Python at all
+
+def fit(g: pd.DataFrame) -> pd.DataFrame:           # any pandas logic, per group
+    return pd.DataFrame({"k": [g["k"].iloc[0]], "spread": [int(g["v"].max() - g["v"].min())]})
+g = spark.createDataFrame([("a", 1), ("a", 9), ("b", 4)], "k STRING, v INT")
+g.groupBy("k").applyInPandas(fit, "k STRING, spread INT").orderBy("k").show()
+%table
+Option | Relative cost | Use when
+Built-in function or SQL expression | Lowest: runs in the JVM or Photon | Always look here first
+pandas UDF, `applyInPandas` | Medium: Arrow batches | Python library needed, vectorised logic
+Plain Python UDF | Highest: row by row | Small data, or no other way
+%bad
+- A UDF for something built in: upper case, dates, regex, JSON.
+- Creating a client or loading a model inside the function for each row. Use an iterator pandas UDF or `mapInPandas` to do it once per task.
+- `applyInPandas` on one huge group: the whole group must fit in one worker's memory.
+%q
+- Why can a UDF stop predicate pushdown? || The optimiser does not know what the function does, so it cannot move or simplify the filter.
+%doc
+Arrow in PySpark | https://spark.apache.org/docs/latest/api/python/tutorial/sql/arrow_pandas.html
+@@ partitions-caching | Lazy evaluation, partitions, broadcast and caching | Intermediate
+%what Spark splits data into partitions, one task each. Wide operations (join, groupBy, distinct) shuffle data between machines.
+%why Too many small partitions waste time, too few run out of memory, and one skewed key blocks the whole stage.
+%code spark
+from pyspark.sql import SparkSession, functions as F
+
+spark = SparkSession.builder.getOrCreate()
+big = spark.range(0, 100_000, numPartitions=8).withColumn("k", F.col("id") % 10)
+small = spark.createDataFrame([(i, f"name{i}") for i in range(10)], "k LONG, name STRING")
+
+print(big.repartition(4, "k").rdd.getNumPartitions(), big.coalesce(2).rdd.getNumPartitions())
+
+plan = big.join(F.broadcast(small), "k")._jdf.queryExecution().executedPlan().toString()     # or df.explain()
+print("broadcast join:", "BroadcastHashJoin" in plan)
+
+hot = big.filter("k < 5").cache()           # used twice below
+print(hot.count(), hot.agg(F.max("id")).first()[0])
+hot.unpersist()
+
+print(big.groupBy("k").count().orderBy("k").limit(2).collect())      # small result: collect is fine
+%table
+ | `repartition(n)` | `coalesce(n)`
+Shuffle | Full shuffle | None
+Can increase the number | Yes | No
+Sizes | Even | Can be uneven
+Use before | Wide work, even files | Writing fewer files after a filter
+%bad
+- `df.collect()` or `toPandas()` on a large result: the driver runs out of memory. Write to storage or aggregate first.
+- Caching every DataFrame. Cache only what is used again, and `unpersist` it.
+- `df.count()` after each step for logging. Each one runs the plan again.
+- `coalesce(1)` to get one file: one task does all the work before it.
+%tip Adaptive Query Execution (on by default) merges small shuffle partitions and splits skewed ones. Look at the Spark UI before tuning by hand.
+%q
+- What starts a job? || An action, such as `count`, `write`, `show` or `collect`.
+%doc
+Performance tuning | https://spark.apache.org/docs/latest/sql-performance-tuning.html
+@@ streaming-merge | Structured Streaming, foreachBatch and Delta MERGE | Advanced
+%what A stream is a query that keeps running over new data. `foreachBatch` hands each micro-batch to a normal function, where Delta `MERGE` makes the write idempotent.
+%why Near-real-time upserts into a lake table, with restart from the checkpoint after a failure.
+%code spark
+import json
+from pathlib import Path
+from delta.tables import DeltaTable
+from pyspark.sql import SparkSession, Window, functions as F
+
+spark = SparkSession.builder.getOrCreate()
+Path("landing").mkdir()
+def deliver(name, rows):
+    Path("landing", name).write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+
+spark.createDataFrame([], "id INT, amount INT, ts STRING").write.format("delta").save("silver")
+
+def upsert(batch, batch_id):
+    w = Window.partitionBy("id").orderBy(F.col("ts").desc())
+    newest = batch.withColumn("rn", F.row_number().over(w)).filter("rn = 1").drop("rn")      # MERGE needs one row per key
+    (DeltaTable.forPath(batch.sparkSession, "silver").alias("t")
+        .merge(newest.alias("s"), "t.id = s.id")
+        .whenMatchedUpdateAll(condition="s.ts > t.ts")                                        # ignore late, older events
+        .whenNotMatchedInsertAll()
+        .execute())
+
+def run():
+    (spark.readStream.schema("id INT, amount INT, ts STRING").json("landing")
+        .writeStream.foreachBatch(upsert).option("checkpointLocation", "chk").trigger(availableNow=True).start().awaitTermination())
+
+deliver("1.json", [{"id": 1, "amount": 10, "ts": "10:00"}, {"id": 1, "amount": 15, "ts": "10:05"}, {"id": 2, "amount": 7, "ts": "10:01"}])
+run()
+deliver("2.json", [{"id": 2, "amount": 99, "ts": "09:00"}, {"id": 3, "amount": 1, "ts": "10:09"}])
+run()
+run()                                                              # nothing new: nothing changes
+print([tuple(r) for r in spark.read.format("delta").load("silver").orderBy("id").collect()])
+%bad
+- Two rows for one key in the MERGE source: the merge fails. Deduplicate first, as above.
+- Deleting or sharing a checkpoint. Each query needs its own, kept for the life of the stream.
+- Appending inside `foreachBatch`: after a failure the batch runs again and the rows are there twice.
+%tip `trigger(availableNow=True)` processes everything new and stops. You get streaming bookkeeping at batch cost.
+%q
+- What guarantee does `foreachBatch` give? || At least once per batch. An idempotent write, such as MERGE by key, makes the result exact.
+%doc
+Structured Streaming | https://spark.apache.org/docs/latest/streaming/index.html
+Delta Lake: merge | https://docs.delta.io/delta-update/

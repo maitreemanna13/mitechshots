@@ -1,0 +1,369 @@
+#section aws-boto3 | AWS Data Engineering with Boto3 | packages
+#intro The AWS calls a data engineer writes most: S3, Glue, Athena, EMR, messaging, secrets and DynamoDB, each with the IAM permissions it needs.
+#env boto3 1.44. Tested examples ran against moto, a local AWS simulator, not against a real account. No AWS resource was created.
+#revise
+- Never write keys in code. Locally use a profile or SSO, in AWS use the role of the service.
+- `list_objects_v2` returns at most 1,000 keys: use a paginator.
+- `put_records`, `put_record_batch` and `send_message_batch` can fail in part with HTTP 200. Check the failed entries.
+- Waiters poll for you; not every service has one. Glue jobs need your own loop.
+- Catch `ClientError` and look at `e.response["Error"]["Code"]`.
+- Clients are thread-safe. Create one and share it; give each thread its own session if you use resources.
+#link AWS S3 Reference.html | Amazon S3 guide
+#link AWS Glue Reference.html | AWS Glue guide
+#link AWS Athena Reference.html | Amazon Athena guide
+#link AWS Kinesis Reference.html | Kinesis and Firehose guide
+@@ sessions-credentials | Sessions, clients, credentials and errors | Easy
+%what A session holds credentials and region. A client maps one-to-one to the service API. Boto3 looks for credentials in a fixed order, so the same code runs on a laptop and in AWS.
+%why Code without keys is portable and safe. Typed error codes decide between retry and stop.
+%table
+Order | Credential source | Typical use
+1 | Parameters in code | Never for long-term keys
+2 | Environment variables | CI, local tests
+3 | Assume-role and web identity settings | EKS, GitHub Actions
+4 | SSO and profiles in `~/.aws` | Laptops
+5 | Container credentials | ECS, EKS Pod Identity
+6 | Instance metadata | EC2, EMR
+%code aws
+import boto3
+from botocore.config import Config
+from botocore.exceptions import ClientError
+
+session = boto3.Session(region_name="ap-south-1")               # profile_name="dev" on a laptop
+s3 = session.client("s3", config=Config(retries={"mode": "standard", "max_attempts": 5}, connect_timeout=5, read_timeout=60))
+
+try:
+    s3.head_object(Bucket="no-such-bucket", Key="x")
+except ClientError as e:
+    print(e.response["Error"]["Code"], e.response["ResponseMetadata"]["HTTPStatusCode"])
+
+s3.create_bucket(Bucket="lake", CreateBucketConfiguration={"LocationConstraint": "ap-south-1"})
+s3.get_waiter("bucket_exists").wait(Bucket="lake", WaiterConfig={"Delay": 2, "MaxAttempts": 10})
+try:
+    s3.get_object(Bucket="lake", Key="missing.json")
+except s3.exceptions.NoSuchKey:
+    print("NoSuchKey: wait for the sender or alert")
+print([b["Name"] for b in s3.list_buckets()["Buckets"]])
+%table
+ | Client | Resource
+Coverage | Every API operation | Only some services (S3, DynamoDB, SQS, ...)
+Status | Main interface | No new features since 2023
+Thread-safe | Yes | No
+%bad
+- `aws_access_key_id="AKIA..."` in code or notebooks.
+- `except ClientError: pass`. A denied permission then looks like an empty folder.
+- Without `s3:ListBucket`, a missing key is reported as 403 instead of 404.
+%q
+- How does a Glue or Lambda job get credentials? || From its IAM role, as short-lived keys that boto3 refreshes.
+%doc
+Boto3 credentials | https://docs.aws.amazon.com/boto3/latest/guide/credentials.html
+Error handling | https://docs.aws.amazon.com/boto3/latest/guide/error-handling.html
+@@ sts-roles | IAM roles, STS and cross-account access | Intermediate
+%what `assume_role` exchanges your identity for temporary credentials of another role, also in another account.
+%why The platform account reads a bucket in a producer account without any shared key.
+%code aws
+import boto3
+
+def session_for(role_arn, run_id, external_id=None):
+    """Temporary session in another account. The role must trust the caller."""
+    args = {"RoleArn": role_arn, "RoleSessionName": f"etl-{run_id}"[:64], "DurationSeconds": 3600}    # the name appears in CloudTrail
+    if external_id:
+        args["ExternalId"] = external_id
+    c = boto3.client("sts").assume_role(**args)["Credentials"]
+    return boto3.Session(aws_access_key_id=c["AccessKeyId"], aws_secret_access_key=c["SecretAccessKey"], aws_session_token=c["SessionToken"])
+
+other = session_for("arn:aws:iam::123456789012:role/producer-read", "2026-12-01")
+print(other.client("sts").get_caller_identity()["Arn"])
+%more
+Two policies are needed. The caller needs `sts:AssumeRole` on the role, and the role needs a trust policy naming the caller:
+%morecode text json
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Principal": {"AWS": "arn:aws:iam::111111111111:role/platform-etl"},
+    "Action": "sts:AssumeRole",
+    "Condition": {"StringEquals": {"sts:ExternalId": "agreed-with-the-producer"}}
+  }]
+}
+%bad
+- Jobs longer than the session: the credentials above expire after one hour. Use a profile with `role_arn`, which boto3 renews, or assume the role again.
+- Role chaining is limited to one hour, whatever the role allows.
+%q
+- What is the external id for? || It stops a third party from being tricked into using its access to your account for someone else.
+%doc
+STS AssumeRole | https://docs.aws.amazon.com/STS/latest/APIReference/API_AssumeRole.html
+@@ s3-objects | S3: upload, download, copy and large listings | Easy
+%what `upload_file` and `download_file` use multipart transfers in parallel. Paginators walk through any number of keys.
+%why Almost every AWS pipeline starts or ends in S3.
+%code aws
+from pathlib import Path
+import boto3
+from boto3.s3.transfer import TransferConfig
+
+s3 = boto3.client("s3")
+s3.create_bucket(Bucket="lake", CreateBucketConfiguration={"LocationConstraint": "ap-south-1"})
+
+Path("sales.csv").write_text("id,amount\n1,10\n", encoding="utf-8")
+config = TransferConfig(multipart_threshold=64 * 1024**2, multipart_chunksize=64 * 1024**2, max_concurrency=8)
+s3.upload_file("sales.csv", "lake", "raw/sales/dt=2026-12-01/sales.csv", Config=config, ExtraArgs={"ChecksumAlgorithm": "SHA256"})
+
+for i in range(1005):
+    s3.put_object(Bucket="lake", Key=f"many/part-{i:05d}", Body=b"x")
+
+def list_keys(bucket, prefix):                                    # any number of objects
+    for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix):
+        yield from page.get("Contents", [])                       # an empty prefix has no "Contents"
+
+print("one call:", len(s3.list_objects_v2(Bucket="lake", Prefix="many/")["Contents"]), "| paginator:", sum(1 for _ in list_keys("lake", "many/")))
+print("total bytes:", sum(o["Size"] for o in list_keys("lake", "many/")), "| empty prefix:", list(list_keys("lake", "none/")))
+
+s3.copy({"Bucket": "lake", "Key": "raw/sales/dt=2026-12-01/sales.csv"}, "lake", "archive/sales.csv")      # server-side, any size
+s3.download_file("lake", "archive/sales.csv", "back.csv")
+print(Path("back.csv").read_text(encoding="utf-8").splitlines())
+%table
+Task | IAM actions
+List | `s3:ListBucket` on the bucket
+Read, copy from | `s3:GetObject` on `bucket/prefix/*`
+Write, copy to | `s3:PutObject`, plus `s3:AbortMultipartUpload`
+Encrypted with KMS | `kms:Decrypt` to read, `kms:GenerateDataKey` to write
+%bad
+- `copy_object` for files over 5 GB: it fails. `s3.copy` switches to multipart.
+- `s3.upload_file` overwrites without asking. Use keys with a run id, or a conditional write with `IfNoneMatch="*"`.
+- Broken multipart uploads cost money and are invisible in listings. Add a lifecycle rule that aborts them.
+%tip For tens of millions of objects, read an S3 Inventory report instead of listing.
+%q
+- Who splits the file in a multipart upload? || `upload_file` does it, above the threshold in `TransferConfig`.
+%doc
+S3 client | https://docs.aws.amazon.com/boto3/latest/reference/services/s3.html
+File transfer settings | https://docs.aws.amazon.com/boto3/latest/guide/s3.html
+@@ s3-read-data | S3: read CSV and JSON, process in parallel | Intermediate
+%what The body of `get_object` is a stream. Wrap it for text, or hand the key to pandas, PyArrow or DuckDB.
+%why Streaming avoids writing to disk in Lambda or containers, and threads speed up many small files.
+%code aws
+import csv, io, json
+from concurrent.futures import ThreadPoolExecutor
+import boto3
+
+s3 = boto3.client("s3")                                         # one client for all threads
+s3.create_bucket(Bucket="lake", CreateBucketConfiguration={"LocationConstraint": "ap-south-1"})
+for n in range(3):
+    s3.put_object(Bucket="lake", Key=f"csv/{n}.csv", Body=f"id,amount\n{n},{n * 10}\n".encode())
+s3.put_object(Bucket="lake", Key="cfg/job.json", Body=b'{"batch": 500}')
+s3.put_object(Bucket="lake", Key="log/e.jsonl", Body=b'{"a": 1}\n{"a": 2}\n')
+
+print(json.loads(s3.get_object(Bucket="lake", Key="cfg/job.json")["Body"].read()))
+print([json.loads(line)["a"] for line in s3.get_object(Bucket="lake", Key="log/e.jsonl")["Body"].iter_lines()])    # streams
+
+def read_csv(key):
+    body = s3.get_object(Bucket="lake", Key=key)["Body"].read().decode("utf-8")
+    return list(csv.DictReader(io.StringIO(body, newline="")))
+
+keys = [o["Key"] for p in s3.get_paginator("list_objects_v2").paginate(Bucket="lake", Prefix="csv/") for o in p.get("Contents", [])]
+with ThreadPoolExecutor(max_workers=8) as pool:
+    rows = [r for part in pool.map(read_csv, keys) for r in part]            # an error in any file is raised here
+print(rows)
+%more
+For analytics files, skip boto3 and let the engine read S3 itself. It then fetches only the columns and row groups it needs.
+%morecode local needs an S3 bucket and credentials
+import duckdb
+import pandas as pd
+import pyarrow.dataset as ds
+
+day = ds.dataset("s3://lake/silver/orders/", format="parquet", partitioning="hive").to_table(
+    columns=["order_id", "amount"], filter=ds.field("dt") == "2026-12-01")
+df = pd.read_parquet("s3://lake/silver/orders/dt=2026-12-01/")          # needs the s3fs package
+with duckdb.connect() as con:
+    con.execute("INSTALL httpfs; LOAD httpfs; CREATE SECRET (TYPE s3, PROVIDER credential_chain)")
+    total = con.execute("SELECT sum(amount) FROM 's3://lake/silver/orders/*/*.parquet'").fetchone()
+%bad
+- `.read()` on a 10 GB object. Stream it, or download to disk with `download_file`.
+- `iter_lines()` on CSV with line breaks inside quoted fields.
+%q
+- Threads or processes to read many S3 objects? || Threads: the time goes into waiting for the network.
+%doc
+get_object | https://docs.aws.amazon.com/boto3/latest/reference/services/s3/client/get_object.html
+@@ glue-emr-athena | Run and watch Glue, EMR and Athena | Intermediate
+%what Start the work, keep the returned id, poll the state until it ends, and raise if it did not succeed.
+%why "Started" is not "succeeded". The caller must fail when the job fails.
+%code aws
+import time
+import boto3
+
+def wait_for(get_state, done, failed, *, every=15, timeout=3600, sleep=time.sleep, clock=time.monotonic):
+    """Poll until success; raise on failure or timeout."""
+    limit = clock() + timeout
+    while True:
+        state, reason = get_state()
+        if state in done:
+            return state
+        if state in failed:
+            raise RuntimeError(f"{state}: {reason}")
+        if clock() > limit:
+            raise TimeoutError(f"still {state} after {timeout} s")
+        sleep(every)
+
+athena = boto3.client("athena")
+def run_athena(sql, params=None):
+    args = {"ExecutionParameters": params} if params else {}
+    qid = athena.start_query_execution(QueryString=sql, WorkGroup="primary", QueryExecutionContext={"Database": "silver"},
+                                       ResultConfiguration={"OutputLocation": "s3://athena-results/"}, **args)["QueryExecutionId"]
+    def state():
+        s = athena.get_query_execution(QueryExecutionId=qid)["QueryExecution"]["Status"]
+        return s["State"], s.get("StateChangeReason", "")
+    return wait_for(state, {"SUCCEEDED"}, {"FAILED", "CANCELLED"}, every=1), qid
+
+print(run_athena("SELECT count(*) FROM txn WHERE dt = ?", ["'2026-12-01'"])[0])
+
+states = iter([("RUNNING", ""), ("FAILED", "Column 'amout' not found")])
+try:
+    wait_for(lambda: next(states), {"SUCCEEDED"}, {"FAILED", "TIMEOUT", "ERROR", "STOPPED"}, every=0)
+except RuntimeError as e:
+    print(e)
+%more
+The same helper watches a Glue job. EMR has waiters of its own.
+%morecode local needs a Glue job, an EMR cluster and IAM permissions
+import boto3
+
+glue, emr = boto3.client("glue"), boto3.client("emr")
+
+def run_glue(job, day):
+    run_id = glue.start_job_run(JobName=job, Arguments={"--run_date": day})["JobRunId"]
+    def state():
+        r = glue.get_job_run(JobName=job, RunId=run_id)["JobRun"]
+        return r["JobRunState"], r.get("ErrorMessage", "")
+    return wait_for(state, {"SUCCEEDED"}, {"FAILED", "TIMEOUT", "ERROR", "STOPPED"}, every=30)      # wait_for: see above
+
+def run_emr_step(cluster_id, day):
+    step = {"Name": f"orders {day}", "ActionOnFailure": "CONTINUE", "HadoopJarStep": {"Jar": "command-runner.jar",
+            "Args": ["spark-submit", "--deploy-mode", "cluster", "s3://code/orders.py", "--date", day]}}
+    step_id = emr.add_job_flow_steps(JobFlowId=cluster_id, Steps=[step])["StepIds"][0]
+    emr.get_waiter("step_complete").wait(ClusterId=cluster_id, StepId=step_id, WaiterConfig={"Delay": 30, "MaxAttempts": 240})
+%table
+Service | IAM actions | States that mean failure
+Glue | `glue:StartJobRun`, `glue:GetJobRun` | `FAILED`, `TIMEOUT`, `ERROR`, `STOPPED`
+Athena | `athena:StartQueryExecution`, `athena:GetQueryExecution`, `athena:GetQueryResults`, plus Glue Catalog and S3 | `FAILED`, `CANCELLED`
+EMR | `elasticmapreduce:AddJobFlowSteps`, `elasticmapreduce:DescribeStep` | `FAILED`, `CANCELLED`, `INTERRUPTED`
+%bad
+- A polling loop without a time limit.
+- Waiting inside a Lambda for a long job: you pay for waiting, and it stops after 15 minutes. Use Step Functions.
+- Reading large Athena results with `get_query_results` (1,000 rows per page). Use `UNLOAD` or read the result file from S3.
+%q
+- Why pass Athena values as `ExecutionParameters`? || They are not part of the SQL text, so they cannot change the query.
+%doc
+Glue StartJobRun | https://docs.aws.amazon.com/boto3/latest/reference/services/glue/client/start_job_run.html
+Athena StartQueryExecution | https://docs.aws.amazon.com/boto3/latest/reference/services/athena/client/start_query_execution.html
+@@ messaging-streams | Lambda, SQS, SNS, Kinesis and Firehose | Intermediate
+%what Services that move events and start work. Their batch calls accept up to 10 messages (SQS, SNS) or 500 records (Kinesis, Firehose).
+%why Batch calls are cheaper and faster, but they can fail in part while the call itself succeeds.
+%code aws
+import json
+import boto3
+
+kinesis, firehose, sqs, sns = (boto3.client(n) for n in ("kinesis", "firehose", "sqs", "sns"))
+events = [{"txn_id": f"T{i}", "cust": f"C{i % 3}", "amount": i * 10} for i in range(1, 6)]
+
+kinesis.create_stream(StreamName="txns", ShardCount=1)
+def put_all(stream, rows, attempts=5):                                        # send again only what failed
+    records = [{"Data": json.dumps(r).encode(), "PartitionKey": r["cust"]} for r in rows]
+    for _ in range(attempts):
+        if not records:
+            return 0
+        result = kinesis.put_records(StreamName=stream, Records=records)       # production: at most 500 per call
+        records = [r for r, out in zip(records, result["Records"]) if "ErrorCode" in out]      # production: wait between rounds
+    return len(records)
+print("kinesis not delivered:", put_all("txns", events))
+
+s3 = boto3.client("s3")
+s3.create_bucket(Bucket="lake", CreateBucketConfiguration={"LocationConstraint": "ap-south-1"})
+firehose.create_delivery_stream(DeliveryStreamName="to-s3", ExtendedS3DestinationConfiguration={
+    "RoleARN": "arn:aws:iam::123456789012:role/firehose", "BucketARN": "arn:aws:s3:::lake"})
+out = firehose.put_record_batch(DeliveryStreamName="to-s3", Records=[{"Data": (json.dumps(e) + "\n").encode()} for e in events])
+print("firehose failed:", out["FailedPutCount"])                              # the newline separates records in the S3 file
+
+queue = sqs.create_queue(QueueName="files")["QueueUrl"]
+result = sqs.send_message_batch(QueueUrl=queue, Entries=[{"Id": str(n), "MessageBody": json.dumps(e)} for n, e in enumerate(events)])
+print("sqs failed:", len(result.get("Failed", [])))
+for m in sqs.receive_message(QueueUrl=queue, MaxNumberOfMessages=2, WaitTimeSeconds=1).get("Messages", []):
+    body = json.loads(m["Body"])                                              # do the work first
+    sqs.delete_message(QueueUrl=queue, ReceiptHandle=m["ReceiptHandle"])      # then delete
+    print("processed", body["txn_id"])
+
+topic = sns.create_topic(Name="alerts")["TopicArn"]
+print(sns.publish(TopicArn=topic, Subject="orders failed", Message="run 2026-12-01: 12 rejects")["ResponseMetadata"]["HTTPStatusCode"])
+%more
+Invoke a Lambda function: `RequestResponse` waits for the result, `Event` only queues it. An error inside the function still gives status 200, so check `FunctionError`.
+%morecode local needs a Lambda function and `lambda:InvokeFunction`
+import json
+import boto3
+
+r = boto3.client("lambda").invoke(FunctionName="validate-file", InvocationType="RequestResponse", Payload=json.dumps({"key": "raw/a.csv"}))
+payload = json.loads(r["Payload"].read())
+if "FunctionError" in r:
+    raise RuntimeError(payload["errorMessage"])
+%table
+Service | IAM actions
+Kinesis | `kinesis:PutRecords`
+Firehose | `firehose:PutRecordBatch`
+SQS | `sqs:SendMessage`, `sqs:ReceiveMessage`, `sqs:DeleteMessage`
+SNS | `sns:Publish`
+Lambda | `lambda:InvokeFunction`
+%bad
+- Ignoring `FailedRecordCount`, `FailedPutCount` and `Failed`: silent data loss.
+- Deleting an SQS message before the work is done.
+- One partition key for everything: all records go to one shard.
+%q
+- Why can an SQS message arrive twice? || Standard queues deliver at least once, and an unfinished message returns after the visibility timeout. Make the consumer idempotent.
+%doc
+Kinesis PutRecords | https://docs.aws.amazon.com/kinesis/latest/APIReference/API_PutRecords.html
+SQS best practices | https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-best-practices.html
+@@ secrets-dynamodb | Secrets Manager and DynamoDB | Intermediate
+%what Secrets Manager stores and rotates credentials. DynamoDB is a key-value database, often used for watermarks, run state and idempotency marks.
+%why No password in the code, and a small state store that many jobs can share safely.
+%code aws
+import json
+from decimal import Decimal
+import boto3
+from boto3.dynamodb.conditions import Key
+from botocore.exceptions import ClientError
+
+sm = boto3.client("secretsmanager")
+sm.create_secret(Name="prod/warehouse", SecretString=json.dumps({"username": "etl", "password": "demo"}))     # done by the platform team
+def get_secret(name):
+    return json.loads(sm.get_secret_value(SecretId=name)["SecretString"])           # keep it in memory, never log it
+print(sorted(get_secret("prod/warehouse")))
+
+table = boto3.resource("dynamodb").create_table(
+    TableName="file_state", BillingMode="PAY_PER_REQUEST",
+    KeySchema=[{"AttributeName": "source", "KeyType": "HASH"}, {"AttributeName": "file", "KeyType": "RANGE"}],
+    AttributeDefinitions=[{"AttributeName": n, "AttributeType": "S"} for n in ("source", "file")])
+
+def claim(source, file):
+    """True for the first worker that takes this file, also when several try at once."""
+    try:
+        table.put_item(Item={"source": source, "file": file, "status": "RUNNING"}, ConditionExpression="attribute_not_exists(#f)",
+                       ExpressionAttributeNames={"#f": "file"})
+        return True
+    except ClientError as e:
+        if e.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            raise
+        return False
+print(claim("sales", "a.csv"), claim("sales", "a.csv"))
+
+with table.batch_writer(overwrite_by_pkeys=["source", "file"]) as batch:            # batches of 25, resends what was not processed
+    for n in range(60):
+        batch.put_item(Item={"source": "bulk", "file": f"{n:03d}", "amount": Decimal("1.5")})    # float is not accepted
+rows = table.query(KeyConditionExpression=Key("source").eq("bulk") & Key("file").begins_with("05"))["Items"]
+print(len(rows), rows[0]["amount"])
+%table
+Service | IAM actions
+Secrets Manager | `secretsmanager:GetSecretValue` on one secret, plus `kms:Decrypt` with a customer key
+DynamoDB | `dynamodb:PutItem`, `dynamodb:GetItem`, `dynamodb:Query`, `dynamodb:BatchWriteItem`
+%bad
+- `scan` to find items. Design the key for the question and use `query`.
+- `float` values: boto3 raises `TypeError`. Use `Decimal`.
+- `query` and `scan` return at most 1 MB per call. Follow `LastEvaluatedKey`, or use a paginator.
+%q
+- What makes `claim` safe with many workers? || DynamoDB checks the condition and writes in one atomic step.
+%doc
+Secrets Manager | https://docs.aws.amazon.com/boto3/latest/reference/services/secretsmanager.html
+DynamoDB guide | https://docs.aws.amazon.com/boto3/latest/guide/dynamodb.html

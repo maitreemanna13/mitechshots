@@ -1,0 +1,317 @@
+#section pandas | pandas for Data Engineering | packages
+#intro Load, clean, join and aggregate data that fits on one machine, with the SQL equivalents and a clear rule for when to move on.
+#env pandas 3.1 on Python 3.14. Differences to pandas 2.x are marked.
+#revise
+- pandas 3: text columns have the `str` type, and every result behaves like a copy (Copy-on-Write).
+- Assign with `df.loc[mask, "col"] = value`. `df["col"][mask] = value` never changes `df`.
+- `loc` uses labels and includes the end; `iloc` uses positions and excludes it.
+- `groupby` drops null keys by default: use `dropna=False`.
+- `merge(..., validate="many_to_one", indicator=True)` catches duplicate keys and shows unmatched rows.
+- `transform` returns one value per row; `agg` returns one per group.
+- Vectorise first; `apply(axis=1)` is a Python loop.
+- A frame usually needs several times the file size in memory. Beyond that, use chunks, Polars, DuckDB or Spark.
+#link Python for Data Engineers Reference.html#py-pandas | Worked examples: pandas
+#link SQL Interview Questions Reference.html | SQL interview questions
+@@ dataframe-basics | Series, DataFrames and reading files | Easy
+%what A DataFrame is a table of columns that share an index; one column is a Series with one type. Readers exist for CSV, JSON, Excel, Parquet and SQL.
+%why Give types when reading. Guessed types turn codes into numbers and ids with gaps into floats.
+%syntax
+pd.read_csv(path, usecols=[...], dtype={...}, parse_dates=[...], na_values=["-"])
+pd.read_json(path, lines=True);  pd.read_parquet(path, columns=[...]);  pd.read_excel(path, sheet_name=...)
+df.info();  df.describe();  df.head();  df.shape;  df.dtypes;  df["c"].value_counts(dropna=False)
+%code run
+import io
+import pandas as pd
+
+csv = """txn_id,customer_id,branch,amount,txn_date,status
+1,C1,007,250.5,2026-12-01,OK
+2,C2,012,,2026-12-01,FAILED
+3,C1,007,90.0,2026-12-02,OK
+"""
+guessed = pd.read_csv(io.StringIO(csv))
+print(guessed["branch"].tolist())                        # 007 became 7
+
+df = pd.read_csv(io.StringIO(csv), dtype={"txn_id": "int64", "branch": "str", "status": "category"},
+                 parse_dates=["txn_date"])
+print(df.dtypes.to_string())
+print(df.shape, df["status"].value_counts(dropna=False).to_dict(), df.isna().sum().to_dict())
+%bad
+- Trusting `df.head()`. Problems are in the tail: check nulls, types, duplicates and ranges.
+- An integer column with one missing value becomes `float64`. Use the nullable type `"Int64"`.
+%tip Parquet keeps the types, so every later read is safe and faster. Convert CSV once.
+%q
+- What does `usecols` save? || Memory and time: the other columns are never built.
+- What changed for text in pandas 3? || Text columns have their own `str` type instead of `object`. Missing values show as `NaN`.
+%doc
+IO tools | https://pandas.pydata.org/docs/user_guide/io.html
+What's new in 3.0 | https://pandas.pydata.org/docs/whatsnew/v3.0.0.html
+@@ select-filter | Selecting, loc, iloc, filtering and sorting | Easy
+%what `df["c"]` gives a Series, `df[["a", "b"]]` a DataFrame. `loc` selects by label or Boolean mask, `iloc` by position.
+%why Most cleaning is "take these rows, set this column". `loc` does both in one safe step.
+%code run
+import pandas as pd
+
+df = pd.DataFrame({"id": [1, 2, 3, 4], "city": ["Pune", "Delhi", "Pune", None], "amount": [250, 900, 40, 60]})
+
+big = df[(df["amount"] > 50) & (df["city"] == "Pune")]          # use & | ~ and brackets
+print(big.to_dict("records"))
+print(df.loc[df["city"].isin(["Pune", "Delhi"]), ["id", "amount"]].shape, df.iloc[0:2, 0].tolist())
+print(df.query("amount >= @limit", local_dict={"limit": 250})["id"].tolist())
+
+df.loc[df["city"].isna(), "city"] = "UNKNOWN"                     # assign through loc
+print(df.sort_values(["city", "amount"], ascending=[True, False])["id"].tolist())
+print(df.nlargest(2, "amount")["id"].tolist())
+%bad
+- `and` / `or` between Series: `ValueError: truth value is ambiguous`. Use `&` and `|`, with brackets around each test.
+- Filtering, then selecting by the old row number. After a filter the index has gaps; call `reset_index(drop=True)`.
+- A comparison with a missing value is false, so `df[df.city != "Pune"]` keeps null cities but `df[df.city == ...]` never does.
+%q
+- `df.loc[0:2]` or `df.iloc[0:2]`: how many rows? || With the default index, three and two.
+%doc
+Indexing and selecting | https://pandas.pydata.org/docs/user_guide/indexing.html
+@@ copy-on-write | Copy-on-Write in pandas 3 | Intermediate
+%what Every DataFrame or Series taken from another behaves as an independent copy. The data is really copied only when one of them is changed.
+%why Code that relied on changing a view stops working without an error. The old `SettingWithCopyWarning` is gone.
+%code run
+import warnings
+import pandas as pd
+
+df = pd.DataFrame({"status": ["ok", "bad"], "amount": [10, 20]})
+
+part = df[df["amount"] > 5]
+part.loc[:, "amount"] = 0                 # changes part only
+print(df["amount"].tolist())
+
+col = df["amount"]
+col.iloc[0] = 999                         # changes the Series only
+print(df["amount"].tolist())
+
+with warnings.catch_warnings(record=True) as caught:
+    warnings.simplefilter("always")
+    df["amount"][0] = 999                 # chained assignment: never works
+print(df["amount"].tolist(), caught[0].category.__name__)
+
+df.loc[0, "amount"] = 999                 # one step, on df itself
+print(df["amount"].tolist())
+%bad
+- `df["a"].fillna(0, inplace=True)`: it works on a temporary Series. Write `df["a"] = df["a"].fillna(0)`.
+- Defensive `.copy()` everywhere. In pandas 3 it only costs memory.
+%tip Before upgrading from 2.x, run the tests on pandas 2.3 with `pd.options.mode.copy_on_write = "warn"`.
+%q
+- Does slicing copy the data at once? || No. The copy happens at the first change.
+%doc
+Copy-on-Write | https://pandas.pydata.org/pandas-docs/stable/user_guide/copy_on_write.html
+@@ clean-types | Types, missing values, duplicates, text and dates | Intermediate
+%what Vectorised cleaning: `to_numeric`, `to_datetime`, `fillna`, `drop_duplicates`, and the `.str` and `.dt` accessors.
+%why The same steps as a silver layer: cast, standardise, fill by rule, remove duplicates by key.
+%code run
+import pandas as pd
+
+raw = pd.DataFrame({
+    "id": ["1", "2", "2", "x"],
+    "name": [" asha RAO ", "Ravi", "Ravi", None],
+    "amount": ["1,250.50", "80", "95", "abc"],
+    "ts": ["2026-12-01 10:00", "2026-12-01 23:30", "2026-12-02 01:00", "bad"],
+})
+df = raw.assign(
+    id=pd.to_numeric(raw["id"], errors="coerce").astype("Int64"),                 # nullable integer
+    name=raw["name"].str.strip().str.title().fillna("Unknown"),
+    amount=pd.to_numeric(raw["amount"].str.replace(",", "", regex=False), errors="coerce"),
+    ts=pd.to_datetime(raw["ts"], format="%Y-%m-%d %H:%M", errors="coerce", utc=True),
+)
+failed = df["amount"].isna() & raw["amount"].notna()                              # what the cast lost
+print("failed casts:", raw.loc[failed, "amount"].tolist())
+
+latest = (df.dropna(subset=["id"])
+            .sort_values("ts")
+            .drop_duplicates("id", keep="last"))                                  # newest row per id
+print(latest[["id", "name", "amount"]].to_dict("records"))
+print(latest["ts"].dt.tz_convert("Asia/Kolkata").dt.date.astype(str).tolist())
+%bad
+- `errors="coerce"` without counting the losses. Compare nulls before and after, as above.
+- `fillna(0)` on the whole frame: a missing price is not a free product.
+- `drop_duplicates()` without `subset` and without a sort: which row survives is then an accident.
+%q
+- `int64` or `Int64`? || `Int64` (capital I) allows missing values.
+- Why pass `format=` to `to_datetime`? || It is faster, and `03/04/2026` cannot be read two ways.
+%doc
+Missing data | https://pandas.pydata.org/docs/user_guide/missing_data.html
+Text data | https://pandas.pydata.org/docs/user_guide/text.html
+@@ groupby | GroupBy: agg, transform, filter and apply | Intermediate
+%what Split the rows by key, calculate, and combine. `agg` returns one row per group, `transform` keeps the original rows, `filter` keeps whole groups.
+%why `GROUP BY`, `HAVING` and share-of-total calculations.
+%code run
+import pandas as pd
+
+t = pd.DataFrame({"cust": ["C1", "C1", "C2", None], "channel": ["UPI", "CARD", "UPI", "UPI"], "amount": [100, 300, 50, 10]})
+
+out = t.groupby("cust", as_index=False, dropna=False).agg(
+    txns=("amount", "size"), total=("amount", "sum"), channels=("channel", "nunique"))
+print(out.to_string(index=False))
+
+t["share"] = (t["amount"] / t.groupby("cust")["amount"].transform("sum")).round(2)   # one value per row
+print(t["share"].tolist())
+
+having = out[out["total"] > 60]                       # HAVING: filter after the aggregation
+print(having["cust"].tolist())
+print(t.groupby("cust").filter(lambda g: len(g) > 1)["amount"].tolist())
+
+t["code"] = t["channel"].map({"UPI": "U", "CARD": "C"})                             # lookup per value
+print(t["code"].tolist())
+%table
+Method | Input | Output | Speed
+`agg("sum")` | group column | one row per group | Compiled
+`transform("sum")` | group column | same length as the input | Compiled
+`apply(func)` | whole group | anything | Python, one call per group
+`Series.map(dict)` | one value | one value | Fast for a dict
+`df.apply(f, axis=1)` | one row | one value | Slowest: avoid
+%bad
+- Missing keys disappear from the result without `dropna=False`. The totals no longer match.
+- `count` ignores nulls; `size` counts rows.
+%q
+- How do you compute each row's share of its group? || Divide by `groupby(...)["x"].transform("sum")`.
+%doc
+Group by | https://pandas.pydata.org/docs/user_guide/groupby.html
+@@ joins | Merge, join and concat | Intermediate
+%what `merge` joins on columns, `join` on the index, `concat` stacks frames by row or column.
+%why Joins are where rows multiply or vanish. `validate` and `indicator` make that visible.
+%code run
+import pandas as pd
+
+txns = pd.DataFrame({"id": [1, 2, 3], "cust": ["C1", "C2", "C9"], "amount": [100, 50, 70]})
+cust = pd.DataFrame({"cust": ["C1", "C2", "C3"], "segment": ["Gold", "Silver", "Gold"]})
+
+inner = txns.merge(cust, on="cust")                                                # INNER JOIN
+left = txns.merge(cust, on="cust", how="left", validate="many_to_one", indicator=True)
+print(len(inner), left["_merge"].value_counts().to_dict())
+anti = left.loc[left["_merge"] == "left_only", "id"].tolist()                      # LEFT ANTI JOIN
+print("no customer for:", anti)
+
+duplicate = pd.concat([cust, cust.head(1)])
+print("without validate:", txns.merge(duplicate, on="cust")["amount"].sum(), "instead of", inner["amount"].sum())
+try:
+    txns.merge(duplicate, on="cust", validate="many_to_one")
+except pd.errors.MergeError:
+    print("caught: the dimension has duplicate keys")
+
+day1, day2 = txns.head(2), txns.tail(1)
+print(pd.concat([day1, day2], ignore_index=True).shape)
+%bad
+- Join keys with different types (`"1"` and `1`), or with spaces. Cast and trim first.
+- Null keys match each other in pandas, unlike in SQL. Drop or fill them first.
+- `concat` in a loop: each step copies everything. Collect the frames in a list and concat once.
+%q
+- How do you check that a join did not multiply rows? || `validate=`, and compare the row count before and after.
+%doc
+Merge, join, concatenate | https://pandas.pydata.org/docs/user_guide/merging.html
+@@ reshape | Pivot, melt, explode and MultiIndex | Intermediate
+%what `pivot_table` turns rows into columns, `melt` turns columns into rows, `explode` makes one row per list item. Grouping by two keys creates a MultiIndex.
+%why Reports want wide tables, warehouses want long ones, and JSON brings lists.
+%code run
+import pandas as pd
+
+t = pd.DataFrame({"city": ["Pune", "Pune", "Goa"], "month": ["Nov", "Dec", "Dec"], "amount": [10, 20, 5]})
+wide = t.pivot_table(index="city", columns="month", values="amount", aggfunc="sum", fill_value=0)
+print(wide.to_string())
+long = wide.reset_index().melt(id_vars="city", var_name="month", value_name="amount")
+print(long.to_dict("records")[0], len(long))
+
+orders = pd.DataFrame({"order": [1, 2], "items": [["A", "B"], []]})
+print(orders.explode("items").to_dict("records"))         # an empty list gives one row with NaN
+
+m = t.groupby(["city", "month"])["amount"].sum()          # MultiIndex
+print(m.loc[("Pune", "Dec")], m.loc["Pune"].to_dict(), m.reset_index().columns.tolist())
+%bad
+- `pivot` fails on duplicate pairs. Use `pivot_table` and choose the aggregation on purpose.
+- Saving a frame with a MultiIndex to a warehouse. Call `reset_index()` first.
+%q
+- What is the opposite of `melt`? || `pivot` or `pivot_table`.
+%doc
+Reshaping | https://pandas.pydata.org/docs/user_guide/reshaping.html
+@@ sql-windows | SQL window functions in pandas | Advanced
+%what `ROW_NUMBER`, `RANK`, `LAG`, running totals and top N per group, written with `groupby` plus `cumcount`, `rank`, `shift` and `cumsum`.
+%why You can check warehouse logic locally, and answer the usual interview question "now in pandas".
+%table
+SQL | pandas
+`ROW_NUMBER()` | `g.cumcount() + 1` after sorting
+`RANK()` | `g["x"].rank(method="min", ascending=False)`
+`DENSE_RANK()` | `g["x"].rank(method="dense", ascending=False)`
+`LAG(x)`, `LEAD(x)` | `g["x"].shift(1)`, `g["x"].shift(-1)`
+`SUM(x) OVER (ORDER BY d)` | `g["x"].cumsum()`
+Moving average over 3 rows | `g["x"].rolling(3, min_periods=1).mean()`
+`HAVING COUNT(*) > 1` | filter the result of `agg`
+Top N per group | filter `cumcount() < n`
+%code run
+import pandas as pd
+
+t = pd.DataFrame({
+    "cust": ["C1", "C1", "C1", "C2", "C2"],
+    "day": pd.to_datetime(["2026-12-01", "2026-12-02", "2026-12-04", "2026-12-01", "2026-12-03"]),
+    "amount": [100, 300, 300, 50, 80],
+}).sort_values(["cust", "day"])
+g = t.groupby("cust")["amount"]
+
+t["row_number"] = t.groupby("cust").cumcount() + 1
+t["rank"] = g.rank(method="min", ascending=False).astype(int)
+t["dense"] = g.rank(method="dense", ascending=False).astype(int)
+t["lag"] = g.shift(1)
+t["lead"] = g.shift(-1)
+t["running"] = g.cumsum()
+t["avg_2"] = g.rolling(2, min_periods=1).mean().reset_index(level=0, drop=True)
+print(t.drop(columns="day").to_string(index=False))
+
+top = t.sort_values(["cust", "amount", "day"], ascending=[True, False, True]).groupby("cust").head(1)   # top 1 per customer
+print(top[["cust", "amount", "row_number"]].to_dict("records"))
+%bad
+- Forgetting the sort before `cumcount`, `shift` or `cumsum`. They follow the current row order.
+- `rolling("7D")` counts days and needs a sorted date index; `rolling(7)` counts rows.
+- Assigning a grouped rolling result without dropping the extra index level.
+%q
+- `head(n)` after a sort, or `rank() <= n`? || `head` breaks ties by order; `rank` keeps all ties, so it can return more than n rows.
+%doc
+Comparison with SQL | https://pandas.pydata.org/docs/getting_started/comparison/comparison_with_sql.html
+Windowing operations | https://pandas.pydata.org/docs/user_guide/window.html
+@@ performance | Vectorisation, memory and chunks | Advanced
+%what Column operations run in compiled code; `apply` runs Python per row. Smaller types and chunks keep memory under control.
+%why The difference between minutes and seconds, and between finishing and being killed for using too much memory.
+%code run
+from pathlib import Path
+import numpy as np
+import pandas as pd
+from time import perf_counter
+
+rng = np.random.default_rng(1)
+df = pd.DataFrame({"city": rng.choice(["Pune", "Delhi", "Goa"], 200_000), "qty": rng.integers(1, 9, 200_000), "price": rng.uniform(1, 100, 200_000)})
+
+start = perf_counter(); slow = df.head(20_000).apply(lambda r: r["qty"] * r["price"], axis=1); t_apply = (perf_counter() - start) * 10
+start = perf_counter(); fast = df["qty"] * df["price"]; t_vector = perf_counter() - start
+print("same values:", np.allclose(slow, fast.head(20_000)), "| vectorised at least 50x faster:", t_apply > 50 * t_vector)
+
+before = df.memory_usage(deep=True).sum()
+df = df.astype({"city": "category", "qty": "int8", "price": "float32"})
+print(f"memory is {df.memory_usage(deep=True).sum() / before:.0%} of the original")
+
+df.to_csv("big.csv", index=False)
+totals = None
+with pd.read_csv("big.csv", chunksize=50_000) as reader:              # constant memory
+    for chunk in reader:
+        part = chunk.groupby("city")["qty"].sum()
+        totals = part if totals is None else totals.add(part, fill_value=0)
+print(int(totals.sum()) == int(df["qty"].sum()), "chunks agree with the whole file")
+%more
+| Data size on disk | Suggested tool |
+| Up to about 1 GB | pandas |
+| 1 to 50 GB on one machine | Polars or DuckDB, reading Parquet lazily |
+| Larger, or many users and jobs | Spark or the warehouse |
+These are starting points, not limits: they depend on memory, on the number of columns used and on the operation. pandas works mainly in memory. From pandas 3.1, `read_csv` reads large local files in parallel, but most other operations still use one core.
+%bad
+- Averaging the averages of chunks. Keep sums and counts, and divide at the end.
+- `float32` for money, or `int8` without checking the range: values overflow silently.
+- `iterrows()` over millions of rows.
+%tip Try `pd.read_parquet(columns=..., filters=...)` before any other tuning. Reading less beats computing faster.
+%q
+- When is `apply` acceptable? || On few rows or groups, or when no vectorised form exists.
+- When do you leave pandas? || When data does not fit comfortably in memory, or one core is too slow for the deadline.
+%doc
+Scaling to large datasets | https://pandas.pydata.org/docs/user_guide/scale.html
+Enhancing performance | https://pandas.pydata.org/docs/user_guide/enhancingperf.html
