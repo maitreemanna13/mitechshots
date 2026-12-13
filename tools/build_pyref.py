@@ -24,6 +24,12 @@ TITLE = 'Python for Data Engineers — Complete Reference & Coding Practice'
 TAGLINE = 'Learn. Practice. Code. Revise.'
 LVL = {'Easy': 1, 'Intermediate': 2, 'Advanced': 3, 'Expert': 4}
 REL = {3: 'Daily work', 2: 'Regular use', 1: 'Good to know'}
+# last block on the entry page and on every section page
+def practise_end(href, label):
+    return f'''<section class="py-end" aria-labelledby="practise"><h2 id="practise">Practise Python</h2>
+<p>Test what you read: exercises that run in your browser, the question bank and practice sets with explanations.</p>
+<div class="py-jump"><a class="btn btn-rust" href="practice/#python">Practise Python</a><a class="btn btn-line" href="{href}">{label}</a></div></section>'''
+
 TABS = [('Quick Reference', HUB_URL), ('DE Packages', 'python/packages/'), ('Coding Practice', 'python/practice/'),
         ('Interview Questions', 'python/interview/'), ('Cheat Sheets', 'python/cheat-sheets/')]
 PIP = {'yaml': 'pyyaml', 'confluent_kafka': 'confluent-kafka', 'botocore': 'boto3', 'psycopg': '"psycopg[binary]"', 'dateutil': 'python-dateutil',
@@ -373,6 +379,7 @@ def build(ns):
 <section class="py-rev" aria-labelledby="revise"><h2 id="revise">Revise in two minutes</h2><ul>{"".join(f"<li>{inline(x)}</li>" for x in s["revise"])}</ul></section>
 {"".join(render_topic(s, t, outputs, browser) for t in s["topics"])}
 {f'<section class="py-links"><h2 id="related">Related on MiTechShots</h2><ul>{links}</ul></section>' if links else ''}
+{practise_end(f'python/practice/{s["slug"]}/', f'Questions on this topic: {counts[s["num"]]}')}
 {pn}'''
         desc = f'{s["intro"]} {len(s["topics"])} topics with tested examples, common mistakes and practice questions.'
         desc = re.sub(r'[`*]', '', desc)
@@ -542,11 +549,12 @@ def build(ns):
 <li>Never type real passwords or keys into the playground.</li></ul>
 <h2 id="walkthroughs">Worked walkthroughs</h2>
 <p>Longer, connected examples from the earlier version of this guide, from a Python refresher to a stock market project. Open the one you need.</p>
-{"".join(walk)}'''
+{"".join(walk)}
+{practise_end('python/practice/', f'All {n_q} questions')}'''
     desc = html.unescape(g[2])
     # fragment links inside the walkthroughs
     page(HUB_URL, f'{TITLE} · {SITE}', desc, 0, body, [hub_crumb], side=sidebar(), ld_html='', file=HUB, mt={'url': HUB, 'title': NAME},
-         toc=[('All Python topics', 'topics'), ('Study plan', 'plan'), ('How the examples were checked', 'how'), ('Worked walkthroughs', 'walkthroughs')])
+         toc=[('All Python topics', 'topics'), ('Study plan', 'plan'), ('How the examples were checked', 'how'), ('Worked walkthroughs', 'walkthroughs'), ('Practise Python', 'practise')])
     p = os.path.join(ns['ROOT'], HUB)
     doc = open(p, encoding='utf-8').read()
     write(HUB, doc.replace('</head>', ns['guide_ld'](g) + '</head>', 1))      # after head(), which makes the share card

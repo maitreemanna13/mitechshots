@@ -3,6 +3,10 @@
 Work for the "completely free learning platform" brief happens on the branch `feature/free-learning-platform`.
 Nothing on this branch is live until the owner approves a deploy.
 
+## Unreleased (feature/python-page-end-link): practice link at the end of the Python pages
+
+- Both Python guides and the 23 Python topic pages end with a "Practise Python" button to the Python part of the Practice page.
+
 ## Unreleased (feature/python-card-practice): Python cards link to Python practice
 
 - Both Python guide cards have a second link, "Practise Python", to the Python part of the Practice page.
