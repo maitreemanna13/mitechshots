@@ -528,6 +528,8 @@ def build(ns):
     body = f'''<h1 class="display">Python for Data Engineers <span>Complete Reference &amp; Coding Practice</span></h1>
 <p class="lead"><strong>{TAGLINE}</strong> {len(SECTIONS)} sections, {n_topics} topics with tested examples and {n_q} questions, with a Python playground that runs in your browser. Free, no account.</p>
 <div class="py-jump"><a class="btn btn-rust" href="python/fundamentals/">Start learning</a><a class="btn btn-line" href="python/practice/">Practise coding</a></div>
+<p class="py-doc">More in the <a href="practice/#python">Practice section</a>: <a href="practice/python/exercises/">Python exercises</a> and practice sets on
+<a href="practice/python/python-fundamentals/">fundamentals</a>, <a href="practice/python/python-oop-advanced/">OOP</a>, <a href="practice/python/python-for-data-engineers/">data engineering</a> and <a href="practice/python/numpy-pandas/">NumPy and pandas</a>.</p>
 <div class="py-stats" data-total-t="{n_topics}" data-total-q="{n_q}" hidden></div>
 <h2 id="topics">All Python topics</h2>
 <h3>Python core</h3><ul class="py-cards">{"".join(scard(s) for s in SECTIONS if s["group"] == "reference")}</ul>

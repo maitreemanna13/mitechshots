@@ -367,6 +367,10 @@ img, svg { flex-shrink: 0; }
 .guide-card p { margin: 0; color: var(--muted); font-size: 15.5px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 8px; }
 .chip { font-size: 12.5px; font-weight: 700; color: var(--accent); background: var(--tint); border-radius: 999px; padding: 4px 11px; }
+.gc-two .gc-main { color: inherit; text-decoration: none; }
+.gc-two .gc-main::after { content: ""; position: absolute; inset: 0; }
+.gc-two:has(.gc-main:focus-visible) { outline: 3px solid var(--rust); outline-offset: 3px; }
+.gc-practise { position: relative; z-index: 1; align-self: flex-start; margin: 4px 22px 0; padding: 6px 0; font-size: 15px; font-weight: 700; color: var(--rust); text-underline-offset: 3px; }
 .guide-card .foot { display: flex; align-items: center; justify-content: space-between; padding: 14px 22px 0; }
 .read { font-size: 12.5px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--ink); }
 .group-title { font-size: 30px; margin: 46px 0 18px; }
@@ -1201,14 +1205,28 @@ def ring_badge(text, size=150, mid_icon='sparkle', fill='currentColor'):
 def guides_for(slug):
     return [g for g in GUIDES if slug in g[4]]
 
+# guides whose card also links to their part of the Practice page
+PRACTICE_LINK = {f: ('practice/#python', 'Practise Python') for f in ('Python for Data Engineers Reference.html', 'Python Reference.html')}
+
+def with_practice(card, f):
+    """Adds a second link to a guide card. Links cannot be nested, so the card becomes a div and the title link covers it."""
+    if f not in PRACTICE_LINK:
+        return card
+    href, label = PRACTICE_LINK[f]
+    card = re.sub(r'^<a class="guide-card([^"]*)"([^>]*?) href="([^"]*)">(.*)</a>$', r'<div class="guide-card gc-two\1"\2 data-href="\3">\4</div>', card, flags=re.S)
+    main = re.search(r' data-href="([^"]*)"', card)
+    card = card.replace(main.group(0), '', 1)
+    card = re.sub(r'(<h3 class="display">)(.*?)(</h3>)', lambda m: f'{m.group(1)}<a class="gc-main" href="{main.group(1)}">{m.group(2)}</a>{m.group(3)}', card, count=1, flags=re.S)
+    return card.replace('<span class="foot">', f'<a class="gc-practise" href="{href}">{label}</a><span class="foot">', 1)
+
 def guide_card(g, show_track=True):
     f, title, desc, topics, tracks = g[:5]
     t = TRACK[tracks[0]]
     chips = ''.join(f'<span class="chip">{c}</span>' for c in topics)
     tag = f'<span class="tag">{t["name"]}</span>' if show_track else ''
-    return (f'<a class="guide-card" data-track="{t["key"]}" href="{url(f)}"><span class="strip"></span><span class="inner">{tag}'
+    return with_practice(f'<a class="guide-card" data-track="{t["key"]}" href="{url(f)}"><span class="strip"></span><span class="inner">{tag}'
             f'<h3 class="display">{title}</h3><p>{desc}</p><span class="chips">{chips}</span></span>'
-            f'<span class="foot"><span class="read">Read guide</span><span class="circle-btn">{icon("arrow", 18)}</span></span></a>')
+            f'<span class="foot"><span class="read">Read guide</span><span class="circle-btn">{icon("arrow", 18)}</span></span></a>', f)
 
 def track_tile(t):
     n = len(guides_for(t['slug']))
@@ -1279,7 +1297,7 @@ def guide_compact(g, date=None):
     f, title, desc, topics, tracks = g[:5]
     t = TRACK[tracks[0]]
     m = GUIDE_MIN.get(f)
-    return compact_card(url(f), t['key'], t['name'], title, desc, (f'{m} min read · ' if m else '') + guide_level(f), 'Read guide', date)
+    return with_practice(compact_card(url(f), t['key'], t['name'], title, desc, (f'{m} min read · ' if m else '') + guide_level(f), 'Read guide', date), f)
 
 def build_home(qcount):
     featured = ['SQL Interview Questions Reference.html', 'Spark Databricks Reference.html', 'Data Architect Reference.html',

@@ -3,6 +3,11 @@
 Work for the "completely free learning platform" brief happens on the branch `feature/free-learning-platform`.
 Nothing on this branch is live until the owner approves a deploy.
 
+## Unreleased (feature/python-card-practice): Python cards link to Python practice
+
+- Both Python guide cards have a second link, "Practise Python", to the Python part of the Practice page.
+- The Practice page lists the 252-question Python bank. The Python reference links back to the exercises and practice sets.
+
 ## Unreleased (feature/python-reference): complete Python reference
 
 ### Added
