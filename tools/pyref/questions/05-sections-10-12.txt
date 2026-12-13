@@ -1,0 +1,388 @@
+@@ pandas-fillna-int | Integers that become floats | Easy | predict | 10 | clean-types | 3
+%packages pandas
+%code
+import pandas as pd
+s = pd.Series([1, None, 3])
+print(s.dtype, s.astype("Int64").dtype)
+print(s.sum(), s.count(), len(s))
+print(s.astype("Int64").tolist())
+%explain Classic integer columns cannot hold missing values, so pandas switches to float. The nullable type `Int64` (capital I) keeps integers. `count` ignores missing values, `len` does not.
+@@ pandas-chained | Chained assignment | Easy | bug | 10 | copy-on-write | 3
+%packages pandas
+%code
+df[df["qty"] < 0]["qty"] = 0          # pandas 3: df is not changed
+%answer The first step creates a new object, and the assignment changes only this object. With Copy-on-Write in pandas 3 this can never work, and pandas warns about it. Do it in one step with `loc`.
+%solution
+import pandas as pd
+df = pd.DataFrame({"qty": [5, -2]})
+df.loc[df["qty"] < 0, "qty"] = 0
+print(df["qty"].tolist())
+@@ pandas-merge-explodes | A join that creates rows | Intermediate | bug | 10 | joins | 3
+%packages pandas
+%code
+out = orders.merge(customers, on="cust_id", how="left")
+print(len(orders), len(out))      # 1000 1012: revenue is too high
+%answer `customers` has several rows for some `cust_id`, so these orders appear more than once. Declare what you expect with `validate="many_to_one"`: pandas then raises `MergeError`. Then remove the duplicates in the dimension, do not hide them after the join.
+%solution
+import pandas as pd
+orders = pd.DataFrame({"cust_id": [1, 2], "amt": [10, 20]})
+customers = pd.DataFrame({"cust_id": [1, 1, 2], "city": ["Pune", "Goa", "Agra"]})
+try:
+    orders.merge(customers, on="cust_id", how="left", validate="many_to_one")
+except pd.errors.MergeError as e:
+    print("MergeError")
+@@ pandas-latest-row | Latest row per policy | Easy | de | 10 | sql-windows | 3
+%ask Write `latest(df)` that returns the newest row per `policy`. If `updated` is equal, the higher `seq` wins.
+%input A DataFrame with `policy`, `updated` (ISO text), `seq`, `status`.
+%output A DataFrame ordered by `policy`, with a new index from 0.
+%limits No loop and no `apply`.
+%packages pandas
+%fn latest
+%starter
+import pandas as pd
+
+def latest(df):
+    ...
+%setup
+def show(rows):
+    return latest(pd.DataFrame(rows, columns=["policy", "updated", "seq", "status"])).to_dict("split")
+%tests
+show([("P1", "2026-12-01", 1, "new"), ("P1", "2026-12-03", 2, "paid"), ("P0", "2026-12-02", 1, "new")])
+%hidden
+show([("P1", "2026-12-01", 2, "b"), ("P1", "2026-12-01", 1, "a")])
+show([("P1", "2026-12-05", 1, "x"), ("P1", "2026-12-01", 9, "y")])
+%hint Sort by all three columns, then keep the last row per policy.
+%solution
+import pandas as pd
+
+def latest(df):
+    return (df.sort_values(["policy", "updated", "seq"])
+              .drop_duplicates("policy", keep="last")
+              .reset_index(drop=True))
+%alt
+import pandas as pd
+
+def latest(df):
+    ordered = df.sort_values(["updated", "seq"], ascending=False)
+    rank = ordered.groupby("policy").cumcount()
+    return ordered[rank == 0].sort_values("policy").reset_index(drop=True)
+%altnote The same as `row_number()` in SQL. Use it for the top N per group.
+%trap
+def latest(df):
+    return df.groupby("policy").max().reset_index()
+%explain `groupby().max()` takes the maximum of each column separately and can mix values of different rows into a row that never existed.
+%time O(n log n)
+%space O(n)
+@@ pandas-apply-slow | Row by row with apply | Easy | optimise | 10 | performance | 3
+%packages pandas
+%code
+df["net"] = df.apply(lambda r: r["gross"] - r["tax"] if r["country"] == "IN" else r["gross"], axis=1)
+%answer `apply(axis=1)` calls a Python function per row and builds a Series each time. Use column operations; `where` or `numpy.where` handles the condition. This is often 100 times faster.
+%solution
+import pandas as pd
+df = pd.DataFrame({"gross": [100, 200], "tax": [18, 30], "country": ["IN", "US"]})
+df["net"] = df["gross"] - df["tax"].where(df["country"] == "IN", 0)
+print(df["net"].tolist())
+@@ pandas-groupby-null | Groups that vanish | Intermediate | predict | 10 | groupby | 3
+%packages pandas
+%code
+import pandas as pd
+df = pd.DataFrame({"city": ["Pune", None, "Pune"], "amt": [1, 5, 2]})
+print(df.groupby("city")["amt"].sum().to_dict())
+print(df["amt"].sum(), df.groupby("city", dropna=False)["amt"].sum().sum())
+%explain `groupby` drops rows with a missing key by default. The total of the groups is then smaller than the total of the table. Use `dropna=False`, or fill the key before.
+@@ pandas-agg-named | Several figures per group | Intermediate | code | 10 | groupby | 2
+%ask Write `kpis(df)` that returns per `store`: `orders` (rows), `customers` (distinct), `revenue` (sum) and `share` (percentage of the total revenue, one decimal).
+%input Columns `store`, `cust`, `amt`.
+%output A DataFrame with `store` as column, ordered by revenue, highest first.
+%limits One `groupby`.
+%packages pandas
+%fn kpis
+%starter
+import pandas as pd
+
+def kpis(df):
+    ...
+%setup
+def show(rows):
+    return kpis(pd.DataFrame(rows, columns=["store", "cust", "amt"])).to_dict("records")
+%tests
+show([("S1", "A", 10), ("S1", "A", 20), ("S2", "B", 70)])
+%hidden
+show([("S1", "A", 1), ("S1", "B", 1), ("S2", "C", 1)])
+%hint Named aggregation: `agg(orders=("cust", "size"), ...)`.
+%solution
+import pandas as pd
+
+def kpis(df):
+    out = df.groupby("store", as_index=False).agg(orders=("cust", "size"), customers=("cust", "nunique"), revenue=("amt", "sum"))
+    out["share"] = (out["revenue"] / out["revenue"].sum() * 100).round(1)
+    return out.sort_values("revenue", ascending=False, ignore_index=True)
+%trap
+def kpis(df):
+    o = df.groupby("store", as_index=False).agg(orders=("cust", "size"), customers=("cust", "count"), revenue=("amt", "sum"))
+    o["share"] = (o["revenue"] / o["revenue"].sum() * 100).round(1)
+    return o.sort_values("revenue", ascending=False, ignore_index=True)
+%explain `size` counts rows, `count` counts values that are not missing, `nunique` counts different values.
+%time O(n)
+%space O(groups)
+@@ pandas-reconcile | Reconcile two tables | Intermediate | de | 10 | joins | 3
+%ask Write `diff(src, tgt)` that lists all differences between two tables with the columns `id` and `amt`.
+%input Two DataFrames, `id` is unique in each.
+%output A list of `(id, status)` ordered by `id`, with the status `missing`, `unexpected` or `different`.
+%limits One merge.
+%packages pandas
+%fn diff
+%starter
+import pandas as pd
+
+def diff(src, tgt):
+    ...
+%setup
+T = lambda rows: pd.DataFrame(rows, columns=["id", "amt"])
+%tests
+diff(T([(1, 10), (2, 20), (3, 30)]), T([(1, 10), (2, 25), (4, 5)]))
+%hidden
+diff(T([(1, 10)]), T([(1, 10)]))
+diff(T([(1, None)]), T([(1, None)]))
+%hint `merge(..., how="outer", indicator=True)` tells on which side a row was found.
+%hint Two missing values are not equal with `!=`. Handle them.
+%solution
+import pandas as pd
+
+def diff(src, tgt):
+    m = src.merge(tgt, on="id", how="outer", suffixes=("_s", "_t"), indicator=True, validate="one_to_one").sort_values("id")
+    both_missing = m["amt_s"].isna() & m["amt_t"].isna()
+    out = []
+    for row, same in zip(m.itertuples(index=False, name=None), (m["amt_s"] == m["amt_t"]) | both_missing):
+        status = {"left_only": "missing", "right_only": "unexpected"}.get(row[-1], None if same else "different")
+        if status:
+            out.append((row[0], status))
+    return out
+%trap
+def diff(src, tgt):
+    m = src.merge(tgt, on="id", how="outer", suffixes=("_s", "_t"), indicator=True).sort_values("id")
+    names = {"left_only": "missing", "right_only": "unexpected", "both": "different"}
+    return [(r.id, names[r._3]) for r in m.itertuples(index=False) if r.amt_s != r.amt_t]
+%explain An outer join with an indicator replaces three separate set operations. `NaN != NaN` is true, so two empty values would be reported as different.
+%time O(n)
+%space O(n)
+@@ pandas-string-dtype | Text columns in pandas 3 | Intermediate | explain | 10 | clean-types | 2
+%ask Old code selects text columns with `df.select_dtypes("object")` and finds none after the upgrade to pandas 3. Why?
+%answer In pandas 3 text columns get the type `str` by default, no longer `object`. Use `select_dtypes("str")`, or name the columns. Checks such as `df["city"].dtype == object` must be changed too.
+@@ pandas-resample | Sales per week | Easy | predict | 10 | reshape | 1
+%packages pandas
+%code
+import pandas as pd
+df = pd.DataFrame({"store": ["S1", "S1", "S2"], "month": ["Jan", "Feb", "Jan"], "sales": [10, 20, 5]})
+wide = df.pivot_table(index="store", columns="month", values="sales", aggfunc="sum", fill_value=0)
+print(wide.loc["S2"].to_dict())
+print(len(wide.reset_index().melt(id_vars="store")))
+%explain `pivot_table` makes one column per month and fills the gap with 0. `melt` is the way back: 2 stores x 2 months = 4 rows, one more than before.
+@@ pandas-query-boundary | pandas, SQL or Spark? | Intermediate | package | 10 | select-filter | 3
+%ask A report needs the sum per month of a 400 GB table in Snowflake, then a small chart. An analyst reads the table with `pd.read_sql("SELECT * ...")`. What do you propose?
+%answer Let the warehouse aggregate and fetch only the result: `SELECT month, sum(amount) ... GROUP BY month` returns a few rows. pandas is right for the last step, not for moving 400 GB through the network.
+@@ numpy-broadcast | Broadcasting | Easy | predict | 11 | numpy-vector | 1
+%packages numpy
+%code
+import numpy as np
+prices = np.array([[100, 200], [300, 400]])
+discount = np.array([0.1, 0.5])
+print((prices * (1 - discount)).tolist())
+print(prices.sum(axis=0).tolist(), prices[prices > 150].tolist())
+%explain The shape `(2,)` is stretched over each row, so the first discount applies to the first column. `axis=0` adds down the rows. A condition as index gives a flat result.
+@@ numpy-int-overflow | Numbers that turn negative | Advanced | bug | 11 | numpy-arrays | 2
+%packages numpy
+%code
+import numpy as np
+paise = np.array([2_000_000_000, 2_000_000_000], dtype=np.int32)
+print(paise.cumsum(dtype=np.int32))         # [2000000000 -294967296]
+%answer NumPy integers have a fixed size. `int32` ends at 2,147,483,647 and then continues with negative numbers, without an error. Use `int64` for sums of money. Python's own `int` has no limit.
+%solution
+import numpy as np
+paise = np.array([2_000_000_000, 2_000_000_000], dtype=np.int32)
+print(paise.cumsum(dtype=np.int64).tolist())
+@@ numpy-where-vector | Discount in one expression | Easy | code | 11 | numpy-vector | 2
+%ask Write `price(qty, unit)` for two NumPy arrays: 10% off from 10 pieces, 20% off from 50 pieces.
+%input Two arrays of the same length.
+%output A NumPy array with the totals.
+%limits No loop.
+%packages numpy
+%fn price
+%starter
+import numpy as np
+
+def price(qty, unit):
+    ...
+%tests
+price(np.array([1, 10, 50]), np.array([100, 100, 100])).tolist()
+%hidden
+price(np.array([9, 49]), np.array([10, 10])).tolist()
+type(price(np.array([1]), np.array([1]))).__name__
+%hint `np.select([condition, ...], [value, ...], default=...)` checks the conditions in order.
+%solution
+import numpy as np
+
+def price(qty, unit):
+    factor = np.select([qty >= 50, qty >= 10], [0.8, 0.9], default=1.0)
+    return qty * unit * factor
+%trap
+import numpy as np
+def price(qty, unit):
+    return qty * unit * np.select([qty >= 10, qty >= 50], [0.9, 0.8], default=1.0)
+%explain `np.select` takes the first condition that is true, so the strictest one must come first.
+%time O(n)
+%space O(n)
+@@ polars-expressions | Window without a group-by | Intermediate | de | 11 | polars-basics | 3
+%ask Write `share(df)` in Polars that adds a column `share`: the amount as a part of the total of its `city`, rounded to two decimals.
+%input A DataFrame with `city` and `amt` (integers).
+%output The same rows in the same order, plus `share`.
+%limits No join and no Python function per row.
+%packages polars
+%fn share
+%starter
+import polars as pl
+
+def share(df):
+    ...
+%setup
+def show(**cols):
+    return share(pl.DataFrame(cols)).rows()
+%tests
+show(city=["Pune", "Goa", "Pune"], amt=[25, 10, 75])
+%hidden
+show(city=["A", "A", "A"], amt=[1, 1, 1])
+%hint `pl.col("amt").sum().over("city")` gives the total of the group in each row.
+%solution
+import polars as pl
+
+def share(df):
+    return df.with_columns((pl.col("amt") / pl.col("amt").sum().over("city")).round(2).alias("share"))
+%trap
+import polars as pl
+def share(df):
+    return df.with_columns((pl.col("amt") / pl.col("amt").sum()).round(2).alias("share"))
+%explain `over` is the window function of Polars, like `SUM(amt) OVER (PARTITION BY city)` in SQL. Expressions run in parallel and need no index.
+%time O(n)
+%space O(n)
+@@ polars-eager-read | Read less with lazy frames | Intermediate | optimise | 11 | polars-lazy | 3
+%packages polars
+%code
+import polars as pl
+df = pl.read_parquet("sales/*.parquet")                  # 40 GB, all columns
+out = df.filter(pl.col("country") == "IN").group_by("store").agg(pl.col("amt").sum())
+%answer `read_parquet` loads everything before the filter. With `scan_parquet` Polars first sees the whole query: it reads only `country`, `store` and `amt`, skips row groups by their statistics, and works in batches. Check the plan with `explain()`.
+%solution
+import polars as pl
+pl.DataFrame({"country": ["IN", "US"], "store": ["S1", "S2"], "amt": [5, 7], "note": ["a", "b"]}).write_parquet("s.parquet")
+query = pl.scan_parquet("s.parquet").filter(pl.col("country") == "IN").group_by("store").agg(pl.col("amt").sum())
+print("PROJECT 3/4" in query.explain(), query.collect().rows())
+@@ engine-decision | Which engine? | Intermediate | package | 11 | decision-matrix | 3
+%ask Choose: (a) 30 GB of Parquet on a laptop, people know SQL; (b) the same, but the logic is a long Python pipeline; (c) 200 MB and a machine learning library that expects pandas; (d) 20 TB with daily joins; (e) moving a table between two of these without a copy.
+%answer (a) DuckDB, (b) Polars with lazy frames, (c) pandas, (d) Spark or a warehouse, (e) PyArrow: the Arrow format in memory is shared by all of them.
+@@ duckdb-python | SQL on files and DataFrames | Easy | explain | 11 | duckdb-sql | 2
+%ask What does DuckDB give you that pandas does not, and when is it the wrong tool?
+%answer It runs SQL directly on Parquet, CSV and DataFrames, uses all cores, and moves to disk when memory is full. No server is needed. It is the wrong tool for many small writes by many users at once: that is the job of PostgreSQL.
+@@ arrow-schema-mismatch | Files with different types | Advanced | bug | 11 | pyarrow-core | 3
+%packages pyarrow
+%code
+import pyarrow as pa
+jan = pa.table({"id": [1], "city": pa.nulls(1)})         # the month has no city: type null
+feb = pa.table({"id": [2], "city": ["Pune"]})
+pa.concat_tables([jan, feb])                              # ArrowInvalid: schemas differ
+%answer A column with only missing values has the type `null`. Give the writer a fixed schema, so that each file has the same types. To read old files, use `promote_options="default"`, which turns `null` into the other type.
+%solution
+import pyarrow as pa
+schema = pa.schema([("id", pa.int64()), ("city", pa.string())])
+jan = pa.Table.from_pylist([{"id": 1, "city": None}], schema=schema)
+feb = pa.Table.from_pylist([{"id": 2, "city": "Pune"}], schema=schema)
+print(pa.concat_tables([jan, feb]).to_pylist())
+@@ numpy-view | A slice that changes the original | Intermediate | predict | 11 | numpy-arrays | 1
+%packages numpy
+%code
+import numpy as np
+a = np.arange(5)
+view = a[1:3]
+view[:] = 0
+picked = a[[3, 4]]
+picked[:] = 9
+print(a.tolist())
+%explain A slice is a view on the same memory. Selecting with a list of positions or with a condition makes a copy. Use `.copy()` when you want to be sure.
+@@ spark-lazy | When does Spark start? | Easy | explain | 12 | session-read-write | 3
+%ask Which of these lines start a job: `spark.read.parquet(path)`, `df.filter(...)`, `df.count()`, `df.groupBy("x").sum()`, `df.write.parquet(out)`?
+%answer Only `count()` and `write`. The others are transformations that only add to the plan. Reading looks at the schema in the Parquet footers, but not at the data. Two actions on the same DataFrame calculate everything twice, unless you cache it.
+@@ spark-collect | collect on a large table | Easy | bug | 12 | transform-aggregate | 3
+%code
+total = 0
+for row in df.collect():                  # 300 million rows
+    total += row["amount"]
+%answer `collect` sends all rows to the memory of the driver, which fails or becomes very slow. Let the cluster calculate: `df.agg(F.sum("amount")).first()[0]`. Use `take(20)` or `show()` to look at data.
+@@ spark-skew | One task runs for an hour | Advanced | optimise | 12 | joins-windows | 3
+%code
+out = txns.join(merchants, "merchant_id")     # one merchant has 40% of all rows
+%answer All rows of one key go to one task. If `merchants` is small, broadcast it: no shuffle, no skew. Otherwise leave adaptive query execution switched on (it splits large partitions of a sort-merge join), or handle the large key separately or with a salt. Check the Spark UI: the longest task against the median.
+%explain With a broadcast: `txns.join(F.broadcast(merchants), "merchant_id")`. Adaptive execution is on by default since Spark 3.2, and it splits a partition that is several times larger than the median and above 256 MB.
+@@ spark-udf-replace | A Python UDF in the way | Intermediate | optimise | 12 | udfs | 3
+%code
+@F.udf("string")
+def band(amount):
+    return "HIGH" if amount > 100000 else "LOW"
+
+df.withColumn("band", band("amount"))
+%answer Each row travels to a Python process and back, and Spark cannot look into the function. Use built-in expressions: `F.when(F.col("amount") > 100000, "HIGH").otherwise("LOW")`. If you really need Python, use a pandas UDF, which moves batches through Arrow. Note the difference for missing values: the UDF above fails on `None`, `when` gives `LOW`.
+@@ spark-partitions | Choose the number of partitions | Intermediate | explain | 12 | partitions-caching | 3
+%ask When do you use `repartition(n)`, `coalesce(n)` and `partitionBy("dt")`?
+%answer `repartition(n)` shuffles and gives equal parts, also more than before. `coalesce(n)` only joins parts together without a shuffle, good for fewer output files, but it can slow down the step before it. `partitionBy` belongs to the writer and creates folders per value: choose a column with few different values, such as a date, never a customer id.
+@@ spark-null-join | Join keys that are NULL | Intermediate | predict | 12 | joins-windows | 2
+%ask `left` has the keys `1, NULL`. `right` has the keys `1, NULL`. How many rows do an inner join, a left join and a `left_anti` join return?
+%code
+left = [1, None]
+right = [1, None]
+match = lambda a, b: a is not None and a == b          # the SQL rule: NULL equals nothing
+inner = [(a, b) for a in left for b in right if match(a, b)]
+anti = [a for a in left if not any(match(a, b) for b in right)]
+print(len(inner), len(inner) + len(anti), len(anti))
+%explain In SQL and Spark, `NULL = NULL` is not true. The inner join returns 1 row, the left join 2, and the anti join 1: the row with NULL has no partner. Use `eqNullSafe` if NULL should match NULL. pandas is different: `merge` matches missing keys with each other.
+@@ spark-explode | explode loses rows | Intermediate | bug | 12 | nested-explode | 3
+%code
+items = orders.select("order_id", F.explode("items").alias("item"))
+print(orders.count(), items.select("order_id").distinct().count())     # 1000 988
+%answer `explode` drops orders whose list is empty or NULL. Use `F.explode_outer`, which keeps them with a NULL item, or report the 12 orders as a data quality finding.
+@@ spark-merge-duplicates | MERGE fails on duplicates | Advanced | design | 12 | streaming-merge | 3
+%ask A `MERGE INTO` a Delta table fails because several source rows match the same target row. What is the reason, and how do you fix it?
+%answer The source batch has more than one row per key, for example after a replay, so the result would not be defined. Reduce the source to one row per key first: `row_number()` over the key, ordered by event time and offset, and keep number 1. In a stream, do this inside `foreachBatch`.
+@@ spark-window-code | Latest row with a window | Intermediate | code | 12 | joins-windows | 3
+%ask Write `latest(df)` in PySpark. It returns the newest row per `cust` by `ts`, without the helper column.
+%input A DataFrame with `cust`, `ts`, `amt`.
+%output A DataFrame with the same columns.
+%limits No Python UDF, no `collect`.
+%local PySpark needs Java and cannot run in the browser.
+%fn latest
+%starter
+from pyspark.sql import Window, functions as F
+
+def latest(df):
+    ...
+%setup
+from pyspark.sql import SparkSession
+spark = SparkSession.builder.master("local[1]").config("spark.ui.enabled", "false").config("spark.sql.shuffle.partitions", "1").getOrCreate()
+def show(rows):
+    return [tuple(r) for r in latest(spark.createDataFrame(rows, "cust string, ts string, amt int")).orderBy("cust").collect()]
+%tests
+show([("A", "2026-12-01", 1), ("A", "2026-12-03", 2), ("B", "2026-12-02", 3)])
+%hidden
+show([("A", "2026-12-01", 9)])
+%hint `Window.partitionBy("cust").orderBy(F.col("ts").desc())` and `row_number`.
+%solution
+from pyspark.sql import Window, functions as F
+
+def latest(df):
+    w = Window.partitionBy("cust").orderBy(F.col("ts").desc())
+    return df.withColumn("rn", F.row_number().over(w)).filter("rn = 1").drop("rn")
+%trap
+from pyspark.sql import functions as F
+def latest(df):
+    return df.groupBy("cust").agg(F.min("ts").alias("ts"), F.max("amt").alias("amt"))
+%explain `row_number` gives exactly one row also for ties, but which one is random unless you add a second sort column. `rank` would return all ties.
+%time One shuffle and a sort per key
+%space Sorted data per partition, spills to disk

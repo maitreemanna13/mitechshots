@@ -1,0 +1,855 @@
+@@ remove-duplicate-transactions | Remove duplicate transactions | Easy | code | 2 | dedupe-group | 3
+%ask A payment file contains some transactions twice. Write `dedupe(rows)` that keeps the first row for each `txn_id` and the original order.
+%input A list of dicts with at least `txn_id`.
+%output A new list without repeated `txn_id` values.
+%limits Up to 1,000,000 rows, so a loop in a loop is too slow. Do not change the input list.
+%fn dedupe
+%starter
+def dedupe(rows):
+    """Keep the first row for each txn_id."""
+%tests
+dedupe([{"txn_id": "T1", "amt": 10}, {"txn_id": "T2", "amt": 20}, {"txn_id": "T1", "amt": 10}])
+dedupe([])
+%hidden
+dedupe([{"txn_id": "T1", "amt": 10}, {"txn_id": "T1", "amt": 99}])
+[r["txn_id"] for r in dedupe([{"txn_id": t} for t in "cabca"])]
+%hint You need a quick way to ask "did I see this id before?".
+%hint Keep a `set` of ids next to the result list.
+%solution
+def dedupe(rows):
+    seen, out = set(), []
+    for row in rows:
+        if row["txn_id"] not in seen:
+            seen.add(row["txn_id"])
+            out.append(row)
+    return out
+%alt
+def dedupe(rows):
+    first = {}
+    for row in rows:
+        first.setdefault(row["txn_id"], row)
+    return list(first.values())
+%altnote A dict keeps insertion order, so `setdefault` gives the first row per key.
+%trap
+def dedupe(rows):
+    return list({r["txn_id"]: r for r in rows}.values())
+%explain The set answers "seen before?" in one step. The dict comprehension `{r["txn_id"]: r ...}` looks shorter but keeps the **last** row.
+%time O(n)
+%space O(n) for the ids
+@@ latest-transaction-per-customer | Latest transaction per customer | Easy | de | 2 | dedupe-group | 3
+%ask Write `latest(rows)` that returns the newest transaction of each customer as a dict `{cust: row}`. If two rows have the same `ts`, the row that comes later in the list wins.
+%input Dicts with `cust`, `ts` (ISO text such as `2026-12-01T09:00`) and `amt`, in any order.
+%output A dict with one row per customer.
+%limits One pass over the data.
+%fn latest
+%starter
+def latest(rows):
+    """{customer: newest row}"""
+%tests
+latest([{"cust": "A", "ts": "2026-12-01T09:00", "amt": 1}, {"cust": "B", "ts": "2026-12-01T08:00", "amt": 2}, {"cust": "A", "ts": "2026-12-02T07:00", "amt": 3}])
+latest([{"cust": "A", "ts": "2026-12-02T07:00", "amt": 3}, {"cust": "A", "ts": "2026-12-01T09:00", "amt": 1}])
+%hidden
+latest([{"cust": "A", "ts": "2026-12-01T09:00", "amt": 1}, {"cust": "A", "ts": "2026-12-01T09:00", "amt": 2}])
+latest([])
+%hint ISO dates in the same format compare correctly as text.
+%hint Keep the best row so far per customer, and use `>=` for the tie.
+%solution
+def latest(rows):
+    best = {}
+    for row in rows:
+        old = best.get(row["cust"])
+        if old is None or row["ts"] >= old["ts"]:
+            best[row["cust"]] = row
+    return best
+%alt
+def latest(rows):
+    return {r["cust"]: r for r in sorted(rows, key=lambda r: r["ts"])}
+%altnote Sorting is stable, so the later row wins a tie. It costs O(n log n) and needs all rows in memory.
+%trap
+def latest(rows):
+    return {r["cust"]: r for r in rows}
+%explain This is `row_number() OVER (PARTITION BY cust ORDER BY ts DESC) = 1` in plain Python. Say the tie rule out loud: without one, two runs can give two answers.
+%time O(n)
+%space O(customers)
+@@ top-three-per-customer | Top three transactions per customer | Intermediate | de | 22 | stacks-queues-heaps | 3
+%ask Write `top3(rows)` that returns the three largest amounts of each customer, largest first.
+%input Pairs `(customer, amount)`.
+%output A dict `{customer: [amounts]}`. Customers with fewer rows have shorter lists.
+%limits A customer can have millions of rows. Keep at most three amounts per customer in memory.
+%fn top3
+%starter
+import heapq
+
+def top3(rows):
+    """{customer: [largest, second, third]}"""
+%tests
+top3([("A", 5), ("A", 9), ("B", 2), ("A", 7), ("A", 1)])
+top3([("A", 4), ("A", 4), ("A", 4), ("A", 4)])
+%hidden
+top3(iter([("X", n) for n in range(1000)]))
+top3([("A", -5), ("A", -1)])
+%hint A heap with the smallest of the three in front tells you at once whether a new amount is good enough.
+%hint `heapq.heappushpop(heap, x)` adds `x` and removes the smallest.
+%solution
+import heapq
+
+def top3(rows):
+    heaps = {}
+    for cust, amount in rows:
+        heap = heaps.setdefault(cust, [])
+        if len(heap) < 3:
+            heapq.heappush(heap, amount)
+        else:
+            heapq.heappushpop(heap, amount)
+    return {cust: sorted(heap, reverse=True) for cust, heap in heaps.items()}
+%alt
+from collections import defaultdict
+import heapq
+
+def top3(rows):
+    groups = defaultdict(list)
+    for cust, amount in rows:
+        groups[cust].append(amount)
+    return {cust: heapq.nlargest(3, amounts) for cust, amounts in groups.items()}
+%altnote Shorter, but it keeps every amount in memory.
+%trap
+def top3(rows):
+    out = {}
+    for c, a in rows:
+        out.setdefault(c, set()).add(a)
+    return {c: sorted(s, reverse=True)[:3] for c, s in out.items()}
+%explain The heap has at most three items, so memory depends on the number of customers, not on the number of rows. Using a set would drop equal amounts.
+%time O(n log 3), which is O(n)
+%space O(customers)
+@@ group-by-customer-without-pandas | Group transactions by customer without pandas | Easy | code | 2 | dedupe-group | 3
+%ask Write `summary(rows)` that returns the number of transactions, the sum and the largest amount per customer.
+%input Dicts with `cust` and `amt` (integers).
+%output `{cust: {"n": ..., "total": ..., "max": ...}}`
+%limits One pass, standard library only.
+%fn summary
+%starter
+def summary(rows):
+    """{cust: {"n": count, "total": sum, "max": largest}}"""
+%tests
+summary([{"cust": "A", "amt": 10}, {"cust": "B", "amt": 5}, {"cust": "A", "amt": 30}])
+summary([])
+%hidden
+summary([{"cust": "A", "amt": -10}, {"cust": "A", "amt": -3}])
+%hint Create the entry when a customer appears for the first time.
+%hint With `"max": 0` as start value, a customer with only refunds gets the wrong maximum.
+%solution
+def summary(rows):
+    out = {}
+    for row in rows:
+        amt = row["amt"]
+        s = out.setdefault(row["cust"], {"n": 0, "total": 0, "max": amt})
+        s["n"] += 1
+        s["total"] += amt
+        s["max"] = max(s["max"], amt)
+    return out
+%alt
+from collections import defaultdict
+
+def summary(rows):
+    groups = defaultdict(list)
+    for row in rows:
+        groups[row["cust"]].append(row["amt"])
+    return {c: {"n": len(a), "total": sum(a), "max": max(a)} for c, a in groups.items()}
+%trap
+def summary(rows):
+    out = {}
+    for r in rows:
+        s = out.setdefault(r["cust"], {"n": 0, "total": 0, "max": 0})
+        s["n"] += 1; s["total"] += r["amt"]; s["max"] = max(s["max"], r["amt"])
+    return out
+%explain Count, sum and maximum can be updated row by row, so no group has to be stored. A median could not be calculated this way.
+%time O(n)
+%space O(customers)
+@@ flatten-nested-json | Flatten nested JSON | Intermediate | de | 2 | nested-flatten | 3
+%ask Write `flatten(doc)` that turns a nested document into one flat dict. Nested keys are joined with `.`, list items get their position: `items.0.sku`.
+%input A dict with dicts, lists and simple values at any depth.
+%output A flat dict. Empty dicts and lists become `None`, so that the column does not disappear.
+%limits Do not use pandas. Depth below 500.
+%fn flatten
+%starter
+def flatten(doc):
+    """{"a": {"b": 1}} -> {"a.b": 1}"""
+%tests
+flatten({"id": 1, "cust": {"name": "Asha", "addr": {"city": "Pune"}}})
+flatten({"items": [{"sku": "S1", "qty": 2}, {"sku": "S2", "qty": 1}]})
+%hidden
+flatten({"a": {}, "b": [], "c": None, "d": 0})
+flatten({})
+flatten({"m": [[1, 2], [3]]})
+%hint Write an inner function that takes a value and the path to it, and calls itself.
+%hint The document itself may be empty. Treat only nested empty values as `None`.
+%solution
+def flatten(doc):
+    out = {}
+    def walk(value, path):
+        if isinstance(value, dict) and value:
+            for key, v in value.items():
+                walk(v, f"{path}.{key}" if path else str(key))
+        elif isinstance(value, list) and value:
+            for i, v in enumerate(value):
+                walk(v, f"{path}.{i}")
+        elif path:
+            out[path] = None if isinstance(value, (dict, list)) else value
+    walk(doc, "")
+    return out
+%alt
+def flatten(doc):
+    out, stack = {}, [("", doc)]
+    while stack:
+        path, value = stack.pop()
+        if isinstance(value, (dict, list)) and value:
+            pairs = value.items() if isinstance(value, dict) else enumerate(value)
+            stack += [(f"{path}.{k}" if path else str(k), v) for k, v in pairs][::-1]
+        elif path:
+            out[path] = None if isinstance(value, (dict, list)) else value
+    return out
+%altnote An own stack instead of recursion works for any depth.
+%trap
+def flatten(doc, path=""):
+    out = {}
+    for k, v in doc.items():
+        p = f"{path}.{k}" if path else k
+        if isinstance(v, dict): out.update(flatten(v, p))
+        else: out[p] = v
+    return out
+%explain Check `dict` and `list` separately and treat everything else as a value. In a warehouse you often do not want a column per list item; then explode the list into rows instead.
+%time O(number of values)
+%space O(number of values)
+@@ merge-dictionaries | Merge two configuration dictionaries | Intermediate | code | 2 | dicts | 2
+%ask Write `merge(base, override)` that merges two nested configurations. Values of `override` win; nested dicts are merged, not replaced. Neither input may change.
+%input Two dicts, possibly nested.
+%output A new dict.
+%limits Lists are replaced as a whole.
+%fn merge
+%starter
+def merge(base, override):
+    """Deep merge. Returns a new dict."""
+%setup
+BASE = {"db": {"host": "a", "port": 5432}, "tags": ["x"]}
+%tests
+merge({"a": 1, "b": 2}, {"b": 3, "c": 4})
+merge(BASE, {"db": {"host": "b"}})
+%hidden
+(merge(BASE, {"db": {"port": 1}, "tags": ["y"]}), BASE)
+merge({"a": {"x": 1}}, {"a": None})
+merge({"a": 1}, {"a": {"x": 1}})
+%hint `base | override` merges only the first level.
+%hint Call `merge` again when both values are dicts.
+%solution
+def merge(base, override):
+    out = dict(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = merge(out[key], value)
+        else:
+            out[key] = value
+    return out
+%trap
+def merge(base, override):
+    return base | override
+%trap
+def merge(base, override):
+    for k, v in override.items():
+        if isinstance(v, dict) and isinstance(base.get(k), dict): merge(base[k], v)
+        else: base[k] = v
+    return base
+%explain `|` replaces the whole `db` entry and loses the port. The copy at the start keeps the inputs unchanged. Unchanged nested values are still shared with the inputs; use `copy.deepcopy` if the result will be modified.
+%time O(number of keys)
+%space O(number of keys)
+@@ count-duplicates-counter | Count duplicate records with Counter | Easy | code | 3 | counter | 2
+%ask Write `duplicates(ids)` that returns each id that appears more than once, with its count, ordered by count (highest first) and then by id.
+%input A list of text ids.
+%output A list of tuples `(id, count)`.
+%limits Use `collections.Counter`.
+%fn duplicates
+%starter
+from collections import Counter
+
+def duplicates(ids):
+    """[(id, count), ...] for repeated ids"""
+%tests
+duplicates(["T1", "T2", "T1", "T3", "T2", "T1"])
+duplicates(["T1", "T2"])
+%hidden
+duplicates(["b", "a", "b", "a"])
+duplicates([])
+%hint `Counter(ids).items()` gives the pairs.
+%hint Sort by `(-count, id)`.
+%solution
+from collections import Counter
+
+def duplicates(ids):
+    repeated = [(i, n) for i, n in Counter(ids).items() if n > 1]
+    return sorted(repeated, key=lambda p: (-p[1], p[0]))
+%trap
+from collections import Counter
+def duplicates(ids):
+    return [(i, n) for i, n in Counter(ids).most_common() if n > 1]
+%explain `most_common()` leaves ties in order of first appearance. The sort key gives the same order in each run, which makes reports and tests stable.
+%time O(n + d log d) for d duplicates
+%space O(n)
+@@ group-with-defaultdict | Group records with defaultdict | Easy | code | 3 | defaultdict | 2
+%ask Write `files_by_day(names)` that groups file names such as `sales_20261201_01.csv` by the date in the name. Names without a date go under the key `"unknown"`.
+%input A list of file names.
+%output A normal dict `{"20261201": [names], ...}` with the names sorted.
+%limits The date is the first group of exactly eight digits between underscores.
+%fn files_by_day
+%starter
+import re
+from collections import defaultdict
+
+def files_by_day(names):
+    """{"20261201": ["sales_20261201_01.csv", ...]}"""
+%tests
+files_by_day(["sales_20261201_02.csv", "sales_20261201_01.csv", "sales_20261202_01.csv"])
+files_by_day(["readme.txt", "sales_20261201_01.csv"])
+%hidden
+files_by_day([])
+files_by_day(["x_123456789_y.csv", "a_20261201_b_20261202_.csv"])
+type(files_by_day(["a"])).__name__
+%hint `re.search(r"_(\d{8})_", name)` finds the date.
+%hint Convert the `defaultdict` with `dict(...)` at the end, or a later lookup will create empty groups.
+%solution
+import re
+from collections import defaultdict
+
+def files_by_day(names):
+    groups = defaultdict(list)
+    for name in sorted(names):
+        m = re.search(r"_(\d{8})_", name)
+        groups[m.group(1) if m else "unknown"].append(name)
+    return dict(groups)
+%trap
+import re
+from collections import defaultdict
+def files_by_day(names):
+    g = defaultdict(list)
+    for n in sorted(names):
+        m = re.search(r"\d{8}", n)
+        g[m.group() if m else "unknown"].append(n)
+    return dict(g)
+%explain Sorting the names once is enough, because each group receives them in order. The underscores in the pattern stop a nine-digit number from matching.
+%time O(n log n) for the sort
+%space O(n)
+@@ missing-sequence-numbers | Missing sequence numbers in file names | Intermediate | de | 8 | atomic-reconcile | 3
+%ask A bank sends files `txn_0001.csv`, `txn_0002.csv` and so on. Write `missing(names)` that returns the missing numbers between the lowest and the highest one received.
+%input File names in any order. Some names do not match the pattern and are ignored.
+%output A sorted list of integers.
+%limits Standard library only.
+%fn missing
+%starter
+import re
+
+def missing(names):
+    """["txn_0001.csv", "txn_0003.csv"] -> [2]"""
+%tests
+missing(["txn_0001.csv", "txn_0004.csv", "txn_0002.csv"])
+missing(["txn_0007.csv"])
+%hidden
+missing([])
+missing(["txn_0009.csv", "txn_0011.csv", "readme.txt", "txn_0011.csv"])
+missing(["txn_0001.csv.tmp", "txn_0003.csv", "txn_0005.csv"])
+%hint Extract the numbers into a set with `re.fullmatch`.
+%hint Compare the set with `range(min, max + 1)`.
+%solution
+import re
+
+def missing(names):
+    found = {int(m.group(1)) for n in names if (m := re.fullmatch(r"txn_(\d+)\.csv", n))}
+    if not found:
+        return []
+    return sorted(set(range(min(found), max(found) + 1)) - found)
+%trap
+import re
+def missing(names):
+    f = {int(m.group(1)) for n in names if (m := re.search(r"txn_(\d+)\.csv", n))}
+    return sorted(set(range(min(f), max(f) + 1)) - f) if f else []
+%explain `fullmatch` ignores unfinished files such as `.tmp`. The method cannot know whether files after the highest number are missing. For that you need the last number of the previous run or a control file.
+%time O(n + range)
+%space O(range)
+@@ large-file-generator | Process a large file with a generator | Intermediate | code | 6 | generators | 3
+%ask Write a generator `errors(lines)` that yields `(line_number, message)` for each line that contains the level `ERROR`. Lines look like `2026-12-01 09:00 ERROR disk full`.
+%input Any iterable of text lines, for example an open file. Line numbers start at 1.
+%output Tuples, one at a time.
+%limits The file has 50 GB: never hold more than one line.
+%fn errors
+%starter
+def errors(lines):
+    """Yield (line_number, message) for ERROR lines."""
+%setup
+def endless():
+    n = 0
+    while True:
+        n += 1
+        yield f"2026-12-01 09:00 {'ERROR' if n % 3 == 0 else 'INFO'} message {n}\n"
+%tests
+list(errors(["2026-12-01 09:00 INFO start\n", "2026-12-01 09:01 ERROR disk full\n"]))
+next(errors(endless()))
+%hidden
+list(errors(["2026-12-01 09:00 INFO no ERROR here\n", "\n", "2026-12-01 09:02 ERROR a b  c\n"]))
+list(errors([]))
+%hint `enumerate(lines, 1)` gives the line number.
+%hint `line.split(maxsplit=3)` gives date, time, level and message.
+%solution
+def errors(lines):
+    for number, line in enumerate(lines, 1):
+        parts = line.rstrip("\n").split(maxsplit=3)
+        if len(parts) == 4 and parts[2] == "ERROR":
+            yield number, parts[3]
+%trap
+def errors(lines):
+    for n, line in enumerate(lines, 1):
+        if "ERROR" in line:
+            yield n, line.split("ERROR ")[1].strip()
+%explain The generator asks for the next line only when the caller wants a result, so it also works on an endless stream. Testing the third field avoids matches inside the message.
+%time O(n)
+%space O(1)
+@@ csv-in-chunks | Read a CSV in chunks | Intermediate | code | 8 | csv-robust | 3
+%ask Write a generator `chunks(file, size)` that reads a CSV with a header and yields lists of at most `size` rows as dicts.
+%input An open text file and a positive number.
+%output Lists of dicts. The last list may be shorter. No empty list.
+%limits Do not read the whole file at once. Fields may contain commas and line breaks inside quotes.
+%fn chunks
+%starter
+import csv
+
+def chunks(file, size):
+    """Yield lists of at most `size` rows."""
+%setup
+import io
+DATA = 'id,note\n1,a\n2,"b, c"\n3,"two\nlines"\n4,d\n5,e\n'
+%tests
+[len(c) for c in chunks(io.StringIO(DATA), 2)]
+next(chunks(io.StringIO(DATA), 3))
+%hidden
+[len(c) for c in chunks(io.StringIO(DATA), 5)]
+list(chunks(io.StringIO("id,note\n"), 2))
+%hint `csv.DictReader` is itself lazy.
+%hint `itertools.batched` (Python 3.12) or `itertools.islice` cuts it into pieces.
+%solution
+import csv
+from itertools import batched
+
+def chunks(file, size):
+    for batch in batched(csv.DictReader(file), size):
+        yield list(batch)
+%alt
+import csv
+from itertools import islice
+
+def chunks(file, size):
+    reader = csv.DictReader(file)
+    while batch := list(islice(reader, size)):
+        yield batch
+%altnote Works on Python before 3.12.
+%trap
+def chunks(file, size):
+    head = next(file).strip().split(",")
+    batch = []
+    for line in file:
+        batch.append(dict(zip(head, line.strip().split(","))))
+        if len(batch) == size:
+            yield batch; batch = []
+    if batch: yield batch
+%explain Let the `csv` module split the fields: a line of text is not always a row. In pandas the same idea is `pd.read_csv(path, chunksize=100_000)`.
+%time O(n)
+%space O(size)
+@@ replace-missing-values | Replace missing values | Easy | code | 1 | cleaning-raw | 3
+%ask Write `fill(rows, defaults)` that replaces missing values. A value is missing when it is `None`, blank text, or one of `NA`, `N/A`, `NULL`, `-` in any case. Columns without a default become `None`.
+%input A list of dicts and a dict with default values per column.
+%output New rows. The input must not change.
+%limits `0` and `False` are real values.
+%fn fill
+%starter
+def fill(rows, defaults):
+    """Replace missing values by defaults or None."""
+%tests
+fill([{"city": " ", "qty": 0}, {"city": "n/a", "qty": None}], {"city": "UNKNOWN", "qty": 1})
+fill([{"a": "-", "b": "x"}], {})
+%hidden
+fill([{"ok": False, "n": 0.0, "t": "Nat"}], {"ok": True, "n": 5})
+fill([{"a": "null "}], {"a": ""})
+%hint `if not value` would also replace `0`.
+%hint Only test text after `strip().upper()`.
+%solution
+MISSING = {"", "NA", "N/A", "NULL", "-"}
+
+def is_missing(value):
+    return value is None or (isinstance(value, str) and value.strip().upper() in MISSING)
+
+def fill(rows, defaults):
+    return [{k: defaults.get(k) if is_missing(v) else v for k, v in row.items()} for row in rows]
+%trap
+def fill(rows, defaults):
+    bad = {"", "NA", "N/A", "NULL", "-"}
+    return [{k: (v if v and str(v).strip().upper() not in bad else defaults.get(k)) for k, v in r.items()} for r in rows]
+%explain Put the rule in one small function, and test it there. Ask the business before filling: a default of 0 for an unknown amount changes averages.
+%time O(rows x columns)
+%space O(rows x columns)
+@@ running-totals | Running balance per account | Intermediate | de | 7 | itertools | 3
+%ask Write `balances(rows)` that adds a running balance per account to each row.
+%input Tuples `(account, date, amount)` in any order. Dates are ISO text.
+%output Tuples `(account, date, amount, balance)`, ordered by account and date. Rows with the same account and date keep their input order.
+%limits One pass after sorting.
+%fn balances
+%starter
+def balances(rows):
+    """Add a running balance per account."""
+%tests
+balances([("A", "2026-12-02", -30), ("A", "2026-12-01", 100), ("B", "2026-12-01", 5)])
+balances([])
+%hidden
+balances([("A", "2026-12-01", 10), ("A", "2026-12-01", -10), ("A", "2026-12-01", 7)])
+%hint Sort with a key that contains only account and date. The sort is stable.
+%hint Keep the current balance in a dict per account.
+%solution
+def balances(rows):
+    balance, out = {}, []
+    for account, day, amount in sorted(rows, key=lambda r: (r[0], r[1])):
+        balance[account] = balance.get(account, 0) + amount
+        out.append((account, day, amount, balance[account]))
+    return out
+%alt
+from itertools import accumulate, groupby
+from operator import itemgetter
+
+def balances(rows):
+    out = []
+    for _, group in groupby(sorted(rows, key=itemgetter(0, 1)), key=itemgetter(0)):
+        group = list(group)
+        out += [(*r, b) for r, b in zip(group, accumulate(r[2] for r in group))]
+    return out
+%trap
+def balances(rows):
+    bal, out = {}, []
+    for a, d, x in sorted(rows):
+        bal[a] = bal.get(a, 0) + x
+        out.append((a, d, x, bal[a]))
+    return out
+%explain `sorted(rows)` without a key also sorts by amount, which changes the order within a day. In SQL this is `SUM(amount) OVER (PARTITION BY account ORDER BY date ROWS UNBOUNDED PRECEDING)`.
+%time O(n log n)
+%space O(n)
+@@ sliding-window-fraud | Sliding window: too many payments | Intermediate | de | 22 | two-pointers-window | 3
+%ask Write `alerts(events, limit, seconds)` that returns the times at which a card has made more than `limit` payments within the last `seconds`.
+%input Pairs `(time, card)`, ordered by time (integers). The window is `(time - seconds, time]`.
+%output A list of `(time, card)`.
+%limits Each event may be added and removed only once.
+%fn alerts
+%starter
+from collections import defaultdict, deque
+
+def alerts(events, limit, seconds):
+    """[(time, card), ...] where a card exceeds the limit"""
+%tests
+alerts([(0, "A"), (5, "A"), (8, "A"), (30, "A")], 2, 10)
+alerts([(0, "A"), (1, "B"), (2, "A"), (3, "B")], 1, 10)
+%hidden
+alerts([(0, "A"), (10, "A")], 1, 10)
+alerts([(0, "A"), (9, "A"), (9, "A")], 1, 10)
+alerts([], 1, 10)
+%hint One `deque` of times per card.
+%hint Remove times from the left while they are `<= time - seconds`.
+%solution
+from collections import defaultdict, deque
+
+def alerts(events, limit, seconds):
+    windows, out = defaultdict(deque), []
+    for time, card in events:
+        w = windows[card]
+        w.append(time)
+        while w[0] <= time - seconds:
+            w.popleft()
+        if len(w) > limit:
+            out.append((time, card))
+    return out
+%trap
+from collections import defaultdict, deque
+def alerts(events, limit, seconds):
+    ws, out = defaultdict(deque), []
+    for t, c in events:
+        w = ws[c]; w.append(t)
+        while w[0] < t - seconds: w.popleft()
+        if len(w) > limit: out.append((t, c))
+    return out
+%explain `popleft` on a deque costs O(1); on a list it costs O(n). In a real stream, cards that are quiet for a long time must be removed, or the state grows for ever.
+%time O(n)
+%space O(events inside the window)
+@@ top-k-events | Top K most frequent events | Intermediate | code | 22 | stacks-queues-heaps | 2
+%ask Write `top_k(events, k)` that returns the `k` most frequent events, most frequent first. Ties are ordered by name.
+%input An iterable of text and a number `k >= 0`.
+%output A list of names.
+%limits Do not sort all distinct events when `k` is small.
+%fn top_k
+%starter
+import heapq
+from collections import Counter
+
+def top_k(events, k):
+    """The k most frequent names"""
+%tests
+top_k(["view", "buy", "view", "add", "add", "view"], 2)
+top_k(["b", "a", "c"], 2)
+%hidden
+top_k([], 3)
+top_k(["x"], 5)
+top_k(iter("mississippi"), 3)
+%hint Count first, then select.
+%hint `heapq.nsmallest` with the key `(-count, name)` handles the ties.
+%solution
+import heapq
+from collections import Counter
+
+def top_k(events, k):
+    counts = Counter(events)
+    best = heapq.nsmallest(k, counts.items(), key=lambda p: (-p[1], p[0]))
+    return [name for name, _ in best]
+%alt
+from collections import Counter
+
+def top_k(events, k):
+    counts = Counter(events)
+    return sorted(counts, key=lambda name: (-counts[name], name))[:k]
+%altnote Simple, and fine for a few thousand names.
+%trap
+from collections import Counter
+def top_k(events, k):
+    return [n for n, _ in Counter(events).most_common(k)]
+%explain Counting takes O(n). The heap then selects from the m distinct names in O(m log k) instead of O(m log m).
+%time O(n + m log k)
+%space O(m) for m distinct names
+@@ validate-json-records | Validate JSON records | Intermediate | de | 19 | validation-quality | 3
+%ask Write `validate(lines)` that parses JSON lines and splits them into good records and errors. Rules: `id` is text and not empty, `amount` is a number above 0 (`true` is not a number), `ccy` is `INR` or `USD`.
+%input A list of text lines.
+%output A tuple `(good, errors)`. `errors` contains `(line_number, [problems])` with the problems `"json"`, `"id"`, `"amount"`, `"ccy"` in this order.
+%limits Report all problems of a line, not only the first. A line that is valid JSON but not an object is a `"json"` problem.
+%fn validate
+%starter
+import json
+
+def validate(lines):
+    """Return (good_records, [(line_number, problems), ...])"""
+%tests
+validate(['{"id": "T1", "amount": 5, "ccy": "INR"}', '{"id": "", "amount": -1, "ccy": "EUR"}', 'oops'])
+validate([])
+%hidden
+validate(['{"amount": true, "id": "T1", "ccy": "USD"}', '[1, 2]', '{"id": 7, "amount": "5", "ccy": "INR"}'])
+validate(['{"id": "T1", "amount": 0.5, "ccy": "USD"}'])
+%hint In Python, `isinstance(True, int)` is `True`. Exclude `bool` first.
+%hint Collect the problems in a list and decide at the end.
+%solution
+import json
+
+def problems_of(r):
+    amount = r.get("amount")
+    checks = [
+        ("id", isinstance(r.get("id"), str) and bool(r["id"])),
+        ("amount", isinstance(amount, (int, float)) and not isinstance(amount, bool) and amount > 0),
+        ("ccy", r.get("ccy") in ("INR", "USD")),
+    ]
+    return [name for name, ok in checks if not ok]
+
+def validate(lines):
+    good, errors = [], []
+    for number, line in enumerate(lines, 1):
+        try:
+            record = json.loads(line)
+        except ValueError:
+            record = None
+        problems = problems_of(record) if isinstance(record, dict) else ["json"]
+        if problems:
+            errors.append((number, problems))
+        else:
+            good.append(record)
+    return good, errors
+%trap
+import json
+def validate(lines):
+    good, errors = [], []
+    for n, l in enumerate(lines, 1):
+        try: r = json.loads(l)
+        except ValueError: errors.append((n, ["json"])); continue
+        p = []
+        if not r.get("id"): p.append("id")
+        if not isinstance(r.get("amount"), (int, float)) or r["amount"] <= 0: p.append("amount")
+        if r.get("ccy") not in ("INR", "USD"): p.append("ccy")
+        if p: errors.append((n, p))
+        else: good.append(r)
+    return good, errors
+%explain Rules as data are easy to extend and to count. Parsing and checking are separate steps, because a broken line has no fields to check.
+%time O(n)
+%space O(n)
+@@ custom-exception | Custom exceptions for a pipeline | Easy | code | 9 | raise-custom | 2
+%ask Write a base class `PipelineError` and a subclass `SchemaError` that stores `table` and `missing` (a sorted list). The text must be `orders: missing columns amount, id`. Then write `check_columns(table, have, need)` that raises it when columns are missing.
+%input A table name and two collections of column names.
+%output `check_columns` returns `None` when all columns exist.
+%limits `except PipelineError` must also catch a `SchemaError`.
+%fn PipelineError, SchemaError, check_columns
+%starter
+class PipelineError(Exception):
+    """Base class: callers can catch every error of this pipeline."""
+
+class SchemaError(PipelineError):
+    pass
+
+def check_columns(table, have, need):
+    pass
+%setup
+def outcome(*args):
+    try:
+        check_columns(*args)
+    except PipelineError as e:
+        return type(e).__name__, str(e), e.table, e.missing
+%tests
+outcome("orders", ["city"], ["id", "amount"])
+outcome("orders", ["id", "amount", "x"], ["id", "amount"])
+%hidden
+outcome("t", set(), {"b", "a"})
+%hint Override `__init__`, store the values and call `super().__init__(text)`.
+%hint Set difference finds the missing columns.
+%solution
+class PipelineError(Exception):
+    """Base class: callers can catch every error of this pipeline."""
+
+class SchemaError(PipelineError):
+    def __init__(self, table, missing):
+        self.table, self.missing = table, sorted(missing)
+        super().__init__(f"{table}: missing columns {', '.join(self.missing)}")
+
+def check_columns(table, have, need):
+    missing = set(need) - set(have)
+    if missing:
+        raise SchemaError(table, missing)
+%explain Attributes let the caller react without reading the text. One base class per project gives the caller a single `except` for expected errors, while bugs such as `KeyError` still surface.
+%time O(columns)
+%space O(columns)
+@@ retry-decorator | Retry decorator | Intermediate | component | 6 | decorators | 3
+%ask Write a decorator factory `retry(attempts, errors, base, sleep)`. It calls the function again when one of `errors` is raised, and waits `base * 2**n` seconds before retry `n` (0, 1, 2, ...). After the last attempt the original error is raised.
+%input `attempts` (int), `errors` (tuple of classes), `base` (seconds), `sleep` (function, so that tests do not wait).
+%output The result of the function.
+%limits Keep name and docstring. Do not wait after the last attempt. Do not retry other errors.
+%fn retry
+%starter
+import functools, time
+
+def retry(attempts=3, errors=(ConnectionError,), base=1, sleep=time.sleep):
+    def decorate(func):
+        ...
+    return decorate
+%setup
+def trial(failures, error=ConnectionError, attempts=3):
+    waits, calls = [], []
+    @retry(attempts=attempts, errors=(ConnectionError, TimeoutError), base=1, sleep=waits.append)
+    def load(x, *, y=0):
+        """Loads."""
+        calls.append(1)
+        if len(calls) <= failures:
+            raise error("down")
+        return x + y
+    try:
+        result = load(1, y=2)
+    except Exception as e:
+        result = type(e).__name__
+    return result, len(calls), waits, load.__name__
+%tests
+trial(0)
+trial(2)
+%hidden
+trial(5)
+trial(1, error=KeyError)
+trial(1, attempts=1)
+%hint Three levels: settings, function, call. Use `functools.wraps`.
+%hint Loop with `for n in range(attempts)` and raise again when `n == attempts - 1`.
+%solution
+import functools, time
+
+def retry(attempts=3, errors=(ConnectionError,), base=1, sleep=time.sleep):
+    def decorate(func):
+        @functools.wraps(func)
+        def wrapper(*args, **kwargs):
+            for n in range(attempts):
+                try:
+                    return func(*args, **kwargs)
+                except errors:
+                    if n == attempts - 1:
+                        raise
+                    sleep(base * 2 ** n)
+        return wrapper
+    return decorate
+%trap
+import time
+def retry(attempts=3, errors=(ConnectionError,), base=1, sleep=time.sleep):
+    def decorate(func):
+        def load(*a, **k):
+            for n in range(attempts):
+                try: return func(*a, **k)
+                except errors as e:
+                    last = e; sleep(base * 2 ** n)
+            raise last
+        return load
+    return decorate
+%explain A bare `raise` keeps the original traceback. In production add jitter (a random part of the wait), so that many workers do not retry at the same second. Only retry work that is safe to repeat.
+%time O(attempts)
+%space O(1)
+@@ timing-decorator | Execution-time decorator | Easy | component | 6 | decorators | 2
+%ask Write a decorator `timed(log)` that calls `log(name, seconds)` after each call of the function, also when it raises an error.
+%input `log` is a function with two parameters.
+%output The decorated function returns the same result as before.
+%limits Use a clock that cannot jump backwards. Keep the function name.
+%fn timed
+%starter
+import functools, time
+
+def timed(log):
+    def decorate(func):
+        ...
+    return decorate
+%setup
+def trial(fail=False):
+    calls = []
+    @timed(lambda name, s: calls.append((name, isinstance(s, float) and s >= 0)))
+    def job(n, *, times=2):
+        if fail:
+            raise ValueError("bad")
+        return n * times
+    try:
+        result = job(21)
+    except ValueError as e:
+        result = repr(e)
+    return result, calls, job.__name__
+%tests
+trial()
+trial(fail=True)
+%hint `time.perf_counter()` before and after.
+%hint `try ... finally` runs the logging in both cases.
+%solution
+import functools, time
+
+def timed(log):
+    def decorate(func):
+        @functools.wraps(func)
+        def wrapper(*args, **kwargs):
+            start = time.perf_counter()
+            try:
+                return func(*args, **kwargs)
+            finally:
+                log(func.__name__, time.perf_counter() - start)
+        return wrapper
+    return decorate
+%trap
+import functools, time
+def timed(log):
+    def decorate(func):
+        @functools.wraps(func)
+        def w(*a, **k):
+            s = time.perf_counter(); r = func(*a, **k); log(func.__name__, time.perf_counter() - s)
+            return r
+        return w
+    return decorate
+%explain Without `finally`, failed runs have no duration, and these are the ones you want to see. For a generator function this measures only the creation, not the work.
+%time O(1) extra per call
+%space O(1)

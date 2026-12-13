@@ -1,0 +1,857 @@
+@@ database-context-manager | Database context manager | Intermediate | component | 6 | context-managers | 3
+%ask Write a context manager `transaction(connect)` that opens a connection, gives it to the `with` block, commits on success, rolls back on an error, and always closes it. The error must reach the caller.
+%input `connect` is a function that returns an object with `commit()`, `rollback()` and `close()`.
+%output The connection, as the target of `with ... as con`.
+%limits Never commit after an error.
+%fn transaction
+%starter
+from contextlib import contextmanager
+
+@contextmanager
+def transaction(connect):
+    ...
+%setup
+class FakeConnection:
+    def __init__(self): self.log = []
+    def execute(self, sql): self.log.append(sql)
+    def commit(self): self.log.append("COMMIT")
+    def rollback(self): self.log.append("ROLLBACK")
+    def close(self): self.log.append("CLOSE")
+def trial(fail):
+    con = FakeConnection()
+    try:
+        with transaction(lambda: con) as c:
+            c.execute("INSERT 1")
+            if fail:
+                raise ValueError("bad row")
+            c.execute("INSERT 2")
+        return con.log, None
+    except ValueError as e:
+        return con.log, str(e)
+%tests
+trial(fail=False)
+trial(fail=True)
+%hint With `@contextmanager`, the error appears at the `yield`.
+%hint `try / except / else / finally` has one place for each case.
+%solution
+from contextlib import contextmanager
+
+@contextmanager
+def transaction(connect):
+    con = connect()
+    try:
+        yield con
+    except BaseException:
+        con.rollback()
+        raise
+    else:
+        con.commit()
+    finally:
+        con.close()
+%alt
+class transaction:
+    def __init__(self, connect):
+        self.connect = connect
+    def __enter__(self):
+        self.con = self.connect()
+        return self.con
+    def __exit__(self, exc_type, exc, tb):
+        try:
+            self.con.rollback() if exc_type else self.con.commit()
+        finally:
+            self.con.close()
+        return False
+%altnote The class form. `return False` lets the error continue.
+%trap
+from contextlib import contextmanager
+@contextmanager
+def transaction(connect):
+    con = connect()
+    try:
+        yield con
+    finally:
+        con.commit(); con.close()
+%explain `raise` without a name passes the same error on. `sqlite3` connections commit and roll back in a `with` block, but they do not close. psycopg connections do all three.
+%time O(1)
+%space O(1)
+@@ abstract-data-source | Abstract data source | Intermediate | component | 5 | abstraction-abc | 3
+%ask Write an abstract class `DataSource` with an abstract method `read()` (yields dicts) and a normal method `count()` that counts the rows of `read()`. Then write `CsvSource(text)` and `JsonLinesSource(text)`.
+%input CSV text with a header, or one JSON object per line. Blank lines are ignored.
+%output `read()` yields one dict per record.
+%limits `DataSource()` must raise `TypeError`.
+%fn DataSource, CsvSource, JsonLinesSource
+%starter
+import csv, io, json
+from abc import ABC, abstractmethod
+
+class DataSource(ABC):
+    ...
+
+class CsvSource(DataSource):
+    ...
+
+class JsonLinesSource(DataSource):
+    ...
+%tests
+list(CsvSource("id,city\n1,Pune\n2,Goa\n").read())
+JsonLinesSource('{"id": 1}\n\n{"id": 2}\n').count()
+DataSource()
+%hidden
+CsvSource("id,city\n").count()
+[issubclass(c, DataSource) for c in (CsvSource, JsonLinesSource)]
+list(JsonLinesSource('{"a": [1]}').read())
+%hint `@abstractmethod` inside a class that inherits from `ABC`.
+%hint `sum(1 for _ in self.read())` counts without a list.
+%solution
+import csv, io, json
+from abc import ABC, abstractmethod
+
+class DataSource(ABC):
+    @abstractmethod
+    def read(self):
+        """Yield one dict per record."""
+
+    def count(self):
+        return sum(1 for _ in self.read())
+
+class CsvSource(DataSource):
+    def __init__(self, text):
+        self.text = text
+    def read(self):
+        yield from csv.DictReader(io.StringIO(self.text, newline=""))
+
+class JsonLinesSource(DataSource):
+    def __init__(self, text):
+        self.text = text
+    def read(self):
+        for line in self.text.splitlines():
+            if line.strip():
+                yield json.loads(line)
+%trap
+import csv, io, json
+class DataSource:
+    def read(self): raise NotImplementedError
+    def count(self): return sum(1 for _ in self.read())
+class CsvSource(DataSource):
+    def __init__(self, t): self.t = t
+    def read(self): yield from csv.DictReader(io.StringIO(self.t))
+class JsonLinesSource(DataSource):
+    def __init__(self, t): self.t = t
+    def read(self): return (json.loads(l) for l in self.t.splitlines() if l.strip())
+%explain The rest of the pipeline uses only `read()` and `count()`, so a new format is a new class. The abstract class reports a forgotten method when the object is created, not at two in the morning.
+%time O(n)
+%space O(1) beyond the text
+@@ ingestion-factory | Metadata-driven ingestion factory | Advanced | component | 5 | ingestion-framework | 3
+%ask Write a registry. `register(kind)` is a class decorator, `create(config)` builds the source for `config["kind"]` with the other settings as keyword arguments. An unknown kind raises `ValueError` with the text `unknown kind 'ftp', use one of: csv, jdbc` (kinds sorted).
+%input `create` gets a dict such as `{"kind": "csv", "path": "a.csv"}`.
+%output An object of the registered class.
+%limits `create` must not contain the names of any kind. The config must not change. Registering a kind twice raises `ValueError`.
+%fn register, create
+%starter
+REGISTRY = {}
+
+def register(kind):
+    ...
+
+def create(config):
+    ...
+%setup
+@register("jdbc")
+class Jdbc:
+    def __init__(self, table, fetch=1000): self.table, self.fetch = table, fetch
+@register("csv")
+class Csv:
+    def __init__(self, path): self.path = path
+def message(config):
+    try:
+        create(config)
+    except ValueError as e:
+        return str(e)
+CFG = {"kind": "csv", "path": "a.csv"}
+%tests
+(type(create(CFG)).__name__, create(CFG).path)
+message({"kind": "ftp"})
+%hidden
+vars(create({"kind": "jdbc", "table": "t"}))
+(create(CFG).path, CFG)
+register("csv")(object)
+%hint The decorator stores the class in the dict and returns the class.
+%hint Build the arguments without the key `kind`; do not use `pop` on the config.
+%solution
+REGISTRY = {}
+
+def register(kind):
+    def decorate(cls):
+        if kind in REGISTRY:
+            raise ValueError(f"kind {kind!r} is registered twice")
+        REGISTRY[kind] = cls
+        return cls
+    return decorate
+
+def create(config):
+    kind = config["kind"]
+    if kind not in REGISTRY:
+        raise ValueError(f"unknown kind {kind!r}, use one of: {', '.join(sorted(REGISTRY))}")
+    return REGISTRY[kind](**{k: v for k, v in config.items() if k != "kind"})
+%trap
+REGISTRY = {}
+def register(kind):
+    def d(cls):
+        REGISTRY[kind] = cls
+        return cls
+    return d
+def create(config):
+    kind = config.pop("kind")
+    if kind not in REGISTRY:
+        raise ValueError(f"unknown kind {kind!r}, use one of: {', '.join(sorted(REGISTRY))}")
+    return REGISTRY[kind](**config)
+%explain New sources register themselves and `create` never changes (open/closed principle). A wrong setting fails at once with a `TypeError` from the constructor. Check all configurations before the first load starts.
+%time O(1) per lookup
+%space O(kinds)
+@@ paginated-api | Extract data from a paginated API | Intermediate | component | 14 | pagination | 3
+%ask Write a generator `fetch_all(get)` that yields every item of a paginated API. `get(cursor)` returns `{"items": [...], "next": cursor or None}`. The first call uses `None`.
+%input `get`, a function with one parameter.
+%output Items, one at a time.
+%limits A page may be empty although more pages follow. If the API returns the same cursor again, raise `RuntimeError`. Request a page only when it is needed.
+%fn fetch_all
+%starter
+def fetch_all(get):
+    """Yield the items of all pages."""
+%setup
+PAGES = {None: {"items": [1, 2], "next": "a"}, "a": {"items": [], "next": "b"}, "b": {"items": [3], "next": None}}
+def same_cursor(limit=20):
+    calls = []
+    def get(cursor):
+        calls.append(cursor)
+        assert len(calls) <= limit, "endless loop"
+        return {"items": [len(calls)], "next": "x"}
+    return get
+def lazy():
+    calls = []
+    def get(cursor):
+        calls.append(cursor)
+        return PAGES[cursor]
+    gen = fetch_all(get)
+    first = next(gen)
+    return first, calls
+%tests
+list(fetch_all(PAGES.get))
+list(fetch_all(lambda cursor: {"items": [], "next": None}))
+%hidden
+list(fetch_all(same_cursor()))
+lazy()
+%hint Loop until `next` is `None`, not until a page is empty.
+%hint Remember the cursors you have already used.
+%solution
+def fetch_all(get):
+    cursor, seen = None, set()
+    while True:
+        page = get(cursor)
+        yield from page["items"]
+        cursor = page["next"]
+        if cursor is None:
+            return
+        if cursor in seen:
+            raise RuntimeError(f"cursor repeated: {cursor!r}")
+        seen.add(cursor)
+%trap
+def fetch_all(get):
+    cursor = None
+    while True:
+        page = get(cursor)
+        if not page["items"]: return
+        yield from page["items"]
+        cursor = page["next"]
+        if cursor is None: return
+%explain Stopping at the first empty page loses data without an error. The generator keeps one page in memory and stops calling the API when the consumer stops. `get` is also the place for timeouts and retries.
+%time O(items), one request per page
+%space O(page size) plus the cursors
+@@ concurrent-files | Process files concurrently | Intermediate | component | 17 | thread-pool | 3
+%ask Write `process_all(names, work, workers)` that calls `work(name)` for each file with a thread pool. One failing file must not stop the others.
+%input A list of names, a function, and the number of threads.
+%output A tuple `(results, errors)`: two dicts by file name; `errors` contains the text of the exception.
+%limits At most `workers` files at the same time.
+%local Threads cannot be started in the browser version of Python.
+%fn process_all
+%starter
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+def process_all(names, work, workers=8):
+    """Return ({name: result}, {name: error text})"""
+%setup
+import threading, time
+def work(name):
+    if name.startswith("bad"):
+        raise ValueError(f"cannot read {name}")
+    return len(name)
+def most_at_once(workers):
+    lock, now, peak = threading.Lock(), [0], [0]
+    def slow(name):
+        with lock:
+            now[0] += 1; peak[0] = max(peak[0], now[0])
+        time.sleep(0.03)
+        with lock:
+            now[0] -= 1
+    process_all([str(n) for n in range(8)], slow, workers)
+    return peak[0]
+%tests
+process_all(["a.csv", "bad.csv", "abc.csv"], work, 2)
+process_all([], work, 2)
+%hidden
+most_at_once(3)
+%hint `submit` returns a future. Keep a dict `{future: name}`.
+%hint `future.result()` raises the error of the worker.
+%solution
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+def process_all(names, work, workers=8):
+    results, errors = {}, {}
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {pool.submit(work, name): name for name in names}
+        for future in as_completed(futures):
+            name = futures[future]
+            try:
+                results[name] = future.result()
+            except Exception as e:
+                errors[name] = str(e)
+    return results, errors
+%trap
+from concurrent.futures import ThreadPoolExecutor
+def process_all(names, work, workers=8):
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return dict(zip(names, pool.map(work, names))), {}
+%explain With `pool.map` the first error stops the loop and the other results are lost. Threads help when `work` waits for network or disk. For heavy Python calculation use `ProcessPoolExecutor` with the same code.
+%time O(total work / workers) when the work is I/O
+%space O(files)
+@@ incremental-load | Incremental load with a watermark | Intermediate | de | 19 | full-incremental | 3
+%ask Write `incremental(source, target, watermark)` that takes over the rows of `source` with `updated > watermark` into `target` and returns the new watermark.
+%input `source`: list of dicts with `id`, `updated` (ISO text) and other fields. `target`: dict by `id`. `watermark`: text or `None` for the first run.
+%output The highest `updated` value that was loaded, or the old watermark when nothing is new. `target` is changed in place.
+%limits If a row appears twice in the source, the newer version wins. A row that fails must not move the watermark, so load first and calculate the watermark from the loaded rows.
+%fn incremental
+%starter
+def incremental(source, target, watermark):
+    """Upsert new rows into target, return the new watermark."""
+%setup
+SRC = [{"id": 1, "updated": "2026-12-02", "v": "b"}, {"id": 1, "updated": "2026-12-01", "v": "a"}, {"id": 2, "updated": "2026-12-01", "v": "c"}]
+def two_runs():
+    t = {}
+    w1 = incremental(SRC, t, None)
+    w2 = incremental(SRC + [{"id": 3, "updated": "2026-12-03", "v": "d"}], t, w1)
+    return w1, w2, {k: r["v"] for k, r in t.items()}
+def run(source, watermark):
+    t = {9: {"id": 9, "updated": "2026-01-01", "v": "old"}}
+    return incremental(source, t, watermark), sorted(t)
+%tests
+two_runs()
+run(SRC, "2026-12-01")
+%hidden
+run(SRC, "2026-12-31")
+run([], None)
+%hint `watermark is None or row["updated"] > watermark` selects the rows.
+%hint Sort the new rows by `updated` before writing.
+%solution
+def incremental(source, target, watermark):
+    new = [r for r in source if watermark is None or r["updated"] > watermark]
+    new.sort(key=lambda r: r["updated"])
+    for row in new:
+        target[row["id"]] = row
+    return new[-1]["updated"] if new else watermark
+%trap
+def incremental(source, target, watermark):
+    for r in source:
+        if watermark is None or r["updated"] > watermark:
+            target[r["id"]] = r
+    return max((r["updated"] for r in source), default=watermark)
+%explain Writing in order of `updated` makes the newest version win. The upsert by `id` makes a repeated run harmless. Rows that arrive later with an older timestamp are still missed: read a short overlap again, which is safe because of the upsert.
+%time O(n log n)
+%space O(new rows)
+@@ scd-type-1 | SCD type 1 | Intermediate | de | 19 | scd | 3
+%ask Write `scd1(dim, incoming, today)` that updates a customer dimension. Existing customers are overwritten, new ones are added. `changed_on` is set to `today` only for rows that are new or different.
+%input `dim`: dict `{id: {"city": ..., "changed_on": ...}}`. `incoming`: list of `{"id": ..., "city": ...}`.
+%output A tuple: the new dimension and the counts `{"inserted": n, "updated": n, "unchanged": n}`.
+%limits Do not change the inputs. Customers that are missing in `incoming` stay.
+%fn scd1
+%starter
+def scd1(dim, incoming, today):
+    """Return (new_dim, counts)"""
+%setup
+DIM = {1: {"city": "Pune", "changed_on": "2026-01-01"}, 2: {"city": "Goa", "changed_on": "2026-01-01"}}
+%tests
+scd1(DIM, [{"id": 1, "city": "Delhi"}, {"id": 2, "city": "Goa"}, {"id": 3, "city": "Agra"}], "2026-12-01")
+scd1(DIM, [], "2026-12-01")
+%hidden
+(scd1(DIM, [{"id": 1, "city": "X"}], "d")[1], DIM[1])
+scd1({}, [{"id": 5, "city": None}], "d")
+%hint Compare the city before writing.
+%hint Start with a copy of the dict, and create new inner dicts instead of changing old ones.
+%solution
+def scd1(dim, incoming, today):
+    out, counts = dict(dim), {"inserted": 0, "updated": 0, "unchanged": 0}
+    for row in incoming:
+        old = out.get(row["id"])
+        if old is not None and old["city"] == row["city"]:
+            counts["unchanged"] += 1
+            continue
+        counts["inserted" if old is None else "updated"] += 1
+        out[row["id"]] = {"city": row["city"], "changed_on": today}
+    return out, counts
+%trap
+def scd1(dim, incoming, today):
+    out, c = dict(dim), {"inserted": 0, "updated": 0, "unchanged": 0}
+    for r in incoming:
+        if r["id"] not in out: c["inserted"] += 1; out[r["id"]] = {"city": r["city"], "changed_on": today}
+        elif out[r["id"]]["city"] != r["city"]: c["updated"] += 1; out[r["id"]]["city"] = r["city"]; out[r["id"]]["changed_on"] = today
+        else: c["unchanged"] += 1
+    return out, c
+%explain `dict(dim)` copies only the outer dict. Changing `out[id]["city"]` would also change the input. The counts go into the audit table; a day with 100% updates is a warning sign.
+%time O(dim + incoming)
+%space O(dim + incoming)
+@@ scd-type-2 | SCD type 2 | Advanced | de | 19 | scd | 3
+%ask Write `scd2(dim, incoming, day)` that keeps history. When the city changes, close the current row (`to = day`) and add a new one (`frm = day`, `to = None`).
+%input `dim`: list of `{"id", "city", "frm", "to"}`, `to` is `None` for the current row. `incoming`: list of `{"id", "city"}`.
+%output A new list, sorted by `id` and `frm`.
+%limits Unchanged customers get no new row. Running the same day twice must not change the result. The input must not change.
+%fn scd2
+%starter
+def scd2(dim, incoming, day):
+    """Return the new list of versions."""
+%setup
+D1 = [{"id": 1, "city": "Pune", "frm": "2026-12-01", "to": None}, {"id": 2, "city": "Goa", "frm": "2026-12-01", "to": None}]
+IN = [{"id": 1, "city": "Delhi"}, {"id": 2, "city": "Goa"}, {"id": 3, "city": "Agra"}]
+def show(dim):
+    return [tuple(r[k] for k in ("id", "city", "frm", "to")) for r in dim]
+%tests
+show(scd2(D1, IN, "2026-12-05"))
+show(scd2([], [{"id": 1, "city": "Pune"}], "2026-12-01"))
+%hidden
+show(scd2(scd2(D1, IN, "2026-12-05"), IN, "2026-12-05"))
+(show(scd2(D1, IN, "2026-12-05"))[0], show(D1)[0])
+show(scd2(scd2(D1, IN, "2026-12-05"), [{"id": 1, "city": "Pune"}], "2026-12-09"))
+%hint First collect the current rows (`to is None`) in a dict by `id`.
+%hint Copy the rows at the start: `[dict(r) for r in dim]`.
+%solution
+def scd2(dim, incoming, day):
+    out = [dict(r) for r in dim]
+    current = {r["id"]: r for r in out if r["to"] is None}
+    for new in incoming:
+        old = current.get(new["id"])
+        if old and old["city"] == new["city"]:
+            continue
+        if old:
+            old["to"] = day
+        out.append({"id": new["id"], "city": new["city"], "frm": day, "to": None})
+    return sorted(out, key=lambda r: (r["id"], r["frm"]))
+%trap
+def scd2(dim, incoming, day):
+    out = [dict(r) for r in dim]
+    for n in incoming:
+        for o in out:
+            if o["id"] == n["id"] and o["to"] is None: o["to"] = day
+        out.append({"id": n["id"], "city": n["city"], "frm": day, "to": None})
+    return sorted(out, key=lambda r: (r["id"], r["frm"], r["to"] is None))
+%explain The comparison with the current row makes the function idempotent. `to` is exclusive here: a date belongs to the version with `frm <= date < to`. In a warehouse this is a `MERGE` that closes rows plus an `INSERT` of new versions, in one transaction.
+%time O(dim + incoming), plus the sort
+%space O(dim + incoming)
+@@ late-transactions | Handle late-arriving transactions | Advanced | de | 19 | late-arrivals | 3
+%ask Write `apply_batch(store, batch, load_day, max_late)`. `store` holds all accepted transactions by id. A transaction that is more than `max_late` days older than `load_day` is refused. Return the days whose totals must be calculated again, and the refused ids.
+%input `store`: dict. `batch`: list of `{"id", "day", "amt"}`. `day` and `load_day` are integers (day numbers).
+%output `({day: new total}, [refused ids])`. `store` is changed in place.
+%limits The same batch may arrive twice; totals must stay right. If a known id comes with another day, both days must be calculated again.
+%fn apply_batch
+%starter
+def apply_batch(store, batch, load_day, max_late):
+    """Return ({day: total}, [refused ids])"""
+%setup
+def scenario(*loads):
+    store, out = {}, []
+    for batch, load_day in loads:
+        out.append(apply_batch(store, batch, load_day, 3))
+    return out
+t = lambda i, d, a: {"id": i, "day": d, "amt": a}
+%tests
+scenario(([t(1, 10, 5)], 10), ([t(2, 11, 7), t(3, 10, 4)], 11))
+scenario(([t(1, 5, 5), t(2, 10, 1)], 10))
+%hidden
+scenario(([t(1, 10, 5)], 10), ([t(1, 10, 5)], 10))
+scenario(([t(1, 10, 5), t(2, 10, 1)], 10), ([t(1, 11, 5)], 11))
+scenario(([t(1, 7, 5)], 10))
+scenario(([t(1, 10, 5)], 10), ([t(1, 11, 5)], 11))
+%hint Collect the affected days in a set. Calculate totals from `store` at the end, never by adding to an old total.
+%hint Look up the old version of the id before you overwrite it.
+%solution
+def apply_batch(store, batch, load_day, max_late):
+    days, refused = set(), []
+    for txn in batch:
+        if load_day - txn["day"] > max_late:
+            refused.append(txn["id"])
+            continue
+        old = store.get(txn["id"])
+        if old:
+            days.add(old["day"])
+        store[txn["id"]] = txn
+        days.add(txn["day"])
+    totals = dict.fromkeys(sorted(days), 0)
+    for txn in store.values():
+        if txn["day"] in totals:
+            totals[txn["day"]] += txn["amt"]
+    return totals, refused
+%trap
+def apply_batch(store, batch, load_day, max_late):
+    days, refused = set(), []
+    for x in batch:
+        if load_day - x["day"] > max_late: refused.append(x["id"]); continue
+        store[x["id"]] = x; days.add(x["day"])
+    return {d: sum(s["amt"] for s in store.values() if s["day"] == d) for d in days}, refused
+%explain Detail rows are the truth, and totals are calculated from them, so repeats cannot add an amount twice. In a warehouse: upsert the facts, then rebuild only the partitions of the affected days.
+%time O(batch + store)
+%space O(affected days)
+@@ idempotent-files | Idempotent file-processing pipeline | Advanced | component | 19 | idempotency-manifest | 3
+%ask Write `run(files, manifest, load)` that loads each new file once. A file is known when its SHA-256 checksum is in `manifest` with the status `"done"`. Failed files are tried again in the next run.
+%input `files`: dict `{name: bytes}`. `manifest`: dict `{checksum: {"name", "status"}}`. `load(name, data)` may raise an error.
+%output A dict `{name: "loaded" | "skipped" | "failed"}`. `manifest` is changed in place.
+%limits Process the files in name order. One failing file must not stop the others. The same content under another name is skipped.
+%fn run
+%starter
+import hashlib
+
+def run(files, manifest, load):
+    """Return {name: status}"""
+%setup
+def scenario(*runs, broken=()):
+    manifest, loaded, out = {}, [], []
+    broken = list(broken)
+    def load(name, data):
+        if name in broken:
+            broken.remove(name)
+            raise ValueError("bad file")
+        loaded.append(name)
+    for files in runs:
+        out.append(run(files, manifest, load))
+    return out, loaded, sorted(m["status"] for m in manifest.values())
+F = {"b.csv": b"2", "a.csv": b"1"}
+%tests
+scenario(F, F)
+scenario(F, F, broken=["a.csv"])
+%hidden
+scenario(F, F | {"a.csv": b"1 corrected"})
+scenario({"a.csv": b"1", "copy.csv": b"1"})
+%hint `hashlib.sha256(data).hexdigest()` is the key.
+%hint Write `"done"` only after `load` has returned.
+%solution
+import hashlib
+
+def run(files, manifest, load):
+    result = {}
+    for name in sorted(files):
+        key = hashlib.sha256(files[name]).hexdigest()
+        if manifest.get(key, {}).get("status") == "done":
+            result[name] = "skipped"
+            continue
+        try:
+            load(name, files[name])
+        except Exception:
+            manifest[key] = {"name": name, "status": "failed"}
+            result[name] = "failed"
+        else:
+            manifest[key] = {"name": name, "status": "done"}
+            result[name] = "loaded"
+    return result
+%trap
+import hashlib
+def run(files, manifest, load):
+    res = {}
+    for n in sorted(files):
+        k = hashlib.sha256(files[n]).hexdigest()
+        if k in manifest: res[n] = "skipped"; continue
+        manifest[k] = {"name": n, "status": "done"}
+        try: load(n, files[n]); res[n] = "loaded"
+        except Exception: manifest[k]["status"] = "failed"; res[n] = "failed"
+    return res
+%explain The checksum finds corrected files with the same name and copies with another name. A crash between `load` and the manifest entry repeats the load, so `load` itself must be safe to repeat, or both must share one transaction.
+%time O(total bytes)
+%space O(files)
+@@ reconcile-source-target | Reconcile source and target | Intermediate | de | 19 | reconciliation-audit | 3
+%ask Write `reconcile(source, target)` that compares two systems by key.
+%input Two dicts `{id: amount}`.
+%output A dict with sorted lists: `missing` (only in source), `unexpected` (only in target), `different` as `(id, source amount, target amount)`, and `ok` (`True` only if all three are empty).
+%limits No loop in a loop.
+%fn reconcile
+%starter
+def reconcile(source, target):
+    """{"missing": [...], "unexpected": [...], "different": [...], "ok": bool}"""
+%tests
+reconcile({"T1": 10, "T2": 20, "T3": 30}, {"T1": 10, "T2": 25, "T9": 5})
+reconcile({"T1": 10}, {"T1": 10})
+%hidden
+reconcile({}, {})
+reconcile({"a": 1, "b": 2}, {"a": 2, "b": 1})
+%hint `source.keys() - target.keys()` works like a set.
+%hint `source.keys() & target.keys()` gives the common ids.
+%solution
+def reconcile(source, target):
+    missing = sorted(source.keys() - target.keys())
+    unexpected = sorted(target.keys() - source.keys())
+    different = [(k, source[k], target[k]) for k in sorted(source.keys() & target.keys()) if source[k] != target[k]]
+    return {"missing": missing, "unexpected": unexpected, "different": different, "ok": not (missing or unexpected or different)}
+%trap
+def reconcile(source, target):
+    m, u = sorted(source.keys() - target.keys()), sorted(target.keys() - source.keys())
+    return {"missing": m, "unexpected": u, "different": [(k, v, target[k]) for k, v in sorted(source.items()) if k in target and v != target[k]],
+            "ok": len(source) == len(target) and sum(source.values()) == sum(target.values())}
+%explain Equal counts and sums do not prove that the data is equal: two errors can cancel each other. For large tables compare counts and sums per partition first, and keys only where they differ.
+%time O(n log n) for sorted results
+%space O(n)
+@@ nested-json-to-parquet | Convert nested JSON to Parquet | Intermediate | de | 8 | convert | 3
+%ask Write `to_parquet(docs, path)` that turns orders with items into one row per item and writes a Parquet file with the given schema.
+%input Docs such as `{"id": 1, "cust": {"city": "Pune"}, "items": [{"sku": "S1", "qty": 2}]}`. `cust` or `city` may be missing.
+%output The file with the columns `order_id` (int64), `city` (string), `sku` (string), `qty` (int32). The function returns the number of rows.
+%limits Orders without items create no row. The schema must be the same also when there are no rows.
+%packages pyarrow
+%fn to_parquet
+%starter
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+SCHEMA = pa.schema([("order_id", pa.int64()), ("city", pa.string()), ("sku", pa.string()), ("qty", pa.int32())])
+
+def to_parquet(docs, path):
+    """One row per item. Returns the number of rows."""
+%setup
+def trial(docs):
+    n = to_parquet(docs, "orders.parquet")
+    t = pq.read_table("orders.parquet")
+    return n, t.to_pylist(), [str(f.type) for f in t.schema]
+%tests
+trial([{"id": 1, "cust": {"city": "Pune"}, "items": [{"sku": "S1", "qty": 2}, {"sku": "S2", "qty": 1}]}])
+trial([])
+%hidden
+trial([{"id": 1, "items": []}, {"id": 2, "cust": None, "items": [{"sku": "S1", "qty": 1}]}])
+%hint Build flat dicts first, then `pa.Table.from_pylist(rows, schema=SCHEMA)`.
+%hint `(doc.get("cust") or {}).get("city")` also works when `cust` is `None`.
+%solution
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+SCHEMA = pa.schema([("order_id", pa.int64()), ("city", pa.string()), ("sku", pa.string()), ("qty", pa.int32())])
+
+def to_parquet(docs, path):
+    rows = [{"order_id": doc["id"], "city": (doc.get("cust") or {}).get("city"), "sku": item["sku"], "qty": item["qty"]}
+            for doc in docs for item in doc.get("items") or []]
+    pq.write_table(pa.Table.from_pylist(rows, schema=SCHEMA), path, compression="zstd")
+    return len(rows)
+%trap
+import pyarrow as pa, pyarrow.parquet as pq
+def to_parquet(docs, path):
+    rows = [{"order_id": d["id"], "city": d.get("cust", {}).get("city"), **i} for d in docs for i in d["items"]]
+    pq.write_table(pa.Table.from_pylist(rows), path)
+    return len(rows)
+%explain A fixed schema keeps all files of a table compatible. With an inferred schema, a file with only empty cities gets the type `null`, and an empty file has no columns. For large inputs write batch by batch with `pq.ParquetWriter`.
+%time O(items)
+%space O(items)
+@@ detect-schema-changes | Detect schema changes | Intermediate | de | 19 | schema-evolution | 3
+%ask Write `schema_diff(old, new)` that compares two schemas and says whether the load may continue. Widening `int -> bigint`, `int -> double` and `float -> double` is allowed, other type changes are not. New columns are allowed, removed ones are not.
+%input Dicts `{column: type}`.
+%output `{"added": [...], "removed": [...], "changed": [(column, old, new)], "compatible": bool}` with sorted lists.
+%limits The order of columns does not matter.
+%fn schema_diff
+%starter
+WIDENING = {("int", "bigint"), ("int", "double"), ("float", "double")}
+
+def schema_diff(old, new):
+    ...
+%tests
+schema_diff({"id": "int", "amt": "float"}, {"id": "bigint", "amt": "float", "city": "string"})
+schema_diff({"id": "int", "amt": "float"}, {"id": "string"})
+%hidden
+schema_diff({"a": "int"}, {"a": "int"})
+schema_diff({"a": "bigint"}, {"a": "int"})
+%hint Use key sets for added and removed columns.
+%hint `compatible` needs: nothing removed, and each change is in `WIDENING`.
+%solution
+WIDENING = {("int", "bigint"), ("int", "double"), ("float", "double")}
+
+def schema_diff(old, new):
+    removed = sorted(old.keys() - new.keys())
+    changed = [(c, old[c], new[c]) for c in sorted(old.keys() & new.keys()) if old[c] != new[c]]
+    return {"added": sorted(new.keys() - old.keys()), "removed": removed, "changed": changed,
+            "compatible": not removed and all((a, b) in WIDENING for _, a, b in changed)}
+%trap
+WIDENING = {("int", "bigint"), ("int", "double"), ("float", "double")}
+def schema_diff(old, new):
+    changed = [(c, old[c], new[c]) for c in sorted(old.keys() & new.keys()) if old[c] != new[c]]
+    return {"added": sorted(new.keys() - old.keys()), "removed": sorted(old.keys() - new.keys()), "changed": changed, "compatible": not changed}
+%explain A renamed column appears as one removed and one added column. Run this check before the load and keep the accepted schema under version control. The tuple set makes the rules visible and easy to extend.
+%time O(columns log columns)
+%space O(columns)
+@@ invalid-records | Identify invalid records | Easy | de | 19 | validation-quality | 3
+%ask Write `invalid(rows, rules)` that returns the invalid rows with the names of the broken rules.
+%input `rows`: list of dicts. `rules`: dict `{name: function(row) -> bool}`.
+%output A list of `(row index, [rule names])`, only for invalid rows. Rule names keep the order of `rules`.
+%limits If a rule raises an exception, for example because a column is missing, the row breaks this rule.
+%fn invalid
+%starter
+def invalid(rows, rules):
+    """[(index, [broken rules]), ...]"""
+%setup
+RULES = {"age": lambda r: 0 <= r["age"] <= 120, "email": lambda r: "@" in r["email"]}
+%tests
+invalid([{"age": 30, "email": "a@b.in"}, {"age": 200, "email": "x"}], RULES)
+invalid([], RULES)
+%hidden
+invalid([{"email": "a@b.in"}, {"age": None, "email": None}], RULES)
+%hint Write a small helper that calls the rule and turns an exception into `False`.
+%hint Keep only rows with a non-empty list.
+%solution
+def holds(rule, row):
+    try:
+        return bool(rule(row))
+    except Exception:
+        return False
+
+def invalid(rows, rules):
+    out = []
+    for i, row in enumerate(rows):
+        broken = [name for name, rule in rules.items() if not holds(rule, row)]
+        if broken:
+            out.append((i, broken))
+    return out
+%trap
+def invalid(rows, rules):
+    return [(i, b) for i, r in enumerate(rows) if (b := [n for n, f in rules.items() if not f(r)])]
+%explain A validation step must survive bad data, because bad data is its reason to exist. Here a broad `except` is right: the result is recorded, not hidden.
+%time O(rows x rules)
+%space O(invalid rows)
+@@ dead-letter | Dead-letter mechanism | Advanced | component | 16 | errors-dlq | 3
+%ask Write `consume(messages, handle, attempts)`. Call `handle(message)`. On `TimeoutError` try again, up to `attempts` times in total; if it still fails, raise it, because the target is down. On any other exception put the message into the dead-letter list at once and continue.
+%input An iterable of messages, a function, and a number.
+%output `(processed, dead)`: the number of successful messages and a list of `(message, "ErrorType: text")`.
+%limits A bad message is never retried. A message that could not be delivered because of timeouts must not be in `dead`.
+%fn consume
+%starter
+def consume(messages, handle, attempts=3):
+    """Return (processed, [(message, error), ...])"""
+%setup
+def scenario(messages, timeouts=0):
+    calls, left = [], [timeouts]
+    def handle(m):
+        calls.append(m)
+        if m == "bad":
+            raise ValueError("no amount")
+        if m == "slow" and left[0] > 0:
+            left[0] -= 1
+            raise TimeoutError("target busy")
+    return consume(iter(messages), handle, 3), calls
+%tests
+scenario(["a", "bad", "b"])
+scenario(["a", "slow", "b"], timeouts=2)
+%hidden
+scenario(["slow"], timeouts=3)
+scenario([])
+%hint Put `except TimeoutError` before `except Exception`.
+%hint Leave the attempt loop with `break` after success and after a bad message.
+%solution
+def consume(messages, handle, attempts=3):
+    processed, dead = 0, []
+    for message in messages:
+        for n in range(1, attempts + 1):
+            try:
+                handle(message)
+                processed += 1
+                break
+            except TimeoutError:
+                if n == attempts:
+                    raise
+            except Exception as e:
+                dead.append((message, f"{type(e).__name__}: {e}"))
+                break
+    return processed, dead
+%trap
+def consume(messages, handle, attempts=3):
+    ok, dead = 0, []
+    for m in messages:
+        for n in range(1, attempts + 1):
+            try:
+                handle(m); ok += 1; break
+            except Exception as e:
+                if n == attempts: dead.append((m, f"{type(e).__name__}: {e}"))
+    return ok, dead
+%explain Two kinds of errors need two reactions. If an outage sent messages to the dead-letter queue, a short database restart would empty the whole topic into it. Commit the offset only after the message is processed or stored as dead.
+%time O(messages x attempts) in the worst case
+%space O(dead messages)
+@@ tests-for-etl | Write unit tests for an ETL transformation | Advanced | component | 20 | testing-etl | 3
+%ask The function `transform(rows)` should drop rows without `id`, convert `amount` to `int`, keep the last row per `id`, and raise `ValueError` if a row has no `amount` key. Write `check(transform)` that returns `True` for a right implementation and raises `AssertionError` for a wrong one.
+%input `transform`, a function. It gets a list of dicts and returns a list of `{"id", "amount"}`.
+%output `True`, or an `AssertionError`.
+%limits Your tests are run against one right and several broken implementations. They must find all broken ones.
+%fn check
+%starter
+def check(transform):
+    assert transform([{"id": "a", "amount": "1"}]) == [{"id": "a", "amount": 1}]
+    # add more cases
+    return True
+%setup
+def right(rows):
+    out = {}
+    for r in rows:
+        if "amount" not in r:
+            raise ValueError("no amount")
+        if r["id"]:
+            out[r["id"]] = {"id": r["id"], "amount": int(r["amount"])}
+    return list(out.values())
+def keeps_first(rows):
+    out = {}
+    for r in right_rows(rows):
+        out.setdefault(r["id"], r)
+    return list(out.values())
+def right_rows(rows):
+    if any("amount" not in r for r in rows):
+        raise ValueError("no amount")
+    return [{"id": r["id"], "amount": int(r["amount"])} for r in rows if r["id"]]
+def keeps_text(rows): return [{"id": r["id"], "amount": str(r["amount"])} for r in right(rows)]
+def keeps_empty_id(rows): return right([r | {"id": r["id"] or "?"} for r in rows])
+def ignores_schema(rows): return right([{"amount": 0} | r for r in rows])
+def fails_on_empty(rows): return right(rows) if rows[0] else []
+def verdict(f):
+    try:
+        return check(f)
+    except AssertionError:
+        return "found"
+%tests
+verdict(right)
+verdict(keeps_first)
+verdict(keeps_text)
+%hidden
+verdict(right_rows)
+verdict(keeps_empty_id)
+verdict(ignores_schema)
+verdict(fails_on_empty)
+%hint One test per rule, plus the empty list.
+%hint For the error case: `try: transform(...)`, then `else: raise AssertionError`. In pytest you would write `with pytest.raises(ValueError)`. For the empty list, turn an unexpected error into an `AssertionError`.
+%solution
+def check(transform):
+    cases = [
+        ("converts", [{"id": "a", "amount": "1"}], [{"id": "a", "amount": 1}]),
+        ("drops empty id", [{"id": "", "amount": "1"}, {"id": None, "amount": "1"}], []),
+        ("last row wins", [{"id": "a", "amount": "1"}, {"id": "a", "amount": "2"}], [{"id": "a", "amount": 2}]),
+        ("empty input", [], []),
+    ]
+    for name, rows, expected in cases:
+        try:
+            result = transform(rows)
+        except Exception as e:
+            raise AssertionError(f"{name}: {e!r}") from e
+        assert result == expected, f"{name}: {result}"
+    try:
+        transform([{"id": "a"}])
+    except ValueError:
+        return True
+    raise AssertionError("missing column was accepted")
+%trap
+def check(transform):
+    assert transform([{"id": "a", "amount": "1"}]) == [{"id": "a", "amount": 1}]
+    assert transform([{"id": "", "amount": "1"}]) == []
+    return True
+%explain Testing the tests with broken versions is called mutation testing. A suite that accepts a broken function gives false safety. In a project, write each case as a parametrised pytest test.
+%time O(cases)
+%space O(1)

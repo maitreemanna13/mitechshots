@@ -1,0 +1,595 @@
+@@ generator-used-twice | A generator is used twice | Easy | predict | 6 | generators | 3
+%code
+rows = (n for n in range(4))
+print(sum(rows), sum(rows))
+print(3 in (n for n in range(4)))
+%explain A generator can be read only once. The second `sum` gets nothing and returns 0, without an error. Create it again, or store the rows in a list if they fit in memory.
+@@ lazy-order | When does a generator run? | Intermediate | predict | 6 | generators | 2
+%code
+def read():
+    print("open", end=" ")
+    for n in (1, 2):
+        print("read", n, end=" ")
+        yield n
+    print("close", end=" ")
+
+g = read()
+print("created", end=" ")
+print(next(g), end=" | ")
+print(list(g))
+%explain Calling the function runs nothing. Each `next` runs to the next `yield`. The code after the last `yield` runs only when the generator is read to its end.
+@@ generator-cleanup | Generator with an open file | Advanced | explain | 6 | generators | 2
+%ask A generator opens a file with `with open(...)` and yields rows. The caller takes ten rows and stops. Is the file closed?
+%answer Yes, when the generator is closed. This happens when nothing refers to it any more, or with `gen.close()`: Python then raises `GeneratorExit` at the `yield`, and the `with` block closes the file. Use `contextlib.closing(gen)` if the moment matters.
+@@ batch-iterator | Batches from any iterable | Easy | code | 6 | iterators | 3
+%ask Write a generator `batches(items, size)` without `itertools.batched`. It yields lists with at most `size` items.
+%input Any iterable, also a generator.
+%output Lists. No empty list.
+%limits Keep only one batch in memory. A size below 1 raises `ValueError`.
+%fn batches
+%starter
+def batches(items, size):
+    """Yield lists with at most `size` items."""
+%tests
+list(batches(range(5), 2))
+list(batches(iter("abcd"), 2))
+list(batches([1], 0))
+%hidden
+list(batches([], 3))
+list(batches([None, 0, ""], 2))
+%hint Collect items in a list and yield it when it is full.
+%hint After the loop, yield the rest if there is one.
+%solution
+def batches(items, size):
+    if size < 1:
+        raise ValueError("size must be at least 1")
+    batch = []
+    for item in items:
+        batch.append(item)
+        if len(batch) == size:
+            yield batch
+            batch = []
+    if batch:
+        yield batch
+%trap
+def batches(items, size):
+    if size < 1: raise ValueError
+    items = list(items)
+    for i in range(0, len(items) + 1, size):
+        yield items[i:i + size]
+%explain Create a new list after each `yield`. With `batch.clear()` the caller would see its batch become empty.
+%time O(n)
+%space O(size)
+@@ decorator-loses-name | A decorator without wraps | Easy | bug | 6 | decorators | 2
+%code
+def audit(func):
+    def wrapper(*args, **kwargs):
+        print("start", func.__name__)
+        return func(*args, **kwargs)
+    return wrapper
+
+@audit
+def load_orders():
+    """Loads the orders."""
+
+print(load_orders.__name__, load_orders.__doc__)      # wrapper None
+%answer The wrapper replaces the function, including name and documentation. Logs, Airflow task ids and `help()` then show `wrapper`. Add `@functools.wraps(func)`.
+%solution
+import functools
+
+def audit(func):
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        return func(*args, **kwargs)
+    return wrapper
+
+@audit
+def load_orders():
+    """Loads the orders."""
+
+print(load_orders.__name__, load_orders.__doc__)
+@@ decorator-order | Two decorators | Intermediate | predict | 6 | decorators | 1
+%code
+def tag(name):
+    def decorate(func):
+        def wrapper():
+            return f"<{name}>{func()}</{name}>"
+        return wrapper
+    return decorate
+
+@tag("b")
+@tag("i")
+def text():
+    return "hi"
+print(text())
+%explain Decorators are applied from bottom to top: `text = tag("b")(tag("i")(text))`. With `@retry` above `@timed`, each attempt is timed; the other way round, the total time is measured.
+@@ context-manager-swallow | The error that disappeared | Advanced | bug | 6 | context-managers | 3
+%code
+class Connection:
+    def __enter__(self):
+        return self
+    def __exit__(self, exc_type, exc, tb):
+        self.closed = True
+        return True
+
+with Connection() as con:
+    raise ValueError("load failed")
+print("done")          # printed, although the load failed
+%answer A true return value of `__exit__` suppresses the exception. Return `False` or nothing, so that the caller sees the error.
+%solution
+class Connection:
+    def __enter__(self):
+        return self
+    def __exit__(self, exc_type, exc, tb):
+        self.closed = True
+
+try:
+    with Connection():
+        raise ValueError("load failed")
+except ValueError as e:
+    print("caller sees:", e)
+@@ typed-record | Type hints for a record | Intermediate | explain | 6 | typing-modern | 2
+%ask For records that come from JSON, when do you use `TypedDict`, a dataclass and a Pydantic model?
+%answer `TypedDict` describes a normal dict for the type checker and checks nothing at run time. A dataclass is a real class for data you create yourself. A Pydantic model checks and converts at run time, so use it where data from outside enters.
+@@ generic-first | A generic function | Intermediate | code | 6 | typing-modern | 1
+%ask Write `first(items, default=None)` with type parameters (`def first[T](...)`). It returns the first item of any iterable, or `default` if it is empty.
+%input An iterable, possibly endless.
+%output The first item or the default.
+%limits Read at most one item. A first item that is `None` or `0` must be returned.
+%fn first
+%starter
+from collections.abc import Iterable
+
+def first[T](items: Iterable[T], default: T | None = None) -> T | None:
+    ...
+%setup
+from itertools import count
+%tests
+first([3, 4])
+first([], "none")
+first(count(10))
+%hidden
+first([0, 1], 9)
+first({"a": 1})
+%hint The built-in `next` accepts a default as second argument.
+%solution
+from collections.abc import Iterable
+
+def first[T](items: Iterable[T], default: T | None = None) -> T | None:
+    return next(iter(items), default)
+%trap
+def first(items, default=None):
+    items = list(items) if not hasattr(items, "__next__") else [next(items)]
+    return items[0] if items and items[0] else default
+%explain `[T]` after the name (Python 3.12) connects input and output type: for `list[int]` the checker knows that the result is `int | None`.
+%time O(1)
+%space O(1)
+@@ slots-effect | What __slots__ changes | Advanced | explain | 6 | descriptors-slots | 1
+%ask You hold 20 million small objects. What does `@dataclass(slots=True)` change, and what would be even better?
+%answer Objects with slots have no `__dict__`, so each one needs much less memory, and new attributes cannot be added by accident. Better still for 20 million rows: store columns, not objects, for example in Polars, PyArrow or NumPy.
+@@ registry-init-subclass | Register subclasses without a metaclass | Expert | code | 6 | introspection-metaclasses | 2
+%ask Write a class `Plugin`. Each subclass is registered under the name given in the class statement: `class Csv(Plugin, kind="csv")`. `Plugin.kinds()` returns the sorted names, `Plugin.make("csv")` creates an object.
+%input See the statement.
+%output See the statement. An unknown name raises `KeyError`.
+%limits No metaclass and no decorator.
+%fn Plugin
+%starter
+class Plugin:
+    ...
+%setup
+class Csv(Plugin, kind="csv"): pass
+class Avro(Plugin, kind="avro"): pass
+%tests
+Plugin.kinds()
+type(Plugin.make("csv")).__name__
+Plugin.make("xml")
+%hidden
+isinstance(Plugin.make("avro"), Plugin)
+%hint `__init_subclass__(cls, /, kind, **kwargs)` runs for each new subclass.
+%solution
+class Plugin:
+    _registry = {}
+
+    def __init_subclass__(cls, /, kind, **kwargs):
+        super().__init_subclass__(**kwargs)
+        Plugin._registry[kind] = cls
+
+    @classmethod
+    def kinds(cls):
+        return sorted(cls._registry)
+
+    @classmethod
+    def make(cls, kind):
+        return cls._registry[kind]()
+%explain `__init_subclass__` covers most cases that needed a metaclass before. The module that contains the subclass must be imported, or the class is not registered.
+%time O(1) per class
+%space O(classes)
+@@ groupby-unsorted | groupby without sorting | Intermediate | bug | 7 | itertools | 3
+%code
+from itertools import groupby
+rows = [("A", 1), ("B", 2), ("A", 3)]
+print({k: sum(v for _, v in g) for k, g in groupby(rows, key=lambda r: r[0])})
+# {'A': 3, 'B': 2}, expected {'A': 4, 'B': 2}
+%answer `itertools.groupby` starts a new group each time the key changes, so the second group `A` replaces the first. Sort by the same key before, or use a dict.
+%solution
+from itertools import groupby
+rows = [("A", 1), ("B", 2), ("A", 3)]
+key = lambda r: r[0]
+print({k: sum(v for _, v in g) for k, g in groupby(sorted(rows, key=key), key=key)})
+@@ month-partitions | Dates between two days | Easy | code | 7 | dates-times | 3
+%ask Write `partitions(start, end)` that returns the paths `dt=YYYY-MM-DD` for all days from `start` to `end`, both included.
+%input Two ISO dates as text.
+%output A list of text. Empty if `end` is before `start`.
+%limits Leap years must work.
+%fn partitions
+%starter
+from datetime import date, timedelta
+
+def partitions(start, end):
+    """["dt=2026-12-01", ...]"""
+%tests
+partitions("2026-12-30", "2027-01-01")
+partitions("2028-02-28", "2028-03-01")
+%hidden
+partitions("2026-12-02", "2026-12-01")
+partitions("2026-12-01", "2026-12-01")
+%hint `date.fromisoformat` reads the text, and the difference of two dates has `.days`.
+%solution
+from datetime import date, timedelta
+
+def partitions(start, end):
+    first, last = date.fromisoformat(start), date.fromisoformat(end)
+    return [f"dt={first + timedelta(days=n)}" for n in range((last - first).days + 1)]
+%trap
+from datetime import date, timedelta
+def partitions(start, end):
+    a, b = date.fromisoformat(start), date.fromisoformat(end)
+    return [f"dt={a + timedelta(days=n)}" for n in range((b - a).days)]
+%explain `range` excludes its end, hence the `+ 1`. State in the name or documentation whether the end is included; this is a common source of missing days.
+%time O(days)
+%space O(days)
+@@ naive-aware | Comparing times with and without zone | Intermediate | predict | 7 | dates-times | 3
+%code
+from datetime import datetime, timezone, timedelta
+ist = timezone(timedelta(hours=5, minutes=30))
+a = datetime(2026, 12, 1, 5, 30, tzinfo=ist)
+b = datetime(2026, 12, 1, 0, 0, tzinfo=timezone.utc)
+print(a == b, a.astimezone(timezone.utc).date())
+try:
+    print(a < datetime(2026, 12, 1))
+except TypeError as e:
+    print("TypeError")
+%explain Times with a zone are compared as points in time. A time without zone cannot be ordered against them. Store UTC, and convert only for display.
+@@ business-date | Which day does the payment belong to? | Intermediate | de | 7 | dates-times | 3
+%ask Events carry UTC times. The bank closes its day at 18:00 Indian time: later payments belong to the next day. Write `business_day(ts)`.
+%input ISO text in UTC such as `2026-12-01T12:29:59+00:00`.
+%output The business day as ISO text.
+%limits India has UTC+05:30 all year. Exactly 18:00:00 belongs to the next day.
+%fn business_day
+%starter
+from datetime import datetime, timedelta, timezone
+
+def business_day(ts):
+    ...
+%tests
+business_day("2026-12-01T12:29:59+00:00")
+business_day("2026-12-01T12:30:00+00:00")
+%hidden
+business_day("2026-12-31T20:00:00+00:00")
+business_day("2026-12-31T12:30:00+00:00")
+%hint Convert to Indian time first.
+%hint Adding six hours moves 18:00 to midnight.
+%solution
+from datetime import datetime, timedelta, timezone
+
+IST = timezone(timedelta(hours=5, minutes=30))
+
+def business_day(ts):
+    local = datetime.fromisoformat(ts).astimezone(IST)
+    return (local + timedelta(hours=6)).date().isoformat()
+%trap
+def business_day(ts):
+    return ts[:10]
+%explain Shifting the clock avoids an `if` and works over month and year ends. For zones with summer time, use `zoneinfo.ZoneInfo("Europe/Berlin")` instead of a fixed offset.
+%time O(1)
+%space O(1)
+@@ median-or-mean | Mean, median and outliers | Easy | predict | 7 | numbers-stats | 1
+%code
+from statistics import mean, median, quantiles
+ms = [10, 12, 11, 13, 900]
+print(mean(ms), median(ms))
+print(quantiles(range(1, 101), n=100)[94])
+%explain One extreme value moves the mean, not the median. For response times report the median and the 95th percentile.
+@@ heap-merge-files | Merge sorted files | Advanced | de | 7 | ordering | 3
+%ask Ten servers write sorted log files. Write a generator `merge_logs(*files)` that yields all lines in order of time. Equal lines that follow each other are yielded once.
+%input Iterables of text lines that start with an ISO time, each already sorted.
+%output Lines, one at a time.
+%limits Keep one line per file in memory.
+%fn merge_logs
+%starter
+import heapq
+
+def merge_logs(*files):
+    ...
+%setup
+def endless(tag):
+    for n in range(1, 1001):
+        yield f"{n:06d} {tag}"
+    raise MemoryError("you read the whole stream")
+%tests
+list(merge_logs(["01 a", "04 d"], ["02 b", "03 c"]))
+list(merge_logs(["01 a"], ["01 a", "02 b"]))
+%hidden
+[line for line, _ in zip(merge_logs(endless("x"), endless("y")), range(3))]
+list(merge_logs())
+%hint `heapq.merge` is lazy and takes several sorted iterables.
+%hint Remember the last line to skip repeats.
+%solution
+import heapq
+
+def merge_logs(*files):
+    last = None
+    for line in heapq.merge(*files):
+        if line != last:
+            yield line
+        last = line
+%trap
+def merge_logs(*files):
+    yield from sorted({line for f in files for line in f})
+%explain This is the merge phase of an external sort: sort pieces that fit in memory, write them, merge them. Databases and Spark do the same when data does not fit.
+%time O(n log k) for k files
+%space O(k)
+@@ subprocess-safe | Calling another program | Intermediate | bug | 7 | scripts-processes | 3
+%code
+import os
+def unzip(name):
+    os.system(f"unzip {name} -d /data/in")      # name comes from the sender
+%answer A name such as `a.zip; rm -rf /data` runs a second command. `os.system` also does not raise an error if the command fails. Use `subprocess.run` with a list, `check=True` and a timeout. For ZIP files, `zipfile` needs no other program.
+%solution
+import subprocess, sys
+
+def run(name):
+    return subprocess.run([sys.executable, "-c", "import sys; print(sys.argv[1])", name],
+                          check=True, capture_output=True, text=True, timeout=60).stdout.strip()
+print(run("a.zip; rm -rf /data"))      # only text, not a command
+@@ file-checksum | Checksum of a large file | Easy | explain | 7 | hash-compress | 2
+%ask How do you compare a 30 GB file with the sender's checksum without reading it into memory, and which algorithm do you choose?
+%answer `with open(path, "rb") as f: hashlib.file_digest(f, "sha256").hexdigest()` reads in blocks (Python 3.11+). Use SHA-256. MD5 finds transfer errors but is not safe against manipulation.
+@@ encoding-guess | Strange characters in names | Easy | bug | 8 | text-encoding | 3
+%code
+with open("customers.csv") as f:        # Windows: cp1252, server: UTF-8
+    print(f.readline())                  # JosÃ© instead of José
+%answer Without `encoding`, Python before 3.15 uses the setting of the machine. Always name it: `encoding="utf-8"`, or `"utf-8-sig"` for files from Excel that start with a byte order mark.
+%solution
+from pathlib import Path
+Path("customers.csv").write_bytes("﻿name\nJosé\n".encode("utf-8"))
+print(ascii(Path("customers.csv").read_text(encoding="utf-8").split()))
+print(ascii(Path("customers.csv").read_text(encoding="utf-8-sig").split()))
+@@ csv-excel-ids | Account numbers that lose digits | Easy | explain | 8 | csv-robust | 3
+%ask A CSV has account numbers such as `000123` and `12345678901234567890`. After the load they are `123` and `1.2345678901234567e+19`. What happened, and how do you prevent it?
+%answer The reader guessed a number type. Identifiers are text: read them with `dtype={"account": "string"}` in pandas or `schema_overrides={"account": pl.String}` in Polars. Saving the file in Excel does the same damage before you receive it.
+@@ format-choice | Pick a file format | Easy | package | 8 | choose-format | 3
+%ask Choose a format and a library: (a) 2 TB of sales for analysis, (b) events in Kafka, (c) configuration edited by people, (d) exchange with a partner who uses Excel.
+%answer (a) Parquet with PyArrow or Polars: columns, compression, statistics. (b) Avro with fastavro and a Schema Registry: row by row, with schema rules. (c) TOML with `tomllib`. (d) CSV with the `csv` module or pandas: agree on delimiter, encoding and date format in writing.
+@@ jsonl-vs-json | One JSON array of 8 GB | Intermediate | optimise | 8 | json-formats | 3
+%code
+import json
+with open("events.json", encoding="utf-8") as f:
+    events = json.load(f)                  # 8 GB file, the process is killed
+for e in events:
+    handle(e)
+%answer `json.load` builds the whole structure, which needs several times the file size. Ask for JSON Lines: one object per line, read line by line, also restartable and splittable. If the array cannot be changed, use a streaming parser such as `ijson`, or DuckDB's `read_json`.
+%solution
+import json
+from pathlib import Path
+Path("events.jsonl").write_text('{"id": 1}\n{"id": 2}\n', encoding="utf-8")
+
+def events(path):
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            if line.strip():
+                yield json.loads(line)
+print(sum(e["id"] for e in events("events.jsonl")))
+@@ atomic-write | Readers see half a file | Intermediate | component | 8 | atomic-reconcile | 3
+%ask Write `write_atomic(path, text)`. Readers must see either the old or the complete new file. If writing fails, the old file stays and no temporary file is left.
+%input A `pathlib.Path` and text. Text that is not a `str` makes the write fail with `TypeError`.
+%output `None`.
+%limits The temporary file must be in the same folder.
+%fn write_atomic
+%starter
+import os, tempfile
+from pathlib import Path
+
+def write_atomic(path, text):
+    ...
+%setup
+def trial(*texts):
+    folder = Path(tempfile.mkdtemp())
+    target = folder / "out.csv"
+    results = []
+    for t in texts:
+        try:
+            write_atomic(target, t)
+            results.append("ok")
+        except TypeError:
+            results.append("failed")
+    return results, target.read_text(encoding="utf-8") if target.exists() else None, len(list(folder.iterdir()))
+%tests
+trial("v1", "v2")
+trial("v1", 5)
+%hidden
+trial(None)
+%hint Write to a temporary name, then `os.replace(temp, path)`.
+%hint Delete the temporary file in an `except` block and raise again.
+%solution
+import os, tempfile
+from pathlib import Path
+
+def write_atomic(path, text):
+    fd, temp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temp, path)
+    except BaseException:
+        os.unlink(temp)
+        raise
+%trap
+def write_atomic(path, text):
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+%explain `os.replace` swaps the name in one step, but only within one file system. On S3 each object appears complete or not at all, but a set of files does not: there you need a manifest or a table format such as Iceberg or Delta.
+%time O(size)
+%space O(1) beyond the text
+@@ parquet-why-fast | Why is Parquet fast? | Intermediate | explain | 8 | binary-columnar | 3
+%ask A query needs 3 of 80 columns for one day. Name three reasons why Parquet reads much less data than CSV.
+%answer (1) Columns are stored separately, so only three are read. (2) Minimum and maximum per row group let the reader skip row groups. (3) Similar values next to each other compress well. Partition folders such as `dt=2026-12-01` skip whole files before that.
+@@ small-files | Forty thousand small files | Intermediate | optimise | 8 | binary-columnar | 3
+%code
+for event in stream:
+    pq.write_table(pa.Table.from_pylist([event]), f"out/{event['id']}.parquet")
+%answer One file per event gives thousands of tiny files: each has a footer larger than its data, and each must be opened by the reader. Collect events and write one file per 100,000 rows or every few minutes, and aim for 100 MB to 1 GB per file. Compact old partitions regularly.
+%solution
+from itertools import batched
+import pyarrow as pa, pyarrow.parquet as pq
+from pathlib import Path
+
+Path("out").mkdir(exist_ok=True)
+stream = ({"id": n} for n in range(250))
+for number, batch in enumerate(batched(stream, 100)):
+    pq.write_table(pa.Table.from_pylist(list(batch)), f"out/part-{number:05d}.parquet")
+print(sorted(p.name for p in Path("out").glob("*.parquet")))
+@@ read-xml-safely | XML from a partner | Advanced | explain | 8 | xml-yaml-excel | 2
+%ask Which two dangers do you consider when parsing XML or YAML from outside, and how do you avoid them?
+%answer XML can contain entities that grow to gigabytes or read local files: parse it with `defusedxml`. `yaml.load` with the full loader can create any Python object: use `yaml.safe_load`. Also limit the file size before parsing.
+@@ except-order | Order of except blocks | Easy | predict | 9 | try-basics | 2
+%code
+def f(x):
+    try:
+        return 10 / x
+    except ArithmeticError:
+        return "arithmetic"
+    except ZeroDivisionError:
+        return "zero"
+    finally:
+        print("finally", end=" ")
+print(f(0))
+%explain Python takes the first block that fits, and `ZeroDivisionError` is a subclass of `ArithmeticError`. Put special classes first. `finally` runs before the value reaches the caller.
+@@ finally-return | A return inside finally | Advanced | bug | 9 | try-basics | 2
+%code
+def load():
+    ok = False
+    try:
+        raise ConnectionError("lost")
+    finally:
+        return ok           # the caller gets False and never sees the error
+%answer A `return` in `finally` discards the exception. Python 3.14 warns about it. Do only clean-up in `finally`.
+%solution
+def load():
+    try:
+        raise ConnectionError("lost")
+    finally:
+        print("clean up")
+
+try:
+    load()
+except ConnectionError as e:
+    print("caller sees:", e)
+@@ bare-except | except that hides everything | Easy | bug | 9 | try-basics | 3
+%code
+for row in rows:
+    try:
+        insert(row)
+    except:
+        pass
+%answer The bare `except` also catches typing errors in your code and Ctrl+C, and `pass` loses the row without a trace. Catch only the errors you expect, log them with the key of the row, and count them.
+%solution
+import logging, sys
+logging.basicConfig(format="%(levelname)s %(message)s", stream=sys.stdout)
+rows, rejected = [{"id": 1}, {"id": "x"}], []
+for row in rows:
+    try:
+        int(row["id"])
+    except ValueError as e:
+        logging.warning("row %s rejected: %s", row["id"], e)
+        rejected.append(row)
+print(len(rejected), "rejected")
+@@ raise-from | Keep the cause | Intermediate | predict | 9 | raise-custom | 2
+%code
+class LoadError(Exception): ...
+def load(row):
+    try:
+        return int(row["qty"])
+    except (KeyError, ValueError) as e:
+        raise LoadError(f"bad row {row}") from e
+try:
+    load({"qty": "two"})
+except LoadError as e:
+    print(e, "|", type(e.__cause__).__name__)
+%explain `raise ... from e` stores the original error in `__cause__`, and the traceback shows both. The caller handles one error type, and the details are not lost.
+@@ retry-which | What may be retried? | Intermediate | explain | 9 | retries | 3
+%ask Decide for each case: retry or stop? (a) HTTP 503, (b) HTTP 400, (c) timeout on a `POST` that creates a payment, (d) `KeyError: 'amount'`, (e) database deadlock.
+%answer (a) Retry with growing waits. (b) Stop: the request is wrong. (c) Retry only with an idempotency key, because the payment may already exist. (d) Stop: it is a bug or bad data. (e) Retry the whole transaction.
+@@ structured-logs | Logs a machine can read | Intermediate | code | 9 | logging-setup | 3
+%ask Write a `logging.Formatter` subclass `JsonFormatter`. Each record becomes one JSON line with `level`, `logger`, `message` and all fields of the dict in `extra={"ctx": {...}}`. If an exception is logged, add `error` with the class name.
+%input A `logging.LogRecord`.
+%output A JSON text without line breaks. Keys in the order above.
+%limits Values that JSON does not know (dates, `Decimal`) are written as text.
+%fn JsonFormatter
+%starter
+import json, logging
+
+class JsonFormatter(logging.Formatter):
+    def format(self, record):
+        ...
+%setup
+import io
+from datetime import date
+def log(action):
+    buffer = io.StringIO()
+    handler = logging.StreamHandler(buffer)
+    handler.setFormatter(JsonFormatter())
+    logger = logging.Logger("etl")
+    logger.addHandler(handler)
+    action(logger)
+    return buffer.getvalue()
+def failing(logger):
+    try:
+        1 / 0
+    except ZeroDivisionError:
+        logger.exception("run failed")
+%tests
+log(lambda l: l.info("loaded %d rows", 5, extra={"ctx": {"table": "orders"}}))
+log(failing)
+%hidden
+log(lambda l: l.warning("a\nb", extra={"ctx": {"day": date(2026, 12, 1)}}))
+%hint `record.getMessage()` puts the arguments into the text.
+%hint `record.exc_info[0]` is the exception class. `json.dumps(..., default=str)` handles dates.
+%solution
+import json, logging
+
+class JsonFormatter(logging.Formatter):
+    def format(self, record):
+        out = {"level": record.levelname, "logger": record.name, "message": record.getMessage(), **getattr(record, "ctx", {})}
+        if record.exc_info:
+            out["error"] = record.exc_info[0].__name__
+        return json.dumps(out, default=str, ensure_ascii=False)
+%trap
+import json, logging
+class JsonFormatter(logging.Formatter):
+    def format(self, r):
+        return json.dumps({"level": r.levelname, "logger": r.name, "message": r.msg, **getattr(r, "ctx", {})}, default=str)
+%explain One JSON object per line lets CloudWatch or Splunk filter by table or run id. In production also add the time, the run id and the traceback. Never log secrets.
+%time O(size of the record)
+%space O(size of the record)
+@@ log-fstring | f-string or % in logging? | Easy | explain | 9 | logging-setup | 1
+%ask Why do many teams write `log.debug("rows %s", rows)` and not `log.debug(f"rows {rows}")`?
+%answer With `%s`, the text is built only if the level is active, so switched-off debug lines cost almost nothing. Error trackers can also group messages by the fixed text.
+@@ debug-slow-job | A job hangs in production | Advanced | design | 9 | debugging | 3
+%ask A job that takes 10 minutes has now run for three hours without output. What do you do, in order?
+%answer (1) Do not restart at once: look at what it is doing now. `py-spy dump --pid N` shows the current line without stopping it. (2) Check what it waits for: database locks, a full connection pool, an HTTP call without a timeout. (3) Compare the input size with yesterday. (4) Stop it, and make sure a rerun is safe. (5) Afterwards: add timeouts, progress logs and an alert on the run time.
+@@ partial-load-failure | Half of the rows are loaded | Advanced | design | 9 | production-failures | 3
+%ask A job commits every 10,000 rows and fails at row 37,000. How do you make the rerun safe?
+%answer Choose one: (a) load into a staging table and publish in one transaction; (b) upsert by business key, so that repeated rows do no harm; (c) delete the rows of this run id first, then load again; (d) store the last committed position in the same transaction as the data and continue there. Never "insert the rest by hand".

@@ -1,0 +1,731 @@
+@@ two-names-one-list | Two names, one list | Easy | predict | 1 | names-objects | 2
+%code
+a = [1, 2]
+b = a
+b += [3]
+c = a
+c = c + [4]
+print(a, b, c)
+%explain `b = a` gives the same list a second name, and `+=` changes this list in place. `c + [4]` builds a new list, so `a` stays as it is.
+@@ rounding-money | Rounding half values | Intermediate | predict | 1 | numbers-casting | 3
+%code
+from decimal import Decimal, ROUND_HALF_UP
+
+print(round(2.5), round(3.5))
+print(0.1 + 0.2 == 0.3)
+print(Decimal("2.675").quantize(Decimal("0.01"), ROUND_HALF_UP), round(2.675, 2))
+%explain `round` uses banker's rounding: halves go to the even neighbour. Floats are binary, so 0.1, 0.2 and 2.675 are not stored exactly. Use `Decimal` built from text for money, and name the rounding rule.
+@@ true-is-one | Booleans are numbers | Intermediate | predict | 1 | numbers-casting | 2
+%code
+rows = [{"paid": True}, {"paid": False}, {"paid": True}]
+print(sum(r["paid"] for r in rows))
+print({1: "int", True: "bool", 1.0: "float"})
+%explain `True` equals 1, so `sum` counts. As dict keys `1`, `True` and `1.0` are equal and have the same hash: the first key stays and the last value wins.
+@@ default-or-zero | A default that swallows zero | Easy | bug | 1 | operators-identity | 3
+%code
+def batch_size(config):
+    return config.get("batch_size") or 1000
+
+batch_size({"batch_size": 0})     # 1000, but 0 means "no limit" here
+%answer `or` replaces every false value: `0`, `""`, `[]` and `None`. Test for `None` explicitly.
+%solution
+def batch_size(config):
+    size = config.get("batch_size")
+    return 1000 if size is None else size
+
+print(batch_size({"batch_size": 0}), batch_size({}))
+@@ parse-indian-amount | Clean amounts from a CSV | Easy | code | 1 | cleaning-raw | 3
+%ask Write `to_paise(text)` that converts amounts such as `"₹1,25,000.50"`, `" 300 "`, `"(45.10)"` (negative in brackets) into whole paise as `int`. Empty text gives `None`. Anything else raises `ValueError`.
+%input Text or `None`.
+%output An integer or `None`.
+%limits Do not use `float`. At most two decimals are allowed.
+%fn to_paise
+%starter
+import re
+
+def to_paise(text):
+    """'₹1,250.50' -> 125050"""
+%tests
+to_paise("₹1,25,000.50")
+to_paise("(45.10)")
+to_paise(" ")
+to_paise("12 rupees")
+%hidden
+to_paise("300")
+to_paise("0.5")
+to_paise("-7.25")
+to_paise("1.234")
+to_paise(None)
+%hint Remove `₹`, commas and spaces first. Then match the rest with a pattern.
+%hint Fill the decimals to two digits: `"5".ljust(2, "0")`.
+%solution
+import re
+
+def to_paise(text):
+    text = (text or "").replace(",", "").replace("₹", "").strip()
+    if not text:
+        return None
+    negative = text.startswith("(") and text.endswith(")")
+    m = re.fullmatch(r"(-?)(\d+)(?:\.(\d{1,2}))?", text.strip("()"))
+    if not m:
+        raise ValueError(f"not an amount: {text!r}")
+    value = int(m[2]) * 100 + int((m[3] or "").ljust(2, "0"))
+    return -value if negative or m[1] else value
+%alt
+from decimal import Decimal, InvalidOperation
+
+def to_paise(text):
+    text = (text or "").replace(",", "").replace("₹", "").strip()
+    if not text:
+        return None
+    if text.startswith("(") and text.endswith(")"):
+        text = "-" + text[1:-1]
+    try:
+        value = Decimal(text) * 100
+    except InvalidOperation:
+        raise ValueError(f"not an amount: {text!r}") from None
+    if value != value.to_integral_value():
+        raise ValueError("more than two decimals")
+    return int(value)
+%trap
+def to_paise(text):
+    if not text or not text.strip(): return None
+    t = text.replace(",", "").replace("₹", "").strip()
+    return int(float(t.strip("()")) * 100) * (-1 if t.startswith("(") else 1)
+%explain Storing whole paise avoids every rounding problem. With `float`, `int(4.35 * 100)` gives 434.
+%time O(length)
+%space O(length)
+@@ match-event-types | Route events with match | Intermediate | code | 1 | pattern-matching | 2
+%ask Write `route(event)` with `match`. Return `"refund:<id>"` for `{"type": "refund", "id": ...}`, `"payment:<id>"` for a payment with an amount above 0, `"payment-empty"` for a payment with amount 0, and `"unknown"` for everything else.
+%input Any JSON value.
+%output Text.
+%limits No `KeyError` for incomplete events. Additional fields are allowed.
+%fn route
+%starter
+def route(event):
+    match event:
+        ...
+%tests
+route({"type": "payment", "id": 7, "amount": 10, "x": 1})
+route({"type": "payment", "id": 7, "amount": 0})
+route([1, 2])
+%hidden
+route({"type": "refund", "id": 3})
+route({"type": "refund"})
+route({"type": "payment", "id": 7, "amount": -5})
+route(None)
+%hint A mapping pattern `{"type": "refund", "id": i}` matches also when there are more keys.
+%hint A guard adds a condition: `case ... if amount > 0`.
+%solution
+def route(event):
+    match event:
+        case {"type": "refund", "id": i}:
+            return f"refund:{i}"
+        case {"type": "payment", "id": i, "amount": amount} if amount > 0:
+            return f"payment:{i}"
+        case {"type": "payment", "amount": 0}:
+            return "payment-empty"
+        case _:
+            return "unknown"
+%trap
+def route(event):
+    if event["type"] == "refund": return f"refund:{event['id']}"
+    if event["type"] == "payment": return f"payment:{event['id']}" if event["amount"] > 0 else "payment-empty"
+    return "unknown"
+%explain Patterns test the shape and take out the values in one step. Missing keys simply do not match.
+%time O(1)
+%space O(1)
+@@ strip-or-removeprefix | strip removes characters, not words | Easy | bug | 1 | strings-fstrings | 2
+%code
+name = "stats_2026.csv"
+print(name.rstrip(".csv"))       # fine here
+print("sales_vcs.csv".rstrip(".csv"))    # "sales_"
+%answer `rstrip(".csv")` removes any of the characters `.`, `c`, `s`, `v` from the end. Use `removesuffix(".csv")`, or `Path(name).stem`.
+%solution
+print("sales_vcs.csv".removesuffix(".csv"))
+@@ shallow-copy-config | Shallow copy of a configuration | Intermediate | predict | 1 | copying | 3
+%code
+import copy
+base = {"retries": 3, "paths": ["raw"]}
+dev = base.copy()
+dev["retries"] = 1
+dev["paths"].append("tmp")
+prod = copy.deepcopy(base)
+prod["paths"].append("gold")
+print(base)
+%explain `copy()` creates a new outer dict, but both dicts share the inner list. `deepcopy` copies every level.
+@@ regex-greedy | A greedy pattern | Intermediate | predict | 1 | regex | 1
+%code
+import re
+line = 'user="asha" city="pune"'
+print(re.findall(r'"(.*)"', line))
+print(re.findall(r'"(.*?)"', line))
+print(re.findall(r'(\w+)="([^"]*)"', line))
+%explain `.*` takes as much as possible, up to the last quote. `.*?` takes as little as possible. `[^"]*` says exactly what is meant and is also faster.
+@@ for-else-search | The else of a loop | Intermediate | predict | 1 | conditions-loops | 1
+%code
+for name in ["a.csv", "b.csv"]:
+    if name.endswith(".parquet"):
+        print("found", name)
+        break
+else:
+    print("no parquet file")
+%explain The `else` of a loop runs when the loop was not left with `break`. It saves a flag variable in searches.
+@@ is-versus-equals | is or ==? | Easy | explain | 1 | operators-identity | 2
+%ask When do you use `is`, and why is `if status is "OK"` wrong?
+%answer `is` asks whether two names point to the same object; `==` asks whether the values are equal. Use `is` only for single objects such as `None`, `True` and sentinels. Two equal texts may be different objects, so `status is "OK"` can be false, and Python shows a `SyntaxWarning`.
+@@ list-remove-in-loop | Removing while looping | Easy | bug | 2 | lists-tuples | 3
+%code
+rows = [1, None, None, 4]
+for r in rows:
+    if r is None:
+        rows.remove(r)
+print(rows)        # [1, None, 4]
+%answer Removing shifts the remaining items to the left, so the loop skips the next one. Each `remove` also searches from the start, which makes it O(n²). Build a new list.
+%solution
+rows = [1, None, None, 4]
+rows = [r for r in rows if r is not None]
+print(rows)
+@@ nested-list-multiply | A grid of shared lists | Intermediate | predict | 2 | lists-tuples | 1
+%code
+grid = [[0] * 2] * 2
+grid[0][0] = 9
+print(grid)
+safe = [[0] * 2 for _ in range(2)]
+safe[0][0] = 9
+print(safe)
+%explain `[x] * 2` repeats the reference to the same inner list. The comprehension creates a new list per row.
+@@ membership-speed | Slow membership test | Easy | optimise | 2 | sets-hashability | 3
+%code
+def new_ids(incoming, existing):          # 100,000 ids on each side
+    return [i for i in incoming if i not in existing]
+%answer `existing` is a list, so each test reads up to 100,000 items: about 5 billion comparisons. Convert it to a set once; each test is then one step.
+%solution
+def new_ids(incoming, existing):
+    known = set(existing)
+    return [i for i in incoming if i not in known]
+
+print(new_ids([3, 1, 9], [1, 2]))
+@@ sort-mixed-none | Sorting with missing values | Intermediate | code | 2 | sorting | 2
+%ask Write `rank(rows)` that sorts by `score` from high to low. Rows without a score (`None`) come last. Ties are ordered by `name`.
+%input Dicts with `name` and `score`.
+%output A new sorted list of names.
+%limits One call of `sorted`.
+%fn rank
+%starter
+def rank(rows):
+    """Names, best score first, None last."""
+%tests
+rank([{"name": "b", "score": 5}, {"name": "a", "score": None}, {"name": "c", "score": 9}])
+rank([{"name": "b", "score": 5}, {"name": "a", "score": 5}])
+%hidden
+rank([{"name": "z", "score": 0}, {"name": "y", "score": None}, {"name": "x", "score": -1}])
+rank([{"name": "b", "score": None}, {"name": "a", "score": None}])
+%hint Python cannot compare `None` with numbers. Use a tuple as key.
+%hint `False` sorts before `True`, so `row["score"] is None` can be the first part.
+%solution
+def rank(rows):
+    ordered = sorted(rows, key=lambda r: (r["score"] is None, -(r["score"] or 0), r["name"]))
+    return [r["name"] for r in ordered]
+%trap
+def rank(rows):
+    return [r["name"] for r in sorted(rows, key=lambda r: (-(r["score"] or 0), r["name"]))]
+%explain The key tuple is compared from left to right: first "has a score", then the score, then the name. This is `ORDER BY score DESC NULLS LAST, name`.
+%time O(n log n)
+%space O(n)
+@@ dict-order-iteration | Changing a dict while reading it | Easy | bug | 2 | dicts | 2
+%code
+stock = {"S1": 0, "S2": 4, "S3": 0}
+for sku in stock:
+    if stock[sku] == 0:
+        del stock[sku]      # RuntimeError: dictionary changed size during iteration
+%answer The size of a dict must not change during a loop over it. Build a new dict, or loop over `list(stock)`.
+%solution
+stock = {"S1": 0, "S2": 4, "S3": 0}
+stock = {sku: n for sku, n in stock.items() if n}
+print(stock)
+@@ tuple-as-key | Tuples as keys | Intermediate | predict | 2 | sets-hashability | 2
+%code
+totals = {}
+totals["Pune", 2026] = 10
+totals[("Pune", 2026)] += 5
+print(totals)
+try:
+    totals[["Pune", 2026]] = 1
+except TypeError as e:
+    print(type(e).__name__)
+print(hash((1, 2)) == hash((1, 2)))
+%explain `d["Pune", 2026]` uses a tuple as key. A list is mutable and therefore not hashable: its hash could change while it is in the dict.
+@@ pivot-rows | Pivot rows without pandas | Intermediate | de | 2 | comprehensions | 2
+%ask Write `pivot(rows)` that turns `(store, month, sales)` rows into one dict per store with a key per month. Missing months get `0`.
+%input Tuples. Several rows per store and month are added up.
+%output A list of dicts, ordered by store. Months in ascending order.
+%limits Standard library only.
+%fn pivot
+%starter
+def pivot(rows):
+    """[{"store": "S1", "2026-01": 10, "2026-02": 0}, ...]"""
+%tests
+pivot([("S1", "2026-01", 10), ("S2", "2026-02", 5), ("S1", "2026-01", 1)])
+pivot([])
+%hidden
+[list(r) for r in pivot([("S1", "2026-02", 1), ("S1", "2026-01", 1)])]
+%hint First collect all months, then create every row with zeros.
+%hint `dict.fromkeys(months, 0)` creates the zeros.
+%solution
+def pivot(rows):
+    months = sorted({m for _, m, _ in rows})
+    out = {}
+    for store, month, sales in rows:
+        out.setdefault(store, {"store": store, **dict.fromkeys(months, 0)})[month] += sales
+    return [out[s] for s in sorted(out)]
+%trap
+def pivot(rows):
+    out = {}
+    for s, m, n in rows:
+        r = out.setdefault(s, {"store": s}); r[m] = r.get(m, 0) + n
+    return [out[s] for s in sorted(out)]
+%explain Two passes are needed, because the columns are known only after all rows were read. This is also why a pivot in Spark is faster when you give it the list of values.
+%time O(n + stores x months)
+%space O(stores x months)
+@@ choose-container | Which container fits? | Easy | explain | 2 | choose-structure | 2
+%ask Choose a structure: (a) columns of a table in fixed order, (b) ids already processed, (c) customer by id, (d) last 100 log lines, (e) the key for a cache with two fields.
+%answer (a) a tuple, or a list if it changes; (b) a set; (c) a dict; (d) `deque(maxlen=100)`; (e) a tuple, because it is hashable.
+@@ generator-or-list | Brackets that change the memory | Easy | optimise | 2 | comprehensions | 3
+%code
+total = sum([row["amount"] for row in read_rows("sales.csv")])
+%answer The square brackets build a complete list before `sum` starts. Without them, `sum` reads one value at a time from a generator and memory stays constant.
+%solution
+def read_rows(path):
+    yield from ({"amount": n} for n in range(4))
+
+total = sum(row["amount"] for row in read_rows("sales.csv"))
+print(total)
+@@ counter-arithmetic | Arithmetic with Counter | Easy | predict | 3 | counter | 1
+%code
+from collections import Counter
+source = Counter(["T1", "T1", "T2"])
+target = Counter(["T1", "T3"])
+print(source - target)
+print(target - source)
+print(source["T9"])
+%explain Subtraction keeps only positive counts, so it shows which records are missing on each side, including how often. A missing key counts 0 and raises no error.
+@@ defaultdict-ghost-keys | Keys that nobody wrote | Intermediate | bug | 3 | defaultdict | 2
+%code
+from collections import defaultdict
+errors = defaultdict(list)
+errors["a.csv"].append("line 3")
+if not errors["b.csv"]:
+    print("b.csv is clean")
+print(len(errors), "files with errors")      # 2, expected 1
+%answer Reading `errors["b.csv"]` creates an empty list for this key. Use `errors.get("b.csv")` or `"b.csv" in errors` for reading, and convert to a normal dict before you return it.
+%solution
+from collections import defaultdict
+errors = defaultdict(list)
+errors["a.csv"].append("line 3")
+if "b.csv" not in errors:
+    print("b.csv is clean")
+print(len(errors), "files with errors")
+@@ deque-tail | Last lines of a huge log | Easy | code | 3 | deque | 2
+%ask Write `tail(lines, n)` that returns the last `n` lines.
+%input An iterable of lines, possibly a file with 20 GB, and `n >= 0`.
+%output A list in the original order.
+%limits Never hold more than `n` lines.
+%fn tail
+%starter
+from collections import deque
+
+def tail(lines, n):
+    """Last n lines"""
+%tests
+tail(["a", "b", "c", "d"], 2)
+tail(iter(range(100000)), 3)
+%hidden
+tail(["a"], 5)
+tail(["a"], 0)
+%hint `deque` has a parameter that limits its length.
+%solution
+from collections import deque
+
+def tail(lines, n):
+    return list(deque(lines, maxlen=n))
+%trap
+def tail(lines, n):
+    return list(lines)[-n:]
+%explain With `maxlen`, adding on the right drops the oldest item on the left. The list version needs all lines in memory, and `[-0:]` returns everything.
+%time O(lines)
+%space O(n)
+@@ chainmap-settings | Settings in layers | Intermediate | predict | 3 | chainmap | 1
+%code
+from collections import ChainMap
+defaults = {"env": "dev", "batch": 1000}
+file = {"batch": 5000}
+cli = {}
+cfg = ChainMap(cli, file, defaults)
+cfg["env"] = "prod"
+print(cfg["env"], cfg["batch"], cli, defaults["env"])
+%explain A `ChainMap` searches its dicts from left to right. Writing goes only to the first one, so the defaults stay clean.
+@@ namedtuple-immutable | namedtuple in practice | Easy | predict | 3 | namedtuple | 1
+%code
+from collections import namedtuple
+Txn = namedtuple("Txn", "id amount", defaults=[0])
+t = Txn("T1")
+u = t._replace(amount=5)
+print(t, u.amount, u[0], u == ("T1", 5))
+%explain A named tuple is a tuple with names: it has positions, equality with tuples and no changes in place. `_replace` returns a new object. For new code with types and methods, prefer a frozen dataclass.
+@@ lru-ordereddict | A small LRU cache | Intermediate | component | 3 | ordereddict-user | 1
+%ask Write a class `LRU(size)` with `get(key)` (returns `None` if unknown) and `put(key, value)`. When it is full, it drops the entry that was not used for the longest time.
+%input A size of at least 1.
+%output See the methods.
+%limits `get` and `put` in O(1).
+%fn LRU
+%starter
+from collections import OrderedDict
+
+class LRU:
+    def __init__(self, size):
+        ...
+%setup
+def play(size, *steps):
+    c, out = LRU(size), []
+    for s in steps:
+        out.append(c.get(s) if isinstance(s, str) else c.put(*s))
+    return out
+%tests
+play(2, ("a", 1), ("b", 2), "a", ("c", 3), "b", "a")
+play(1, ("a", 1), ("a", 2), "a")
+%hidden
+play(2, ("a", 1), ("b", 2), ("a", 9), ("c", 3), "a", "b")
+%hint `move_to_end(key)` marks an entry as just used.
+%hint `popitem(last=False)` removes the oldest entry.
+%solution
+from collections import OrderedDict
+
+class LRU:
+    def __init__(self, size):
+        self.size, self.data = size, OrderedDict()
+    def get(self, key):
+        if key not in self.data:
+            return None
+        self.data.move_to_end(key)
+        return self.data[key]
+    def put(self, key, value):
+        self.data[key] = value
+        self.data.move_to_end(key)
+        if len(self.data) > self.size:
+            self.data.popitem(last=False)
+%trap
+class LRU:
+    def __init__(self, size): self.size, self.d = size, {}
+    def get(self, k): return self.d.get(k)
+    def put(self, k, v):
+        self.d[k] = v
+        if len(self.d) > self.size: del self.d[next(iter(self.d))]
+%explain Without `move_to_end` in `get`, the cache drops the oldest entry, not the least used one. For functions, `functools.lru_cache` is ready to use.
+%time O(1)
+%space O(size)
+@@ when-plain-dict | Counter, defaultdict or dict? | Easy | explain | 3 | when-special | 1
+%ask You count events per type, collect rows per customer and look up a rate per currency. Which of the three types fits each job?
+%answer `Counter` for counting (it adds, subtracts and has `most_common`), `defaultdict(list)` for collecting, and a plain dict for the rates: an unknown currency must raise `KeyError`, not create a default.
+@@ mutable-default-log | A default that remembers | Easy | bug | 4 | mutable-default | 3
+%code
+def add_error(message, errors=[]):
+    errors.append(message)
+    return errors
+
+print(add_error("a"))      # ['a']
+print(add_error("b"))      # ['a', 'b']
+%answer The default list is created once, when the function is defined, and is shared by all calls. Use `None` and create the list inside.
+%solution
+def add_error(message, errors=None):
+    errors = [] if errors is None else errors
+    errors.append(message)
+    return errors
+
+print(add_error("a"), add_error("b"))
+@@ late-binding-closures | Functions made in a loop | Intermediate | predict | 4 | scope-closures | 2
+%code
+checks = [lambda x: x > limit for limit in (10, 20, 30)]
+print([f(15) for f in checks])
+fixed = [lambda x, limit=limit: x > limit for limit in (10, 20, 30)]
+print([f(15) for f in fixed])
+%explain A closure looks up `limit` when it is called, and then the loop is over: all three see 30. A default argument stores the value at definition time.
+@@ args-order | Positional and keyword arguments | Intermediate | predict | 4 | args-kwargs | 2
+%code
+def load(table, /, *files, mode="append", **options):
+    return table, files, mode, options
+
+print(load("orders", "a.csv", "b.csv", mode="full", retries=3))
+print(load("orders", *["x.csv"], **{"table": "t2"}))
+%explain `*files` collects extra positional values, `**options` extra names. Because `table` is positional-only (`/`), the name `table` can also appear in `options`.
+@@ compose-steps | Build a pipeline from functions | Intermediate | code | 4 | pure-composition | 2
+%ask Write `pipeline(*steps)` that returns a function. This function sends a value through all steps from left to right.
+%input Functions with one parameter.
+%output A function. Without steps, it returns its input.
+%limits The returned function can be used many times.
+%fn pipeline
+%starter
+def pipeline(*steps):
+    """pipeline(f, g)(x) == g(f(x))"""
+%setup
+drop_empty = lambda rows: [r for r in rows if r]
+upper = lambda rows: [r.upper() for r in rows]
+%tests
+pipeline(drop_empty, upper)(["a", "", "b"])
+pipeline()(5)
+%hidden
+[p(2) for p in [pipeline(lambda x: x + 1, lambda x: x * 10)] * 2]
+pipeline(str, len)(12345)
+%hint Loop over the steps and pass the result on.
+%hint `functools.reduce` can do it in one line.
+%solution
+def pipeline(*steps):
+    def run(value):
+        for step in steps:
+            value = step(value)
+        return value
+    return run
+%alt
+from functools import reduce
+
+def pipeline(*steps):
+    return lambda value: reduce(lambda v, step: step(v), steps, value)
+%trap
+def pipeline(*steps):
+    steps = iter(steps)
+    def run(v):
+        for s in steps: v = s(v)
+        return v
+    return run
+%explain Small pure functions are easy to test alone, and the pipeline shows the order at a glance. pandas has the same idea as `df.pipe(step)`.
+%time O(steps)
+%space O(1)
+@@ partial-loader | Fix arguments with partial | Easy | predict | 4 | functools-tools | 1
+%code
+from functools import partial
+def write(rows, path, sep=","):
+    return f"{path}: {sep.join(rows)}"
+to_tsv = partial(write, sep="\t")
+to_log = partial(write, path="log.txt")
+print(repr(to_tsv(["a", "b"], "x.tsv")))
+print(to_log(["a", "b"]))
+%explain `partial` returns a function with some arguments already set. It is useful for callbacks and for `pool.map`.
+@@ cache-stale-rates | A cache that gets old | Advanced | bug | 4 | functools-tools | 3
+%code
+from functools import lru_cache
+
+@lru_cache(maxsize=None)
+def fx_rate(ccy):
+    return fetch_rate(ccy)        # a service that runs for weeks
+%answer The first rate is kept until the process ends, and `maxsize=None` never drops an entry. Make the date part of the key, or keep the time and reload after it expires, and set a limit.
+%solution
+from functools import lru_cache
+
+@lru_cache(maxsize=1000)
+def fx_rate(ccy, day):           # a new day is a new key
+    print("fetch", ccy, day)
+    return 83.2
+
+fx_rate("USD", "2026-12-01"); fx_rate("USD", "2026-12-01"); fx_rate("USD", "2026-12-02")
+@@ recursion-limit | Recursion depth | Intermediate | explain | 4 | recursion | 1
+%ask A recursive function flattens a comment tree. It fails with `RecursionError` for one customer. Why, and what do you do?
+%answer Python allows about 1,000 nested calls by default. A chain of 1,000 replies exceeds this. Use a loop with your own stack; raising the limit only moves the problem and can crash the process.
+@@ pure-transform | Split the mixed function | Intermediate | design | 4 | etl-functions | 3
+%ask One function reads a CSV from S3, cleans it, calls an API for rates and writes to a database. It is hard to test. How do you split it?
+%answer Into `extract(key) -> rows`, `clean(rows) -> rows`, `add_rates(rows, rates) -> rows` and `load(rows)`. The two in the middle are pure: they get all they need as parameters and return new rows. Read the rates once, outside. Tests then need no S3, API or database, and each step can be repeated alone.
+@@ validate-args | Parameters that cannot be confused | Easy | code | 4 | signatures | 2
+%ask Write `copy_table(source, target, *, truncate=False, limit=None)` that returns the SQL text. `truncate` and `limit` must be given by name. A `limit` below 1 raises `ValueError`.
+%input Table names and options.
+%output A list of SQL texts, as in the examples.
+%limits Calling it with three positional values must raise `TypeError`.
+%fn copy_table
+%starter
+def copy_table(source, target, truncate=False, limit=None):
+    ...
+%tests
+copy_table("a", "b")
+copy_table("a", "b", truncate=True, limit=5)
+copy_table("a", "b", True)
+%hidden
+copy_table("a", "b", limit=0)
+%hint A single `*` in the parameter list ends the positional parameters.
+%solution
+def copy_table(source, target, *, truncate=False, limit=None):
+    if limit is not None and limit < 1:
+        raise ValueError("limit must be at least 1")
+    sql = [f"TRUNCATE TABLE {target}"] if truncate else []
+    sql.append(f"INSERT INTO {target} SELECT * FROM {source}" + (f" LIMIT {limit}" if limit else ""))
+    return sql
+%trap
+def copy_table(source, target, truncate=False, limit=None):
+    if limit is not None and limit < 1: raise ValueError
+    sql = [f"TRUNCATE TABLE {target}"] if truncate else []
+    return sql + [f"INSERT INTO {target} SELECT * FROM {source}" + (f" LIMIT {limit}" if limit else "")]
+%explain `copy_table("a", "b", True)` does not say what `True` means, and a truncate by accident is expensive. Table names cannot be SQL parameters, so in real code check them against a list.
+%time O(1)
+%space O(1)
+@@ class-attribute-shared | A list on the class | Easy | bug | 5 | classes-objects | 2
+%code
+class Job:
+    errors = []
+    def fail(self, text):
+        self.errors.append(text)
+
+a, b = Job(), Job()
+a.fail("disk full")
+print(b.errors)      # ['disk full']
+%answer `errors` belongs to the class, so all jobs share one list. Create it per object in `__init__`, or use `field(default_factory=list)` in a dataclass.
+%solution
+class Job:
+    def __init__(self):
+        self.errors = []
+    def fail(self, text):
+        self.errors.append(text)
+
+a, b = Job(), Job()
+a.fail("disk full")
+print(a.errors, b.errors)
+@@ mro-super | Order of super calls | Intermediate | predict | 5 | inheritance-mro | 1
+%code
+class Base:
+    def run(self): print("base", end=" ")
+class Logged(Base):
+    def run(self): print("log", end=" "); super().run()
+class Retried(Base):
+    def run(self): print("retry", end=" "); super().run()
+class Job(Logged, Retried):
+    pass
+Job().run()
+print([c.__name__ for c in Job.__mro__])
+%explain `super()` calls the next class in the method resolution order, not simply the parent. After `Logged` comes `Retried`, and then `Base`, which runs once.
+@@ dataclass-money | A safe money type | Intermediate | code | 5 | dataclasses-dunder | 2
+%ask Write a frozen dataclass `Money(paise, ccy="INR")` with `+`. Adding different currencies raises `ValueError`. `str(Money(12550))` is `INR 125.50`. `sum` over a list must work.
+%input Whole paise, never `float`.
+%output See the statement.
+%limits Objects must be usable as dict keys.
+%fn Money
+%starter
+from dataclasses import dataclass
+
+@dataclass(frozen=True)
+class Money:
+    paise: int
+    ccy: str = "INR"
+%tests
+str(Money(12550))
+Money(100) + Money(250) == Money(350)
+Money(1) + Money(1, "USD")
+%hidden
+sum([Money(100), Money(5)]) == Money(105)
+len({Money(1), Money(1)})
+str(Money(-5))
+%hint `sum` starts with `0 + first`. This calls `__radd__` of your class.
+%hint Use `divmod(abs(paise), 100)` and add the sign yourself.
+%solution
+from dataclasses import dataclass
+
+@dataclass(frozen=True)
+class Money:
+    paise: int
+    ccy: str = "INR"
+
+    def __add__(self, other):
+        if not isinstance(other, Money):
+            return NotImplemented
+        if other.ccy != self.ccy:
+            raise ValueError(f"cannot add {self.ccy} and {other.ccy}")
+        return Money(self.paise + other.paise, self.ccy)
+
+    def __radd__(self, other):
+        return self if other == 0 else NotImplemented
+
+    def __str__(self):
+        whole, part = divmod(abs(self.paise), 100)
+        return f"{self.ccy} {'-' if self.paise < 0 else ''}{whole}.{part:02d}"
+%trap
+from dataclasses import dataclass
+@dataclass(frozen=True)
+class Money:
+    paise: int
+    ccy: str = "INR"
+    def __add__(self, o):
+        if o.ccy != self.ccy: raise ValueError
+        return Money(self.paise + o.paise, self.ccy)
+    def __radd__(self, o): return self
+    def __str__(self): return f"{self.ccy} {self.paise // 100}.{self.paise % 100:02d}"
+%explain Frozen dataclasses with equality get a hash, so they work as keys. Floor division of negative numbers rounds down: `-5 // 100` is `-1`, which would print `-1.95`.
+%time O(1)
+%space O(1)
+@@ composition-over-inheritance | Inheritance that grows too fast | Intermediate | design | 5 | composition-solid | 2
+%ask You have `S3CsvLoader`, `S3JsonLoader`, `SftpCsvLoader`, `SftpJsonLoader`, and now need Parquet and a database target. What is wrong, and what is better?
+%answer Each combination needs its own class: source x format x target. Use composition: a pipeline object receives a source, a parser and a target, each with one small interface. Then 3 + 3 + 2 classes cover 18 combinations, and each part is tested alone.
+@@ protocol-duck | Protocol or abstract class? | Intermediate | explain | 5 | polymorphism-protocol | 1
+%ask What is the difference between `typing.Protocol` and `abc.ABC`, and when do you use which?
+%answer With an ABC, a class must inherit from it, and a missing method is reported when an object is created. A Protocol only describes the methods; any class that has them fits, and the type checker tests it. Use an ABC for your own framework with shared code, and a Protocol for parameters that also accept classes you do not own.
+@@ classmethod-factory | Build an object from configuration | Easy | code | 5 | method-kinds | 2
+%ask Write a class `Target(host, port, table)` with a class method `from_url(url)` for URLs such as `pg://db.local:5432/sales`. The port is optional, default `5432`. Subclasses must get objects of their own class.
+%input Text. A wrong scheme raises `ValueError`.
+%output An object with `host`, `port` (int) and `table`.
+%limits Use `urllib.parse`.
+%fn Target
+%starter
+from urllib.parse import urlsplit
+
+class Target:
+    ...
+%setup
+class Special(Target):
+    pass
+%tests
+vars(Target.from_url("pg://db.local:6000/sales"))
+Target.from_url("pg://db.local/sales").port
+Target.from_url("mysql://x/y")
+%hidden
+type(Special.from_url("pg://h/t")).__name__
+%hint `urlsplit(url)` has `scheme`, `hostname`, `port` and `path`.
+%hint Use `cls(...)`, not `Target(...)`.
+%solution
+from urllib.parse import urlsplit
+
+class Target:
+    def __init__(self, host, port, table):
+        self.host, self.port, self.table = host, port, table
+
+    @classmethod
+    def from_url(cls, url):
+        u = urlsplit(url)
+        if u.scheme != "pg":
+            raise ValueError(f"unknown scheme {u.scheme!r}")
+        return cls(u.hostname, u.port or 5432, u.path.lstrip("/"))
+%trap
+from urllib.parse import urlsplit
+class Target:
+    def __init__(self, host, port, table): self.host, self.port, self.table = host, port, table
+    @staticmethod
+    def from_url(url):
+        u = urlsplit(url)
+        if u.scheme != "pg": raise ValueError
+        return Target(u.hostname, u.port or 5432, u.path.lstrip("/"))
+%explain A class method receives the class as `cls`, so it also works for subclasses. Such alternative constructors keep `__init__` simple.
+%time O(length)
+%space O(1)
+@@ property-password | Keep the password out of logs | Easy | bug | 5 | encapsulation | 3
+%code
+from dataclasses import dataclass
+
+@dataclass
+class Connection:
+    user: str
+    password: str
+
+print(Connection("etl", "s3cret"))      # ends up in the log file
+%answer The generated `__repr__` shows all fields. Exclude the field with `field(repr=False)`, or use a type that hides its value such as Pydantic's `SecretStr`.
+%solution
+from dataclasses import dataclass, field
+
+@dataclass
+class Connection:
+    user: str
+    password: str = field(repr=False)
+
+print(Connection("etl", "s3cret"))

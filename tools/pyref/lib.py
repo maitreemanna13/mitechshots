@@ -113,36 +113,61 @@ def sections():
     return [parse_section(p) for p in sorted(glob.glob(os.path.join(HERE, 'content', '[0-9][0-9]-*.txt')))]
 
 # ---------------------------------------------------------------- questions
-Q_TAGS = ('ask', 'input', 'output', 'limits', 'fn', 'starter', 'code', 'solution', 'alt', 'altnote', 'tests', 'hidden', 'hint',
-          'answer', 'explain', 'time', 'space', 'packages', 'trap')
+Q_TAGS = ('ask', 'input', 'output', 'limits', 'fn', 'starter', 'code', 'setup', 'solution', 'alt', 'altnote', 'tests', 'hidden', 'hint',
+          'answer', 'explain', 'time', 'space', 'packages', 'trap', 'local')
 Q_TYPES = {'code': 'Write the code', 'bug': 'Find the bug', 'optimise': 'Optimise the code', 'de': 'Data engineering problem',
            'component': 'Pipeline component', 'predict': 'Predict the output', 'explain': 'Explain the concept',
            'package': 'Choose the package', 'design': 'Design'}
+Q_ASK = {'predict': 'What does this code print?', 'bug': 'What is wrong with this code, and how do you fix it?',
+         'optimise': 'The result is right, but the code is slow or wasteful. How do you improve it?'}
+Q_CODE = ('starter', 'code', 'setup', 'solution', 'alt', 'trap', 'tests', 'hidden')
 
 def parse_questions(path):
-    """@@ slug | Title | Level | type | section number | subtopic | de relevance 1-3"""
+    """questions/*.txt. One question:
+
+    @@ slug | Title | Level | type | section number | topic id in that section | de relevance 1-3
+    %ask            statement (a default exists for predict, bug and optimise)
+    A coding question has %fn (names the learner must define) and is checked in the browser:
+    %input %output %limits   input format, expected output, constraints
+    %starter %solution       code
+    %setup                   code that runs after the learner's code and before the tests (sample data, stand-ins); shown to the learner
+    %tests / %hidden         one Python expression per line; the expected value is recorded from %solution
+    %alt %altnote            another solution, must pass the same tests
+    %trap                    a typical wrong answer, must fail at least one test
+    %packages                Pyodide packages to load      %local REASON   not runnable in the browser
+    Others have %code (run and recorded for 'predict'), %answer, and optionally %solution (fixed code, is run) and %explain.
+    """
     text = open(path, encoding='utf-8').read().replace('\r\n', '\n')
     out = []
     for t in re.split(r'^@@ ', text, flags=re.M)[1:]:
         first, _, body = t.partition('\n')
-        slug, title, level, typ, sec, sub, rel = split_cells(first)
+        cells = split_cells(first)
+        assert len(cells) == 7, (path, first)
+        slug, title, level, typ, sec, topic, rel = cells
         assert level in LEVELS and typ in Q_TYPES, first
-        q = {'slug': slug, 'title': title, 'level': level, 'type': typ, 'sec': int(sec), 'sub': sub, 'rel': int(rel), 'hints': [], 'traps': []}
+        q = {'slug': slug, 'title': title, 'level': level, 'type': typ, 'sec': int(sec), 'topic': topic, 'rel': int(rel), 'hints': [], 'traps': []}
         for tag, arg, b in blocks(body, Q_TAGS):
-            v = (arg + '\n' + b).strip('\n') if tag in ('starter', 'code', 'solution', 'alt', 'trap', 'tests', 'hidden') else (arg + ' ' + b).strip()
+            v = (arg + '\n' + b).strip('\n') if tag in Q_CODE else (arg + ' ' + b).strip()
             if tag == 'hint':
                 q['hints'].append(v)
             elif tag == 'trap':
                 q['traps'].append(v)
             else:
+                assert tag not in q, (slug, tag)
                 q[tag] = v
+        for tag in ('tests', 'hidden'):
+            q[tag] = [l.strip() for l in q.get(tag, '').split('\n') if l.strip()]
+        q['packages'] = q.get('packages', '').split()
         q['coding'] = 'fn' in q
-        assert 'ask' in q, slug
+        q.setdefault('ask', Q_ASK.get(typ))
+        assert q['ask'], slug
         if q['coding']:
-            for need in ('solution', 'tests', 'starter', 'explain', 'time', 'space'):
-                assert need in q, f'{slug}: no %{need}'
+            for need in ('input', 'output', 'limits', 'solution', 'tests', 'starter', 'explain', 'time', 'space'):
+                assert q.get(need), f'{slug}: no %{need}'
+            assert q['hints'], f'{slug}: no %hint'
         else:
-            assert 'explain' in q and ('answer' in q or typ == 'predict'), slug
+            assert q.get('answer') or (typ == 'predict' and q.get('explain')), slug
+            assert typ not in ('predict', 'bug', 'optimise') or q.get('code'), slug
         out.append(q)
     return out
 
