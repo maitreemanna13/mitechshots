@@ -1,4 +1,5 @@
-"""Card: Python for Data Engineers. Every example runs at build time; output shown is real."""
+"""Earlier version of the card Python for Data Engineers. Not used any more: the page comes from build_pyref.py, and this
+content lives on, corrected, in tools/pyref/walkthroughs.html. Every example runs at build time; output shown is real."""
 import matplotlib
 matplotlib.use('Agg')
 from adv_common import *

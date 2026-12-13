@@ -178,6 +178,9 @@ def questions():
     assert not dup, dup
     return qs
 
+def question_key(q):
+    return code_key('q', json.dumps([q.get(k) for k in ('type', 'fn', 'code', 'setup', 'solution', 'alt', 'tests', 'hidden', 'traps', 'starter')]))
+
 def load_outputs(name='outputs.json'):
     p = os.path.join(HERE, name)
     return json.load(open(p, encoding='utf-8')) if os.path.exists(p) else {}

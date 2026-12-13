@@ -16,9 +16,10 @@ CARDS = [
   'How queries really run, joins and their traps, grouping sets, aggregation, CTEs, subqueries, regex, window functions and recursive CTEs, all run on real data.',
   ['Windows', 'CTEs', 'Regex'], M1,
   'Everything from advanced SELECT to window functions and recursive CTEs, with every query run on a sample database and its real result shown.', 'S'),
- ('adv_python', 'Python for Data Engineers Reference.html', 'Python for Data Engineers',
-  'Refresher, functional programming, modules and exceptions, OOP for pipelines, NumPy, pandas and visualisation, plus a stock market analysis project.',
-  ['Python', 'pandas', 'Project'], M1,
+ # static pages built by build_pyref.py; the module name must not exist, so that build() below never overwrites the page
+ ('pyref_static', 'Python for Data Engineers Reference.html', 'Python for Data Engineers',
+  'Learn. Practice. Code. Revise. 23 sections from core Python to production pipelines, 252 questions, cheat sheets and a Python playground in the browser.',
+  ['Python', 'Playground', 'Practice'], M1,
   'The Python a data engineer uses every day, from functional patterns and robust error handling to NumPy and pandas, ending with a full stock market analysis project.', 'P'),
  ('adv_dbms', 'Database Systems Reference.html', 'Database Systems',
   'Database types with real use cases, ACID and isolation levels, how a database engine works, ER modelling, normalisation and denormalisation.',

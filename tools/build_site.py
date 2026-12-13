@@ -977,6 +977,7 @@ from build_techshots import TECHSHOT_JS, TECHSHOT_CSS
 SITE_CSS += TECHSHOT_CSS + HOME_CSS
 SITE_JS += TECHSHOT_JS
 import build_courses
+import build_pyref
 SITE_CSS += build_courses.COURSE_CSS
 SITE_JS += build_courses.COURSE_JS
 import interview_hub as _ih
@@ -1413,6 +1414,9 @@ def section_index():
     """[guide index, heading text, anchor] for every h2/h3 with an id in every guide (ids added by theme_guide)."""
     rows = []
     for gi, g in enumerate(GUIDES):
+        if g[0] == build_pyref.HUB:         # static page, no template to read
+            rows += [[gi, txt, hid] for txt, hid in build_pyref.hub_headings()]
+            continue
         _, _, tpl = load(os.path.join(ROOT, g[0]))
         body = tpl[tpl.index('<doc-page'):]
         body = re.sub(r'<div id="mt-toc".*?</div>\s*</div>', '', body, count=1, flags=re.S)
@@ -1750,6 +1754,9 @@ def write(name, text):
 
 for g in GUIDES:
     assert os.path.exists(os.path.join(ROOT, g[0])), g[0]
+    if g[0] == build_pyref.HUB:
+        GUIDE_MIN[g[0]] = build_pyref.hub_minutes()
+        continue
     theme_guide(g)
 print('themed', len(GUIDES), 'guides')
 
@@ -1837,6 +1844,10 @@ QPAGES = QPAGES + TSPAGES
 # Courses (tools/course_catalog.py, tools/courses/, tools/build_courses.py): only indexable pages are returned
 COPAGES, COURSE_INFO = build_courses.build(globals())
 QPAGES = QPAGES + COPAGES
+# Python reference (tools/pyref/, tools/build_pyref.py)
+PYPAGES, _pysearch = build_pyref.build(globals())
+QPAGES = QPAGES + PYPAGES
+QSEARCH += _pysearch
 write('index.html', build_home(q))
 write('assets/progress.js', PROGRESS_JS)
 

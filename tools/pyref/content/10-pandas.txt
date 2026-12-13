@@ -271,6 +271,44 @@ print(top[["cust", "amount", "row_number"]].to_dict("records"))
 %doc
 Comparison with SQL | https://pandas.pydata.org/docs/getting_started/comparison/comparison_with_sql.html
 Windowing operations | https://pandas.pydata.org/docs/user_guide/window.html
+@@ time-series | Time series: resample, rolling time windows and missing days | Intermediate
+%what `resample` groups rows into time buckets (hour, day, month). `rolling("3D")` looks back over a time span. `asfreq` and `reindex` add the dates that have no rows.
+%why Daily totals, trend checks and "did a day go missing?" are the most common checks on event data.
+%table
+Task | Code
+Daily total | `s.resample("D").sum()`
+Month total, labelled by month start or end | `s.resample("MS").sum()`, `s.resample("ME").sum()`
+Per customer and day | `df.groupby(["cust", pd.Grouper(key="ts", freq="D")])["amount"].sum()`
+Last 3 days, including today | `s.rolling("3D").sum()`
+Change from the previous row | `s.diff()`, `s.pct_change()`
+Dates with no rows | `pd.date_range(start, end).difference(s.index)`
+%code run
+import pandas as pd
+
+ts = pd.to_datetime(["2026-12-01 09:00", "2026-12-01 18:00", "2026-12-02 10:00", "2026-12-04 11:00"])
+s = pd.Series([100, 50, 200, 80], index=ts, name="amount")
+
+daily = s.resample("D").sum()                             # 3 December appears with 0
+print({d.strftime("%d %b"): int(v) for d, v in daily.items()})
+print(s.resample("D").mean().isna().sum(), "day without an average")
+
+print(daily.rolling("3D").sum().astype(int).tolist())     # shorter windows at the start
+print(daily.diff().tolist())
+
+have = s.index.normalize().unique()                       # dates that really have rows
+missing = pd.date_range("2026-12-01", "2026-12-04").difference(have)
+print([d.date().isoformat() for d in missing])
+%bad
+- Reading a 0 from `resample().sum()` as "no sales". The day may have no data at all: check `count()` too.
+- `resample("M")`: pandas 3 no longer accepts `M` for month end. Use `ME`, or `MS` for month start.
+- `rolling("3D")` on an unsorted index raises an error. Sort the index first.
+- Resampling UTC times for a local business day. Call `tz_convert("Asia/Kolkata")` first.
+%q
+- `resample("D")` or `groupby(s.index.date)`? || `resample` adds the empty days; `groupby` returns only days that have rows.
+- `rolling(3)` or `rolling("3D")`? || The first uses three rows, the second uses three days, however many rows they hold.
+%doc
+Time series and dates | https://pandas.pydata.org/docs/user_guide/timeseries.html
+DataFrame.resample | https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.resample.html
 @@ performance | Vectorisation, memory and chunks | Advanced
 %what Column operations run in compiled code; `apply` runs Python per row. Smaller types and chunks keep memory under control.
 %why The difference between minutes and seconds, and between finishing and being killed for using too much memory.

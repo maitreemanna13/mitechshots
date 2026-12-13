@@ -81,7 +81,7 @@ def main(only):
     for q in qs:
         if (q['sec'], q['topic']) not in topics:
             fails.append(f"{q['slug']}: no topic {q['topic']!r} in section {q['sec']}")
-        q['key'] = lib.code_key('q', json.dumps([q.get(k) for k in ('type', 'fn', 'code', 'setup', 'solution', 'alt', 'tests', 'hidden', 'traps', 'starter')]))
+        q['key'] = lib.question_key(q)
         if q['key'] in old and q['slug'] not in only:
             new[q['key']] = old[q['key']]
         else:
