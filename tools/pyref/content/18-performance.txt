@@ -1,0 +1,290 @@
+#section performance | Performance and Memory Management | reference
+#intro Measure first, fix the slowest part, keep memory constant, and know when the data has outgrown one machine.
+#env Python 3.14, NumPy 2.4, pandas 3, Polars, DuckDB. Sizes are for 64-bit CPython.
+#revise
+- Measure before you change: `cProfile` for time, `tracemalloc` for memory, `timeit` for small pieces.
+- The largest wins: a better data structure, less data read, native code instead of a Python loop.
+- `x in list` is O(n), `x in set` is O(1) on average.
+- Generators and chunks keep memory constant; `list()` and `sorted()` do not.
+- Join strings with `"".join(parts)`.
+- 1 GB: pandas works. 10 GB: Polars or DuckDB. 100 GB: DuckDB or Polars on a large machine, or Spark.
+#link python/concurrency/ | Multithreading, multiprocessing and asyncio
+#link python/pandas/ | Pandas for data engineering
+#link python/numpy-polars-arrow-duckdb/ | NumPy, Polars, PyArrow and DuckDB
+@@ object-memory | Object memory, references and garbage collection | Intermediate
+%what A variable is a reference to an object on the heap. CPython frees an object when its reference count falls to zero. A garbage collector finds groups of objects that point at each other.
+%why It explains why a list of dicts needs many times the file size, and why memory grows in long-running jobs.
+%code run
+import gc, sys, weakref
+
+a = [1, 2]
+b = a                                       # second reference, same object
+b.append(3)
+print(a, a is b)
+
+print("int", sys.getsizeof(1), "| empty str", sys.getsizeof(""), "| empty list", sys.getsizeof([]), "| empty dict", sys.getsizeof({}))
+row = {"id": 1, "name": "Asha", "amount": 10.5}
+print("a 3-field row:", sys.getsizeof(row), "bytes for the dict,", sum(map(sys.getsizeof, row.values())), "for its values")
+
+class Node: ...
+x, y = Node(), Node()
+x.other, y.other = y, x                     # a cycle: the counts never fall to zero
+seen = weakref.ref(x)
+del x, y
+gc.collect()
+print("cycle collected:", seen() is None)
+%table
+Where | What lives there
+Stack (frames) | Function calls and their local names
+Heap | All objects: numbers, lists, DataFrames
+Small-object allocator | Objects up to 512 bytes, kept in pools
+%more
+Typical leaks in data jobs:
+| Leak | Remedy
+| A module-level list or dict that only grows | Clear it per batch, or use a bounded `lru_cache(maxsize=...)`
+| `lru_cache` on a method keeps `self` alive | Cache a function, or use `cached_property`
+| A stored exception keeps its traceback and all local DataFrames | Store `str(e)`
+| A small slice that keeps a large array alive | `.copy()` the slice
+| Closures and callbacks that are never removed | Remove them, or use `weakref`
+%bad
+- `sys.getsizeof(list)` counts the list only, not the items.
+- Expecting `del df` to reduce the memory shown by the operating system at once. The memory is free for reuse, but may stay with the process.
+- Calling `gc.collect()` in a loop. It costs time and seldom helps.
+%q
+- What does `del x` delete? || The name. The object goes when nothing refers to it any more.
+%doc
+gc | https://docs.python.org/3/library/gc.html
+Memory management | https://docs.python.org/3/c-api/memory.html
+@@ complexity | Time complexity, space complexity and Big O | Easy
+%what Big O says how the work grows with the input size n. It ignores constant factors.
+%why A nested loop that is fine for 1,000 rows needs 10 billion steps for 100,000 rows.
+%code run
+def steps_nested(n):  return n * n
+def steps_hash(n):    return 2 * n
+for n in (1_000, 100_000):
+    print(f"{n:>7,} rows: nested loop {steps_nested(n):>14,} steps, hash join {steps_hash(n):>7,} steps")
+
+# before: O(n x m), the list is searched for each order
+orders = [(i, i % 500) for i in range(2_000)]
+active_list = list(range(0, 500, 2))
+slow = [o for o in orders if o[1] in active_list]
+# after: O(n + m), a set finds a value in one step
+active = set(active_list)
+fast = [o for o in orders if o[1] in active]
+print(slow == fast, len(fast))
+%table
+Big O | Name | Example | Steps for n = 1,000,000
+O(1) | Constant | `d[key]`, `key in set` | 1
+O(log n) | Logarithmic | `bisect`, B-tree index | 20
+O(n) | Linear | One loop, `sum`, `x in list` | 1,000,000
+O(n log n) | Sorting | `sorted` | 20,000,000
+O(n²) | Quadratic | Loop in a loop | 1,000,000,000,000
+%table
+Operation | list | deque | dict / set
+Add at the end | O(1) | O(1) | O(1)
+Remove at the front | O(n) | O(1) | not applicable
+Find a value | O(n) | O(n) | O(1) on average
+Get by position | O(1) | O(n) in the middle | not applicable
+%bad
+- `list.pop(0)` and `list.insert(0, x)` in a loop: O(n²) in total. Use `deque`.
+- `df = pd.concat([df, part])` in a loop: each round copies everything. Collect in a list and concatenate once.
+- Forgetting space: a set of 100 million keys needs several GB.
+%q
+- Which is faster for two sorted files, a hash join or a merge join? || Both are linear. The merge join needs almost no memory.
+%doc
+Time complexity of operations | https://wiki.python.org/moin/TimeComplexity
+@@ profiling | Profiling: timeit, cProfile and tracemalloc | Intermediate
+%what `timeit` measures a small snippet, `cProfile` shows which functions take the time, `tracemalloc` shows which lines allocate memory.
+%why Guesses about slow code are usually wrong.
+%code run
+import cProfile, io, pstats, timeit, tracemalloc
+
+def parse(line):   return line.split(",")
+def load(lines):   return [parse(l) for l in lines]
+def run():         return len(load(["1,a,10"] * 50_000))
+
+profile = cProfile.Profile()
+profile.runcall(run)
+text = io.StringIO()
+pstats.Stats(profile, stream=text).strip_dirs().sort_stats("cumulative").print_stats(5)
+calls = {l.split()[-1]: l.split()[0] for l in text.getvalue().splitlines() if "example.py" in l}
+print(calls)                                    # number of calls per function
+
+tracemalloc.start()
+rows = load(["1,a,10"] * 50_000)
+current, peak = tracemalloc.get_traced_memory()
+top = tracemalloc.take_snapshot().statistics("lineno")[0]
+tracemalloc.stop()
+print("peak over 5 MB:", peak > 5_000_000, "| largest allocation in line", top.traceback[0].lineno)
+
+t = {name: min(timeit.repeat(code, number=200, repeat=3, globals={"data": list(range(1000)), "s": set(range(1000))}))
+     for name, code in {"list": "999 in data", "set": "999 in s"}.items()}
+print("set at least 20x faster:", t["list"] / t["set"] > 20)
+%table
+Question | Tool
+Which function is slow? | `python -m cProfile -s cumtime job.py`
+Which call takes long in a running process? | `py-spy dump --pid N`, or `python -m profiling.sampling` (3.15)
+Which line allocates memory? | `tracemalloc`, `memray`
+Which of two snippets is faster? | `python -m timeit`
+How much does the whole process use? | `psutil.Process().memory_info().rss`
+%bad
+- Measuring with `time.time()`. The clock can jump; use `time.perf_counter()`.
+- Testing with 100 rows and concluding for 100 million.
+- Optimising a step that takes 2% of the run time.
+%tip Log the duration and the number of rows of each step. Most slow jobs are found without a profiler.
+%q
+- What is the difference between `tottime` and `cumtime`? || `tottime` is the time in the function itself, `cumtime` includes the functions it calls.
+%doc
+Python profilers | https://docs.python.org/3/library/profile.html
+tracemalloc | https://docs.python.org/3/library/tracemalloc.html
+@@ lazy-generators | Lazy evaluation, generators, batching and chunking | Intermediate
+%what Lazy code produces one item, or one batch, at a time. Memory depends on the batch size, not on the file size.
+%why The same job then handles 100 MB and 100 GB.
+%code run
+import tracemalloc
+from itertools import batched
+
+def rows(n):
+    for i in range(n):
+        yield {"id": i, "amount": i % 100}
+
+def peak(work):
+    tracemalloc.start()
+    result = work()
+    mb = tracemalloc.get_traced_memory()[1] / 1e6
+    tracemalloc.stop()
+    return result, mb
+
+eager, mb_list = peak(lambda: sum(r["amount"] for r in [r for r in rows(200_000)]))     # before: all rows in memory
+lazy, mb_gen = peak(lambda: sum(r["amount"] for r in rows(200_000)))                    # after: one row at a time
+print(eager == lazy, f"| list over 30 MB: {mb_list > 30} | generator below 0.1 MB: {mb_gen < 0.1}")
+
+batches = 0
+for batch in batched(rows(10_500), 5_000):          # one INSERT per batch, not per row
+    batches += 1
+print(batches, "batches, last one has", len(batch))
+%table
+Batch size | Effect
+1 | Slow: one round trip per row
+1,000 to 10,000 | Good default for database writes
+Everything | Memory grows, and one bad row rolls back all
+%bad
+- `sorted()`, `list()`, `reversed()` and `len(list(...))` read the whole generator into memory.
+- Reading a generator twice: the second time it is empty.
+%q
+- How do you sort a file larger than memory? || Sort chunks, write them, and merge them with `heapq.merge`. Or let DuckDB do it.
+%doc
+itertools | https://docs.python.org/3/library/itertools.html
+@@ faster-python | Faster Python: before and after | Intermediate
+%what A short list of changes that matter: vectorise, use the right structure, join strings, cache, and move work out of the loop.
+%why Each of them often gives a factor of 5 to 100 without new infrastructure.
+%code run
+import time
+from functools import lru_cache
+import numpy as np
+import pandas as pd
+
+def ms(f):
+    start = time.perf_counter(); r = f(); return r, (time.perf_counter() - start) * 1000
+
+# 1. vectorise
+df = pd.DataFrame({"qty": np.arange(50_000) % 7, "price": np.arange(50_000) % 100})
+before, t1 = ms(lambda: df.apply(lambda r: r["qty"] * r["price"], axis=1).sum())
+after, t2 = ms(lambda: (df["qty"] * df["price"]).sum())
+print("vectorised: same", before == after, "| over 50x faster", t1 / t2 > 50)
+
+# 2. join strings
+parts = [f"{i}," for i in range(1000)]
+text = ""
+for p in parts:
+    text += p                                  # before: may copy the whole text each time
+print("join: same", text == "".join(parts))    # after
+
+# 3. cache repeated lookups
+calls = 0
+@lru_cache(maxsize=10_000)
+def branch_name(code):
+    global calls
+    calls += 1                                 # stands in for a database or API call
+    return f"Branch {code}"
+names = [branch_name(i % 50) for i in range(10_000)]
+print("cache:", len(names), "lookups,", calls, "calls")
+%table
+Before | After
+`for` loop over a DataFrame | Column expression
+`x in some_list` in a loop | `x in some_set`
+`text += part` | `"".join(parts)`
+One query per row | One join, or `WHERE id IN (...)` per batch
+`re.search(pattern, s)` in a hot loop | `compiled.search(s)`
+Millions of small objects | `@dataclass(slots=True)`, tuples or columns
+Reading all columns | `columns=[...]` on Parquet
+%more
+Slots save memory when you keep millions of objects:
+%morecode run
+import sys
+from dataclasses import dataclass
+
+@dataclass
+class Plain:
+    id: int; amount: float
+@dataclass(slots=True)
+class Slim:
+    id: int; amount: float
+
+p, s = Plain(1, 2.0), Slim(1, 2.0)
+print("slots are smaller:", sys.getsizeof(s) < sys.getsizeof(p) + sys.getsizeof(p.__dict__), "| has __dict__:", hasattr(s, "__dict__"))
+%bad
+- Caching values that change, such as exchange rates, without an expiry.
+- Micro-tuning a loop when the query in front of it reads 50 unused columns.
+%q
+- Why is a vectorised pandas sum so much faster? || One call runs compiled code over a typed array. There is no Python object and no type check per row.
+%doc
+Enhancing performance (pandas) | https://pandas.pydata.org/docs/user_guide/enhancingperf.html
+functools | https://docs.python.org/3/library/functools.html
+@@ large-data | 1 GB, 10 GB and 100 GB: what to do | Advanced
+%what Plan by memory. A CSV often needs 2 to 5 times its size in pandas. Read less, stream, or use an engine that spills to disk.
+%why Choosing early avoids both the crashed pandas job and the needless cluster.
+%table
+Size | On a 16 GB laptop | Keep in mind
+1 GB | pandas with `usecols` and `dtype`, Polars or DuckDB | Convert CSV to Parquet once
+10 GB | DuckDB or Polars lazy; pandas only in chunks | Aggregate first, then convert the small result
+100 GB | DuckDB with a fast disk, partition by partition, or Spark | Parquet, partitions, column pruning
+1 TB and more | Spark, Athena, Snowflake, BigQuery | The network and the shuffle now cost the most
+%code run
+import duckdb
+import polars as pl
+import pyarrow as pa, pyarrow.parquet as pq
+
+n = 200_000
+pq.write_table(pa.table({"cust": [i % 1000 for i in range(n)], "amount": [i % 50 for i in range(n)], "note": ["x" * 20] * n}), "t.parquet", row_group_size=50_000)
+
+# 1. chunks: constant memory, works for any size, only for sums that can be added up
+total = 0
+for batch in pq.ParquetFile("t.parquet").iter_batches(batch_size=50_000, columns=["amount"]):
+    total += sum(batch.column("amount").to_pylist())
+print("chunks  ", total)
+
+# 2. Polars lazy, streaming engine
+print("polars  ", pl.scan_parquet("t.parquet").select(pl.col("amount").sum()).collect(engine="streaming").item())
+
+# 3. DuckDB with a memory limit: larger work goes to disk
+with duckdb.connect() as con:
+    con.execute("SET memory_limit = '1GB'")
+    con.execute("SET temp_directory = 'spill'")
+    print("duckdb  ", con.execute("SELECT sum(amount) FROM 't.parquet'").fetchone()[0])
+    print(con.execute("SELECT cust, sum(amount) AS s FROM 't.parquet' GROUP BY cust ORDER BY s DESC, cust LIMIT 2").fetchall())
+%table
+Sign that one machine is no longer right | Why
+The run time approaches the deadline on the largest sensible machine | No room for growth
+Large joins or sorts spill terabytes | Disk becomes the limit
+Data grows faster than the machine | You rewrite soon anyway
+The result must be read and written by many teams at once | You need a shared table format and engine
+%bad
+- "Big data" by feeling. Measure the size of the columns and days you really read.
+- `pd.read_csv` on 10 GB and a bigger instance each month.
+- Moving to Spark and collecting everything with `toPandas()`.
+%q
+- A 100 GB table has 80 columns and daily partitions, and you need 3 columns for one day. How big is the job? || Probably well below 1 GB. One machine is enough.
+%doc
+Scaling to large datasets (pandas) | https://pandas.pydata.org/docs/user_guide/scale.html
+DuckDB: larger than memory | https://duckdb.org/docs/stable/guides/performance/how_to_tune_workloads
