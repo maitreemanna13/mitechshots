@@ -1,6 +1,6 @@
-"""Reading aids on the study guides: syntax colours, collapsible chapters in the contents, and tools for question sets.
+"""Reading aids on the study guides: syntax colours and tools for question sets.
 
-Added to assets/guide.js and to the guide style block by build_site.py. No library and no extra request.
+Added to assets/guide.js and assets/site.css by build_site.py. No library and no extra request.
 Test: node tools/test_guide_ui.mjs
 """
 
@@ -79,7 +79,7 @@ HIGHLIGHT_JS = r'''
 '''
 
 JS = r'''
-/* MiTechShots reading aids: syntax colours, chapters in the contents, question tools (tools/guide_ui.py) */
+/* MiTechShots reading aids: syntax colours, question tools (tools/guide_ui.py) */
 (function () {
   var all = function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
 ''' + HIGHLIGHT_JS + r'''
@@ -89,8 +89,7 @@ JS = r'''
   function paint(pre) {
     var walk = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT), nodes = [], text = '', nd;
     while ((nd = walk.nextNode())) { nodes.push([text.length, nd]); text += nd.data; }
-    var rgb = (getComputedStyle(pre).color.match(/\d+/g) || [0]).map(Number);
-    if (!nodes.length || rgb[0] < 180) return;          // dark text on a light box is program output, not code
+    if (!nodes.length) return;
     var lang = pre.getAttribute('data-lang') || detect(text), at = 0;
     if (!lang) return;
     tokens(text, lang).forEach(function (k) {
@@ -106,62 +105,11 @@ JS = r'''
     if (!io && window.IntersectionObserver) io = new IntersectionObserver(function (es) {
       es.forEach(function (e) { if (e.isIntersecting) { io.unobserve(e.target); paint(e.target); } });
     }, { rootMargin: '1200px 0px' });
-    all('doc-page pre').forEach(function (p) {
+    all('.gd pre.py-code').forEach(function (p) {
       if (seen.has(p)) return;
       seen.add(p);
       if (io) io.observe(p); else paint(p);
     });
-  }
-
-  // ---- long guides: each chapter in the contents can open its own list of subsections
-  var uid = 0;
-  function chapters() {
-    var toc = document.getElementById('mt-toc');
-    if (!toc || toc.querySelector('.mt-toc-row, .mt-toc-hide')) return;
-    var links = all('a[href^="#"]', toc), subs = {}, cur = null;
-    if (links.length < 12) return;
-    all('doc-page h2[id], doc-page h3[id]').forEach(function (h) {
-      if (h.tagName === 'H2') { cur = h.id; subs[cur] = []; } else if (cur) subs[cur].push(h);
-    });
-    links.forEach(function (a) {
-      var hs = subs[decodeURIComponent(a.getAttribute('href').slice(1))] || [];
-      if (hs.length < 2) return;
-      var row = document.createElement('div'), b = document.createElement('button'), ul = document.createElement('ul');
-      row.className = 'mt-toc-row'; ul.className = 'mt-toc-sub'; ul.id = 'mt-toc-sub-' + (++uid); ul.hidden = true;
-      b.type = 'button'; b.className = 'mt-toc-more';
-      b.setAttribute('aria-label', 'Subsections of ' + a.textContent.trim());
-      b.setAttribute('aria-controls', ul.id);
-      hs.forEach(function (h) {
-        var li = document.createElement('li'), s = document.createElement('a');
-        s.href = '#' + h.id; s.textContent = h.textContent.trim(); li.appendChild(s); ul.appendChild(li);
-      });
-      function open(on) { ul.hidden = !on; b.setAttribute('aria-expanded', on ? 'true' : 'false'); }
-      open(false);
-      var mine = false;                                 // what the reader chose, restored when the filter is cleared
-      b.addEventListener('click', function () { open(ul.hidden); mine = !ul.hidden; });
-      a.parentNode.insertBefore(row, a);
-      row.appendChild(a); row.appendChild(b); row.appendChild(ul);
-      a.mtRow = row;
-      a.mtFilter = function (q, hit) {                  // called by the contents filter
-        var any = false;
-        all('li', ul).forEach(function (li) {
-          var ok = !q || li.textContent.toLowerCase().indexOf(q) !== -1;
-          if (q && ok) any = true;
-          li.style.display = ok || hit ? '' : 'none';
-        });
-        open(q ? any : mine);
-        return hit || any;
-      };
-    });
-    var title = toc.firstElementChild, t = document.createElement('button');
-    t.type = 'button'; t.className = 'mt-toc-hide'; t.textContent = 'Hide'; t.setAttribute('aria-expanded', 'true');
-    t.setAttribute('aria-label', 'Hide the contents');
-    t.addEventListener('click', function () {
-      var off = toc.classList.toggle('mt-toc-closed');
-      t.textContent = off ? 'Show' : 'Hide';
-      t.setAttribute('aria-label', (off ? 'Show' : 'Hide') + ' the contents'); t.setAttribute('aria-expanded', off ? 'false' : 'true');
-    });
-    title.appendChild(t);
   }
 
   // ---- question sets: show one level, and open or close all answers
@@ -221,72 +169,31 @@ JS = r'''
     }
   }
   function questionSets() {
-    if (document.querySelector('doc-page .mt-qbar')) return;
+    if (document.querySelector('.gd .mt-qbar')) return;
     var groups = [], cur = null;
-    all('doc-page h2[id], doc-page details').forEach(function (x) {
+    all('.gd h2[id], .gd details').forEach(function (x) {
       if (x.tagName === 'H2') { cur = { h: x, ds: [] }; groups.push(cur); } else if (cur) cur.ds.push(x);
     });
     groups.forEach(function (g) { if (g.ds.length > 2) tools(g.h, g.ds); });
   }
 
-  // ---- code and tables that scroll sideways can be reached with the Tab key and scrolled with the arrow keys
-  var ro = null, watched = window.WeakSet ? new WeakSet() : null;
-  function scrollers() {
-    if (!window.ResizeObserver || !watched) return;
-    // the observer reports after layout, also when a closed answer opens or the window changes its width
-    if (!ro) ro = new ResizeObserver(function (es) {
-      es.map(function (e) { return [e.target, e.target.scrollWidth > e.target.clientWidth + 1 && e.target.clientWidth > 0]; }).forEach(function (x) {
-        if (x[1] && getComputedStyle(x[0]).overflowX !== 'visible') x[0].setAttribute('tabindex', '0'); else x[0].removeAttribute('tabindex');
-      });
-    });
-    all('doc-page pre, doc-page table, doc-page .mt-scroll-x').forEach(function (x) {
-      if (watched.has(x)) return;
-      watched.add(x); ro.observe(x);
-    });
-  }
-
-  function run() { colour(); questionSets(); chapters(); scrollers(); }
-  var tries = 0;
-  function ready() {                                    // the page runtime renders the guide late and may render it again
-    if (!document.getElementById('mt-toc') && tries++ < 60) return setTimeout(ready, 100);
-    [50, 1300, 3100].forEach(function (t) { setTimeout(run, t); });
-  }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready); else ready();
+  colour(); questionSets();
 })();
 '''
 
 CSS = '''
-    ::highlight(mt-com) { color: #b9a78f; }
-    ::highlight(mt-str) { color: #bfd69a; }
-    ::highlight(mt-kw) { color: #f2a88a; }
-    ::highlight(mt-num) { color: #f3cf85; }
-    ::highlight(mt-fn) { color: #a9cbef; }
-    ::highlight(mt-key) { color: #d8bdf2; }
-    .mt-toc-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0 2px; min-width: 0; }
-    .mt-toc-row > a { flex: 1 1 0; min-width: 0; }
-    .mt-toc-more { flex: 0 0 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: #a9471f; cursor: pointer; }
-    .mt-toc-more::before { content: ""; display: inline-block; width: 7px; height: 7px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg); transition: transform .15s; }
-    .mt-toc-more[aria-expanded="true"]::before { transform: rotate(45deg) translate(-2px, -2px); }
-    .mt-toc-more:hover { background: #efe3d2; }
-    .mt-toc-sub { flex: 0 0 100%; box-sizing: border-box; list-style: none; margin: 2px 0 8px; padding: 0 0 0 14px; border-left: 2px solid #e3d3bd; }
-    .mt-toc-sub[hidden] { display: none; }
-    doc-page .mt-toc-sub li { font-size: 13.5px !important; line-height: 1.4 !important; margin: 0; }
-    .mt-toc-sub a { display: block; padding: 4px 6px; text-decoration: none; }
-    .mt-toc-hide { float: right; margin: -4px 0 0 12px; padding: 4px 12px; font: 700 12px 'DM Sans', sans-serif; color: #a9471f; background: #fff; border: 1.5px solid #e3d3bd; border-radius: 999px; cursor: pointer; }
-    @media screen and (min-width: 1240px) { .mt-toc-hide { display: none; } }
-    @media screen and (max-width: 1239px) {
-      #mt-toc.mt-toc-closed > *:not(:first-child) { display: none !important; }
-      .mt-toc-more { flex-basis: 36px; height: 32px; }
-    }
-    .mt-qbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 18px 0 14px; }
-    .mt-qbar button { font: 600 14px 'DM Sans', sans-serif; padding: 7px 14px; min-height: 36px; color: #2f2619; background: #fff; border: 1.5px solid #e3d3bd; border-radius: 999px; cursor: pointer; }
-    .mt-qbar button:hover { border-color: #a9471f; }
-    .mt-qbar button span { color: #66594a; font-weight: 500; }
-    .mt-qbar button[aria-pressed="true"] { color: #fff; background: #a9471f; border-color: #a9471f; }
-    .mt-qbar button[aria-pressed="true"] span { color: #fff; }
-    .mt-qbar .mt-qall { color: #a9471f; }
-    .mt-qstat { font-size: 14px; color: #66594a; }
-    .mt-qbar button:focus-visible, .mt-toc-more:focus-visible, .mt-toc-hide:focus-visible { outline: 3px solid rgba(169,71,31,.45); outline-offset: 2px; }
-    doc-page pre:focus-visible, doc-page table:focus-visible, .mt-scroll-x:focus-visible { outline: 3px solid #a9471f; outline-offset: 2px; }
-    @media print { .mt-qbar, .mt-toc-more, .mt-toc-hide { display: none; } }
+::highlight(mt-com) { color: #ab9a84; }
+::highlight(mt-str) { color: #efa07f; }
+::highlight(mt-kw) { color: #f2c14e; }
+::highlight(mt-num) { color: #d5dba8; }
+::highlight(mt-fn) { color: #cfbbe8; }
+::highlight(mt-key) { color: #cfbbe8; }
+.mt-qbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 18px 0 14px; }
+.mt-qbar button { font: 600 14px var(--sans); padding: 7px 14px; min-height: 36px; color: var(--ink); background: var(--paper); border: 1.5px solid var(--line); border-radius: 999px; cursor: pointer; }
+.mt-qbar button:hover { border-color: var(--rust); }
+.mt-qbar button span { color: var(--muted); font-weight: 500; }
+.mt-qbar button[aria-pressed="true"], .mt-qbar button[aria-pressed="true"] span { color: var(--on-accent); background: var(--rust); border-color: var(--rust); }
+.mt-qbar .mt-qall { color: var(--rust); }
+.mt-qstat { font-size: 14px; color: var(--muted); }
+@media print { .mt-qbar { display: none; } }
 '''

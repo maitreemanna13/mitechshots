@@ -1,14 +1,18 @@
-"""Helpers for appending sections to the bundled reference pages."""
-import re, json, html
+"""Helpers for editing the study guide sources in tools/guides/."""
+import html, os, re
+
+GUIDE_SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'guides')
 
 def load(path):
-    s = open(path, encoding='utf-8').read()
-    m = re.search(r'(<script type="__bundler/template">)(.*?)(</script>)', s, re.S)
-    return s, m, json.loads(m.group(2))
+    """(file, None, article source) of a study guide. The source is tools/guides/<name>; the page itself is generated."""
+    src = os.path.join(GUIDE_SRC, os.path.basename(path))
+    with open(src, encoding='utf-8') as fh:
+        return src, None, fh.read()
 
 def save(path, s, m, tpl):
-    enc = json.dumps(tpl, ensure_ascii=False).replace('</', '<\\u002F')
-    open(path, 'w', encoding='utf-8', newline='').write(s[:m.start(2)] + '\n' + enc + '\n  ' + s[m.end(2):])
+    """Writes the article source back. Run tools/build_site.py afterwards to rebuild the page."""
+    with open(os.path.join(GUIDE_SRC, os.path.basename(path)), 'w', encoding='utf-8', newline='\n') as fh:
+        fh.write(tpl)
 
 def code(x):
     return f'<code style="background: #f7e1e8; padding: 2px 7px; border-radius: 6px;">{x}</code>'

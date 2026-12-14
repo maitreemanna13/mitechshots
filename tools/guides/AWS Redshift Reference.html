@@ -1,0 +1,139 @@
+<doc-page margin="0.9in">
+  <a href="cloud.html" style="display: inline-block; text-decoration: none; background: #e7dcf0; color: #5e4580; font-weight: 700; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; padding: 6px 16px; border-radius: 999px; margin-bottom: 24px;">← Cloud Platforms</a>
+
+  <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #a9471e; margin-bottom: 8px;"><nav aria-label="Breadcrumb"><a href="index.html" style="color: inherit; text-decoration: none;">Home</a><span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span><a href="cloud.html" style="color: inherit; text-decoration: none;">Cloud Platforms</a><span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span><span aria-current="page" style="color: #66594a;">Amazon Redshift</span></nav></div>
+  <h1 style="font-size: 46px; color: #2f2619; margin: 0 0 14px; line-height: 1.1;">Amazon Redshift for Data Engineers</h1>
+  <p style="font-size: 18px; line-height: 1.65; color: #66594a; margin: 0 0 40px; max-width: 640px;">Architecture, distribution and sort keys, COPY/UNLOAD, MERGE and SCD2, Spectrum, zero-ETL and streaming ingestion, performance, security and the Data API.</p>
+
+  <div id="mt-toc" style="background: #efe3d2; border-radius: 20px; padding: 24px 28px; margin-bottom: 48px;">
+    <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #a9471e; margin-bottom: 12px;">Contents</div>
+    <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 24px; font-size: 15px;">
+      <a href="#what" style="text-decoration: none;">1. Redshift Architecture</a>
+      <a href="#design" style="text-decoration: none;">2. Table Design: Distribution &amp; Sort Keys</a>
+      <a href="#loading" style="text-decoration: none;">3. Loading &amp; Unloading Data</a>
+      <a href="#merge" style="text-decoration: none;">4. Upserts &amp; SCD Type 2 with MERGE</a>
+      <a href="#spectrum" style="text-decoration: none;">5. Spectrum, Zero-ETL &amp; Streaming Ingestion</a>
+      <a href="#performance" style="text-decoration: none;">6. Performance &amp; Maintenance</a>
+      <a href="#security" style="text-decoration: none;">7. Security &amp; Access from Python</a>
+      <a href="#faq" style="text-decoration: none;">8. Common Interview Questions</a>
+    </div>
+  </div>
+
+  <h2 id="what" style="font-size: 28px; color: #8a3716; margin: 0 0 16px;">1. Redshift Architecture</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Amazon Redshift is a massively parallel (MPP), columnar data warehouse. A <strong>leader node</strong> parses and plans queries; <strong>compute nodes</strong>, each split into <strong>slices</strong>, store data and execute in parallel. RA3 nodes separate compute from <strong>Redshift Managed Storage</strong> on S3, and <strong>Redshift Serverless</strong> removes cluster management entirely (billed in RPU-hours, scales automatically).</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Option</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Use</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">RA3 provisioned cluster</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Steady, predictable workloads; reserved instances for savings</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Redshift Serverless</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Variable or unpredictable workloads, dev/test, teams that want no capacity planning</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Concurrency scaling</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Adds transient capacity automatically during bursts of concurrent queries</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="design" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">2. Table Design: Distribution &amp; Sort Keys</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">CREATE TABLE gold.fact_transactions (
+  txn_id        VARCHAR(40)    NOT NULL,
+  account_key   BIGINT         NOT NULL ENCODE az64,
+  merchant_key  INT            ENCODE az64,
+  txn_date      DATE           NOT NULL ENCODE az64,
+  channel       VARCHAR(16)    ENCODE zstd,
+  amount        DECIMAL(18,2)  ENCODE az64
+)
+DISTSTYLE KEY
+DISTKEY (account_key)               -- co-locate with dim_account for joins
+COMPOUND SORTKEY (txn_date, account_key);   -- date range filters skip blocks
+
+CREATE TABLE gold.dim_channel (channel_key SMALLINT, channel VARCHAR(16))
+DISTSTYLE ALL;                      -- small dimension copied to every node</pre>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Distribution</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">When</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Watch out for</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">AUTO</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Default; Redshift chooses and adapts</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Good starting point for most tables</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">KEY</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Large fact tables joined on a high-cardinality column</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Skew if the key has hot values; check <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">skew_rows</code> in SVV_TABLE_INFO</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">ALL</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Small, slowly changing dimensions</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Storage and load cost multiply by node count</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">EVEN</code></sc-raw-td><sc-raw-td style="padding: 9px 14px;">No obvious join key, staging tables</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Joins need data redistribution</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li><strong>Sort keys</strong> let Redshift skip blocks using zone maps (min/max per 1 MB block). Lead with the column most often used in range filters, usually a date. <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">SORTKEY AUTO</code> lets Redshift decide.</li><li><strong>Compression encodings</strong>: AZ64 for numbers and dates, ZSTD for strings, or <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">ENCODE AUTO</code>.</li></ul>
+
+  <h2 id="loading" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">3. Loading &amp; Unloading Data</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">-- fastest bulk path: parallel COPY from S3
+COPY gold.fact_transactions
+FROM &#x27;s3://acme-lake-prod/gold/fact_transactions/dt=2026-10-26/&#x27;
+IAM_ROLE &#x27;arn:aws:iam::111122223333:role/redshift-s3-read&#x27;
+FORMAT AS PARQUET;
+
+-- CSV with options and a manifest listing exact files
+COPY staging.customers
+FROM &#x27;s3://acme-lake-prod/exports/customers/manifest.json&#x27;
+IAM_ROLE default
+CSV IGNOREHEADER 1 GZIP DATEFORMAT &#x27;auto&#x27; TIMEFORMAT &#x27;auto&#x27;
+MANIFEST
+MAXERROR 0;
+
+-- export query results back to the lake
+UNLOAD (&#x27;SELECT * FROM gold.daily_sales WHERE sale_date = &#x27;&#x27;2026-10-26&#x27;&#x27;&#x27;)
+TO &#x27;s3://acme-exports/daily_sales/2026-10-26/&#x27;
+IAM_ROLE default
+FORMAT AS PARQUET
+PARTITION BY (region);</pre>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li>Load many files of similar size (a multiple of the slice count) so every slice works in parallel. A single huge file loads on one slice.</li><li>Check failures in <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">SYS_LOAD_ERROR_DETAIL</code> (or STL_LOAD_ERRORS on provisioned clusters).</li><li><strong>Auto-copy</strong> (<code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">COPY … JOB CREATE</code>) continuously loads new files that land under an S3 prefix.</li><li>Avoid single-row INSERTs for bulk data: each is a separate small transaction and very slow.</li></ul>
+
+  <h2 id="merge" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">4. Upserts &amp; SCD Type 2 with MERGE</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">-- upsert from a staging table loaded by COPY
+MERGE INTO gold.dim_customer
+USING staging.customers s
+ON gold.dim_customer.customer_id = s.customer_id
+WHEN MATCHED THEN UPDATE SET name = s.name, city = s.city, updated_at = s.updated_at
+WHEN NOT MATCHED THEN INSERT (customer_id, name, city, updated_at)
+                      VALUES (s.customer_id, s.name, s.city, s.updated_at);</pre>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">-- SCD Type 2 in one transaction: close changed rows, then insert new versions
+BEGIN;
+
+UPDATE gold.dim_customer_scd2 d
+SET is_current = FALSE, effective_to = CURRENT_DATE - 1
+FROM staging.customers s
+WHERE d.customer_id = s.customer_id
+  AND d.is_current
+  AND (d.city &lt;&gt; s.city OR d.segment &lt;&gt; s.segment);
+
+INSERT INTO gold.dim_customer_scd2 (customer_id, city, segment, effective_from, effective_to, is_current)
+SELECT s.customer_id, s.city, s.segment, CURRENT_DATE, DATE &#x27;9999-12-31&#x27;, TRUE
+FROM staging.customers s
+LEFT JOIN gold.dim_customer_scd2 d
+  ON d.customer_id = s.customer_id AND d.is_current
+WHERE d.customer_id IS NULL;            -- new customers and the ones just closed
+
+COMMIT;</pre>
+
+  <h2 id="spectrum" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">5. Spectrum, Zero-ETL &amp; Streaming Ingestion</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">-- query S3 data registered in the Glue Catalog without loading it
+CREATE EXTERNAL SCHEMA lake
+FROM DATA CATALOG DATABASE &#x27;silver&#x27;
+IAM_ROLE &#x27;arn:aws:iam::111122223333:role/redshift-spectrum&#x27;
+CREATE EXTERNAL DATABASE IF NOT EXISTS;
+
+SELECT c.segment, SUM(t.amount)
+FROM lake.transactions t                 -- in S3
+JOIN gold.dim_customer c ON c.customer_id = t.account_id   -- in Redshift
+WHERE t.dt = &#x27;2026-10-26&#x27;
+GROUP BY 1;</pre>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">-- streaming ingestion: a materialized view over a Kinesis stream
+CREATE EXTERNAL SCHEMA kds FROM KINESIS
+IAM_ROLE &#x27;arn:aws:iam::111122223333:role/redshift-streaming&#x27;;
+
+CREATE MATERIALIZED VIEW rt.txn_events AUTO REFRESH YES AS
+SELECT approximate_arrival_timestamp,
+       JSON_PARSE(kinesis_data) AS payload
+FROM kds.&quot;txn-events&quot;
+WHERE CAN_JSON_PARSE(kinesis_data);</pre>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li><strong>Zero-ETL integrations</strong> replicate Aurora, RDS, DynamoDB and some SaaS sources into Redshift continuously, without building pipelines.</li><li><strong>SUPER</strong> columns store semi-structured JSON; query with PartiQL dot and bracket notation (<code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">payload.customer.id</code>).</li><li><strong>Data sharing</strong> gives other clusters, workgroups or accounts live, read-only access without copying.</li></ul>
+
+  <h2 id="performance" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">6. Performance &amp; Maintenance</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Tool</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Use</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Automatic WLM and query priorities</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Let Redshift manage memory and concurrency; prioritise BI over batch</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Short query acceleration</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Fast-tracks short queries past long ones</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Materialized views (auto refresh)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Precompute heavy joins and aggregates for dashboards</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Result cache</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Identical repeated queries return instantly</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">EXPLAIN</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Look for DS_BCAST_INNER / DS_DIST_BOTH (data redistribution) on big tables</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">VACUUM / ANALYZE</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Mostly automatic now; run manually after very large deletes or loads</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">System views</sc-raw-td><sc-raw-td style="padding: 9px 14px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">SYS_QUERY_HISTORY</code>, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">SVV_TABLE_INFO</code> (skew, unsorted %, stats off), <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">SYS_LOAD_HISTORY</code></sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="security" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">7. Security &amp; Access from Python</h2>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li>Encryption at rest with KMS; TLS in transit; deploy in private subnets.</li><li>IAM roles for COPY/UNLOAD/Spectrum (no keys in SQL); federated users via IAM Identity Center.</li><li>Fine-grained control: column-level GRANTs, row-level security policies, dynamic data masking, and Lake Formation for Spectrum tables.</li><li>Audit logging to CloudWatch or S3 (connections, user activity).</li></ul>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;"># Redshift Data API: no drivers, no persistent connections (good for Lambda / Step Functions)
+import time, boto3
+
+rsd = boto3.client(&quot;redshift-data&quot;)
+resp = rsd.execute_statement(
+    WorkgroupName=&quot;analytics&quot;,  # Serverless; use ClusterIdentifier for provisioned
+    Database=&quot;dev&quot;,
+    Sql=&quot;SELECT channel, SUM(amount) FROM gold.fact_transactions WHERE txn_date = :d GROUP BY 1&quot;,
+    Parameters=[{&quot;name&quot;: &quot;d&quot;, &quot;value&quot;: &quot;2026-10-26&quot;}],
+)
+while rsd.describe_statement(Id=resp[&quot;Id&quot;])[&quot;Status&quot;] not in (&quot;FINISHED&quot;, &quot;FAILED&quot;, &quot;ABORTED&quot;):
+    time.sleep(1)
+rows = rsd.get_statement_result(Id=resp[&quot;Id&quot;])[&quot;Records&quot;]</pre>
+
+  <h2 id="faq" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">8. Common Interview Questions</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Question</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Short answer</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Explain Redshift's architecture.</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">MPP and columnar: a leader node plans, compute nodes and slices execute in parallel; RA3 separates compute from managed storage; Serverless scales automatically</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">How do you choose a distribution key?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A high-cardinality, evenly distributed column used in large joins; ALL for small dimensions; EVEN or AUTO otherwise; check skew</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">What do sort keys do?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Order data on disk so zone maps let range filters skip blocks; lead with the main filter column, usually date</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Fastest way to load?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">COPY from S3 with many compressed, similarly sized files (or Parquet) using an IAM role; never row-by-row INSERTs</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">How do you do upserts / SCD2?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">COPY into staging, then MERGE (or UPDATE + INSERT in one transaction) into the target</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">What is Spectrum?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Querying S3 tables in the Glue Catalog from Redshift without loading, and joining them with local tables</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Redshift vs Athena vs Snowflake?</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Redshift: AWS warehouse for steady, concurrent BI. Athena: serverless pay-per-query SQL on S3. Snowflake: multi-cloud warehouse with separate virtual warehouses</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+</doc-page>

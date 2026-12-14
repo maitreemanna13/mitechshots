@@ -3,14 +3,15 @@
 Every build rewrites every page (asset version strings, navigation, analytics), so git commit dates say nothing about
 when a page's *content* changed. Here a page's date is the day its main content last changed:
 
-  - the main content is the crawler copy of a guide (<article id="mt-static">) or the page's <main> element, with
-    scripts, asset versions and whitespace removed;
+  - the main content is the words of the article of a guide (<article class="gd">) or of the page's <main> element. Tags,
+    scripts, menus and the toolbar are left out, so a change of the design or of a menu does not change a date;
   - its hash is kept in tools/content_dates.json; when the hash changes, the date becomes the build date (India time);
   - a page seen for the first time is dated from git history: the newest commit whose normalised content differs
     from the current one tells us when the content last changed (or the file's first commit, if it never did).
 """
 import datetime
 import hashlib
+import html
 import json
 import os
 import re
@@ -20,13 +21,17 @@ DB_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'content_date
 MAX_HISTORY = 40
 
 
-def normalise(s):
-    m = re.search(r'<article id="mt-static".*?</article>', s, re.S) or re.search(r'<main\b.*?</main>', s, re.S)
+def words(s):
+    """The words of a page's own content, without menus and tools."""
+    m = re.search(r'<article (?:class="gd|id="mt-static").*?</article>', s, re.S) or re.search(r'<main\b.*?</main>', s, re.S)
     body = m.group(0) if m else s
-    body = re.sub(r'<(script|style|template)\b[^>]*>.*?</\1>', ' ', body, flags=re.S)
-    body = re.sub(r'\?v=[0-9a-f]+', '', body)
-    body = re.sub(r'\s+', ' ', body)
-    return hashlib.sha1(body.encode('utf-8')).hexdigest()[:16]
+    body = re.sub(r'<(script|style|template|nav|aside)\b[^>]*>.*?</\1>', ' ', body, flags=re.S)
+    body = re.sub(r'<div class="py-tools">.*?</button>\s*</div>|<details class="py-otp">.*?</details>|<div id="mt-meta"[^>]*>.*?</div>', ' ', body, flags=re.S)
+    return re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', ' ', body))).strip()
+
+
+def normalise(s):
+    return hashlib.sha1(words(s).encode('utf-8')).hexdigest()[:16]
 
 
 def today_ist():

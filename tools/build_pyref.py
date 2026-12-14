@@ -253,7 +253,7 @@ def hub_headings():
         rows.append((txt, hid))
     return rows
 
-HUB_HEADS = [('All Python topics', 'topics'), ('Study plan', 'plan'), ('Worked walkthroughs', 'walkthroughs')]
+HUB_HEADS = [('Study plan', 'plan'), ('Worked walkthroughs', 'walkthroughs')]
 
 def words(x):
     return len(re.sub(r'<[^>]+>', ' ', re.sub(r'<(script|style)\b.*?</\1>', ' ', x, flags=re.S)).split())
@@ -279,16 +279,6 @@ def sidebar(slug='', practice=False, counts=None):
     return (f'<nav class="py-side" id="py-side" aria-label="Topics"><button type="button" class="py-sideclose" aria-label="Close the topic list">×</button>'
             f'{group("Python core", "reference")}{group("Data engineering", "packages")}</nav>')
 
-TOOLBAR = '''<div class="py-tools">
-      <button type="button" class="py-tool py-sidebtn" aria-controls="py-side" aria-expanded="true" hidden>☰ Topics</button>
-      <div class="py-search"><label class="py-vh" for="py-find">Search the Python reference</label>
-        <input id="py-find" type="search" placeholder="Search topics, questions and cheat sheets ( / )" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="py-found" aria-autocomplete="list" disabled>
-        <ul id="py-found" role="listbox" aria-label="Search results" hidden></ul></div>
-      <button type="button" class="py-tool py-theme" aria-pressed="false" hidden>Dark mode</button>
-    </div>'''
-THEME = ("<script>try { if (localStorage.getItem('mt_py_theme') === 'dark') document.documentElement.setAttribute('data-py-theme', 'dark'); "
-         "if (localStorage.getItem('mt_py_side') === '0') document.documentElement.setAttribute('data-py-side', '0'); } catch (e) {}</script>\n")
-
 def filters(types, sections=None):
     sel = lambda name, label, opts: (f'<label>{label} <select data-f="{name}"><option value="">All</option>' + ''.join(f'<option value="{e(str(v))}">{esc(n)}</option>' for v, n in opts) + '</select></label>')
     return ('<form class="py-filters" aria-label="Filter the questions" hidden>'
@@ -297,6 +287,8 @@ def filters(types, sections=None):
             + sel('coding', 'Kind', [('1', 'Coding'), ('0', 'Conceptual')]) + sel('rel', 'Relevance', [(k, v) for k, v in REL.items()])
             + sel('state', 'Status', [('todo', 'Not completed'), ('done', 'Completed'), ('bm', 'Bookmarked')])
             + '<label class="py-ftext">Text <input type="search" data-f="text" placeholder="e.g. json"></label><output aria-live="polite"></output></form>')
+
+STATS = {}           # counts for the card on the track page
 
 def build(ns):
     head, header, footer, ld, breadcrumb_ld = ns['head'], ns['header'], ns['footer'], ns['ld'], ns['breadcrumb_ld']
@@ -314,6 +306,7 @@ def build(ns):
     css, js = (open(os.path.join(here, f), encoding='utf-8').read() for f in ('pyref.css', 'pyref.js'))
     js = js.replace('__TOKEN__', json.dumps(TOKEN.replace('(?<![\\w.])', '\\b')))
     wjs = _worker.worker_js()
+    import design_system
     index = ([{'t': re.sub('[`*]', '', t['title']), 'k': s['title'], 'u': f'python/{s["slug"]}/#{t["id"]}', 'w': ' '.join(re.findall(r'\w+', ' '.join(b for tag, _, b in t['parts'] if tag in ('what', 'why'))))[:220]} for s in SECTIONS for t in s['topics']]
              + [{'t': q['title'], 'k': 'Question · ' + q['level'], 'u': f'python/practice/{SECTIONS[q["sec"] - 1]["slug"]}/#{q["slug"]}', 'w': lib.Q_TYPES[q['type']]} for q in QUESTIONS]
              + [{'t': c['title'], 'k': 'Cheat sheet', 'u': f'python/cheat-sheets/#{c["id"]}', 'w': ''} for c in lib.cheats()]
@@ -326,13 +319,15 @@ def build(ns):
     write('assets/pyref-worker.mjs', wjs)
     write('assets/pyref-index.json', idx)
 
+    tools = design_system.toolbar(f'assets/pyref-index.json?v={v}', 'Search the Python reference', 'Search topics, questions and cheat sheets ( / )')
+
     def page(path, title, desc, tab, body, crumbs, side='', toc='', ld_obj=None, mt=None, file=None, ld_html=None, cls=''):
         """Writes one page. path is the public address, file the name on disk when it differs."""
         all_crumbs = [('Home', ''), (html.unescape(track['name']), f'{track["slug"]}.html')] + crumbs
         crumb_html = ('<nav class="crumbs" aria-label="Breadcrumb">' + '<span aria-hidden="true">/</span>'.join(
             (f'<a href="{u or "index.html"}">{esc(n)}</a>' if i < len(all_crumbs) - 1 else f'<span aria-current="page">{esc(n)}</span>') for i, (n, u) in enumerate(all_crumbs)) + '</nav>')
         mtp = json.dumps(dict({'kind': 'guide', 'url': path, 'title': title.split(' · ')[0], 'track': 'adv'}, **(mt or {})), ensure_ascii=False).replace('</', '<\\/')
-        extra = f'<link rel="stylesheet" href="assets/pyref.css?v={v}">\n{THEME}'
+        extra = f'<link rel="stylesheet" href="assets/pyref.css?v={v}">\n'
         h = head(title, desc, extra, page=path, ld_html=ld_html if ld_html is not None else '')
         if ld_html is None:                 # after head(): the share card of the page exists now
             h = h.replace('</head>', (ld(ld_obj) if ld_obj else '') + ld(breadcrumb_ld(all_crumbs)) + '</head>', 1)
@@ -345,7 +340,7 @@ def build(ns):
   <div class="container">
     {crumb_html}
     {tabs_html(tab)}
-    {TOOLBAR}
+    {tools}
     <div class="{grid}">{side}<div class="py-body">
 {body}
     </div>{toc_html}</div>
@@ -356,6 +351,7 @@ def build(ns):
         doc = doc.replace('<head>\n', '<head>\n<base href="/">\n', 1).replace('href="#main"', f'href="{path}#main"')
         doc = doc.replace('</body>', f'<script src="assets/pyref.js?v={v}" defer></script>\n</body>')
         doc = re.sub(r'href="([^"]* Reference\.html)', lambda m: 'href="' + m.group(1).replace(' ', '%20'), doc)
+        STATS['code'] = STATS.get('code', 0) + doc.count('<pre class="py-code')
         write(file or path + 'index.html', doc)
 
     def resource(title, desc, path, kind='LearningResource', **more):
@@ -512,11 +508,6 @@ def build(ns):
 
     # ------------------------------------------------------------------------------------ hub
     g = next(x for x in ns['GUIDES'] if x[0] == HUB)
-    def scard(s):
-        lv = sorted({t['level'] for t in s['topics']}, key=LVL.get)
-        return (f'<li><a href="python/{s["slug"]}/"><strong><span>{s["num"]}</span> {esc(s["title"])}</strong><span>{inline(s["intro"])}</span>'
-                f'<small>{len(s["topics"])} topics · {counts[s["num"]]} questions · {lv[0]}{" to " + lv[-1] if len(lv) > 1 else ""}</small>'
-                f'<i class="py-bar1" data-prefix="t:{s["slug"]}/" data-total="{len(s["topics"])}"></i></a></li>')
     walk = []
     for part in re.split(r'(?=<h2 id=")', WALK)[1:]:
         m = re.match(r'<h2 id="([^"]+)">(?:\d+\.\s*)?(.*?)</h2>', part, re.S)
@@ -538,10 +529,7 @@ def build(ns):
 <p class="py-doc">More in the <a href="practice/#python">Practice section</a>: <a href="practice/python/exercises/">Python exercises</a> and practice sets on
 <a href="practice/python/python-fundamentals/">fundamentals</a>, <a href="practice/python/python-oop-advanced/">OOP</a>, <a href="practice/python/python-for-data-engineers/">data engineering</a> and <a href="practice/python/numpy-pandas/">NumPy and pandas</a>.</p>
 <div class="py-stats" data-total-t="{n_topics}" data-total-q="{n_q}" hidden></div>
-<h2 id="topics">All Python topics</h2>
-<h3>Python core</h3><ul class="py-cards">{"".join(scard(s) for s in SECTIONS if s["group"] == "reference")}</ul>
-<h3>Data engineering</h3><ul class="py-cards">{"".join(scard(s) for s in SECTIONS if s["group"] == "packages")}</ul>
-<h2 id="plan">Study plan</h2>{plan}
+<span id="topics"></span><h2 id="plan">Study plan</h2>{plan}
 <h2 id="how">How the examples were checked</h2>
 <ul><li>Python examples ran on Python 3.14. Features that need 3.15 or a newer version are marked.</li>
 <li>Buttons marked <em>Run</em> use Python 3.14 in your browser (Pyodide). The code stays on your device.</li>
@@ -554,11 +542,12 @@ def build(ns):
     desc = html.unescape(g[2])
     # fragment links inside the walkthroughs
     page(HUB_URL, f'{TITLE} · {SITE}', desc, 0, body, [hub_crumb], side=sidebar(), ld_html='', file=HUB, mt={'url': HUB, 'title': NAME},
-         toc=[('All Python topics', 'topics'), ('Study plan', 'plan'), ('How the examples were checked', 'how'), ('Worked walkthroughs', 'walkthroughs'), ('Practise Python', 'practise')])
+         toc=[('Study plan', 'plan'), ('How the examples were checked', 'how'), ('Worked walkthroughs', 'walkthroughs'), ('Practise Python', 'practise')])
     p = os.path.join(ns['ROOT'], HUB)
     doc = open(p, encoding='utf-8').read()
     write(HUB, doc.replace('</head>', ns['guide_ld'](g) + '</head>', 1))      # after head(), which makes the share card
 
+    STATS.update(chapters=len(SECTIONS), sections=n_topics, questions=n_q)
     print(f'python reference: {len(SECTIONS)} sections, {n_topics} topics, {n_q} questions ({n_code} coding), {len(iq)} interview questions, {len(sheets) + 1} cheat sheets')
     return pages, search
 

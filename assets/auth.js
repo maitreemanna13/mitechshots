@@ -21,19 +21,19 @@
   var css = document.createElement('style');
   css.textContent = [
     '#mt-user { display: flex; align-items: center; flex-shrink: 0; min-height: 36px; }',
-    '.mt-signin { font: 700 12px/1 "DM Sans", system-ui, sans-serif; letter-spacing: .12em; text-transform: uppercase; padding: 10px 16px; border-radius: 999px; border: 1.5px solid #a9471f; background: transparent; color: #a9471f; cursor: pointer; white-space: nowrap; }',
-    '.mt-signin:hover, .mt-signin:focus-visible { background: #a9471f; color: #fff; outline: none; }',
+    '.mt-signin { font: 700 12px/1 "DM Sans", system-ui, sans-serif; letter-spacing: .12em; text-transform: uppercase; padding: 10px 16px; border-radius: 999px; border: 1.5px solid var(--rust, #a9471f); background: transparent; color: var(--rust, #a9471f); cursor: pointer; white-space: nowrap; }',
+    '.mt-signin:hover, .mt-signin:focus-visible { background: var(--rust, #a9471f); color: var(--on-accent, #fff); outline: none; }',
     '.mt-wall { position: fixed; inset: 0; z-index: 2500; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(43,33,23,.72); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); font-family: "DM Sans", system-ui, sans-serif; }',
-    '.mt-wall-card { background: #fcf8f2; color: #2f2619; border-radius: 26px; max-width: 440px; width: 100%; padding: 34px 32px 26px; box-shadow: 0 24px 60px rgba(43,33,23,.35); text-align: center; border: 1px solid #e3d3bd; }',
-    '.mt-wall-badge { display: inline-block; background: #dccfe8; color: #5e4580; font-weight: 700; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; padding: 6px 12px; border-radius: 999px; }',
-    '.mt-wall h2 { font-family: "Fraunces", Georgia, serif; font-weight: 800; font-size: 30px; line-height: 1.1; margin: 16px 0 10px; color: #2f2619; }',
-    '.mt-wall p { font-size: 16px; line-height: 1.6; color: #66594a; margin: 0 0 22px; }',
+    '.mt-wall-card { background: var(--paper, #fcf8f2); color: var(--ink, #2f2619); border-radius: 26px; max-width: 440px; width: 100%; padding: 34px 32px 26px; box-shadow: 0 24px 60px rgba(43,33,23,.35); text-align: center; border: 1px solid var(--line, #e3d3bd); }',
+    '.mt-wall-badge { display: inline-block; background: var(--lav, #dccfe8); color: var(--plum, #5e4580); font-weight: 700; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; padding: 6px 12px; border-radius: 999px; }',
+    '.mt-wall h2 { font-family: "Fraunces", Georgia, serif; font-weight: 800; font-size: 30px; line-height: 1.1; margin: 16px 0 10px; color: var(--ink, #2f2619); }',
+    '.mt-wall p { font-size: 16px; line-height: 1.6; color: var(--muted, #66594a); margin: 0 0 22px; }',
     '.mt-wall-actions { display: grid; gap: 10px; }',
     '.mt-wall-actions button { font: 700 15px/1 "DM Sans", system-ui, sans-serif; padding: 15px 18px; border-radius: 999px; cursor: pointer; }',
-    '.mt-wall-primary { background: #a9471f; color: #fff; border: 1.5px solid #a9471f; }',
-    '.mt-wall-primary:hover, .mt-wall-primary:focus-visible { background: #8a3716; outline: none; }',
-    '.mt-wall-secondary { background: transparent; color: #2f2619; border: 1.5px solid #e3d3bd; }',
-    '.mt-wall-secondary:hover, .mt-wall-secondary:focus-visible { border-color: #a9471f; outline: none; }',
+    '.mt-wall-primary { background: var(--rust, #a9471f); color: var(--on-accent, #fff); border: 1.5px solid var(--rust, #a9471f); }',
+    '.mt-wall-primary:hover, .mt-wall-primary:focus-visible { background: var(--rust-dark, #8a3716); outline: none; }',
+    '.mt-wall-secondary { background: transparent; color: var(--ink, #2f2619); border: 1.5px solid var(--line, #e3d3bd); }',
+    '.mt-wall-secondary:hover, .mt-wall-secondary:focus-visible { border-color: var(--rust, #a9471f); outline: none; }',
     '.mt-wall-actions button[disabled] { opacity: .55; cursor: wait; }'
   ].join('\n');
   document.head.appendChild(css);
@@ -142,18 +142,28 @@
     });
   }
 
+  // Clerk draws its own dialogs, so it gets the colours of the current theme
+  function look() {
+    var d = document.documentElement.getAttribute('data-theme') === 'dark';
+    return {
+      variables: {
+        colorPrimary: d ? '#f0a37c' : '#a9471f', colorText: d ? '#f2e8da' : '#2f2619', colorTextSecondary: d ? '#c2b19c' : '#66594a',
+        colorBackground: d ? '#251d16' : '#fcf8f2', colorInputBackground: d ? '#1f1812' : '#ffffff', colorInputText: d ? '#f2e8da' : '#2f2619',
+        colorNeutral: d ? '#f2e8da' : '#000000', colorTextOnPrimaryBackground: d ? '#2b1408' : '#ffffff',
+        fontFamily: '"DM Sans", system-ui, sans-serif', borderRadius: '12px' },
+      elements: { modalBackdrop: { zIndex: 3000 } }      // above the wall
+    };
+  }
+  document.addEventListener('mt:theme', function () {
+    try { if (window.Clerk && window.Clerk.loaded && window.Clerk.__unstable__updateProps) window.Clerk.__unstable__updateProps({ appearance: look() }); } catch (e) {}
+  });
+
   var base = 'https://' + fapi + '/npm/';
   load(base + '@clerk/ui@1/dist/ui.browser.js')
     .then(function () { return load(base + '@clerk/clerk-js@6/dist/clerk.browser.js', { 'data-clerk-publishable-key': C.key }); })
     .then(function () { return window.Clerk.load({
         ui: { ClerkUI: window.__internal_ClerkUICtor },
-        appearance: {
-          variables: {
-            colorPrimary: '#a9471f', colorText: '#2f2619', colorTextSecondary: '#66594a',
-            colorBackground: '#fcf8f2', colorInputBackground: '#ffffff', colorInputText: '#2f2619',
-            fontFamily: '"DM Sans", system-ui, sans-serif', borderRadius: '12px' },
-          elements: { modalBackdrop: { zIndex: 3000 } }      // above the wall
-        }
+        appearance: look()
       }); })
     .then(start)
     .catch(function () { clerkFailed = true; if (over) showWall(); });

@@ -1,0 +1,172 @@
+<doc-page margin="0.9in">
+  <a href="data-engineering.html" style="display: inline-block; text-decoration: none; background: #e7dcf0; color: #5e4580; font-weight: 700; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; padding: 6px 16px; border-radius: 999px; margin-bottom: 24px;">← Data Engineering</a>
+
+  <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #a9471e; margin-bottom: 8px;"><nav aria-label="Breadcrumb"><a href="index.html" style="color: inherit; text-decoration: none;">Home</a><span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span><a href="data-engineering.html" style="color: inherit; text-decoration: none;">Data Engineering</a><span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span><span aria-current="page" style="color: #66594a;">Apache Iceberg</span></nav></div>
+  <h1 style="font-size: 46px; color: #2f2619; margin: 0 0 14px; line-height: 1.1;">Apache Iceberg Reference</h1>
+  <p style="font-size: 18px; line-height: 1.65; color: #66594a; margin: 0 0 40px; max-width: 640px;">Metadata architecture, catalogs, hidden partitioning and evolution, time travel and branches, copy-on-write vs merge-on-read, maintenance, and Iceberg on AWS.</p>
+
+  <div id="mt-toc" style="background: #efe3d2; border-radius: 20px; padding: 24px 28px; margin-bottom: 48px;">
+    <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #a9471e; margin-bottom: 12px;">Contents</div>
+    <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 24px; font-size: 15px;">
+      <a href="#what" style="text-decoration: none;">1. What Apache Iceberg Is</a>
+      <a href="#metadata" style="text-decoration: none;">2. Metadata Architecture</a>
+      <a href="#catalogs" style="text-decoration: none;">3. Catalogs &amp; Spark Setup</a>
+      <a href="#writing" style="text-decoration: none;">4. Creating Tables &amp; Writing Data</a>
+      <a href="#partitioning" style="text-decoration: none;">5. Hidden Partitioning &amp; Partition Evolution</a>
+      <a href="#schema" style="text-decoration: none;">6. Schema Evolution</a>
+      <a href="#time-travel" style="text-decoration: none;">7. Time Travel, Branches &amp; Metadata Tables</a>
+      <a href="#row-level" style="text-decoration: none;">8. Copy-on-Write vs Merge-on-Read</a>
+      <a href="#maintenance" style="text-decoration: none;">9. Table Maintenance</a>
+      <a href="#aws" style="text-decoration: none;">10. Iceberg on AWS</a>
+      <a href="#faq" style="text-decoration: none;">11. Common Interview Questions</a>
+    </div>
+  </div>
+
+  <h2 id="what" style="font-size: 28px; color: #8a3716; margin: 0 0 16px;">1. What Apache Iceberg Is</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Apache Iceberg is an open table format, created at Netflix and now an Apache project, designed for huge analytic tables shared by many engines. It is defined by an open <strong>specification</strong>, so Spark, Flink, Trino, Athena, EMR, Snowflake, BigQuery, Dremio and DuckDB can all read and write the same tables.</p>
+  <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px;"><div style="background: #efe3d2; border-radius: 16px; padding: 16px 20px;"><strong style="font-size: 14.5px;">ACID with snapshot isolation</strong><div style="font-size: 14px; color: #66594a; margin-top: 6px; line-height: 1.55;">Every commit creates a new snapshot; readers always see a consistent table.</div></div><div style="background: #efe3d2; border-radius: 16px; padding: 16px 20px;"><strong style="font-size: 14.5px;">Hidden partitioning</strong><div style="font-size: 14px; color: #66594a; margin-top: 6px; line-height: 1.55;">Partition by transforms such as days(ts) or bucket(16, id); queries just filter on the column.</div></div><div style="background: #efe3d2; border-radius: 16px; padding: 16px 20px;"><strong style="font-size: 14.5px;">Partition &amp; schema evolution</strong><div style="font-size: 14px; color: #66594a; margin-top: 6px; line-height: 1.55;">Change partitioning or rename and drop columns without rewriting data.</div></div><div style="background: #efe3d2; border-radius: 16px; padding: 16px 20px;"><strong style="font-size: 14.5px;">Time travel, branches, tags</strong><div style="font-size: 14px; color: #66594a; margin-top: 6px; line-height: 1.55;">Query old snapshots; write to a branch, audit, then publish.</div></div><div style="background: #efe3d2; border-radius: 16px; padding: 16px 20px;"><strong style="font-size: 14.5px;">Row-level changes</strong><div style="font-size: 14px; color: #66594a; margin-top: 6px; line-height: 1.55;">MERGE, UPDATE and DELETE with copy-on-write or merge-on-read.</div></div><div style="background: #efe3d2; border-radius: 16px; padding: 16px 20px;"><strong style="font-size: 14.5px;">Engine independence</strong><div style="font-size: 14px; color: #66594a; margin-top: 6px; line-height: 1.55;">The catalog and spec are shared, so no single engine owns the table.</div></div></div>
+
+  <h2 id="metadata" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">2. Metadata Architecture</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;"> CATALOG (Glue / REST / Hive / Nessie / Polaris)
+   db.transactions ──► current metadata pointer
+                           │
+             s3://lake/transactions/metadata/00005-….metadata.json
+             (schema, partition specs, sort orders, snapshots list, properties)
+                           │  current snapshot
+                           ▼
+                 snap-…-manifest-list.avro      (one per snapshot)
+                 lists manifests + partition ranges
+                    │                 │
+                    ▼                 ▼
+             manifest-a.avro    manifest-b.avro   (track data / delete files
+                    │                 │            with per-column stats)
+                    ▼                 ▼
+         data/…/00001.parquet   data/…/00002.parquet</pre>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li>A commit writes new data files, manifests, a manifest list and a new <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">metadata.json</code>, then <strong>atomically swaps the catalog pointer</strong> from the old metadata file to the new one. If two writers race, the loser retries against the new metadata.</li><li>Query planning reads metadata, not directory listings: manifest-list partition ranges and per-file column statistics prune files before any data is read. This scales to millions of files and works well on S3.</li><li>Old snapshots keep their manifests and files until you expire them, which enables time travel.</li></ul>
+
+  <h2 id="catalogs" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">3. Catalogs &amp; Spark Setup</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Catalog</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Notes</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">AWS Glue Data Catalog</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Common on AWS; tables visible to Athena, EMR, Glue jobs and Redshift Spectrum</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">REST catalog</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Standard HTTP API; implementations include Apache Polaris, Unity Catalog, Nessie, S3 Tables, Snowflake Open Catalog</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Hive Metastore</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">For existing Hadoop estates</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">JDBC catalog</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Metadata pointer stored in a relational database</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Hadoop catalog</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Pointer stored in the file system; fine for local tests, not for concurrent writers on S3</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">spark = (SparkSession.builder.appName(&quot;iceberg&quot;)
+  .config(&quot;spark.jars.packages&quot;,
+          &quot;org.apache.iceberg:iceberg-spark-runtime-3.5_2.12:1.6.1,&quot;
+          &quot;org.apache.iceberg:iceberg-aws-bundle:1.6.1&quot;)
+  .config(&quot;spark.sql.extensions&quot;,
+          &quot;org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions&quot;)
+  .config(&quot;spark.sql.catalog.glue&quot;, &quot;org.apache.iceberg.spark.SparkCatalog&quot;)
+  .config(&quot;spark.sql.catalog.glue.catalog-impl&quot;, &quot;org.apache.iceberg.aws.glue.GlueCatalog&quot;)
+  .config(&quot;spark.sql.catalog.glue.warehouse&quot;, &quot;s3://acme-lake/warehouse/&quot;)
+  .config(&quot;spark.sql.catalog.glue.io-impl&quot;, &quot;org.apache.iceberg.aws.s3.S3FileIO&quot;)
+  .getOrCreate())</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">The catalog name (<code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">glue</code> here) becomes the first part of table names: <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">glue.db.transactions</code>. Keep the runtime JAR matched to your Spark and Scala versions.</p>
+
+  <h2 id="writing" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">4. Creating Tables &amp; Writing Data</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">CREATE TABLE glue.fraud.transactions (
+  txn_id     STRING,
+  account_id STRING,
+  amount     DECIMAL(18,2),
+  channel    STRING,
+  event_ts   TIMESTAMP)
+USING iceberg
+PARTITIONED BY (days(event_ts), bucket(16, account_id))
+TBLPROPERTIES (&#x27;format-version&#x27; = &#x27;2&#x27;, &#x27;write.merge.mode&#x27; = &#x27;merge-on-read&#x27;);
+
+INSERT INTO glue.fraud.transactions SELECT * FROM staging_txn;
+
+MERGE INTO glue.fraud.transactions t
+USING updates s
+ON t.txn_id = s.txn_id
+WHEN MATCHED THEN UPDATE SET *
+WHEN NOT MATCHED THEN INSERT *;</pre>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;"># DataFrameWriterV2 API
+df.writeTo(&quot;glue.fraud.transactions&quot;).append()
+df.writeTo(&quot;glue.fraud.transactions&quot;).overwritePartitions()      # replace only partitions present in df
+(df.writeTo(&quot;glue.fraud.daily_summary&quot;)
+   .using(&quot;iceberg&quot;).partitionedBy(F.col(&quot;event_date&quot;))
+   .createOrReplace())
+
+spark.table(&quot;glue.fraud.transactions&quot;).filter(&quot;event_ts &gt;= &#x27;2026-10-25&#x27;&quot;)   # partition pruning via days(event_ts)</pre>
+
+  <h2 id="partitioning" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">5. Hidden Partitioning &amp; Partition Evolution</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Iceberg stores the <strong>partition transform</strong> in metadata, so users never see or filter on a separate partition column. A query on <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">event_ts >= '2026-10-25'</code> prunes daily partitions automatically. With Hive-style tables, forgetting to also filter on <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">event_date</code> scans everything.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Transform</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Example</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Use</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">identity</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">channel</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Low-cardinality columns</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">years / months / days / hours</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">days(event_ts)</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Time-based pruning</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">bucket(N, col)</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">bucket(16, account_id)</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Spread high-cardinality keys; helps joins on the key</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">truncate(W, col)</code></sc-raw-td><sc-raw-td style="padding: 9px 14px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">truncate(4, zip_code)</code></sc-raw-td><sc-raw-td style="padding: 9px 14px;">Prefixes of strings or ranges of numbers</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">-- data volume grew: switch new data from daily to hourly partitions
+ALTER TABLE glue.fraud.transactions REPLACE PARTITION FIELD days(event_ts) WITH hours(event_ts);
+ALTER TABLE glue.fraud.transactions ADD PARTITION FIELD channel;
+ALTER TABLE glue.fraud.transactions DROP PARTITION FIELD channel;</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;"><strong>Partition evolution</strong> is a metadata-only change: existing files keep the old layout, new files use the new spec, and queries plan across both. No table rewrite is needed.</p>
+
+  <h2 id="schema" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">6. Schema Evolution</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Iceberg tracks columns by <strong>unique field IDs</strong>, not by name or position, so schema changes are safe metadata operations. A renamed column keeps its ID and data, and a dropped-then-re-added column never resurrects old values.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">ALTER TABLE glue.fraud.transactions ADD COLUMN device_id STRING AFTER channel;
+ALTER TABLE glue.fraud.transactions RENAME COLUMN channel TO payment_channel;
+ALTER TABLE glue.fraud.transactions ALTER COLUMN amount TYPE DECIMAL(20,2);   -- safe widening only
+ALTER TABLE glue.fraud.transactions DROP COLUMN device_id;</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Allowed type changes are widenings such as int → bigint, float → double, and increasing decimal precision.</p>
+
+  <h2 id="time-travel" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">7. Time Travel, Branches &amp; Metadata Tables</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">SELECT * FROM glue.fraud.transactions VERSION AS OF 8749236512094857;   -- snapshot id
+SELECT * FROM glue.fraud.transactions TIMESTAMP AS OF &#x27;2026-10-25 06:00:00&#x27;;
+
+-- inspect the table through metadata tables
+SELECT * FROM glue.fraud.transactions.snapshots;    -- snapshot_id, operation, summary
+SELECT * FROM glue.fraud.transactions.history;
+SELECT * FROM glue.fraud.transactions.files;        -- data files with record counts and sizes
+SELECT * FROM glue.fraud.transactions.partitions;
+
+CALL glue.system.rollback_to_snapshot(&#x27;fraud.transactions&#x27;, 8749236512094857);</pre>
+  <h3 id="time-travel--write-audit-publish-with-branches" style="font-size: 19px; margin: 28px 0 10px;">Write-Audit-Publish with branches</h3>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">ALTER TABLE glue.fraud.transactions CREATE BRANCH audit;
+
+-- 1. write today&#x27;s load to the branch (main is untouched)
+INSERT INTO glue.fraud.transactions.branch_audit SELECT * FROM staging_txn;
+
+-- 2. run data-quality checks against the branch
+SELECT COUNT(*) FROM glue.fraud.transactions VERSION AS OF &#x27;audit&#x27; WHERE amount &lt;= 0;
+
+-- 3. publish: move main forward to the audited branch
+CALL glue.system.fast_forward(&#x27;fraud.transactions&#x27;, &#x27;main&#x27;, &#x27;audit&#x27;);</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Tags (<code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">ALTER TABLE … CREATE TAG eom_2026_10</code>) pin a snapshot by name, for example month-end regulatory reports that must stay reproducible.</p>
+
+  <h2 id="row-level" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">8. Copy-on-Write vs Merge-on-Read</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;"></sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Copy-on-write</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Merge-on-read</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">How updates/deletes work</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Rewrite every data file containing a changed row</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Write small delete files; readers apply them on the fly</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Write cost</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">High for small, scattered changes</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Low</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Read cost</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Lowest</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Higher until compaction</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Best for</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Batch loads, read-heavy tables</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Frequent updates, CDC, streaming upserts</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Setting</sc-raw-td><sc-raw-td style="padding: 9px 14px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">'write.update.mode' = 'copy-on-write'</code></sc-raw-td><sc-raw-td style="padding: 9px 14px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">'write.merge.mode' = 'merge-on-read'</code></sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li>Format v2 delete files are <strong>position deletes</strong> (file + row position, written by Spark) or <strong>equality deletes</strong> (delete rows where key = value, typical from Flink upserts).</li><li>Format v3 adds <strong>deletion vectors</strong> (compact bitmaps per data file), row lineage, and new types such as variant and nanosecond timestamps. Check engine support before upgrading.</li><li>Merge-on-read tables need regular compaction, or read performance degrades as delete files pile up.</li></ul>
+
+  <h2 id="maintenance" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">9. Table Maintenance</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">-- compact small files (and apply delete files)
+CALL glue.system.rewrite_data_files(table =&gt; &#x27;fraud.transactions&#x27;);
+CALL glue.system.rewrite_data_files(table =&gt; &#x27;fraud.transactions&#x27;,
+                                    strategy =&gt; &#x27;sort&#x27;, sort_order =&gt; &#x27;account_id, event_ts&#x27;);
+
+-- drop old snapshots (limits time travel, frees files)
+CALL glue.system.expire_snapshots(table =&gt; &#x27;fraud.transactions&#x27;,
+                                  older_than =&gt; TIMESTAMP &#x27;2026-10-01 00:00:00&#x27;,
+                                  retain_last =&gt; 20);
+
+-- delete files no snapshot references (failed writes, crashed jobs)
+CALL glue.system.remove_orphan_files(table =&gt; &#x27;fraud.transactions&#x27;);
+
+-- consolidate many small manifests after lots of small commits
+CALL glue.system.rewrite_manifests(&#x27;fraud.transactions&#x27;);</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Schedule these (e.g. daily compaction, weekly snapshot expiry). Streaming writers create a snapshot per commit, so without expiry the metadata grows without limit.</p>
+
+  <h2 id="aws" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">10. Iceberg on AWS</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">-- Athena (engine v3): create, upsert, maintain
+CREATE TABLE fraud.transactions (
+  txn_id string, account_id string, amount decimal(18,2), event_ts timestamp)
+PARTITIONED BY (day(event_ts))
+LOCATION &#x27;s3://acme-lake/warehouse/fraud/transactions/&#x27;
+TBLPROPERTIES (&#x27;table_type&#x27; = &#x27;ICEBERG&#x27;);
+
+MERGE INTO fraud.transactions t USING fraud.staging s ON t.txn_id = s.txn_id
+WHEN MATCHED THEN UPDATE SET amount = s.amount
+WHEN NOT MATCHED THEN INSERT (txn_id, account_id, amount, event_ts)
+                      VALUES (s.txn_id, s.account_id, s.amount, s.event_ts);
+
+OPTIMIZE fraud.transactions REWRITE DATA USING BIN_PACK;
+VACUUM fraud.transactions;</pre>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Service</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Iceberg support</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Glue ETL</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Job parameter <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">--datalake-formats iceberg</code>, Glue Catalog as the Iceberg catalog</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">EMR</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Iceberg bundled; Spark, Flink, Trino and Hive on the same tables</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Athena</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Read/write, MERGE, time travel, OPTIMIZE and VACUUM</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Redshift</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Query Iceberg tables in the Glue Catalog</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Data Firehose</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Stream records directly into Iceberg tables</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">S3 Tables</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Table buckets with managed Iceberg tables and automatic maintenance (compaction, snapshot expiry)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Lake Formation</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Fine-grained permissions on Iceberg tables in the Glue Catalog</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="faq" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">11. Common Interview Questions</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Question</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Short answer</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">What problem does Iceberg solve vs Hive tables?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Hive tracks partitions as directories and lists them at query time, with no atomic commits; Iceberg tracks files in metadata with atomic snapshot commits, so planning is fast, reads are consistent, and changes are ACID</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Explain Iceberg's metadata layers.</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Catalog pointer → metadata.json (schema, specs, snapshots) → manifest list per snapshot → manifests (files + stats) → data and delete files</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">What is hidden partitioning?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Partitions defined by transforms on columns (days(ts), bucket(n, id)); users filter on the real column and Iceberg prunes automatically</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">How is partition evolution possible without rewriting data?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Each file records which partition spec it was written with; new specs apply to new files and planning handles both</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Copy-on-write vs merge-on-read?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">CoW rewrites files on change (slow writes, fast reads); MoR writes delete files merged at read time (fast writes, needs compaction)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Why expire snapshots?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Each commit keeps old files reachable for time travel; expiring snapshots bounds storage and metadata growth</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Iceberg vs Delta?</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Similar capabilities; Iceberg emphasises an engine-neutral spec, catalogs and hidden partitioning, while Delta is deepest in Databricks/Spark. UniForm and REST catalogs increasingly let one table serve both</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+</doc-page>

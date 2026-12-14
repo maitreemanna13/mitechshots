@@ -1,180 +1,3 @@
-(function () {
-  // The page runtime renders the guide after this script may already have run, so wait for the contents box.
-  var NAV = 96, tries = 0;
-  function ready() {
-    if (document.getElementById('mt-toc') || tries++ > 60) init(); else setTimeout(ready, 100);
-  }
-  function init() {
-    deepLink();
-    spy();
-    copyButtons(); fixFrame(); wideTables(); tocFilter();
-    // the page runtime may re-render once more after load; repeat for any new elements
-    setTimeout(function () { copyButtons(); fixFrame(); wideTables(); tocFilter(); }, 1200);
-    setTimeout(function () { copyButtons(); fixFrame(); wideTables(); tocFilter(); }, 3000);
-  }
-
-  // long guides: a filter box above the contents links (no effect on guides with fewer than 12 sections)
-  function tocFilter() {
-    var toc = document.getElementById('mt-toc');
-    if (!toc || toc.querySelector('.mt-toc-filter')) return;
-    var links = Array.prototype.filter.call(toc.querySelectorAll('a[href^="#"]'), function (a) { return a.parentNode.tagName !== 'LI'; });
-    if (links.length < 12 || !links[0].parentNode) return;
-    var list = links[0].parentNode;
-    var input = document.createElement('input');
-    input.type = 'search'; input.className = 'mt-toc-filter';
-    input.placeholder = 'Filter ' + links.length + ' sections';
-    input.setAttribute('aria-label', 'Filter the contents');
-    var none = document.createElement('div');
-    none.className = 'mt-toc-none'; none.textContent = 'No matching sections'; none.hidden = true;
-    none.setAttribute('role', 'status');
-    input.addEventListener('input', function () {
-      var q = input.value.trim().toLowerCase(), shown = 0;
-      Array.prototype.forEach.call(links, function (a) {
-        var hit = !q || a.textContent.toLowerCase().indexOf(q) !== -1;
-        if (a.mtFilter) hit = a.mtFilter(q, hit);   // a chapter also matches by its subsections (guide_ui.py)
-        (a.mtRow || a).style.display = hit ? '' : 'none';
-        if (hit) shown++;
-      });
-      none.hidden = shown > 0;
-    });
-    input.addEventListener('keydown', function (e) {
-      if (e.key === 'Enter') {   // jump to the first match
-        var first = Array.prototype.filter.call(links, function (a) { return (a.mtRow || a).style.display !== 'none'; })[0];
-        if (first) { e.preventDefault(); first.click(); }
-      } else if (e.key === 'Escape') { input.value = ''; input.dispatchEvent(new Event('input')); }
-    });
-    list.parentNode.insertBefore(input, list);
-    list.parentNode.insertBefore(none, list);
-  }
-
-  // a table wider than the column (many columns of sample data) scrolls sideways on its own
-  function wideTables() {
-    Array.prototype.filter.call(document.querySelectorAll('doc-page table'), function (t) {
-      var parent = t.parentNode;
-      if (!parent || (parent.classList && parent.classList.contains('mt-scroll-x'))) return false;
-      // the visible column is the sheet's .fit box inside doc-page's shadow root, not doc-page itself
-      var dp = document.querySelector('doc-page');
-      var fit = dp && dp.shadowRoot && dp.shadowRoot.querySelector('.fit');
-      var col = parent === dp && fit ? fit : parent;
-      return t.getBoundingClientRect().width > col.getBoundingClientRect().width + 1;
-    }).forEach(function (t) {      // measured first, changed afterwards
-      var parent = t.parentNode;
-      var wrap = document.createElement('div');
-      wrap.className = 'mt-scroll-x';
-      wrap.style.overflowX = 'auto';
-      wrap.style.maxWidth = '100%';
-      parent.insertBefore(wrap, t);
-      wrap.appendChild(t);
-    });
-  }
-
-  // The page runtime lays the sheet out with a table inside doc-page's shadow root. With automatic table
-  // layout one long code line widens the whole sheet and the page scrolls sideways; fixed layout keeps the
-  // sheet at the page width and lets the code block scroll on its own.
-  function fixFrame() {
-    var dp = document.querySelector('doc-page');
-    var sr = dp && dp.shadowRoot;
-    if (!sr || sr.getElementById('mt-frame-fix')) return;
-    var st = document.createElement('style');
-    st.id = 'mt-frame-fix';
-    st.textContent = 'table.frame { table-layout: fixed; width: 100%; }';
-    sr.appendChild(st);
-  }
-
-  // a Copy button on every code block
-  function copyButtons() {
-    var made = [];
-    Array.prototype.forEach.call(document.querySelectorAll('doc-page pre'), function (pre) {
-      var parent = pre.parentNode;
-      if (!parent || (parent.classList && parent.classList.contains('mt-code'))) return;
-      var wrap = document.createElement('div');
-      wrap.className = 'mt-code';
-      parent.insertBefore(wrap, pre);
-      wrap.appendChild(pre);
-      var b = document.createElement('button');
-      b.type = 'button'; b.className = 'mt-copy'; b.textContent = 'Copy';
-      b.setAttribute('aria-label', 'Copy code to clipboard');
-      made.push([b, pre]);
-      b.addEventListener('click', function () {
-        var text = pre.innerText.replace(/\s+$/, '') + '\n';
-        function done(ok) { b.textContent = ok ? 'Copied' : 'Press Ctrl+C'; setTimeout(function () { b.textContent = 'Copy'; }, 1600); }
-        function fallback() {
-          var r = document.createRange(); r.selectNodeContents(pre);
-          var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
-          var ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
-          if (ok) sel.removeAllRanges();
-          done(ok);
-        }
-        if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(function () { done(true); }, fallback);
-        else fallback();
-      });
-      wrap.appendChild(b);
-    });
-    // read every position first, then write: mixing the two makes the browser lay out the whole page once per block
-    made.map(function (m) { return m[1].offsetTop; }).forEach(function (y, i) { made[i][0].style.top = (y + 10) + 'px'; });
-  }
-
-  // deep link (e.g. from site search): scroll to the heading, re-check while late fonts/images shift the layout
-  function deepLink() {
-    var userMoved = false;
-    ['wheel', 'touchstart', 'keydown', 'mousedown'].forEach(function (e) {
-      window.addEventListener(e, function () { userMoved = true; }, { passive: true, once: true });
-    });
-    var flashed = null;
-    function go(fresh) {
-      var id = decodeURIComponent(location.hash.slice(1));
-      var el = id && document.getElementById(id);
-      if (!el) return;
-      window.scrollTo(0, el.getBoundingClientRect().top + window.pageYOffset - NAV);
-      if (fresh || el !== flashed) {   // the runtime may have re-rendered the heading since the last pass
-        flashed = el;
-        el.classList.add('mt-flash'); setTimeout(function () { el.classList.remove('mt-flash'); }, 2400);
-      }
-    }
-    go(true);
-    [300, 900, 1800, 3000].forEach(function (t) { setTimeout(function () { if (!userMoved) go(false); }, t); });
-    window.addEventListener('hashchange', function () { go(true); });
-  }
-
-  // scrollspy: highlight the contents link of the section being read
-  function spy() {
-    var toc, links, heads, current = null, ticking = false;
-    function collect() {   // re-read if the page runtime has re-rendered the contents box
-      toc = document.getElementById('mt-toc');
-      links = {}; heads = [];
-      if (!toc) return;
-      Array.prototype.forEach.call(toc.querySelectorAll('a[href^="#"]'), function (a) {
-        if (a.parentNode.tagName === 'LI') return;   // subsections (guide_ui.py): follow chapters only
-        var h = document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1)));
-        if (h) { links[h.id] = a; heads.push(h); }
-      });
-    }
-    function update() {
-      ticking = false;
-      if (!toc || !document.body.contains(toc) || (heads[0] && !document.body.contains(heads[0]))) { collect(); current = null; }
-      if (!heads.length) return;
-      var y = Math.max(NAV + 40, window.innerHeight * 0.3), pick = null;
-      for (var i = 0; i < heads.length; i++) {
-        if (heads[i].getBoundingClientRect().top <= y) pick = heads[i]; else break;
-      }
-      var a = pick ? links[pick.id] : null;
-      if (a === current) return;
-      if (current) { current.classList.remove('mt-active'); current.removeAttribute('aria-current'); }
-      current = a;
-      if (!a) return;
-      a.classList.add('mt-active'); a.setAttribute('aria-current', 'location');
-      // keep the active link visible inside the sticky sidebar without moving the page
-      if (toc.scrollHeight > toc.clientHeight + 4 && getComputedStyle(toc).position === 'fixed') {
-        var top = a.offsetTop, h = toc.clientHeight;
-        if (top < toc.scrollTop + 40 || top > toc.scrollTop + h - 60) toc.scrollTop = top - h / 3;
-      }
-    }
-    window.addEventListener('scroll', function () { if (!ticking) { ticking = true; setTimeout(update, 60); } }, { passive: true });
-    collect(); update(); setTimeout(update, 1000);
-  }
-
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready); else ready();
-})();
 
 /* learner progress on guide pages */
 (function () {
@@ -182,7 +5,7 @@
   if (!P || !page) return;
   P.visit(page);
   var st = document.createElement('style');
-  st.textContent = ".mt-bm { margin-left: 14px; font: 700 12px 'DM Sans', sans-serif; letter-spacing: .08em; text-transform: uppercase;\n  color: #a9471f; background: transparent; border: 1.5px solid #e3d3bd; border-radius: 999px; padding: 5px 12px; cursor: pointer; vertical-align: middle; }\n.mt-bm:hover, .mt-bm:focus-visible { border-color: #a9471f; }\n.mt-bm[aria-pressed=\"true\"] { background: #a9471f; border-color: #a9471f; color: #fff; }\n@media print { .mt-bm { display: none; } }";
+  st.textContent = ".mt-bm { margin-left: 14px; font: 700 12px 'DM Sans', sans-serif; letter-spacing: .08em; text-transform: uppercase;\n  color: var(--rust); background: transparent; border: 1.5px solid var(--line); border-radius: 999px; padding: 5px 12px; cursor: pointer; vertical-align: middle; }\n.mt-bm:hover, .mt-bm:focus-visible { border-color: var(--rust); }\n.mt-bm[aria-pressed=\"true\"] { background: var(--rust); border-color: var(--rust); color: var(--on-accent); }\n@media print { .mt-bm { display: none; } }";
   document.head.appendChild(st);
 
   function label(btn, on) {
@@ -204,7 +27,7 @@
   var last = '', timer = null;
   function track() {
     timer = null;
-    var heads = document.querySelectorAll('doc-page h2[id]'), pick = null;
+    var heads = document.querySelectorAll('.gd h2[id]'), pick = null;
     for (var i = 0; i < heads.length; i++) {
       if (heads[i].getBoundingClientRect().top <= 160) pick = heads[i]; else break;
     }
@@ -214,7 +37,7 @@
   window.addEventListener('scroll', function () { if (!timer) timer = setTimeout(track, 700); }, { passive: true });
 })();
 
-/* MiTechShots reading aids: syntax colours, chapters in the contents, question tools (tools/guide_ui.py) */
+/* MiTechShots reading aids: syntax colours, question tools (tools/guide_ui.py) */
 (function () {
   var all = function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
 
@@ -295,8 +118,7 @@
   function paint(pre) {
     var walk = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT), nodes = [], text = '', nd;
     while ((nd = walk.nextNode())) { nodes.push([text.length, nd]); text += nd.data; }
-    var rgb = (getComputedStyle(pre).color.match(/\d+/g) || [0]).map(Number);
-    if (!nodes.length || rgb[0] < 180) return;          // dark text on a light box is program output, not code
+    if (!nodes.length) return;
     var lang = pre.getAttribute('data-lang') || detect(text), at = 0;
     if (!lang) return;
     tokens(text, lang).forEach(function (k) {
@@ -312,62 +134,11 @@
     if (!io && window.IntersectionObserver) io = new IntersectionObserver(function (es) {
       es.forEach(function (e) { if (e.isIntersecting) { io.unobserve(e.target); paint(e.target); } });
     }, { rootMargin: '1200px 0px' });
-    all('doc-page pre').forEach(function (p) {
+    all('.gd pre.py-code').forEach(function (p) {
       if (seen.has(p)) return;
       seen.add(p);
       if (io) io.observe(p); else paint(p);
     });
-  }
-
-  // ---- long guides: each chapter in the contents can open its own list of subsections
-  var uid = 0;
-  function chapters() {
-    var toc = document.getElementById('mt-toc');
-    if (!toc || toc.querySelector('.mt-toc-row, .mt-toc-hide')) return;
-    var links = all('a[href^="#"]', toc), subs = {}, cur = null;
-    if (links.length < 12) return;
-    all('doc-page h2[id], doc-page h3[id]').forEach(function (h) {
-      if (h.tagName === 'H2') { cur = h.id; subs[cur] = []; } else if (cur) subs[cur].push(h);
-    });
-    links.forEach(function (a) {
-      var hs = subs[decodeURIComponent(a.getAttribute('href').slice(1))] || [];
-      if (hs.length < 2) return;
-      var row = document.createElement('div'), b = document.createElement('button'), ul = document.createElement('ul');
-      row.className = 'mt-toc-row'; ul.className = 'mt-toc-sub'; ul.id = 'mt-toc-sub-' + (++uid); ul.hidden = true;
-      b.type = 'button'; b.className = 'mt-toc-more';
-      b.setAttribute('aria-label', 'Subsections of ' + a.textContent.trim());
-      b.setAttribute('aria-controls', ul.id);
-      hs.forEach(function (h) {
-        var li = document.createElement('li'), s = document.createElement('a');
-        s.href = '#' + h.id; s.textContent = h.textContent.trim(); li.appendChild(s); ul.appendChild(li);
-      });
-      function open(on) { ul.hidden = !on; b.setAttribute('aria-expanded', on ? 'true' : 'false'); }
-      open(false);
-      var mine = false;                                 // what the reader chose, restored when the filter is cleared
-      b.addEventListener('click', function () { open(ul.hidden); mine = !ul.hidden; });
-      a.parentNode.insertBefore(row, a);
-      row.appendChild(a); row.appendChild(b); row.appendChild(ul);
-      a.mtRow = row;
-      a.mtFilter = function (q, hit) {                  // called by the contents filter
-        var any = false;
-        all('li', ul).forEach(function (li) {
-          var ok = !q || li.textContent.toLowerCase().indexOf(q) !== -1;
-          if (q && ok) any = true;
-          li.style.display = ok || hit ? '' : 'none';
-        });
-        open(q ? any : mine);
-        return hit || any;
-      };
-    });
-    var title = toc.firstElementChild, t = document.createElement('button');
-    t.type = 'button'; t.className = 'mt-toc-hide'; t.textContent = 'Hide'; t.setAttribute('aria-expanded', 'true');
-    t.setAttribute('aria-label', 'Hide the contents');
-    t.addEventListener('click', function () {
-      var off = toc.classList.toggle('mt-toc-closed');
-      t.textContent = off ? 'Show' : 'Hide';
-      t.setAttribute('aria-label', (off ? 'Show' : 'Hide') + ' the contents'); t.setAttribute('aria-expanded', off ? 'false' : 'true');
-    });
-    title.appendChild(t);
   }
 
   // ---- question sets: show one level, and open or close all answers
@@ -427,37 +198,15 @@
     }
   }
   function questionSets() {
-    if (document.querySelector('doc-page .mt-qbar')) return;
+    if (document.querySelector('.gd .mt-qbar')) return;
     var groups = [], cur = null;
-    all('doc-page h2[id], doc-page details').forEach(function (x) {
+    all('.gd h2[id], .gd details').forEach(function (x) {
       if (x.tagName === 'H2') { cur = { h: x, ds: [] }; groups.push(cur); } else if (cur) cur.ds.push(x);
     });
     groups.forEach(function (g) { if (g.ds.length > 2) tools(g.h, g.ds); });
   }
 
-  // ---- code and tables that scroll sideways can be reached with the Tab key and scrolled with the arrow keys
-  var ro = null, watched = window.WeakSet ? new WeakSet() : null;
-  function scrollers() {
-    if (!window.ResizeObserver || !watched) return;
-    // the observer reports after layout, also when a closed answer opens or the window changes its width
-    if (!ro) ro = new ResizeObserver(function (es) {
-      es.map(function (e) { return [e.target, e.target.scrollWidth > e.target.clientWidth + 1 && e.target.clientWidth > 0]; }).forEach(function (x) {
-        if (x[1] && getComputedStyle(x[0]).overflowX !== 'visible') x[0].setAttribute('tabindex', '0'); else x[0].removeAttribute('tabindex');
-      });
-    });
-    all('doc-page pre, doc-page table, doc-page .mt-scroll-x').forEach(function (x) {
-      if (watched.has(x)) return;
-      watched.add(x); ro.observe(x);
-    });
-  }
-
-  function run() { colour(); questionSets(); chapters(); scrollers(); }
-  var tries = 0;
-  function ready() {                                    // the page runtime renders the guide late and may render it again
-    if (!document.getElementById('mt-toc') && tries++ < 60) return setTimeout(ready, 100);
-    [50, 1300, 3100].forEach(function (t) { setTimeout(run, t); });
-  }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready); else ready();
+  colour(); questionSets();
 })();
 
 /* main navigation: disclosure menus, keyboard, phone menu, current section */
@@ -849,7 +598,7 @@
 
   // ---- section links (guides): copy or share a link to one heading
   function sectionButtons(info) {
-    Array.prototype.forEach.call(document.querySelectorAll('doc-page h2[id], doc-page h3[id]'), function (h) {
+    Array.prototype.forEach.call(document.querySelectorAll('.gd h2[id], .gd h3[id]'), function (h) {
       if (h.querySelector('.sh-sec')) return;
       var b = document.createElement('button');
       b.type = 'button'; b.className = 'sh-sec';
@@ -885,12 +634,10 @@
   function place() {
     var info = pageInfo();
     if (!info) return;
-    var guide = document.querySelector('doc-page');
+    var guide = document.querySelector('.gd');
     if (!document.querySelector('.sh-top')) {
       var top = bar(info); top.classList.add('sh-top');
-      var metaEl = document.getElementById('mt-meta');
-      if (guide && metaEl) metaEl.appendChild(top);
-      else if (!guide) {
+      {
         // below the title and its description: skip decorative marks (aria-hidden svg), then take one paragraph
         var h1 = document.querySelector('main h1');
         if (h1) {
@@ -902,7 +649,7 @@
       }
     }
     if (!document.querySelector('.sh-end')) {
-      var host = guide || (function () {
+      var host = (function () {
         var m = document.querySelector('main'); if (!m) return null;
         var kids = Array.prototype.filter.call(m.children, function (c) { return c.classList.contains('container') || c.tagName === 'SECTION'; });
         var last = kids[kids.length - 1];
@@ -919,9 +666,6 @@
   function start() {
     referral();
     place();
-    if (document.querySelector('doc-page') || !document.querySelector('main')) {   // guides render late and may re-render
-      [500, 1300, 3100, 6000].forEach(function (t) { setTimeout(place, t); });
-    }
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();
@@ -1130,7 +874,7 @@
 
   // ---- reading measurement on this page
   var active = 0, lastInput = Date.now(), maxDepth = 0, readSent = false, viewSent = false, sentEnd = 0, need = null;
-  function content() { return document.querySelector('doc-page') || document.querySelector('main'); }
+  function content() { return document.querySelector('.gd') || document.querySelector('main'); }
   function thresholds() {
     if (need) return need;
     var el = content(); if (!el) return null;
@@ -1235,7 +979,7 @@
   }
 
   function start() {
-    var st = document.createElement('style'); st.textContent = ".mt-eng { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 6px 0 12px; color: var(--muted, #66594a);\n  font: 600 13.5px/1.4 'DM Sans', system-ui, sans-serif; letter-spacing: 0; text-transform: none; }\n.mt-eng[hidden] { display: none; }\n.mt-eng span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }\n.mt-eng svg { width: 15px; height: 15px; flex: none; opacity: .8; }\n#mt-meta .mt-eng { display: inline-flex; margin: 0 0 0 14px; vertical-align: middle; }\n.ts-meta .mt-eng { display: inline-flex; margin: 0 0 0 12px; }\n.tr-list { list-style: none; counter-reset: tr; margin: 0; padding: 0; display: grid; gap: 8px; }\n.tr-list li { counter-increment: tr; }\n.tr-list a { display: grid; grid-template-columns: 34px 1fr auto; align-items: center; gap: 4px 14px; padding: 12px 16px; background: var(--paper, #fcf8f2);\n  border: 1px solid var(--line, #e3d3bd); border-radius: 14px; color: var(--ink, #2f2619); text-decoration: none; }\n.tr-list a::before { content: counter(tr); font: 700 20px/1 var(--serif, Georgia, serif); color: var(--rust, #a9471f); grid-row: span 2; }\n.tr-list a:hover strong, .tr-list a:focus-visible strong { color: var(--rust, #a9471f); text-decoration: underline; }\n.tr-list small { color: var(--rust, #a9471f); font-weight: 700; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; }\n.tr-list strong { grid-column: 2; font-size: 16.5px; line-height: 1.35; }\n.tr-list .mt-eng { grid-column: 3; grid-row: 1 / span 2; margin: 0; justify-content: flex-end; }\n.tr-box { margin: 0 0 36px; }\n.tr-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; margin: 0 0 12px; }\n.tr-head h3 { margin: 0; font-size: 22px; }\n.tr-head p { margin: 0; color: var(--muted, #66594a); font-size: 13.5px; }\n@media (max-width: 600px) { .tr-list a { grid-template-columns: 28px 1fr; } .tr-list .mt-eng { grid-column: 2; grid-row: auto; justify-content: flex-start; } }\n.mt-consent { position: fixed; left: 16px; right: 16px; bottom: 16px; z-index: 60; max-width: 560px; margin: 0 auto; background: var(--paper, #fcf8f2);\n  color: var(--ink, #2f2619); border: 1px solid var(--line, #e3d3bd); border-radius: 16px; box-shadow: 0 10px 30px rgba(43,33,23,.18); padding: 16px 18px;\n  font: 15px/1.5 'DM Sans', system-ui, sans-serif; }\n.mt-consent p { margin: 0 0 10px; }\n.mt-consent a { color: var(--rust, #a9471f); }\n.mt-consent .acts { display: flex; gap: 8px; flex-wrap: wrap; }\n.mt-consent button { min-height: 40px; padding: 0 16px; border-radius: 999px; font: 700 14px 'DM Sans', system-ui, sans-serif; cursor: pointer;\n  border: 1.5px solid var(--rust, #a9471f); background: transparent; color: var(--rust, #a9471f); }\n.mt-consent button.yes { background: var(--rust, #a9471f); color: #fff; }\n@media print { .mt-eng, .mt-consent { display: none !important; } }"; document.head.appendChild(st);
+    var st = document.createElement('style'); st.textContent = ".mt-eng { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 6px 0 12px; color: var(--muted, #66594a);\n  font: 600 13.5px/1.4 'DM Sans', system-ui, sans-serif; letter-spacing: 0; text-transform: none; }\n.mt-eng[hidden] { display: none; }\n.mt-eng span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }\n.mt-eng svg { width: 15px; height: 15px; flex: none; opacity: .8; }\n#mt-meta .mt-eng { display: inline-flex; margin: 0 0 0 14px; vertical-align: middle; }\n.ts-meta .mt-eng { display: inline-flex; margin: 0 0 0 12px; }\n.tr-list { list-style: none; counter-reset: tr; margin: 0; padding: 0; display: grid; gap: 8px; }\n.tr-list li { counter-increment: tr; }\n.tr-list a { display: grid; grid-template-columns: 34px 1fr auto; align-items: center; gap: 4px 14px; padding: 12px 16px; background: var(--paper, #fcf8f2);\n  border: 1px solid var(--line, #e3d3bd); border-radius: 14px; color: var(--ink, #2f2619); text-decoration: none; }\n.tr-list a::before { content: counter(tr); font: 700 20px/1 var(--serif, Georgia, serif); color: var(--rust, #a9471f); grid-row: span 2; }\n.tr-list a:hover strong, .tr-list a:focus-visible strong { color: var(--rust, #a9471f); text-decoration: underline; }\n.tr-list small { color: var(--rust, #a9471f); font-weight: 700; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; }\n.tr-list strong { grid-column: 2; font-size: 16.5px; line-height: 1.35; }\n.tr-list .mt-eng { grid-column: 3; grid-row: 1 / span 2; margin: 0; justify-content: flex-end; }\n.tr-box { margin: 0 0 36px; }\n.tr-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; margin: 0 0 12px; }\n.tr-head h3 { margin: 0; font-size: 22px; }\n.tr-head p { margin: 0; color: var(--muted, #66594a); font-size: 13.5px; }\n@media (max-width: 600px) { .tr-list a { grid-template-columns: 28px 1fr; } .tr-list .mt-eng { grid-column: 2; grid-row: auto; justify-content: flex-start; } }\n.mt-consent { position: fixed; left: 16px; right: 16px; bottom: 16px; z-index: 60; max-width: 560px; margin: 0 auto; background: var(--paper, #fcf8f2);\n  color: var(--ink, #2f2619); border: 1px solid var(--line, #e3d3bd); border-radius: 16px; box-shadow: 0 10px 30px rgba(43,33,23,.18); padding: 16px 18px;\n  font: 15px/1.5 'DM Sans', system-ui, sans-serif; }\n.mt-consent p { margin: 0 0 10px; }\n.mt-consent a { color: var(--rust, #a9471f); }\n.mt-consent .acts { display: flex; gap: 8px; flex-wrap: wrap; }\n.mt-consent button { min-height: 40px; padding: 0 16px; border-radius: 999px; font: 700 14px 'DM Sans', system-ui, sans-serif; cursor: pointer;\n  border: 1.5px solid var(--rust, #a9471f); background: transparent; color: var(--rust, #a9471f); }\n.mt-consent button.yes { background: var(--rust, #a9471f); color: var(--on-accent, #fff); }\n@media print { .mt-eng, .mt-consent { display: none !important; } }"; document.head.appendChild(st);
     loadCounts(); trending();
     if (off || !page) return;
     refreshToken(); setTimeout(refreshToken, 4000);
@@ -1258,4 +1002,231 @@
     window.addEventListener('scroll', function () { var d = depth(); if (d > maxDepth) maxDepth = d; }, { passive: true });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+})();
+
+/* theme switch and the shared parts of learning pages: topic list, search box, "on this page", code tools (tools/design/learn.js) */
+(function () {
+  'use strict';
+  if (window.MT_LEARN) return; window.MT_LEARN = true;
+  var root = document.documentElement;
+  var $ = function (s, n) { return (n || document).querySelector(s); };
+  var $$ = function (s, n) { return Array.prototype.slice.call((n || document).querySelectorAll(s)); };
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function put(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+
+  // ---------------------------------------------------------------- theme. The inline script in <head> sets it before the first paint.
+  function dark() { return root.getAttribute('data-theme') === 'dark'; }
+  function setTheme(t) {
+    if ((t === 'dark') === dark()) return;
+    root.setAttribute('data-theme', t);
+    var m = $('meta[name="theme-color"]'); if (m) m.setAttribute('content', t === 'dark' ? '#1b1510' : '#f6ede1');
+    document.dispatchEvent(new CustomEvent('mt:theme', { detail: t }));
+  }
+  $$('[data-theme-toggle]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var t = dark() ? 'light' : 'dark', calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      put('mt_theme', t);
+      if (document.startViewTransition && !calm) document.startViewTransition(function () { setTheme(t); }); else setTheme(t);
+    });
+  });
+  // the choice also reaches other open tabs; without a saved choice the page follows the system
+  window.addEventListener('storage', function (e) { if (e.key === 'mt_theme' && e.newValue) setTheme(e.newValue); });
+  var sys = window.matchMedia('(prefers-color-scheme: dark)');
+  if (sys.addEventListener) sys.addEventListener('change', function () { if (!get('mt_theme')) setTheme(sys.matches ? 'dark' : 'light'); });
+
+  // ---------------------------------------------------------------- topic list: a column on wide screens, a drawer on small ones
+  var side = $('.py-side'), sideBtn = $('.py-sidebtn'), wide = window.matchMedia('(min-width: 1001px)');
+  if (side && sideBtn) {
+    var paintSide = function () { sideBtn.setAttribute('aria-expanded', String(wide.matches ? root.getAttribute('data-py-side') !== '0' : root.classList.contains('py-open'))); };
+    var closeSide = function (focus) { root.classList.remove('py-open'); paintSide(); if (focus) sideBtn.focus(); };
+    sideBtn.hidden = false; paintSide();
+    sideBtn.addEventListener('click', function () {
+      if (wide.matches) {
+        var hide = root.getAttribute('data-py-side') !== '0';
+        if (hide) root.setAttribute('data-py-side', '0'); else root.removeAttribute('data-py-side');
+        put('mt_py_side', hide ? '0' : '1');
+      } else { root.classList.add('py-open'); $('.py-sideclose', side).focus(); }
+      paintSide();
+    });
+    $('.py-sideclose', side).addEventListener('click', function () { closeSide(true); });
+    side.addEventListener('click', function (ev) { if (ev.target.closest('a')) closeSide(); });
+    document.addEventListener('click', function (ev) { if (root.classList.contains('py-open') && !side.contains(ev.target) && !sideBtn.contains(ev.target)) closeSide(); });
+    document.addEventListener('keydown', function (ev) {
+      if (!root.classList.contains('py-open')) return;
+      if (ev.key === 'Escape') closeSide(true);
+      else if (ev.key === 'Tab') {                                   // the drawer keeps the focus while it is open
+        var f = $$('a, button, input, summary', side).filter(function (x) { return x.offsetParent; }), a = f[0], z = f[f.length - 1];
+        if (ev.shiftKey && document.activeElement === a) { ev.preventDefault(); z.focus(); } else if (!ev.shiftKey && document.activeElement === z) { ev.preventDefault(); a.focus(); }
+      }
+    });
+    if (wide.addEventListener) wide.addEventListener('change', function () { closeSide(); });
+    var cur = $('.py-side [aria-current]');
+    if (cur && wide.matches) side.scrollTop = Math.max(0, cur.offsetTop - 120);
+  }
+
+  // chapters of this page in the topic list: filter, subsections, and the chapter being read
+  var chaps = side ? $$('[data-ch]', side) : [];
+  if (chaps.length) {
+    $$('.sd-more', side).forEach(function (b) {
+      b.hidden = false;
+      b.addEventListener('click', function () { b.setAttribute('aria-expanded', String(b.getAttribute('aria-expanded') !== 'true')); });
+    });
+    var filter = $('.sd-filter', side), none = $('.sd-none', side);
+    if (filter) {
+      filter.hidden = false;
+      filter.addEventListener('input', function () {
+        var q = filter.value.trim().toLowerCase(), n = 0;
+        chaps.forEach(function (li) {
+          var own = $('a', li).textContent.toLowerCase().indexOf(q) >= 0, any = false, more = $('.sd-more', li);
+          $$('ul li', li).forEach(function (s) { var hit = s.textContent.toLowerCase().indexOf(q) >= 0; if (q && hit) any = true; s.hidden = !(own || hit); });
+          li.hidden = !(own || any); if (!li.hidden) n++;
+          if (more) more.setAttribute('aria-expanded', String(!!q && any && !own));
+        });
+        none.hidden = n > 0;
+      });
+      filter.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter') { var li = chaps.filter(function (x) { return !x.hidden; })[0]; if (li) $('a', li).click(); }
+        else if (ev.key === 'Escape' && filter.value) { ev.stopPropagation(); filter.value = ''; filter.dispatchEvent(new Event('input')); }
+      });
+    }
+  }
+
+  // ---------------------------------------------------------------- "on this page" and the chapter highlight
+  function target(a) { return document.getElementById(decodeURIComponent(a.hash.slice(1))); }
+  function keepInView(box, a) { if (a.offsetTop < box.scrollTop + 30 || a.offsetTop > box.scrollTop + box.clientHeight - 60) box.scrollTop = a.offsetTop - box.clientHeight / 3; }
+  var toc = $('.py-toc'), links = $$('.py-toc a[href*="#"]:not([data-ext])'), spot = links.map(target), heads = chaps.map(function (li) { return target($('a', li)); });
+  if (links.length || heads.length) {
+    var tick = null, nowCh = -1, byCh = toc && !!$('.tc-page', toc);
+    var last = function (list) { var at = -1; for (var i = 0; i < list.length; i++) if (list[i] && !list[i].hidden && list[i].getBoundingClientRect().top < 190) at = i; return at; };
+    var spy = function () {
+      tick = null;
+      if (heads.length) {
+        var c = last(heads);
+        if (c !== nowCh) {
+          nowCh = c;
+          chaps.forEach(function (li, i) { var a = $('a', li); li.classList.toggle('is-here', i === c); if (i === c) a.setAttribute('aria-current', 'location'); else a.removeAttribute('aria-current'); });
+          if (c >= 0 && wide.matches) keepInView(side, $('a', chaps[c]));
+          if (byCh) {
+            var id = c >= 0 ? chaps[c].getAttribute('data-ch') : '', any = false;
+            $$('li[data-of]', toc).forEach(function (li) { var on = li.getAttribute('data-of') === id; li.classList.toggle('tc-off', !on); if (on) any = true; });
+            $('.tc-page', toc).classList.toggle('tc-off', !any);
+          }
+        }
+      }
+      var at = last(spot);
+      links.forEach(function (a, i) { a.classList.toggle('is-on', i === at && !a.closest('.tc-off')); });
+      if (at >= 0 && toc) { var a = links[at]; if (a.offsetTop < toc.scrollTop || a.offsetTop > toc.scrollTop + toc.clientHeight - 40) toc.scrollTop = a.offsetTop - 80; }
+    };
+    window.addEventListener('scroll', function () { if (!tick) tick = setTimeout(spy, 120); }, { passive: true });
+    spy();
+  }
+
+  // ---------------------------------------------------------------- search box: the index is loaded on first use
+  var find = $('#py-find'), found = $('#py-found'), index = null, pick = -1;
+  if (find) {
+    find.disabled = false;
+    if (window.innerWidth < 700) find.placeholder = 'Search';
+    var src = find.getAttribute('data-index'), near = find.getAttribute('data-near') || '';
+    var clear = document.createElement('button');
+    clear.type = 'button'; clear.className = 'py-clear'; clear.textContent = '×'; clear.hidden = true; clear.setAttribute('aria-label', 'Clear the search');
+    clear.addEventListener('click', function () { find.value = ''; closeFind(); clear.hidden = true; find.focus(); });
+    find.parentNode.appendChild(clear);
+    var loadIndex = function () { if (!index) index = fetch(src).then(function (r) { return r.json(); }).catch(function () { index = null; return []; }); return index; };
+    var closeFind = function () { found.hidden = true; find.setAttribute('aria-expanded', 'false'); find.removeAttribute('aria-activedescendant'); pick = -1; };
+    var hl = function (t, words) {
+      var re = new RegExp('(' + words.map(function (w) { return w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }).join('|') + ')', 'ig');
+      return t.split(re).map(function (x, i) { return i % 2 ? '<mark>' + esc(x) + '</mark>' : esc(x); }).join('');
+    };
+    var show = function () {
+      var words = find.value.toLowerCase().split(/\s+/).filter(Boolean);
+      clear.hidden = !find.value;
+      if (!words.length) { closeFind(); return; }
+      loadIndex().then(function (rows) {
+        var hits = [];
+        rows.forEach(function (r, i) {
+          var t = r.t.toLowerCase(), all = t + ' ' + r.k.toLowerCase() + ' ' + (r.w || '').toLowerCase(), s = 0;
+          for (var j = 0; j < words.length; j++) {
+            if (all.indexOf(words[j]) < 0) return;
+            s += t.indexOf(words[j]) === 0 ? 4 : t.indexOf(' ' + words[j]) >= 0 ? 3 : t.indexOf(words[j]) >= 0 ? 2 : 0;
+          }
+          if (near && r.u.indexOf(near) === 0) s += 3;               // this guide first, then the rest of the site
+          hits.push([s + (r.u.indexOf('practice/') < 0 ? 1 : 0), i, r]);
+        });
+        hits.sort(function (a, b) { return b[0] - a[0] || a[1] - b[1]; });
+        pick = -1;
+        found.innerHTML = hits.slice(0, 12).map(function (h, i) {
+          return '<li role="option" id="py-f' + i + '" aria-selected="false"><a tabindex="-1" href="' + esc(h[2].u) + '">' + hl(h[2].t, words) + '<small>' + esc(h[2].k) + '</small></a></li>';
+        }).join('') || '<li><p>Nothing found. Try a shorter word.</p></li>';
+        found.hidden = false; find.setAttribute('aria-expanded', 'true');
+      });
+    };
+    find.addEventListener('focus', loadIndex, { once: true });
+    find.addEventListener('input', show);
+    find.addEventListener('keydown', function (ev) {
+      var opts = $$('[role="option"]', found);
+      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+        if (!opts.length) return;
+        ev.preventDefault();
+        pick = (pick + (ev.key === 'ArrowDown' ? 1 : -1) + opts.length) % opts.length;
+        opts.forEach(function (o, i) { o.setAttribute('aria-selected', String(i === pick)); });
+        opts[pick].scrollIntoView({ block: 'nearest' }); find.setAttribute('aria-activedescendant', opts[pick].id);
+      } else if (ev.key === 'Enter') { var o = opts[Math.max(0, pick)]; if (o && !found.hidden) { ev.preventDefault(); $('a', o).click(); closeFind(); } }
+      else if (ev.key === 'Escape') { if (!found.hidden) ev.preventDefault(); closeFind(); }
+    });
+    found.addEventListener('click', function () { setTimeout(closeFind, 0); });
+    document.addEventListener('click', function (ev) { if (!ev.target.closest('.py-search')) closeFind(); });
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key === '/' && !ev.ctrlKey && !ev.metaKey && !/^(INPUT|TEXTAREA|SELECT)$/.test((ev.target || {}).tagName)) { ev.preventDefault(); find.focus(); }
+    });
+  }
+
+  // ---------------------------------------------------------------- track pages: the guides that were opened in this browser
+  var cards = $$('.py-cards a[data-guide]');
+  if (cards.length) {
+    var seen = {}; try { seen = JSON.parse(get('mt_progress_v1')).seen || {}; } catch (e) {}
+    cards.forEach(function (a) { if (seen[a.getAttribute('data-guide')]) a.classList.add('is-seen'); });
+  }
+
+  // ---------------------------------------------------------------- code and tables that scroll sideways can be reached with the Tab key
+  if (window.ResizeObserver) {
+    // the observer reports after layout, also when a closed answer opens or the window changes its width
+    var ro = new ResizeObserver(function (es) {
+      es.map(function (e) { return [e.target, e.target.clientWidth > 0 && e.target.scrollWidth > e.target.clientWidth + 1]; }).forEach(function (x) {
+        if (x[1]) x[0].setAttribute('tabindex', '0'); else x[0].removeAttribute('tabindex');
+      });
+    });
+    $$('.py pre, .py .py-tbl, .py .cr-table, .py .sx-tbl, .py .qa-table').forEach(function (x) { ro.observe(x); });
+  }
+
+  // ---------------------------------------------------------------- code blocks of the guides: copy, collapse, full screen
+  function copyText(t) {
+    if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(t);
+    return new Promise(function (ok, bad) {
+      var a = document.createElement('textarea'); a.value = t; a.style.position = 'fixed'; a.style.opacity = '0'; document.body.appendChild(a); a.select();
+      try { if (document.execCommand('copy')) ok(); else bad(); } catch (e) { bad(e); } a.remove();
+    });
+  }
+  function leave(ex) {
+    ex.classList.remove('gd-full'); root.classList.remove('gd-lock');
+    var b = $('[data-code="full"]', ex); b.textContent = 'Full screen'; b.setAttribute('aria-pressed', 'false'); b.focus();
+  }
+  $$('[data-code]').forEach(function (b) { b.hidden = false; });
+  document.addEventListener('click', function (ev) {
+    var b = ev.target.closest && ev.target.closest('[data-code]'); if (!b) return;
+    var ex = b.closest('.py-ex'), pre = $('pre', ex), act = b.getAttribute('data-code');
+    if (act === 'copy') {
+      copyText(pre.textContent.replace(/\s+$/, '') + '\n').then(function () { b.textContent = 'Copied'; }, function () { b.textContent = 'Select and copy'; });
+      setTimeout(function () { b.textContent = 'Copy'; }, 1800);
+    } else if (act === 'fold') {
+      var shut = ex.classList.toggle('gd-fold'); b.textContent = shut ? 'Expand' : 'Collapse'; b.setAttribute('aria-expanded', String(!shut));
+    } else if (ex.classList.contains('gd-full')) leave(ex);
+    else { ex.classList.add('gd-full'); root.classList.add('gd-lock'); b.textContent = 'Close'; b.setAttribute('aria-pressed', 'true'); }
+  });
+  document.addEventListener('keydown', function (ev) { var ex = ev.key === 'Escape' && $('.gd-full'); if (ex) leave(ex); });
+
+  /* wide or tall code and tables: reachable with Tab, so the arrow keys can scroll them */
+  function reach(n) { $$('pre, .qa-table', n).forEach(function (x) { if ((x.scrollWidth > x.clientWidth + 1 || x.scrollHeight > x.clientHeight + 1) && !x.hasAttribute('tabindex') && !x.closest('[aria-hidden="true"]')) x.tabIndex = 0; }); }
+  window.addEventListener('load', function () { var m = $('main'); if (m) reach(m); });
+  document.addEventListener('toggle', function (ev) { if (ev.target.open && ev.target.closest('main')) reach(ev.target); }, true);
 })();

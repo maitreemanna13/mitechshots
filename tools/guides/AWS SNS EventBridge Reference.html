@@ -1,0 +1,81 @@
+<doc-page margin="0.9in">
+  <a href="cloud.html" style="display: inline-block; text-decoration: none; background: #e7dcf0; color: #5e4580; font-weight: 700; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; padding: 6px 16px; border-radius: 999px; margin-bottom: 24px;">← Cloud Platforms</a>
+
+  <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #a9471e; margin-bottom: 8px;"><nav aria-label="Breadcrumb"><a href="index.html" style="color: inherit; text-decoration: none;">Home</a><span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span><a href="cloud.html" style="color: inherit; text-decoration: none;">Cloud Platforms</a><span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span><span aria-current="page" style="color: #66594a;">Amazon SNS &amp; EventBridge</span></nav></div>
+  <h1 style="font-size: 46px; color: #2f2619; margin: 0 0 14px; line-height: 1.1;">Amazon SNS &amp; EventBridge</h1>
+  <p style="font-size: 18px; line-height: 1.65; color: #66594a; margin: 0 0 40px; max-width: 640px;">Pub/sub fan-out with filter policies, pipeline alerting, EventBridge rules, Scheduler, Pipes and archives, and a comparison of AWS messaging services.</p>
+
+  <div id="mt-toc" style="background: #efe3d2; border-radius: 20px; padding: 24px 28px; margin-bottom: 48px;">
+    <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #a9471e; margin-bottom: 12px;">Contents</div>
+    <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 24px; font-size: 15px;">
+      <a href="#what" style="text-decoration: none;">1. What Amazon SNS Is</a>
+      <a href="#fanout" style="text-decoration: none;">2. Fan-Out with Filtering</a>
+      <a href="#alerts" style="text-decoration: none;">3. Pipeline Alerting</a>
+      <a href="#eventbridge" style="text-decoration: none;">4. Amazon EventBridge</a>
+      <a href="#compare" style="text-decoration: none;">5. SNS vs SQS vs EventBridge vs Kinesis</a>
+      <a href="#faq" style="text-decoration: none;">6. Common Interview Questions</a>
+    </div>
+  </div>
+
+  <h2 id="what" style="font-size: 28px; color: #8a3716; margin: 0 0 16px;">1. What Amazon SNS Is</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Amazon Simple Notification Service is publish/subscribe messaging: publishers send to a <strong>topic</strong>, and SNS pushes a copy to every <strong>subscription</strong> (SQS queues, Lambda functions, HTTP endpoints, email, SMS, Firehose). In data platforms it is used for <strong>fan-out</strong> and <strong>alerts</strong>.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;"></sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Standard topic</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">FIFO topic</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Ordering / deduplication</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Best effort, possible duplicates</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Strict order and deduplication (to SQS FIFO subscribers)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Subscribers</sc-raw-td><sc-raw-td style="padding: 9px 14px;">All protocols</sc-raw-td><sc-raw-td style="padding: 9px 14px;">SQS queues (and a few others)</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="fanout" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">2. Fan-Out with Filtering</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">TOPIC=$(aws sns create-topic --name file-arrivals --query TopicArn --output text)
+aws sns subscribe --topic-arn $TOPIC --protocol sqs \
+  --notification-endpoint arn:aws:sqs:ap-south-1:111122223333:loader-queue \
+  --attributes &#x27;{&quot;RawMessageDelivery&quot;: &quot;true&quot;}&#x27;
+aws sns subscribe --topic-arn $TOPIC --protocol sqs \
+  --notification-endpoint arn:aws:sqs:ap-south-1:111122223333:audit-queue</pre>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">{
+  &quot;source_system&quot;: [&quot;core-banking&quot;, &quot;cards&quot;],
+  &quot;file_type&quot;: [{ &quot;prefix&quot;: &quot;txn&quot; }],
+  &quot;size_mb&quot;: [{ &quot;numeric&quot;: [&quot;&gt;&quot;, 0] }]
+}</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">A <strong>subscription filter policy</strong> (above, applied to message attributes by default, or to the message body) delivers only matching messages to that subscriber, so each queue receives only what it needs.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">import json, boto3
+
+boto3.client(&quot;sns&quot;).publish(
+    TopicArn=&quot;arn:aws:sns:ap-south-1:111122223333:file-arrivals&quot;,
+    Message=json.dumps({&quot;bucket&quot;: &quot;acme-lake-prod&quot;, &quot;key&quot;: &quot;raw/txn/2026-10-26.csv.gz&quot;}),
+    MessageAttributes={
+        &quot;source_system&quot;: {&quot;DataType&quot;: &quot;String&quot;, &quot;StringValue&quot;: &quot;core-banking&quot;},
+        &quot;file_type&quot;:     {&quot;DataType&quot;: &quot;String&quot;, &quot;StringValue&quot;: &quot;txn_daily&quot;},
+        &quot;size_mb&quot;:       {&quot;DataType&quot;: &quot;Number&quot;, &quot;StringValue&quot;: &quot;512&quot;},
+    },
+)</pre>
+
+  <h2 id="alerts" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">3. Pipeline Alerting</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;"> CloudWatch alarm (Glue job failed, DLQ &gt; 0, Lambda errors)  ─┐
+ Step Functions &quot;NotifyFailure&quot; state                         ├──► SNS topic &quot;pipeline-alerts&quot; ──► email / on-call (HTTPS)
+ EventBridge rule (Glue Job State Change = FAILED)            ─┘                                └─► chat (Slack/Teams via AWS chat integration)</pre>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li>Put the DAG/job name, run date, error and a log link in every message.</li><li>Use separate topics for alerts and informational events, so on-call is not paged for successes.</li><li>Encrypt topics with KMS and restrict who can publish with topic policies.</li><li>Failed deliveries to subscribers can go to a subscription DLQ (an SQS queue).</li></ul>
+
+  <h2 id="eventbridge" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">4. Amazon EventBridge</h2>
+  <p style="font-size: 16px; line-height: 1.75;">EventBridge is a serverless <strong>event bus</strong>: AWS services, SaaS apps and your code publish events, and <strong>rules</strong> match event patterns and route them to targets (Step Functions, Lambda, SQS, SNS, Kinesis, API destinations and more).</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">{
+  &quot;source&quot;: [&quot;aws.glue&quot;],
+  &quot;detail-type&quot;: [&quot;Glue Job State Change&quot;],
+  &quot;detail&quot;: {
+    &quot;jobName&quot;: [{ &quot;prefix&quot;: &quot;raw-to-silver&quot; }],
+    &quot;state&quot;: [&quot;FAILED&quot;, &quot;TIMEOUT&quot;]
+  }
+}</pre>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;"># publish your own business events
+import json, boto3
+boto3.client(&quot;events&quot;).put_events(Entries=[{
+    &quot;EventBusName&quot;: &quot;data-platform&quot;,
+    &quot;Source&quot;: &quot;acme.pipelines&quot;,
+    &quot;DetailType&quot;: &quot;Partition Ready&quot;,
+    &quot;Detail&quot;: json.dumps({&quot;table&quot;: &quot;silver.transactions&quot;, &quot;dt&quot;: &quot;2026-10-26&quot;, &quot;rows&quot;: 4810233}),
+}])</pre>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Feature</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Use</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Rules</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Pattern-match events and route to up to five targets, with input transformation</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">EventBridge Scheduler</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Cron and rate schedules with time zones and flexible windows, for millions of schedules</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Pipes</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Point-to-point source → filter → enrich → target (e.g. SQS → Step Functions) without code</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Archive and replay</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Store events and replay them later for recovery or testing</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Schema registry</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Discover and version event schemas</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="compare" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">5. SNS vs SQS vs EventBridge vs Kinesis</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;"></sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">SNS</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">SQS</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">EventBridge</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Kinesis Data Streams</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Model</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Push pub/sub</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Pull queue</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Event bus with routing rules</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Ordered, replayable stream</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Consumers</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Many subscribers, each gets a copy</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Competing consumers share work</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Many rules and targets</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Many independent readers</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Filtering</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Subscription filter policies</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">None (consumer side)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Rich content-based patterns</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Consumer side</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Replay</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">No</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">No (until deleted)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Archive and replay</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Yes, within retention</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Best for</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Fan-out, alerts</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Work queues, buffering</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Integrating services and SaaS events</sc-raw-td><sc-raw-td style="padding: 9px 14px;">High-volume streaming analytics</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="faq" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">6. Common Interview Questions</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Question</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Short answer</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">How do you fan out one event to several consumers?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">SNS topic (or an EventBridge rule) delivering to multiple SQS queues, each with its own consumer and DLQ</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">SNS vs EventBridge?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">SNS: high-throughput simple pub/sub and notifications. EventBridge: content-based routing across AWS services and SaaS, schedules, archive and replay</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">What is a filter policy?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A JSON rule on a subscription that delivers only messages whose attributes (or body) match</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">How would you alert on pipeline failures?</sc-raw-td><sc-raw-td style="padding: 9px 14px;">EventBridge rules on job state changes and CloudWatch alarms publishing to an SNS alerts topic with email, chat or on-call subscriptions</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+</doc-page>

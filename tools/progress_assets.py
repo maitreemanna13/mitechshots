@@ -270,9 +270,9 @@ PROGRESS_JS = r'''/* MiTechShots learner progress: saved in this browser only (g
 # ---------------------------------------------------------------------------------------------- guide pages
 GUIDE_PROGRESS_CSS = r'''
 .mt-bm { margin-left: 14px; font: 700 12px 'DM Sans', sans-serif; letter-spacing: .08em; text-transform: uppercase;
-  color: #a9471f; background: transparent; border: 1.5px solid #e3d3bd; border-radius: 999px; padding: 5px 12px; cursor: pointer; vertical-align: middle; }
-.mt-bm:hover, .mt-bm:focus-visible { border-color: #a9471f; }
-.mt-bm[aria-pressed="true"] { background: #a9471f; border-color: #a9471f; color: #fff; }
+  color: var(--rust); background: transparent; border: 1.5px solid var(--line); border-radius: 999px; padding: 5px 12px; cursor: pointer; vertical-align: middle; }
+.mt-bm:hover, .mt-bm:focus-visible { border-color: var(--rust); }
+.mt-bm[aria-pressed="true"] { background: var(--rust); border-color: var(--rust); color: var(--on-accent); }
 @media print { .mt-bm { display: none; } }
 '''
 
@@ -305,7 +305,7 @@ GUIDE_PROGRESS_JS = r'''
   var last = '', timer = null;
   function track() {
     timer = null;
-    var heads = document.querySelectorAll('doc-page h2[id]'), pick = null;
+    var heads = document.querySelectorAll('.gd h2[id]'), pick = null;
     for (var i = 0; i < heads.length; i++) {
       if (heads[i].getBoundingClientRect().top <= 160) pick = heads[i]; else break;
     }

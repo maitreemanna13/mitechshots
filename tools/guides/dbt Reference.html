@@ -1,0 +1,748 @@
+<doc-page margin="0.9in">
+  <a href="data-engineering.html" style="display: inline-block; text-decoration: none; background: #e7dcf0; color: #5e4580; font-weight: 700; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; padding: 6px 16px; border-radius: 999px; margin-bottom: 24px;">← Data Engineering</a>
+
+  <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #a9471e; margin-bottom: 8px;"><nav aria-label="Breadcrumb"><a href="index.html" style="color: inherit; text-decoration: none;">Home</a><span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span><a href="data-engineering.html" style="color: inherit; text-decoration: none;">Data Engineering</a><span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span><span aria-current="page" style="color: #66594a;">dbt</span></nav></div>
+  <h1 style="font-size: 46px; color: #2f2619; margin: 0 0 14px; line-height: 1.1;">dbt: Transformations on Databricks</h1>
+  <p style="font-size: 18px; line-height: 1.65; color: #66594a; margin: 0 0 40px; max-width: 640px;">Build a tested sales mart with dbt: models, snapshots, incremental loads, tests and contracts, then run it on Databricks with a full retail use case.</p>
+
+  <div id="mt-toc" style="background: #efe3d2; border-radius: 20px; padding: 24px 28px; margin-bottom: 48px;">
+    <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #a9471e; margin-bottom: 12px;">Contents</div>
+    <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 24px; font-size: 15px;">
+      <a href="#what" style="text-decoration: none;">1. What dbt Is</a>
+      <a href="#versions" style="text-decoration: none;">2. dbt Products and Versions</a>
+      <a href="#how" style="text-decoration: none;">3. How dbt Works</a>
+      <a href="#setup" style="text-decoration: none;">4. Setting Up the Project on Databricks</a>
+      <a href="#sources" style="text-decoration: none;">5. Sources and Staging: The Silver Layer</a>
+      <a href="#snapshots" style="text-decoration: none;">6. Snapshots: Keeping History</a>
+      <a href="#dims" style="text-decoration: none;">7. Building the Dimensions</a>
+      <a href="#incremental" style="text-decoration: none;">8. Incremental Models: The Fact Table</a>
+      <a href="#tests" style="text-decoration: none;">9. Testing and Contracts</a>
+      <a href="#jinja" style="text-decoration: none;">10. Macros, Jinja and Documentation</a>
+      <a href="#commands" style="text-decoration: none;">11. dbt Commands</a>
+      <a href="#databricks" style="text-decoration: none;">12. Integrating dbt with Databricks</a>
+      <a href="#usecase" style="text-decoration: none;">13. Use Case: A Retail Sales Platform on Databricks</a>
+      <a href="#cicd" style="text-decoration: none;">14. Development and CI/CD</a>
+      <a href="#mistakes" style="text-decoration: none;">15. Common Mistakes</a>
+      <a href="#faq" style="text-decoration: none;">16. Common Interview Questions</a>
+    </div>
+  </div>
+
+  <h2 id="what" style="font-size: 28px; color: #8a3716; margin: 0 0 16px;">1. What dbt Is</h2>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>dbt</strong> (data build tool) handles the <strong>T in ELT</strong>. Your data is already loaded into the platform, and dbt transforms it there. You write a <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">SELECT</code> statement in a file, and dbt turns it into a table or view, in the right order, with tests and documentation.</p>
+  <p style="font-size: 16px; line-height: 1.75;">dbt does not store data, and it does not process data itself. It compiles your files into SQL and sends that SQL to your platform, such as Databricks, which does the actual work.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">You write</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">dbt does for you</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A SELECT statement</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">CREATE TABLE, CREATE VIEW or MERGE around it</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">References between models</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Works out the run order and draws the lineage</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Tests in a YAML file</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Generates and runs the SQL checks</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Column descriptions</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Builds a documentation website</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">One project</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Deploys it to dev and prod with different names</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <h3 id="what--the-problem-it-solves" style="font-size: 19px; margin: 28px 0 10px;">The problem it solves</h3>
+  <p style="font-size: 16px; line-height: 1.75;">The <a href="Data Modelling Reference.html">Data Modelling guide</a> built a sales mart with DDL files and PySpark, and that works well. But every new table meant writing DDL, load code, a MERGE, ordering and checks by hand. dbt covers that repeated work, so an analyst or engineer who knows SQL can build tested tables.</p>
+  <p style="font-size: 16px; line-height: 1.75;">This guide builds <strong>the same sales mart</strong> for the same retailer, with the same brief: <em>revenue per day, per category and per customer city, and if a customer moves city, old orders must still count under the old city.</em> Comparing the two approaches is the easiest way to see what dbt adds.</p>
+
+  <h2 id="versions" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">2. dbt Products and Versions</h2>
+  <p style="font-size: 16px; line-height: 1.75;">The name "dbt" covers several things, so it helps to separate them before you install anything.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Name</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">What it is</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Cost</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">dbt Core</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">The open-source command line tool (Apache 2.0)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Free</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Fusion engine</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">The free binary from dbt Labs, built on the same Rust base, with extra built-in features</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Free, some features need a login</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">dbt platform</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">The hosted service (formerly dbt Cloud): IDE, scheduler, CI, catalog</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Paid, with a free developer plan</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Adapter</sc-raw-td><sc-raw-td style="padding: 9px 14px;">The plugin for your platform, such as dbt-databricks</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Free</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>dbt v2 changes the engine.</strong> dbt Core v2.0 replaces the Python runtime of v1 with a much faster Rust one and has a stricter language spec, so a typo like <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">desciption</code> is now caught. It became the default for new installations in 2026, and v1.12 is the last major v1 release.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;"></sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">v1.12</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">v2</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Written in</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Python</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Rust</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Install</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">pip install dbt-databricks</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Standalone binary, see the dbt install guide</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Project files</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Same concepts: models, tests, snapshots</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Same concepts, stricter validation</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Must you upgrade?</sc-raw-td><sc-raw-td style="padding: 9px 14px;">No, older versions stay available</sc-raw-td><sc-raw-td style="padding: 9px 14px;">New capabilities may need it</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Moving a v1 project: upgrade to v1.12 first, run <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dbt parse --use-v2-parser</code> to see if it parses, and use the <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dbt-autofix</code> package for the fixes. The project in this guide passed that parse check.</p>
+
+  <h2 id="how" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">3. How dbt Works</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Everything in dbt follows from one idea: <strong>a model is a SELECT statement in a .sql file</strong>, and the file name becomes the table name. Models connect to each other with the <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">ref</code> function:</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">-- models/marts/rpt_daily_sales.sql
+select f.order_date, sum(f.net_amount) as revenue
+from {<span></span>{ ref(&#x27;fact_order_line&#x27;) }} as f
+group by f.order_date</pre>
+  <p style="font-size: 16px; line-height: 1.75;">That small function does three jobs, and most of dbt's value comes from them.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>1. It builds the dependency graph.</strong> Because this model calls <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">ref('fact_order_line')</code>, dbt knows that table must be built first. You never write the run order; dbt works it out as a graph called the <strong>DAG</strong>.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>2. It picks the right schema.</strong> In dev the reference compiles to your personal schema, and in prod to the shared one. The same code therefore runs safely in both.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>3. It gives you lineage.</strong> The same graph shows what feeds each table and what breaks if you change it.</p>
+  <h3 id="how--what-happens-on-dbt-build" style="font-size: 19px; margin: 28px 0 10px;">What happens on dbt build</h3>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">dbt build
+  └─► Parse: read every .sql and .yml file
+  └─► Build the DAG from ref() and source()
+  └─► Compile: turn Jinja into plain SQL (see target/compiled)
+  └─► Run each node in DAG order, in parallel where possible
+  └─► Test each model right after it is built
+  └─► If a test fails, skip everything downstream</pre>
+  <p style="font-size: 16px; line-height: 1.75;">Our finished project has this DAG. The rest of this guide builds it from left to right.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">bronze.customers ─ stg_customers ─ customers_snapshot ─ dim_customer ┐
+bronze.products ── stg_products ───────────────────── dim_product ──┤
+                   category_groups (seed) ─────────────┘            │
+bronze.orders ──── stg_orders ──────┐                               │
+bronze.order_lines stg_order_lines ─┴─ int_order_lines ─ fact_order_line
+                                                               │
+                                     rpt_daily_sales ──────────┘
+                                            │
+                                     sales_dashboard (exposure)</pre>
+
+  <h2 id="setup" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">4. Setting Up the Project on Databricks</h2>
+  <p style="font-size: 16px; line-height: 1.75;">dbt needs two things: a <strong>connection</strong> to Databricks, and a <strong>project</strong> describing what to build. They are kept separate because each developer has their own connection, while the project is shared in Git.</p>
+  <h3 id="setup--step-1-install-and-connect" style="font-size: 19px; margin: 28px 0 10px;">Step 1: install and connect</h3>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">python -m venv .venv
+.venv\Scripts\activate            # Windows
+pip install dbt-databricks
+
+dbt init retail_mart              # creates the project folders
+dbt debug                         # tests the connection</pre>
+  <p style="font-size: 16px; line-height: 1.75;">The connection lives in <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">profiles.yml</code>. It needs a host and the HTTP path of a SQL warehouse, both shown on the warehouse's Connection details tab in Databricks. Each developer builds into their own schema, so nobody overwrites anyone else's work.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">retail_mart:
+  target: dev
+  outputs:
+    dev:
+      type: databricks
+      catalog: dev_sales
+      schema: dbt_asha  # each developer gets their own
+      host: your-workspace.cloud.databricks.com
+      http_path: /sql/1.0/warehouses/abc123
+      auth_type: oauth                 # opens a browser to sign in
+      threads: 8
+    prod:
+      type: databricks
+      catalog: prod_sales
+      schema: default  # the macro below sets gold and silver
+      host: your-workspace.cloud.databricks.com
+      http_path: /sql/1.0/warehouses/abc123
+      token: &quot;{<span></span>{ env_var(&#x27;DBT_ACCESS_TOKEN&#x27;) }}&quot;  # injected by the dbt task
+      threads: 16</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Databricks treats personal access tokens as legacy and recommends OAuth. In Unity Catalog, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">catalog</code> is the top level of the name <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">catalog.schema.table</code>. The login needs USE CATALOG, USE SCHEMA, SELECT, CREATE TABLE, CREATE VIEW and MODIFY, plus CREATE SCHEMA if dbt should create schemas.</p>
+  <h3 id="setup--step-2-the-project-file" style="font-size: 19px; margin: 28px 0 10px;">Step 2: the project file</h3>
+  <p style="font-size: 16px; line-height: 1.75;">Instead of repeating settings in every model, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dbt_project.yml</code> sets defaults by folder. Our folders follow the medallion layers: staging models are silver views, marts are gold tables.</p>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dbt_project.yml</code></p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">name: retail_mart
+version: &quot;1.0.0&quot;
+profile: retail_mart
+
+model-paths: [&quot;models&quot;]
+snapshot-paths: [&quot;snapshots&quot;]
+seed-paths: [&quot;seeds&quot;]
+macro-paths: [&quot;macros&quot;]
+test-paths: [&quot;tests&quot;]
+
+models:
+  retail_mart:
+    +file_format: delta  # Databricks: enables merge and snapshots
+    staging:
+      +schema: silver
+      +materialized: view
+    intermediate:
+      +materialized: ephemeral
+    marts:
+      +schema: gold
+      +materialized: table
+
+snapshots:
+  retail_mart:
+    +schema: silver
+    +file_format: delta
+
+seeds:
+  retail_mart:
+    +schema: silver
+    +file_format: delta</pre>
+  <h3 id="setup--step-3-the-folder-layout" style="font-size: 19px; margin: 28px 0 10px;">Step 3: the folder layout</h3>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">retail_mart/
+  dbt_project.yml
+  packages.yml                  extra packages such as dbt_utils
+  models/
+    staging/                    one model per source table (silver)
+    intermediate/               reusable logic, not exposed to users
+    marts/                      facts, dimensions and reports (gold)
+  snapshots/                    history of changing tables
+  seeds/                        small CSV reference files
+  macros/                       reusable SQL functions
+  tests/                        custom tests</pre>
+  <h3 id="setup--step-4-fix-the-schema-names" style="font-size: 19px; margin: 28px 0 10px;">Step 4: fix the schema names</h3>
+  <p style="font-size: 16px; line-height: 1.75;">By default dbt adds the custom name to the target schema, so <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">gold</code> becomes <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">prod_gold</code>. Nearly every team overrides that macro, so that developers get a personal prefix and production gets clean names.</p>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">macros/generate_schema_name.sql</code></p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">{% macro generate_schema_name(custom_schema_name, node) %}
+    {% if target.name == &#x27;prod&#x27; and custom_schema_name %}
+        {<span></span>{ custom_schema_name | trim }}
+    {% elif custom_schema_name %}
+        {<span></span>{ target.schema }}_{<span></span>{ custom_schema_name | trim }}
+    {% else %}
+        {<span></span>{ target.schema }}
+    {% endif %}
+{% endmacro %}</pre>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Target</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Schemas created in our test</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">dev (schema dbt_asha)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dbt_asha_silver</code>, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dbt_asha_gold</code></sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">prod</sc-raw-td><sc-raw-td style="padding: 9px 14px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">silver</code>, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">gold</code></sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="sources" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">5. Sources and Staging: The Silver Layer</h2>
+  <p style="font-size: 16px; line-height: 1.75;">dbt does not load data, so the first step is to tell it what already exists. Our ingestion jobs land raw tables in <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">bronze</code>, and we declare them as <strong>sources</strong>. Declaring them means lineage starts at the raw table, and dbt can check whether the data is fresh.</p>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">models/staging/_sources.yml</code></p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">version: 2
+
+sources:
+  - name: bronze
+    schema: bronze
+    tables:
+      - name: customers
+      - name: products
+      - name: orders
+        config:
+          loaded_at_field: updated_at
+          freshness:
+            warn_after: {count: 12, period: hour}
+            error_after: {count: 24, period: hour}
+      - name: order_lines</pre>
+  <p style="font-size: 16px; line-height: 1.75;">Each source table then gets one <strong>staging model</strong>, a thin clean-up layer: rename, cast and deduplicate, with no joins or business logic. Everything downstream reads staging, so if a source column changes, one file needs fixing.</p>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">models/staging/stg_customers.sql</code></p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">with source as (
+
+    select * from {<span></span>{ source(&#x27;bronze&#x27;, &#x27;customers&#x27;) }}
+
+),
+
+cleaned as (
+
+    select
+        customer_id,
+        trim(full_name)            as full_name,
+        city,
+        segment,
+        cast(updated_at as timestamp) as updated_at
+    from source
+
+),
+
+ranked as (
+
+    select
+        *,
+        row_number() over (
+            partition by customer_id order by updated_at desc
+        ) as row_num
+    from cleaned
+
+)
+
+select customer_id, full_name, city, segment, updated_at
+from ranked
+where row_num = 1</pre>
+  <p style="font-size: 16px; line-height: 1.75;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">source()</code> reads a raw table and <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">ref()</code> reads another model. If a model reads a table by typing its name, it drops out of the lineage and breaks across environments.</p>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Databricks SQL supports QUALIFY, which would shorten the deduplication. We use row_number with a filter so the project also ran on open-source Spark 3.5, which rejected QUALIFY in our test.</p>
+  <h3 id="sources--which-materialization" style="font-size: 19px; margin: 28px 0 10px;">Which materialization?</h3>
+  <p style="font-size: 16px; line-height: 1.75;">Staging models are views and marts are tables. That choice is called the <strong>materialization</strong>: how dbt builds a model. The SQL stays the same; only the config changes.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Materialization</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">What dbt creates</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Use for</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Cost</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">view</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A view</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Staging, light logic</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Cheap to build, computed on each read</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">table</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A full rebuild each run</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Dimensions, small marts</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Simple, but rebuilds everything</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">incremental</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Adds or merges only new rows</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Large facts</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Fast runs, more complex</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">ephemeral</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Nothing: inlined as a CTE</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Reusable logic</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Not queryable, harder to debug</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">materialized_view</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A Databricks materialized view</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Pre-computed reports</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Needs Unity Catalog, serverless warehouses</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">streaming_table</sc-raw-td><sc-raw-td style="padding: 9px 14px;">A Databricks streaming table</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Continuous ingestion</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Needs Unity Catalog, serverless warehouses</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="snapshots" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">6. Snapshots: Keeping History</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Now we reach the hard part of the brief. Our CRM stores only the current city, so when C100 moves to Mumbai the fact that they lived in Pune disappears. A view or table cannot help, because the old value is simply gone. A <strong>snapshot</strong> solves this: on each run dbt compares the source with what it saw last time and keeps the old version.</p>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">snapshots/customers_snapshot.yml</code></p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">snapshots:
+  - name: customers_snapshot
+    relation: ref(&#x27;stg_customers&#x27;)
+    config:
+      unique_key: customer_id
+      strategy: timestamp
+      updated_at: updated_at
+      dbt_valid_to_current: &quot;cast(&#x27;9999-12-31&#x27; as timestamp)&quot;
+      hard_deletes: invalidate</pre>
+  <p style="font-size: 16px; line-height: 1.75;">This one file replaces the two-step MERGE we wrote by hand in the Data Modelling guide. dbt adds the tracking columns itself. After C100 moved, our snapshot held:</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">customer_id  city    dbt_valid_from  dbt_valid_to
+C100         Pune    2025-01-01      2026-03-01
+C100         Mumbai  2026-03-01      9999-12-31</pre>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Option</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Meaning</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">strategy: timestamp</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Finds changes using <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">updated_at</code>. Recommended when the source has a reliable one</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">strategy: check</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Compares the listed <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">check_cols</code>, for sources with no reliable timestamp</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">hard_deletes: invalidate</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Closes the row when a customer disappears. In our test, deleting C200 set its dbt_valid_to</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dbt_valid_to_current</code></sc-raw-td><sc-raw-td style="padding: 9px 14px;">Uses a far-future date instead of NULL, which makes range joins simpler</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <h3 id="snapshots--two-things-to-remember-about-snapshots" style="font-size: 19px; margin: 28px 0 10px;">Two things to remember about snapshots</h3>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li><strong>History cannot be rebuilt.</strong> The source no longer holds the old values, so the snapshot table is the only copy. In our test <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dbt build --full-refresh</code> left it untouched, which is what you want. Never drop it casually.</li><li><strong>It only sees what exists at run time.</strong> If a customer changes twice between two daily runs, the middle value is missed. If you need every change, capture them with CDC instead.</li></ul>
+
+  <h2 id="dims" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">7. Building the Dimensions</h2>
+  <p style="font-size: 16px; line-height: 1.75;">The snapshot has history but it is not yet a clean dimension. The gold model adds the three things our star schema needs: a surrogate key per version, a date range that covers early orders, and an "unknown" row.</p>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">models/marts/dim_customer.sql</code></p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">with versions as (
+
+    select
+        customer_id,
+        full_name,
+        city,
+        segment,
+        dbt_valid_from,
+        dbt_valid_to,
+        row_number() over (
+            partition by customer_id order by dbt_valid_from
+        ) as version_number
+    from {<span></span>{ ref(&#x27;customers_snapshot&#x27;) }}
+
+),
+
+keyed as (
+
+    select
+        {<span></span>{ dbt_utils.generate_surrogate_key(
+            [&#x27;customer_id&#x27;, &#x27;dbt_valid_from&#x27;]
+        ) }} as customer_sk,
+        customer_id,
+        full_name,
+        city,
+        segment,
+        -- the first version also covers orders from before our first snapshot
+        case when version_number = 1
+             then cast(&#x27;1970-01-01&#x27; as timestamp)
+             else dbt_valid_from end as valid_from,
+        dbt_valid_to as valid_to
+    from versions
+
+)
+
+select * from keyed
+
+union all
+
+select
+    &#x27;-1&#x27;, &#x27;UNKNOWN&#x27;, &#x27;Unknown&#x27;, &#x27;Unknown&#x27;, &#x27;Unknown&#x27;,
+    cast(&#x27;1970-01-01&#x27; as timestamp), cast(&#x27;9999-12-31&#x27; as timestamp)</pre>
+  <p style="font-size: 16px; line-height: 1.75;">Each part of this model solves a specific problem:</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Code</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Why it is there</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">generate_surrogate_key</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Hashes customer_id and date into a key. dim_customer is rebuilt on every run, so the key must come out the same each time</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">version_number = 1</code> case</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">The first snapshot was taken after some orders, so without this those orders would match no version</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">union all</code> the -1 row</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Gives orders with an unknown customer somewhere to point</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">The Data Modelling guide used a BIGINT IDENTITY key. dbt projects normally use a hash, because a rebuilt table would otherwise get new numbers and every fact would point to the wrong row.</p>
+  <h3 id="dims--packages" style="font-size: 19px; margin: 28px 0 10px;">Packages</h3>
+  <p style="font-size: 16px; line-height: 1.75;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">generate_surrogate_key</code> comes from <strong>dbt_utils</strong>, the most used dbt package. Packages are like Python libraries for dbt: list them in a file and run <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dbt deps</code>.</p>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">packages.yml</code></p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">packages:
+  - package: dbt-labs/dbt_utils
+    version: [&quot;&gt;=1.3.0&quot;, &quot;&lt;2.0.0&quot;]</pre>
+  <h3 id="dims--seeds" style="font-size: 19px; margin: 28px 0 10px;">Seeds</h3>
+  <p style="font-size: 16px; line-height: 1.75;">The product dimension needs a mapping from category to department. It is a small file that the business owns, not a source system, so we keep it in Git as a <strong>seed</strong>: a CSV that <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dbt seed</code> loads as a table. Seeds suit small, rarely changing reference data, not raw data loads.</p>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">seeds/category_groups.csv</code></p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">category,department
+Home,Household
+Kitchen,Household
+Mobile,Electronics
+Laptop,Electronics</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">models/marts/dim_product.sql</code></p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">select
+    {<span></span>{ dbt_utils.generate_surrogate_key([&#x27;p.product_id&#x27;]) }} as product_sk,
+    p.product_id,
+    p.product_name,
+    p.category,
+    coalesce(g.department, &#x27;Other&#x27;) as department
+from {<span></span>{ ref(&#x27;stg_products&#x27;) }} as p
+left join {<span></span>{ ref(&#x27;category_groups&#x27;) }} as g
+  on p.category = g.category
+
+union all
+
+select &#x27;-1&#x27;, &#x27;UNKNOWN&#x27;, &#x27;Unknown&#x27;, &#x27;Unknown&#x27;, &#x27;Unknown&#x27;</pre>
+
+  <h2 id="incremental" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">8. Incremental Models: The Fact Table</h2>
+  <p style="font-size: 16px; line-height: 1.75;">dim_customer is small enough to rebuild every run, but a fact table with years of orders is not. An <strong>incremental model</strong> processes only new or changed rows and merges them in. First, an ephemeral model joins orders to their lines. Ephemeral models become a CTE inside whatever uses them, so no extra table appears in the catalog.</p>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">models/intermediate/int_order_lines.sql</code></p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">select
+    l.order_id,
+    l.line_number,
+    o.customer_id,
+    l.product_id,
+    o.order_ts,
+    o.updated_at,
+    l.quantity,
+    l.unit_price,
+    {<span></span>{ line_amount(&#x27;l.quantity&#x27;, &#x27;l.unit_price&#x27;) }} as net_amount
+from {<span></span>{ ref(&#x27;stg_order_lines&#x27;) }} as l
+join {<span></span>{ ref(&#x27;stg_orders&#x27;) }} as o
+  on l.order_id = o.order_id</pre>
+  <p style="font-size: 16px; line-height: 1.75;">The fact then reads it. Everything from the design is here: the point-in-time join uses the date range, and <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">coalesce</code> sends unmatched rows to the -1 row.</p>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">models/marts/fact_order_line.sql</code></p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">{<span></span>{ config(
+    materialized=&#x27;incremental&#x27;,
+    incremental_strategy=&#x27;merge&#x27;,
+    unique_key=[&#x27;order_id&#x27;, &#x27;line_number&#x27;],
+    liquid_clustered_by=[&#x27;order_date&#x27;],
+    on_schema_change=&#x27;fail&#x27;
+) }}
+
+with lines as (
+
+    select * from {<span></span>{ ref(&#x27;int_order_lines&#x27;) }}
+
+    {% if is_incremental() %}
+    -- rows changed since the last run, plus 3 days for late data
+    where updated_at &gt;= (
+        select {<span></span>{ dbt.dateadd(&#x27;day&#x27;, -3, &#x27;max(updated_at)&#x27;) }} from {<span></span>{ this }}
+    )
+    {% endif %}
+
+)
+
+select
+    l.order_id,
+    l.line_number,
+    cast(l.order_ts as date)        as order_date,
+    coalesce(c.customer_sk, &#x27;-1&#x27;)   as customer_sk,
+    coalesce(p.product_sk, &#x27;-1&#x27;)    as product_sk,
+    l.quantity,
+    l.unit_price,
+    l.net_amount,
+    l.updated_at
+from lines as l
+left join {<span></span>{ ref(&#x27;dim_customer&#x27;) }} as c
+  on l.customer_id = c.customer_id
+ and l.order_ts &gt;= c.valid_from
+ and l.order_ts &lt; c.valid_to
+left join {<span></span>{ ref(&#x27;dim_product&#x27;) }} as p
+  on l.product_id = p.product_id</pre>
+  <h3 id="incremental--how-the-incremental-logic-works" style="font-size: 19px; margin: 28px 0 10px;">How the incremental logic works</h3>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>1. First run.</strong> <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">is_incremental()</code> is false because the table does not exist, so the filter disappears and dbt builds the full table.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>2. Later runs.</strong> <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">is_incremental()</code> is true, so the filter appears and only rows changed in the last 3 days are read. <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">{<span></span>{ this }}</code> means this model's own table.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>3. dbt merges.</strong> Because <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">unique_key</code> is set, matching rows are updated and new rows inserted. That is the guarantee Databricks does not give, since primary keys are not enforced.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>4. The look-back catches late data.</strong> Filtering on exactly <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">max(updated_at)</code> could miss a late row. Three days of overlap costs a little reprocessing, and the merge makes repeats harmless.</p>
+  <h3 id="incremental--tested-two-days-of-data" style="font-size: 19px; margin: 28px 0 10px;">Tested: two days of data</h3>
+  <p style="font-size: 16px; line-height: 1.75;">Day 2 changed the customer's city, added two orders (one from an unknown customer), and corrected the quantity on order O1.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">order_date  city     department   revenue
+2026-02-10  Pune     Household     300.00   O1, corrected from 200
+2026-02-11  Delhi    Electronics   500.00
+2026-03-05  Mumbai   Household      50.00   C100, after moving
+2026-03-05  Unknown  Unknown        70.00   C999 is not in the CRM</pre>
+  <p style="font-size: 16px; line-height: 1.75;">That is the brief delivered: C100's February order stays under Pune and the March order goes under Mumbai. O1 was updated and not duplicated. A third build changed nothing, with 4 fact rows before and after.</p>
+  <h3 id="incremental--incremental-strategies-on-databricks" style="font-size: 19px; margin: 28px 0 10px;">Incremental strategies on Databricks</h3>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Strategy</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">How it works</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Use when</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">merge</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Updates matches, inserts the rest (default)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Rows can change: most facts</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">append</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Inserts only</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Immutable events</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">insert_overwrite</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Replaces whole partitions or clusters</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Reloading complete days</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">replace_where</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Replaces rows matching a predicate</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Fixed windows on Delta</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">delete+insert</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Deletes matches, then inserts</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Bulk updates; needs unique_key</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">microbatch</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Processes in time batches, using replace_where</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Very large time-series tables</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">After changing the logic or the columns, run <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dbt run --full-refresh --select fact_order_line</code> to rebuild history. <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">on_schema_change: fail</code> stops the run rather than silently changing the table's columns.</p>
+
+  <h2 id="tests" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">9. Testing and Contracts</h2>
+  <p style="font-size: 16px; line-height: 1.75;">A model that runs is not necessarily right. dbt has three separate safety nets, and each one catches a different kind of problem at a different moment.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Check</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">When it runs</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">What it catches</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Unit test</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Before building, on fake data</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Wrong logic in the SQL</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Contract</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">While building</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Wrong columns or data types</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Data test</sc-raw-td><sc-raw-td style="padding: 9px 14px;">After building, on real data</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Bad data: duplicates, nulls, orphans</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <h3 id="tests--data-tests" style="font-size: 19px; margin: 28px 0 10px;">Data tests</h3>
+  <p style="font-size: 16px; line-height: 1.75;">Most tests are one line of YAML. dbt turns each into a query that looks for bad rows, and <strong>a test passes when the query returns no rows</strong>.</p>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">models/staging/_staging.yml</code></p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">version: 2
+
+models:
+  - name: stg_customers
+    description: One row per customer, latest version from the CRM.
+    columns:
+      - name: customer_id
+        description: Business key from the CRM.
+        data_tests: [unique, not_null]
+      - name: segment
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [Retail, SMB, Enterprise]
+
+  - name: stg_orders
+    columns:
+      - name: order_id
+        data_tests: [unique, not_null]
+
+unit_tests:
+  - name: line_amount_multiplies_and_rounds
+    model: int_order_lines
+    given:
+      - input: ref(&#x27;stg_orders&#x27;)
+        rows:
+          - order_id: O1
+            customer_id: C1
+            order_ts: 2026-01-01
+            updated_at: 2026-01-01
+      - input: ref(&#x27;stg_order_lines&#x27;)
+        rows:
+          - order_id: O1
+            line_number: 1
+            product_id: P1
+            quantity: 3
+            unit_price: 19.99
+    expect:
+      rows:
+        - {order_id: O1, net_amount: 59.97}</pre>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Built-in test</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Checks</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">unique</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">No duplicate values</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">not_null</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">No missing values</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">accepted_values</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Only the listed values appear</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">relationships</code></sc-raw-td><sc-raw-td style="padding: 9px 14px;">Every value exists in another table, the foreign key check Databricks does not enforce</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 16px; line-height: 1.75;">When the built-in ones are not enough, write your own. A <strong>custom generic test</strong> is reusable across columns; ours is used as <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">positive</code> in the marts YAML below.</p>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">tests/generic/positive.sql</code></p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">{% test positive(model, column_name) %}
+
+select {<span></span>{ column_name }}
+from {<span></span>{ model }}
+where {<span></span>{ column_name }} &lt;= 0
+
+{% endtest %}</pre>
+  <p style="font-size: 16px; line-height: 1.75;">A <strong>singular test</strong> is a one-off query for a specific rule. Ours confirms the report total equals the fact total, so a bad join cannot quietly lose revenue.</p>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">tests/assert_report_matches_fact.sql</code></p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">-- fails if the report loses or double counts revenue
+with fact as (
+    select sum(net_amount) as total from {<span></span>{ ref(&#x27;fact_order_line&#x27;) }}
+),
+report as (
+    select sum(revenue) as total from {<span></span>{ ref(&#x27;rpt_daily_sales&#x27;) }}
+)
+select fact.total as fact_total, report.total as report_total
+from fact cross join report
+where fact.total &lt;&gt; report.total</pre>
+  <h3 id="tests--unit-tests" style="font-size: 19px; margin: 28px 0 10px;">Unit tests</h3>
+  <p style="font-size: 16px; line-height: 1.75;">The <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">unit_tests</code> block in the staging YAML above checks logic, not data. It gives dbt fake input rows and the expected output: 3 × 19.99 must give 59.97. It runs before the model is built, so it needs no real data.</p>
+  <h3 id="tests--contracts" style="font-size: 19px; margin: 28px 0 10px;">Contracts</h3>
+  <p style="font-size: 16px; line-height: 1.75;">Downstream dashboards depend on the fact table's shape. A <strong>contract</strong> promises that shape, and dbt checks the model against it while building. This does the job of the <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">assert_contract</code> function we hand-wrote in the Data Modelling guide.</p>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">models/marts/_marts.yml</code></p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">version: 2
+
+models:
+  - name: dim_customer
+    description: One row per version of a customer (SCD Type 2).
+    columns:
+      - name: customer_sk
+        description: Surrogate key, -1 is the unknown customer.
+        data_tests: [unique, not_null]
+
+  - name: dim_product
+    columns:
+      - name: product_sk
+        data_tests: [unique, not_null]
+
+  - name: fact_order_line
+    description: &quot;Grain: one row per order line.&quot;
+    config:
+      contract:
+        enforced: true
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [order_id, line_number]
+    columns:
+      - name: order_id
+        data_type: string
+        constraints:
+          - type: not_null
+      - name: line_number
+        data_type: int
+        constraints:
+          - type: not_null
+      - name: order_date
+        data_type: date
+        constraints:
+          - type: not_null
+      - name: customer_sk
+        data_type: string
+        constraints:
+          - type: not_null
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref(&#x27;dim_customer&#x27;)
+                field: customer_sk
+      - name: product_sk
+        data_type: string
+        constraints:
+          - type: not_null
+      - name: quantity
+        data_type: int
+        data_tests: [positive]
+      - name: unit_price
+        data_type: decimal(18,2)
+      - name: net_amount
+        data_type: decimal(18,2)
+        data_tests: [positive]
+      - name: updated_at
+        data_type: timestamp
+
+exposures:
+  - name: sales_dashboard
+    type: dashboard
+    maturity: high
+    owner:
+      name: Sales Analytics
+      email: sales-analytics@example.com
+    depends_on:
+      - ref(&#x27;rpt_daily_sales&#x27;)
+    description: Daily revenue by city and department.</pre>
+  <p style="font-size: 16px; line-height: 1.75;">When we changed <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">quantity</code> to a double, the build stopped with this error, before touching the table:</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">This model has an enforced contract that failed.
+
+| column_name | definition_type | contract_type | mismatch_reason    |
+| quantity    | DOUBLE          | INTEGER       | data type mismatch |</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">As with DDL, Databricks enforces not_null but treats primary and foreign keys as informational only. So we still need the unique_combination_of_columns and relationships tests above.</p>
+  <h3 id="tests--what-a-failure-looks-like" style="font-size: 19px; margin: 28px 0 10px;">What a failure looks like</h3>
+  <p style="font-size: 16px; line-height: 1.75;">We inserted a duplicate order into bronze and ran <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dbt build</code>. The uniqueness test on stg_orders failed, and dbt <strong>skipped everything downstream</strong>, so bad data never reached the fact or the dashboard.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">3 of 12 FAIL 1 unique_stg_orders_order_id ..... [FAIL 1]
+5 of 12 SKIP relation dbt_asha_gold.fact_order_line
+10 of 12 SKIP relation dbt_asha_gold.rpt_daily_sales
+11 of 12 SKIP exposure sales_dashboard
+Done. PASS=2 WARN=0 ERROR=1 SKIP=9 NO-OP=0 REUSED=0 TOTAL=12</pre>
+  <p style="font-size: 16px; line-height: 1.75;">This is why teams prefer <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dbt build</code> over <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dbt run</code> then <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dbt test</code>: with separate commands, the bad data is already in the table by the time the test fails.</p>
+
+  <h2 id="jinja" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">10. Macros, Jinja and Documentation</h2>
+  <p style="font-size: 16px; line-height: 1.75;">dbt files are SQL with <strong>Jinja</strong>, a templating language. Anything in <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">{<span></span>{ }}</code> is replaced with text, and <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">{% %}</code> adds logic such as the <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">is_incremental()</code> block we used. A <strong>macro</strong> is a reusable function that writes SQL. If a calculation appears in two places, it belongs in one macro.</p>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">macros/line_amount.sql</code></p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">{% macro line_amount(quantity, unit_price) %}
+    cast({<span></span>{ quantity }} * {<span></span>{ unit_price }} as decimal(18, 2))
+{% endmacro %}</pre>
+  <p style="font-size: 16px; line-height: 1.75;">The call <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">{<span></span>{ line_amount('l.quantity', 'l.unit_price') }}</code> compiles to plain SQL, which you can read in <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">target/compiled</code> when debugging:</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">cast(l.quantity * l.unit_price as decimal(18, 2))</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">The cross-database macro dbt.dateadd in our fact is the same idea: it writes the correct date function for each platform.</p>
+  <h3 id="jinja--documentation-and-exposures" style="font-size: 19px; margin: 28px 0 10px;">Documentation and exposures</h3>
+  <p style="font-size: 16px; line-height: 1.75;">The <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">description</code> fields in the YAML files are not just comments. <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dbt docs generate</code> turns them, with the lineage graph, into a browsable website, and <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dbt docs serve</code> opens it locally. An <strong>exposure</strong>, like <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">sales_dashboard</code> in the marts YAML, adds the dashboard to the lineage. When someone changes a model, they can see which report depends on it and who owns it.</p>
+
+  <h2 id="commands" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">11. dbt Commands</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Day to day you use a small set of commands, plus <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">--select</code> to choose what they act on.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Command</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">What it does</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dbt debug</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Tests the connection</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dbt deps</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Installs packages</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dbt seed</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Loads the CSV seeds</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dbt run</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Builds models</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dbt test</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Runs tests</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dbt snapshot</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Updates snapshots</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dbt build</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">All of the above except deps, in DAG order, stopping on failure</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dbt compile</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Writes the final SQL without running it</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dbt retry</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Restarts from the point of failure</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dbt source freshness</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Checks the sources are up to date</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dbt docs generate</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Builds the documentation</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dbt ls</code></sc-raw-td><sc-raw-td style="padding: 9px 14px;">Lists what a selection would run</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <h3 id="commands--selecting-what-to-run" style="font-size: 19px; margin: 28px 0 10px;">Selecting what to run</h3>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Selector</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Selects</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">--select fact_order_line</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">That model only</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">--select +fact_order_line</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">The model and everything upstream</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">--select stg_orders+</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">The model and everything downstream</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">--select marts</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Everything in that folder</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">--select tag:daily</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Models with that tag</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">--select state:modified+</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Changed models and everything downstream</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">--exclude rpt_daily_sales</code></sc-raw-td><sc-raw-td style="padding: 9px 14px;">Removes a model from the selection</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 16px; line-height: 1.75;">In our project, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dbt ls --select stg_orders+ --resource-type model</code> returned int_order_lines, fact_order_line and rpt_daily_sales: exactly the models affected by a change to orders.</p>
+
+  <h2 id="databricks" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">12. Integrating dbt with Databricks</h2>
+  <p style="font-size: 16px; line-height: 1.75;">The project is built, so how does it run on Databricks in production? The two systems split the work cleanly: <strong>dbt decides what SQL to run and in what order, and Databricks runs it</strong> on a SQL warehouse, stores the Delta tables and governs them in Unity Catalog.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">            GitHub / Azure DevOps
+                     │  project code
+                     ▼
+          ┌─────────────────────┐
+          │  Lakeflow Job       │  schedule, retries, alerts
+          │   └─ dbt task       │  runs dbt on small compute
+          └──────────┬──────────┘
+                     │  generated SQL
+                     ▼
+          ┌─────────────────────┐
+          │  SQL warehouse      │  does the heavy work
+          └──────────┬──────────┘
+                     ▼
+          ┌─────────────────────┐
+          │  Unity Catalog      │  Delta tables, lineage,
+          │  prod_sales.gold.*  │  permissions, tags
+          └─────────────────────┘</pre>
+  <h3 id="databricks--ways-to-run-dbt-on-databricks" style="font-size: 19px; margin: 28px 0 10px;">Ways to run dbt on Databricks</h3>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Option</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">How it works</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Best for</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">dbt task in Lakeflow Jobs</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A job task runs dbt Core from Git or a workspace folder</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Production, and Databricks' recommendation</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">dbt platform</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">dbt Labs hosts the IDE, scheduler and CI</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Teams wanting a managed dbt experience</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">dbt platform task</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A Databricks job triggers a dbt platform job (Public Preview)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Mixing both in one workflow</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Local dbt Core</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Runs on your laptop against a SQL warehouse</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Development</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">External orchestrator</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Airflow or similar runs dbt commands</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Companies with one central scheduler</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <h3 id="databricks--running-it-as-a-job" style="font-size: 19px; margin: 28px 0 10px;">Running it as a job</h3>
+  <p style="font-size: 16px; line-height: 1.75;">A dbt task needs two kinds of compute: a small one that runs dbt itself, and a SQL warehouse that runs the generated SQL. Databricks recommends serverless or a single-node cluster for the first, and the warehouse must be serverless or pro. Here is the job as code, with ingestion running first so dbt always sees fresh bronze data:</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;"># resources/retail_mart.job.yml  (part of an Asset Bundle)
+resources:
+  jobs:
+    retail_mart:
+      name: retail_mart
+      schedule:
+        quartz_cron_expression: &quot;0 0 6 * * ?&quot;
+        timezone_id: Asia/Kolkata
+      tasks:
+        - task_key: ingest_bronze
+          notebook_task:
+            notebook_path: ../ingest/auto_loader.py
+        - task_key: dbt_build
+          depends_on: [{ task_key: ingest_bronze }]
+          dbt_task:
+            project_directory: ./
+            profiles_directory: dbt_profiles/
+            warehouse_id: ${var.warehouse_id}
+            commands:
+              - dbt deps
+              - dbt build --target ${bundle.target}
+          libraries:
+            - pypi: { package: &quot;dbt-databricks&gt;=1.12,&lt;2.0&quot; }</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Databricks injects <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">DBT_ACCESS_TOKEN</code> for the job's Run As identity, which is why the prod profile reads it. That identity needs CAN USE on the warehouse and the Unity Catalog grants. Pin the dbt-databricks version so an update cannot change a production run. To debug generated SQL, use the warehouse's query history.</p>
+  <h3 id="databricks--using-delta-and-unity-catalog-features-from-dbt" style="font-size: 19px; margin: 28px 0 10px;">Using Delta and Unity Catalog features from dbt</h3>
+  <p style="font-size: 16px; line-height: 1.75;">The dbt-databricks adapter exposes Databricks features as config, so they stay in the project rather than in manual ALTER statements.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;"># dbt_project.yml additions for Databricks
+models:
+  retail_mart:
+    marts:
+      +grants:
+        select: [&quot;analysts&quot;]             # Unity Catalog permission
+      +persist_docs:
+        relation: true  # descriptions become comments
+        columns: true
+      +databricks_tags:
+        domain: sales</pre>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">{<span></span>{ config(
+    materialized=&#x27;incremental&#x27;,
+    incremental_strategy=&#x27;merge&#x27;,
+    unique_key=[&#x27;order_id&#x27;, &#x27;line_number&#x27;],
+    liquid_clustered_by=[&#x27;order_date&#x27;],
+    tblproperties={&#x27;delta.enableChangeDataFeed&#x27;: &#x27;true&#x27;},
+    merge_with_schema_evolution=false
+) }}</pre>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Config</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Databricks feature</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">liquid_clustered_by</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Liquid clustering. dbt also runs OPTIMIZE after each run</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">databricks_tags</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Unity Catalog tags on tables and columns</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">column_mask</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Hides values such as email, using a masking function</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">row_filter</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Row-level security (dbt-databricks 1.12+)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">tblproperties</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Delta table properties</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">databricks_compute</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Sends one model to a named warehouse or cluster</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">submission_method</code></sc-raw-td><sc-raw-td style="padding: 9px 14px;">How a Python model runs, e.g. serverless_cluster</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <h3 id="databricks--masking-personal-data" style="font-size: 19px; margin: 28px 0 10px;">Masking personal data</h3>
+  <p style="font-size: 16px; line-height: 1.75;">dim_customer holds names, and analysts should not see them. Instead of building a separate masked table, we attach a mask to the column:</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">models:
+  - name: dim_customer
+    columns:
+      - name: full_name
+        databricks_tags: { pii: &quot;true&quot; }
+        column_mask:
+          function: prod_sales.security.mask_name</pre>
+  <h3 id="databricks--streaming-tables-and-materialized-views" style="font-size: 19px; margin: 28px 0 10px;">Streaming tables and materialized views</h3>
+  <p style="font-size: 16px; line-height: 1.75;">Models do not have to be batch. A streaming table lets dbt manage continuous ingestion, and a materialized view keeps a report up to date. Both need Unity Catalog and serverless SQL warehouses.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">-- models/bronze/orders_stream.sql
+{<span></span>{ config(materialized=&#x27;streaming_table&#x27;) }}
+
+select * from stream read_files(
+    &#x27;s3://retail-landing/orders/&#x27;, format =&gt; &#x27;json&#x27;
+)</pre>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">-- models/marts/mv_sales_by_city.sql
+{<span></span>{ config(
+    materialized=&#x27;materialized_view&#x27;,
+    schedule={&#x27;cron&#x27;: &#x27;0 0 * * * ? *&#x27;, &#x27;time_zone_value&#x27;: &#x27;Asia/Kolkata&#x27;}
+) }}
+
+select city, sum(revenue) as revenue
+from {<span></span>{ ref(&#x27;rpt_daily_sales&#x27;) }}
+group by city</pre>
+  <h3 id="databricks--python-models-when-sql-is-not-enough" style="font-size: 19px; margin: 28px 0 10px;">Python models: when SQL is not enough</h3>
+  <p style="font-size: 16px; line-height: 1.75;">Some logic is awkward in SQL, such as applying an ML model or a Python library. On Databricks a model can be a Python file returning a PySpark DataFrame. It joins the same DAG and can be tested like any other model, but use it as the exception, because SQL models are simpler and usually cheaper.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;"># models/marts/customer_segments.py
+from pyspark.sql import functions as F
+
+def model(dbt, session):
+    dbt.config(materialized=&quot;table&quot;,
+               submission_method=&quot;serverless_cluster&quot;)
+
+    sales = dbt.ref(&quot;rpt_daily_sales&quot;)
+
+    return (sales.groupBy(&quot;city&quot;)
+                 .agg(F.sum(&quot;revenue&quot;).alias(&quot;revenue&quot;))
+                 .withColumn(&quot;tier&quot;,
+                     F.when(F.col(&quot;revenue&quot;) &gt; 1000, &quot;high&quot;)
+                      .otherwise(&quot;standard&quot;)))</pre>
+
+  <h2 id="usecase" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">13. Use Case: A Retail Sales Platform on Databricks</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Here is how all of this fits together in a realistic project.</p>
+  <h3 id="usecase--the-situation" style="font-size: 19px; margin: 28px 0 10px;">The situation</h3>
+  <p style="font-size: 16px; line-height: 1.75;">The retailer has orders in an operational database, customers in a CRM, and products in an ERP. Analysts export to Excel, three teams calculate revenue differently, and a broken pipeline is usually discovered by a manager. The goal: one trusted set of gold tables, refreshed every morning, that fail safely.</p>
+  <h3 id="usecase--the-architecture" style="font-size: 19px; margin: 28px 0 10px;">The architecture</h3>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">  Orders DB   CRM    ERP
+      │        │      │
+      └──── files in cloud storage
+                │
+     Auto Loader (PySpark)         ingestion: not dbt&#x27;s job
+                │
+     prod_sales.bronze.*           raw Delta tables
+                │
+     dbt: staging views            clean and rename
+                │
+     dbt: snapshot                 keep customer history
+                │
+     dbt: dim_* and fact_*         star schema, tested
+                │
+     dbt: rpt_daily_sales          business metrics
+                │
+     AI/BI dashboard, Genie        sales team self-service</pre>
+  <h3 id="usecase--the-daily-run" style="font-size: 19px; margin: 28px 0 10px;">The daily run</h3>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>1. 06:00: the Lakeflow Job starts.</strong> The ingestion task loads new files into bronze with Auto Loader, in PySpark, because dbt does not ingest data.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>2. The dbt task starts when ingestion succeeds.</strong> The job dependency guarantees dbt never runs on half-loaded data.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>3. dbt build runs the DAG.</strong> Staging views refresh, the snapshot captures any customer changes, and dimensions rebuild.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>4. Tests run after each step.</strong> If a test fails, downstream models are skipped, so yesterday's correct dashboard stays up instead of showing wrong numbers.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>5. The fact merges only new rows.</strong> The incremental model reads a small window, so the daily cost stays low as history grows.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>6. Failures alert the team.</strong> The job sends a notification. After fixing the cause, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dbt retry</code> restarts from the failure.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>7. The dashboard reads gold.</strong> Unity Catalog grants, tags and column masks apply to everyone, and its lineage shows how each table was built.</p>
+  <h3 id="usecase--a-change-request-end-to-end" style="font-size: 19px; margin: 28px 0 10px;">A change request, end to end</h3>
+  <p style="font-size: 16px; line-height: 1.75;">The finance team asks for revenue by department. An analyst creates a branch, edits rpt_daily_sales in their own schema, adds a test and opens a pull request. CI builds only the changed models, the team reviews the SQL, and the merge deploys it. No ticket to a platform team, and no code that bypassed the tests.</p>
+  <h3 id="usecase--what-the-project-gained" style="font-size: 19px; margin: 28px 0 10px;">What the project gained</h3>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Before</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">With dbt on Databricks</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Three definitions of revenue</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">One tested rpt_daily_sales</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Errors found by a manager</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Tests stop bad data before it is published</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Hand-written MERGE for every table</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A config line for most tables</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Nobody knows what depends on what</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">dbt lineage plus Unity Catalog lineage</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">SQL analysts wait for data engineers</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Analysts contribute through pull requests</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <h3 id="usecase--more-good-use-cases" style="font-size: 19px; margin: 28px 0 10px;">More good use cases</h3>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Use case</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">How dbt helps on Databricks</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Finance month-end reporting</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Singular tests prove totals reconcile before reports are released</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Marketing customer 360</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Joins CRM, web and campaign data in staged, reusable models</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Silver-to-gold after CDC</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Lakeflow or Auto Loader brings changes in, and incremental merges build gold</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Cloud cost reporting</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Models over <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">system.billing.usage</code> show spend per team, with tags</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Regulated or PII data</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Masks, tags and grants are version-controlled alongside the models</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Self-service data mesh</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Each domain owns a project, with contracts between them</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <h3 id="usecase--when-is-dbt-the-right-tool" style="font-size: 19px; margin: 28px 0 10px;">When is dbt the right tool?</h3>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Task</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Best fit</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Why</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">SQL transformations, marts, reporting</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><strong>dbt</strong></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Tests, lineage, reviews, analysts can contribute</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Ingesting files and APIs</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Auto Loader, Lakeflow Connect</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">dbt only transforms what is already loaded</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Complex logic, ML features, custom Python</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">PySpark</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Full programming language</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Low-latency streaming</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Structured Streaming, Lakeflow Declarative Pipelines</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Built for continuous processing</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Declarative SQL pipelines inside Databricks only</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Either dbt or Lakeflow Declarative Pipelines</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Team preference and portability decide</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 16px; line-height: 1.75;">Most real platforms use these together, as in this architecture: PySpark and Auto Loader in, dbt from silver to gold. See the <a href="Spark Databricks Reference.html">Spark &amp; Databricks guide</a> for the ingestion side.</p>
+
+  <h2 id="cicd" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">14. Development and CI/CD</h2>
+  <p style="font-size: 16px; line-height: 1.75;">The use case relied on safe pull requests. This is the workflow that makes them safe.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>1. Branch and develop.</strong> Each developer works on a Git branch and builds into their own schema, such as <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dbt_asha_gold</code>, so production is untouched.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>2. Open a pull request.</strong> CI runs dbt against a temporary schema.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>3. Build only what changed.</strong> Rebuilding everything on every PR is slow and expensive. dbt compares against production's <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">manifest.json</code>, a file describing the deployed project, and picks out what changed.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;"># CI: build changed models, read unchanged ones from production
+dbt deps
+dbt build --select state:modified+ \
+          --defer --state prod_artifacts/</pre>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Flag</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Meaning</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">state:modified+</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Changed models plus everything downstream</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">--state</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Folder holding the production manifest.json to compare with</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">--defer</code></sc-raw-td><sc-raw-td style="padding: 9px 14px;">Reads unchanged upstream tables from production, so they need no rebuild</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 16px; line-height: 1.75;">We tested the selection by renaming one column in rpt_daily_sales. <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">state:modified+</code> returned only rpt_daily_sales, its test, and the sales_dashboard exposure, and none of the models upstream of it.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>4. Merge and deploy.</strong> After review, the merge deploys the bundle, and the next job run uses the new code from the main branch.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">databricks bundle validate
+databricks bundle deploy -t dev
+databricks bundle run retail_mart -t dev
+databricks bundle deploy -t prod</pre>
+  <h3 id="cicd--how-this-was-tested" style="font-size: 19px; margin: 28px 0 10px;">How this was tested</h3>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Environment</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">What ran</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Result</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">dbt Core 1.12.6 on DuckDB</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">The full project, two days of data, all failure cases</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">25 passed, 1 no-op (the exposure)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">dbt-spark on Spark 3.5 + Delta 3.2</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">The same project, day 1 and day 2</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Same revenue and fact results on real Delta tables</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">dbt-databricks adapter</sc-raw-td><sc-raw-td style="padding: 9px 14px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dbt parse</code> only</sc-raw-td><sc-raw-td style="padding: 9px 14px;">The project and configs parsed</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Nothing here ran on a real Databricks workspace, so the job YAML, streaming tables, materialized views, masks, grants and the Python model come from the dbt and Databricks documentation; try them on dev first. On open-source Delta, the first build also rejected the contract's NOT NULL, which dbt applies with ALTER; Databricks documents not_null as enforced. Rerunning built the rest correctly.</p>
+
+  <h2 id="mistakes" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">15. Common Mistakes</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Mistake</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">What goes wrong</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Instead</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Hard-coding table names</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">No lineage, and dev reads prod</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Always ref() and source()</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Business logic in staging</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Definitions spread everywhere</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Staging only cleans; logic goes in marts</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">dbt run then dbt test</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Bad data is already published</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">dbt build</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Incremental with no unique_key</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Reruns duplicate rows</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Set unique_key and use merge</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Filtering exactly on max(updated_at)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Late rows are lost</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Add a look-back window</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Dropping a snapshot</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">History is gone for good</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Treat snapshots as source data</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Only using not_null on keys</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Duplicates and orphans get through</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Add unique and relationships</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Joining SCD2 on current rows only</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Old orders move to the new city</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Join on the valid date range</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Running dbt on a big cluster</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Wasted money; dbt only sends SQL</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Small compute for dbt, a warehouse for SQL</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Unpinned package versions</sc-raw-td><sc-raw-td style="padding: 9px 14px;">A run breaks on a new release</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Pin dbt-databricks and packages</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="faq" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">16. Common Interview Questions</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Question</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Short answer</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">What is dbt?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A framework for the T in ELT: you write SELECT statements, and dbt builds, tests and documents them inside your data platform</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Does dbt move data?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">No. It sends SQL to the platform, which does the work where the data lives</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">ref() vs source()?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">ref() points to another dbt model, source() to a raw table. Both add lineage</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Name the materializations.</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">view, table, incremental, ephemeral, plus materialized_view and streaming_table on Databricks</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">What does is_incremental() do?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Returns true when the table exists and it is not a full refresh, which lets a model filter to new rows</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">What is unique_key for?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">It tells merge which rows match, so a rerun updates rows instead of duplicating them</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">What is a snapshot?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">dbt's SCD Type 2: it compares the source on each run and keeps old versions with valid-from and valid-to dates</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Timestamp vs check strategy?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Timestamp uses an updated_at column and is preferred. Check compares listed columns when no reliable timestamp exists</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">dbt run vs dbt build?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">build runs models, tests, seeds and snapshots in DAG order and skips downstream on failure</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Unit test vs data test vs contract?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A unit test checks logic on fake data before the build; a contract checks shape during it; a data test checks real data after it</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">How does a data test pass?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">It is a query for bad rows, and it passes when zero rows come back</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Does a dbt contract enforce a primary key on Databricks?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">No. not_null is enforced, but primary and foreign keys are informational, so also add data tests</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">What is the DAG?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">The dependency graph built from ref() and source(), which sets the run order and shows lineage</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">What is an exposure?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A declared downstream use, such as a dashboard, so it shows up in the lineage</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">How do you handle dev and prod?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Targets in profiles.yml, a personal schema per developer, and a generate_schema_name override</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">What is slim CI?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Building only state:modified+ and using --defer to read unchanged models from production</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">How do you run dbt on Databricks?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A dbt task in a Lakeflow Job is Databricks' recommendation. It uses small compute for dbt and a SQL warehouse for the SQL</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Why a hash surrogate key instead of IDENTITY?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">dbt rebuilds tables, so a hash gives the same key each time, while IDENTITY would renumber rows</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">dbt vs Lakeflow Declarative Pipelines?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">dbt is portable across platforms with strong testing and SQL workflows. Declarative Pipelines are native to Databricks and strong at streaming. Both can work</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Can dbt run Python?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Yes, on platforms such as Databricks: a Python model returns a DataFrame and joins the same DAG</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">What is new in dbt v2?</sc-raw-td><sc-raw-td style="padding: 9px 14px;">The Python runtime is replaced by a faster Rust one with stricter validation, still open source</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+</doc-page>

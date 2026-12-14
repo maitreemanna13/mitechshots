@@ -672,7 +672,7 @@ SHARE_JS = r'''
 
   // ---- section links (guides): copy or share a link to one heading
   function sectionButtons(info) {
-    Array.prototype.forEach.call(document.querySelectorAll('doc-page h2[id], doc-page h3[id]'), function (h) {
+    Array.prototype.forEach.call(document.querySelectorAll('.gd h2[id], .gd h3[id]'), function (h) {
       if (h.querySelector('.sh-sec')) return;
       var b = document.createElement('button');
       b.type = 'button'; b.className = 'sh-sec';
@@ -708,12 +708,10 @@ SHARE_JS = r'''
   function place() {
     var info = pageInfo();
     if (!info) return;
-    var guide = document.querySelector('doc-page');
+    var guide = document.querySelector('.gd');
     if (!document.querySelector('.sh-top')) {
       var top = bar(info); top.classList.add('sh-top');
-      var metaEl = document.getElementById('mt-meta');
-      if (guide && metaEl) metaEl.appendChild(top);
-      else if (!guide) {
+      {
         // below the title and its description: skip decorative marks (aria-hidden svg), then take one paragraph
         var h1 = document.querySelector('main h1');
         if (h1) {
@@ -725,7 +723,7 @@ SHARE_JS = r'''
       }
     }
     if (!document.querySelector('.sh-end')) {
-      var host = guide || (function () {
+      var host = (function () {
         var m = document.querySelector('main'); if (!m) return null;
         var kids = Array.prototype.filter.call(m.children, function (c) { return c.classList.contains('container') || c.tagName === 'SECTION'; });
         var last = kids[kids.length - 1];
@@ -742,9 +740,6 @@ SHARE_JS = r'''
   function start() {
     referral();
     place();
-    if (document.querySelector('doc-page') || !document.querySelector('main')) {   // guides render late and may re-render
-      [500, 1300, 3100, 6000].forEach(function (t) { setTimeout(place, t); });
-    }
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();

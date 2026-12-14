@@ -1,0 +1,189 @@
+<doc-page margin="0.9in">
+  <a href="cloud.html" style="display: inline-block; text-decoration: none; background: #e7dcf0; color: #5e4580; font-weight: 700; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; padding: 6px 16px; border-radius: 999px; margin-bottom: 24px;">← Cloud Platforms</a>
+
+  <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #a9471e; margin-bottom: 8px;"><nav aria-label="Breadcrumb"><a href="index.html" style="color: inherit; text-decoration: none;">Home</a><span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span><a href="cloud.html" style="color: inherit; text-decoration: none;">Cloud Platforms</a><span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span><span aria-current="page" style="color: #66594a;">AWS CloudFormation</span></nav></div>
+  <h1 style="font-size: 46px; color: #2f2619; margin: 0 0 14px; line-height: 1.1;">AWS CloudFormation for Data Engineers</h1>
+  <p style="font-size: 18px; line-height: 1.65; color: #66594a; margin: 0 0 40px; max-width: 640px;">Templates, stacks and change sets, a full data-lake stack, intrinsic functions and dynamic references, safe deployments, CDK and SAM, and how they compare with Terraform.</p>
+
+  <div id="mt-toc" style="background: #efe3d2; border-radius: 20px; padding: 24px 28px; margin-bottom: 48px;">
+    <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #a9471e; margin-bottom: 12px;">Contents</div>
+    <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 24px; font-size: 15px;">
+      <a href="#what" style="text-decoration: none;">1. CloudFormation Concepts</a>
+      <a href="#template" style="text-decoration: none;">2. Example: A Data Lake Stack</a>
+      <a href="#functions" style="text-decoration: none;">3. Intrinsic Functions &amp; Dynamic References</a>
+      <a href="#deploy" style="text-decoration: none;">4. Deploying &amp; Reviewing Changes</a>
+      <a href="#cdk" style="text-decoration: none;">5. AWS CDK &amp; SAM</a>
+      <a href="#faq" style="text-decoration: none;">6. Common Interview Questions</a>
+    </div>
+  </div>
+
+  <h2 id="what" style="font-size: 28px; color: #8a3716; margin: 0 0 16px;">1. CloudFormation Concepts</h2>
+  <p style="font-size: 16px; line-height: 1.75;">AWS CloudFormation provisions AWS resources from <strong>templates</strong> (YAML or JSON). A deployed template is a <strong>stack</strong>; CloudFormation works out the order of creation, rolls back on failure, and tracks what it manages, so environments are reproducible and changes are reviewed as code.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Concept</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Meaning</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Template</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Declares Parameters, Mappings, Conditions, Resources (required) and Outputs</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Stack</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">One deployed instance of a template (e.g. data-lake-dev, data-lake-prod)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Change set</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A preview of what an update will add, modify or replace, before executing it</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Drift detection</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Finds resources changed outside CloudFormation (e.g. by hand in the console)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Nested stacks</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Reusable templates referenced from a parent stack</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">StackSets</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Deploy the same stack to many accounts and regions</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Exports / ImportValue</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Share outputs (e.g. a bucket name) between stacks</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="template" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">2. Example: A Data Lake Stack</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">AWSTemplateFormatVersion: &quot;2010-09-09&quot;
+Description: Data lake bucket, Glue database and ETL job
+
+Parameters:
+  Env:
+    Type: String
+    AllowedValues: [dev, test, prod]
+  ScriptBucket:
+    Type: String
+
+Conditions:
+  IsProd: !Equals [!Ref Env, prod]
+
+Resources:
+  LakeKey:
+    Type: AWS::KMS::Key
+    Properties:
+      EnableKeyRotation: true
+      KeyPolicy:
+        Version: &quot;2012-10-17&quot;
+        Statement:
+          - Sid: AllowAccountAdmin
+            Effect: Allow
+            Principal: { AWS: !Sub &quot;arn:aws:iam::${AWS::AccountId}:root&quot; }
+            Action: &quot;kms:*&quot;
+            Resource: &quot;*&quot;
+
+  LakeBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain  # never delete data with the stack
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub &quot;acme-lake-${Env}-${AWS::AccountId}&quot;
+      VersioningConfiguration: { Status: Enabled }
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: aws:kms
+              KMSMasterKeyID: !GetAtt LakeKey.Arn
+            BucketKeyEnabled: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: raw-to-ia
+            Status: Enabled
+            Prefix: raw/
+            Transitions:
+              - { StorageClass: STANDARD_IA, TransitionInDays: 30 }
+
+  SilverDatabase:
+    Type: AWS::Glue::Database
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseInput: { Name: !Sub &quot;silver_${Env}&quot; }
+
+  GlueRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: &quot;2012-10-17&quot;
+        Statement:
+          - Effect: Allow
+            Principal: { Service: glue.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSGlueServiceRole
+      Policies:
+        - PolicyName: lake-access
+          PolicyDocument:
+            Version: &quot;2012-10-17&quot;
+            Statement:
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject, s3:DeleteObject]
+                Resource: !Sub &quot;${LakeBucket.Arn}/*&quot;
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt LakeBucket.Arn
+
+  RawToSilverJob:
+    Type: AWS::Glue::Job
+    Properties:
+      Name: !Sub &quot;raw-to-silver-${Env}&quot;
+      Role: !GetAtt GlueRole.Arn
+      GlueVersion: &quot;5.0&quot;
+      WorkerType: G.1X
+      NumberOfWorkers: !If [IsProd, 20, 4]
+      Command:
+        Name: glueetl
+        PythonVersion: &quot;3&quot;
+        ScriptLocation: !Sub &quot;s3://${ScriptBucket}/glue/raw_to_silver.py&quot;
+      DefaultArguments:
+        &quot;--job-bookmark-option&quot;: job-bookmark-enable
+        &quot;--enable-metrics&quot;: &quot;true&quot;
+
+Outputs:
+  LakeBucketName:
+    Value: !Ref LakeBucket
+    Export: { Name: !Sub &quot;${AWS::StackName}-LakeBucket&quot; }</pre>
+
+  <h2 id="functions" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">3. Intrinsic Functions &amp; Dynamic References</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Function</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Example</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Returns</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">!Ref</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">!Ref LakeBucket</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A parameter value, or a resource's main identifier (bucket name, role name…)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">!GetAtt</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">!GetAtt GlueRole.Arn</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A specific attribute of a resource</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">!Sub</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">!Sub "arn:aws:s3:::${LakeBucket}/*"</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A string with variables substituted</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">!Join</code> / <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">!Split</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">!Join [",", [a, b]]</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Build or split strings</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">!If</code> + Conditions</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">!If [IsProd, 20, 4]</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Environment-specific values</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">!FindInMap</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">!FindInMap [EnvConfig, !Ref Env, Workers]</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Lookup in a Mappings table</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">!ImportValue</code></sc-raw-td><sc-raw-td style="padding: 9px 14px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">!ImportValue network-PrivateSubnetA</code></sc-raw-td><sc-raw-td style="padding: 9px 14px;">An output exported by another stack</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;"># dynamic references resolve secrets and parameters at deploy time (never hard-code them)
+MasterUserPassword: &quot;{<span></span>{resolve:secretsmanager:prod/orders-db:SecretString:password}}&quot;
+ImageTag: &quot;{<span></span>{resolve:ssm:/data-platform/etl-image-tag}}&quot;</pre>
+
+  <h2 id="deploy" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">4. Deploying &amp; Reviewing Changes</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">cfn-lint data-lake.yaml  # lint before anything else
+aws cloudformation validate-template --template-body file://data-lake.yaml
+
+aws cloudformation deploy \
+  --template-file data-lake.yaml \
+  --stack-name data-lake-prod \
+  --parameter-overrides Env=prod ScriptBucket=acme-code-prod \
+  --capabilities CAPABILITY_NAMED_IAM \
+  --tags owner=data-platform costcentre=fraud \
+  --no-execute-changeset  # create a change set to review first
+
+aws cloudformation describe-change-set --stack-name data-lake-prod --change-set-name &lt;name&gt;
+aws cloudformation execute-change-set --stack-name data-lake-prod --change-set-name &lt;name&gt;
+
+aws cloudformation describe-stack-events --stack-name data-lake-prod --max-items 20  # why did it fail?
+aws cloudformation detect-stack-drift --stack-name data-lake-prod</pre>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Protection</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Why</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">DeletionPolicy: Retain</code> / <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">Snapshot</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Keep buckets and databases (or take a final snapshot) if the stack or resource is deleted</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">UpdateReplacePolicy</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Same protection when an update would replace the resource</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Termination protection</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Blocks accidental stack deletion</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Stack policies</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Forbid updates to critical resources</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Change sets in CI/CD</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Show "Replacement: True" before it happens: replacing a database or bucket can mean data loss</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="cdk" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">5. AWS CDK &amp; SAM</h2>
+  <p style="font-size: 16px; line-height: 1.75;">The <strong>AWS CDK</strong> lets you define infrastructure in Python (or TypeScript, Java…) with loops, functions and sensible defaults; it synthesises CloudFormation templates.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;"># app.py: pip install aws-cdk-lib constructs ; deploy with: cdk deploy
+from aws_cdk import App, Stack, RemovalPolicy, Duration
+from aws_cdk import aws_s3 as s3, aws_lambda as _lambda, aws_s3_notifications as s3n
+from constructs import Construct
+
+class IngestStack(Stack):
+    def __init__(self, scope: Construct, construct_id: str, **kwargs) -&gt; None:
+        super().__init__(scope, construct_id, **kwargs)
+
+        bucket = s3.Bucket(self, &quot;Inbound&quot;,
+            encryption=s3.BucketEncryption.KMS_MANAGED,
+            block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
+            enforce_ssl=True, versioned=True,
+            removal_policy=RemovalPolicy.RETAIN)
+
+        validator = _lambda.Function(self, &quot;Validator&quot;,
+            runtime=_lambda.Runtime.PYTHON_3_12,
+            handler=&quot;handler.handler&quot;,
+            code=_lambda.Code.from_asset(&quot;lambda/validator&quot;),
+            timeout=Duration.seconds(60))
+
+        bucket.grant_read(validator)  # least-privilege policy generated for you
+        bucket.add_event_notification(s3.EventType.OBJECT_CREATED, s3n.LambdaDestination(validator),
+                                      s3.NotificationKeyFilter(prefix=&quot;incoming/&quot;, suffix=&quot;.csv&quot;))
+
+app = App()
+IngestStack(app, &quot;ingest-dev&quot;)
+app.synth()</pre>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>AWS SAM</strong> is a CloudFormation extension with short syntax for serverless resources (functions, APIs, event sources) and a CLI to build, test locally and deploy (<code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">sam build</code>, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">sam local invoke</code>, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">sam deploy --guided</code>).</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Tool</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Strengths</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Choose when</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">CloudFormation</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Native, no extra tooling, stack rollback and drift detection</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">AWS-only, declarative templates, StackSets across accounts</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">AWS CDK</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Real programming language, reusable constructs, less boilerplate</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Developers who prefer code and abstractions</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">AWS SAM</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Concise serverless syntax, local testing</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Lambda-centric applications</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Terraform</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Multi-cloud, large provider ecosystem, plan/apply workflow</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Multi-cloud or Databricks/SaaS resources alongside AWS</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="faq" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">6. Common Interview Questions</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Question</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Short answer</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">What is a change set?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A preview of the adds, modifications and replacements an update will make, reviewed before executing</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">How do you protect a data bucket from stack deletion?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">DeletionPolicy: Retain and UpdateReplacePolicy: Retain, plus termination protection and stack policies</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">!Ref vs !GetAtt?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">!Ref returns a parameter value or the resource's primary identifier; !GetAtt returns a named attribute such as an ARN</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">How do you pass secrets to resources?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Dynamic references to Secrets Manager or SSM Parameter Store, resolved at deploy time; never plain text parameters</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">What is drift?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Differences between the template and real resources caused by manual changes; detect and reconcile them</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">CloudFormation vs CDK vs Terraform?</sc-raw-td><sc-raw-td style="padding: 9px 14px;">CloudFormation: native declarative AWS. CDK: code that generates CloudFormation. Terraform: multi-cloud declarative tool with its own state</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+</doc-page>
