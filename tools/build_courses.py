@@ -194,16 +194,24 @@ def build(ns, course=None):
         f'<section class="cr-sec" id="section-{sk}"><h3>{esc(st)}</h3>'
         + ''.join(module_block(m, m in built_modules) for m in modules if m['section'] == sk) + '</section>'
         for sk, st in course['sections'])
-    paths = ''.join(f'<li><a href="{C}learning-paths/#{p["slug"]}"><strong>{esc(p["title"])}</strong>'
-                    f'<small>{esc(p["years"])} · {len(p["modules"])} core modules</small></a></li>' for p in course['paths'])
-    sample = ''.join(
-        f'<li><a href="{ch_url(m["slug"], c["slug"])}"><strong>{esc(chapters[(m["slug"], c["slug"])]["title"])}</strong>'
-        f'<small>Module {m["n"]} · {esc(m["title"])}</small></a></li>' for m, c in avail)
     refreshers = ''.join(f'<li><a href="{url(f)}">{esc(n)}</a><small>{esc(guide_title.get(f, ""))}</small></li>'
                          for n, f in course['refreshers'])
+    # left menu: the same contents box as on the study guides, with the modules as entries
+    menu = f'<a href="{C}#curriculum">Curriculum</a>' + ''.join(
+        f'<p>{esc(st)}</p>' + ''.join(f'<a href="{C}#module-{m["n"]}">{m["n"]}. {esc(m["title"])}</a>' for m in modules if m['section'] == sk)
+        for sk, st in course['sections']) + '<p>More</p>' + ''.join(
+        f'<a href="{C}#{i}">{n}</a>' for i, n in (('capstones', 'Capstone projects'), ('refreshers', 'Before you start: refreshers'),
+                                                  ('how-written', 'How this course is written')))
     landing_body = f"""
+{LANDING_CSS}
 <main id="main" class="cr">
-  <div class="container cr-wrap">
+  <div class="cl-grid">
+  <details class="cl-menu" id="cl-menu" open><summary>Contents</summary>
+    <input type="search" class="cl-filter" placeholder="Filter modules and chapters" aria-label="Filter the contents" hidden>
+    <nav aria-label="Contents">{menu}</nav>
+    <div class="cl-none" role="status" hidden>No matching modules</div>
+  </details>
+  <div class="cr-wrap cl-main">
     {crumbs_html([('Home', ''), ('Courses', HUB), (course['short'], C)])}
     <span class="kicker">Free course · Self-paced</span>
     <h1 class="display cr-h1">{esc(course['title'])}</h1>
@@ -226,26 +234,18 @@ def build(ns, course=None):
       <a class="btn btn-line" href="{C}progress/">My course progress</a>
     </div>
 
-    <h2 class="display cr-h2">Start with an available chapter</h2>
-    <p>Chapters are released after technical review. These are complete now:</p>
-    <ul class="cr-cards">{sample}</ul>
-
-    <h2 class="display cr-h2">Learning paths</h2>
-    <p>Five role-based paths choose and order the modules for you. The optional diagnostic suggests one.</p>
-    <ul class="cr-cards">{paths}</ul>
-
     <h2 class="display cr-h2" id="curriculum">Curriculum</h2>
     <p>{len(modules)} modules in {len(course['sections'])} sections. Levels: {", ".join(CAT.LEVELS.values())}.</p>
     {secs}
 
-    <h2 class="display cr-h2">Capstone projects</h2>
+    <h2 class="display cr-h2" id="capstones">Capstone projects</h2>
     <p>Six end-to-end projects combine several modules. <a href="{C}projects/">See the projects</a>.</p>
 
-    <h2 class="display cr-h2">Before you start: refreshers</h2>
+    <h2 class="display cr-h2" id="refreshers">Before you start: refreshers</h2>
     <p>The course assumes working knowledge of these. If any is rusty, start with the guide.</p>
     <ul class="cr-refs">{refreshers}</ul>
 
-    <h2 class="display cr-h2">How this course is written</h2>
+    <h2 class="display cr-h2" id="how-written">How this course is written</h2>
     <ul class="cr-list">
       <li>Code is labelled <strong>Tested</strong> (run by the course test suite, output recorded),
       <strong>Illustrative</strong> (a pattern to adapt) or <strong>Untested</strong>.</li>
@@ -255,7 +255,9 @@ def build(ns, course=None):
       <li>Not affiliated with or endorsed by any vendor or standards body; not an accredited certification course.</li>
     </ul>
   </div>
-</main>"""
+  </div>
+</main>
+{LANDING_JS}"""
     emit(C, f'{course["title"]} · {SITE}',
          'Free self-paced course: advanced data engineering, data architecture, TOGAF and agentic AI, with tested '
          'labs, production scenarios and learning paths.', landing_body, course_public,
@@ -667,6 +669,73 @@ def chapter_body(ch, m, c, page, idx, flat, chapters, C, crumbs_html, icon, url,
     </div>
   </div>
 </main>"""
+
+
+# Course landing page only, so it stays out of assets/site.css. Same look as #mt-toc on the study guides (build_site.py).
+LANDING_CSS = '''<style>
+.cl-grid { padding: 0 24px; }
+.cl-main { margin-inline: auto; min-width: 0; }
+.cl-main [id] { scroll-margin-top: 92px; }
+.cl-menu { box-sizing: border-box; background: #fcf8f2; border: 1.5px solid #e3d3bd; border-radius: 20px; padding: 18px 22px; margin-top: 20px; font-size: 14.5px; }
+.cl-menu > summary { cursor: pointer; font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--rust); }
+.cl-filter { display: block; width: 100%; box-sizing: border-box; margin: 14px 0 12px; padding: 8px 12px; font: 500 14px var(--sans); color: #2f2619; background: #fff; border: 1.5px solid #e3d3bd; border-radius: 10px; }
+.cl-filter:focus { outline: none; border-color: #a9471f; box-shadow: 0 0 0 3px rgba(169,71,31,.15); }
+.cl-filter[hidden], .cl-menu a[hidden], .cl-menu p[hidden], .cl-none[hidden] { display: none; }
+.cl-menu p { margin: 14px 8px 4px; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.cl-menu a { display: block; padding: 5px 8px; border-radius: 8px; color: #2f2619; text-decoration: none; line-height: 1.35; }
+.cl-menu a:hover { background: #efe3d2; color: #a9471f; }
+.cl-menu a.is-on { background: #efe3d2; color: #a9471f; font-weight: 700; box-shadow: inset 3px 0 0 #a9471f; }
+.cl-none { padding: 4px 8px; font-size: 13.5px; color: #66594a; }
+@media (min-width: 1100px) {
+  .cl-grid { display: grid; grid-template-columns: 292px minmax(0, 1fr); gap: 48px; }
+  .cl-main { width: 100%; margin-inline: 0; max-width: 1100px; }
+  .cl-menu { position: sticky; top: 92px; align-self: start; max-height: calc(100vh - 116px); overflow: auto; margin: 24px 0; padding: 22px; box-shadow: 0 10px 30px rgba(47,38,25,.08); }
+  .cl-menu > summary { list-style: none; cursor: default; pointer-events: none; }
+  .cl-menu > summary::-webkit-details-marker { display: none; }
+}
+@media (max-width: 560px) { .cl-grid { padding: 0 16px; } }
+@media print { .cl-menu { display: none; } }
+</style>'''
+
+LANDING_JS = '''<script>
+(function () {
+  var menu = document.getElementById('cl-menu'), wide = window.matchMedia('(min-width: 1100px)');
+  var box = menu.querySelector('input'), none = menu.querySelector('.cl-none');
+  var links = [].slice.call(menu.querySelectorAll('a')), rows = links.map(function (a) { return document.getElementById(a.hash.slice(1)); });
+  function fit() { menu.open = wide.matches; menu.firstElementChild.tabIndex = wide.matches ? -1 : 0; }   // a left column when wide, a closed box on phones
+  fit(); wide.addEventListener('change', fit);
+  box.hidden = false;
+  box.addEventListener('input', function () {
+    var q = box.value.trim().toLowerCase(), shown = 0;
+    links.forEach(function (a, i) { a.hidden = !!q && (a.textContent + (rows[i].tagName === 'DETAILS' ? rows[i].textContent : '')).toLowerCase().indexOf(q) < 0;   // also by chapter
+      if (!a.hidden) shown++; });
+    [].forEach.call(menu.querySelectorAll('nav p'), function (p) { p.hidden = !!q; });
+    none.hidden = shown > 0;
+  });
+  box.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { var a = links.filter(function (x) { return !x.hidden; })[0]; if (a) { e.preventDefault(); a.click(); } }
+    else if (e.key === 'Escape') { box.value = ''; box.dispatchEvent(new Event('input')); }
+  });
+  // a link to a module also opens it
+  function openModule(hash) { var d = document.getElementById(hash.slice(1)); if (d && d.tagName === 'DETAILS') d.open = true; }
+  links.forEach(function (a) { a.addEventListener('click', function () { openModule(a.hash); if (!wide.matches) menu.open = false; }); });
+  window.addEventListener('hashchange', function () { openModule(location.hash); }); openModule(location.hash);
+  // highlight the part being read
+  var on = null, wait = false;
+  function spy() {
+    wait = false;
+    var pick = -1, y = Math.max(110, innerHeight * .3);
+    rows.forEach(function (el, i) { if (el && el.getBoundingClientRect().top <= y) pick = i; });
+    var a = links[pick] || null;
+    if (a === on) return;
+    if (on) { on.classList.remove('is-on'); on.removeAttribute('aria-current'); }
+    on = a; if (!a) return;
+    a.classList.add('is-on'); a.setAttribute('aria-current', 'location');
+    if (wide.matches && (a.offsetTop < menu.scrollTop + 40 || a.offsetTop > menu.scrollTop + menu.clientHeight - 60)) menu.scrollTop = a.offsetTop - menu.clientHeight / 3;
+  }
+  addEventListener('scroll', function () { if (!wait) { wait = true; setTimeout(spy, 60); } }, { passive: true }); spy();
+})();
+</script>'''
 
 
 COURSE_CSS = r'''
