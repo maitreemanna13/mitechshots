@@ -3,6 +3,10 @@
 Work for the "completely free learning platform" brief happens on the branch `feature/free-learning-platform`.
 Nothing on this branch is live until the owner approves a deploy.
 
+## Unreleased (feature/python-advanced-link): link from the Python Reference to the advanced guide
+
+- `Python Reference.html` ends with a button to Python for Data Engineers, the guide on the Advanced Data Engineering page.
+
 ## Unreleased (feature/python-page-end-link): practice link at the end of the Python pages
 
 - Both Python guides and the 23 Python topic pages end with a "Practise Python" button to the Python part of the Practice page.
