@@ -3,6 +3,28 @@
 Work for the "completely free learning platform" brief happens on the branch `feature/free-learning-platform`.
 Nothing on this branch is live until the owner approves a deploy.
 
+## Unreleased (feature/global-design-system): one design and a dark mode for the whole site
+
+### Added
+- Light and dark mode on every page, with the colours of the Python reference. The first visit follows the system setting; a
+  choice is saved in the browser, set before the first paint, and shared by all pages and open tabs.
+- One design system in `tools/design/` (colour tokens, learning layout, guide content, script), put into the site files by
+  `tools/design_system.py`.
+- The learning layout on every content page: breadcrumb, section tabs, search box ("/"), topic list on the left, "On this page" on the right.
+  `tools/page_frame.py` adds it, so the page builders did not change much.
+- A search index for the whole site: guide sections, names used in code, interview questions, practice, courses and roadmaps.
+- Code blocks of the guides: language label, Copy, and Collapse and Full screen on long blocks.
+
+### Changed
+- The 60 study guides are plain HTML pages. Before, a script drew each page from a bundle in the file. Their sources are in
+  `tools/guides/`, and `tools/build_guides.py` builds the pages. Text, anchors, links, addresses and metadata are the same.
+- Track pages show numbered cards with chapter and question counts, reading time, level and an "Opened" mark.
+- Sitemap dates follow the words of a page only, so a design change no longer changes them.
+
+### Removed
+- Lists that only repeated another menu on the page: "All Python topics" on the Python reference, "Explore other tracks" on
+  the track pages (now tabs) and "Other quizzes" on the quiz pages (now tabs).
+
 ## Unreleased (feature/course-page-left-menu): left menu on the course page
 
 - The Data Architecture course page has the contents menu of the study guides on the left: modules, filter and current position.

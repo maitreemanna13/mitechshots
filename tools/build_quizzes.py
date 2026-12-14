@@ -83,8 +83,6 @@ def build(ns, bank, sections, titles, related):
         links = [(g_name, url(g_file))] + rel.get('sets', []) + rel.get('certs', [])
         rel_html = ''.join(f'<li><a href="{u}">{esc(n)}</a></li>' for n, u in links)
         types_txt = ', '.join(TYPES[x].lower() for x in s['types'])
-        others = ''.join(f'<a class="chip" href="{tech_url(o["slug"])}">{esc(o["name"])}</a>' for o in TECHS if o is not t) + \
-            f'<a class="chip" href="{HUB}mixed/">Mixed</a>'
         body = f"""
 <main id="main" class="rm qcp">
   <div class="container">
@@ -104,7 +102,6 @@ def build(ns, bank, sections, titles, related):
     <section class="qc-sec"><div class="section-head"><div><span class="kicker">Study first</span><h2 class="display">Related material</h2></div></div>
       <ul class="qc-rel">{rel_html}</ul></section>
     {how()}
-    <section class="qc-sec"><h2 class="qc-h3">Other quizzes</h2><div class="chips qc-others">{others}</div></section>
   </div>
 </main>"""
         ld_obj = {'@context': 'https://schema.org', '@type': 'Quiz', 'name': f'{t["name"]} quiz', 'description': t['desc'],
@@ -678,8 +675,6 @@ QUIZC_CSS = r'''
 .qc-topics span { color: var(--muted); font-size: 14px; white-space: nowrap; }
 .qc-today { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; margin: 20px 0 0; }
 .qc-card .rm-cardprog em { font-style: normal; }
-.qc-others { display: flex; flex-wrap: wrap; gap: 8px; }
-.qc-others a { text-decoration: none; }
 @media (max-width: 600px) {
   .qcp .qc { padding: 18px 16px; }
   .qc-bm { margin-left: 0; }

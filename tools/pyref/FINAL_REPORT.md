@@ -71,7 +71,7 @@ Four questions are also local only: `concurrent-files`, `spark-window-code`, `as
 - The plotting block of the original article was not run again.
 - Real Python and LeetCode blocked automated access, so coverage was not compared with them. The other benchmark sites were compared
   by topic list only, after the sections were written.
-- Dark mode exists only on the Python pages, and is off by default, because the site has no dark theme.
+- Dark mode started on these pages. Since the site-wide design system it is on every page (`tools/design/`).
 
 ## Modified files
 

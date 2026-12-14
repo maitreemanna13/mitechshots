@@ -1,0 +1,102 @@
+<doc-page margin="0.9in">
+  <a href="cloud.html" style="display: inline-block; text-decoration: none; background: #e7dcf0; color: #5e4580; font-weight: 700; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; padding: 6px 16px; border-radius: 999px; margin-bottom: 24px;">← Cloud Platforms</a>
+
+  <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #a9471e; margin-bottom: 8px;"><nav aria-label="Breadcrumb"><a href="index.html" style="color: inherit; text-decoration: none;">Home</a><span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span><a href="cloud.html" style="color: inherit; text-decoration: none;">Cloud Platforms</a><span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span><span aria-current="page" style="color: #66594a;">AWS DMS</span></nav></div>
+  <h1 style="font-size: 46px; color: #2f2619; margin: 0 0 14px; line-height: 1.1;">AWS DMS for Data Engineers</h1>
+  <p style="font-size: 18px; line-height: 1.65; color: #66594a; margin: 0 0 40px; max-width: 640px;">Full load and CDC, preparing sources, table mappings, landing CDC as Parquet in S3 and merging it into lake tables, tuning, validation and monitoring.</p>
+
+  <div id="mt-toc" style="background: #efe3d2; border-radius: 20px; padding: 24px 28px; margin-bottom: 48px;">
+    <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #a9471e; margin-bottom: 12px;">Contents</div>
+    <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 24px; font-size: 15px;">
+      <a href="#what" style="text-decoration: none;">1. What AWS DMS Is</a>
+      <a href="#source" style="text-decoration: none;">2. Preparing the Source for CDC</a>
+      <a href="#mappings" style="text-decoration: none;">3. Table Mappings</a>
+      <a href="#s3target" style="text-decoration: none;">4. Landing CDC in S3</a>
+      <a href="#ops" style="text-decoration: none;">5. Tuning, Validation &amp; Monitoring</a>
+      <a href="#faq" style="text-decoration: none;">6. Common Interview Questions</a>
+    </div>
+  </div>
+
+  <h2 id="what" style="font-size: 28px; color: #8a3716; margin: 0 0 16px;">1. What AWS DMS Is</h2>
+  <p style="font-size: 16px; line-height: 1.75;">AWS Database Migration Service copies data from a source database to a target, either once (<strong>full load</strong>), continuously (<strong>CDC</strong>, change data capture from the transaction log), or both. Data engineers use it to land operational databases in S3 or Redshift and keep them in sync, and to migrate databases to AWS.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Component</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Role</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Replication instance / DMS Serverless</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Compute that runs replication tasks (Serverless scales capacity automatically)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Source endpoint</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Oracle, SQL Server, MySQL, PostgreSQL, MariaDB, Db2, MongoDB, SAP ASE, S3 and more</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Target endpoint</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">RDS/Aurora, Redshift, S3, DynamoDB, Kinesis, MSK/Kafka, OpenSearch, DocumentDB and more</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Replication task</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">What to copy (table mappings), how (full load, CDC, or both) and task settings</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">DMS Schema Conversion / SCT</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Converts schemas and code between engines (e.g. Oracle → PostgreSQL)</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="source" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">2. Preparing the Source for CDC</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Source</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Requirement</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">MySQL / MariaDB / Aurora MySQL</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Binary logging on with <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">binlog_format = ROW</code> and <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">binlog_row_image = FULL</code>; keep binlogs long enough (<code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">CALL mysql.rds_set_configuration('binlog retention hours', 24)</code> on RDS)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">PostgreSQL / Aurora PostgreSQL</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Logical replication (<code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">rds.logical_replication = 1</code>), a user with replication rights; tables need primary keys for updates and deletes</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Oracle</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">ARCHIVELOG mode, supplemental logging (database and table level); LogMiner or Binary Reader</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">SQL Server</sc-raw-td><sc-raw-td style="padding: 9px 14px;">MS-CDC or MS-Replication enabled for the tables; full recovery model</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Without the right logging settings, a CDC task starts but captures nothing or misses columns: check this first when CDC "silently" fails.</p>
+
+  <h2 id="mappings" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">3. Table Mappings</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">{
+  &quot;rules&quot;: [
+    {
+      &quot;rule-type&quot;: &quot;selection&quot;, &quot;rule-id&quot;: &quot;1&quot;, &quot;rule-name&quot;: &quot;include-sales&quot;,
+      &quot;object-locator&quot;: { &quot;schema-name&quot;: &quot;SALES&quot;, &quot;table-name&quot;: &quot;%&quot; },
+      &quot;rule-action&quot;: &quot;include&quot;
+    },
+    {
+      &quot;rule-type&quot;: &quot;selection&quot;, &quot;rule-id&quot;: &quot;2&quot;, &quot;rule-name&quot;: &quot;exclude-temp&quot;,
+      &quot;object-locator&quot;: { &quot;schema-name&quot;: &quot;SALES&quot;, &quot;table-name&quot;: &quot;TMP_%&quot; },
+      &quot;rule-action&quot;: &quot;exclude&quot;
+    },
+    {
+      &quot;rule-type&quot;: &quot;transformation&quot;, &quot;rule-id&quot;: &quot;3&quot;, &quot;rule-name&quot;: &quot;lowercase-tables&quot;,
+      &quot;rule-target&quot;: &quot;table&quot;,
+      &quot;object-locator&quot;: { &quot;schema-name&quot;: &quot;SALES&quot;, &quot;table-name&quot;: &quot;%&quot; },
+      &quot;rule-action&quot;: &quot;convert-lowercase&quot;
+    },
+    {
+      &quot;rule-type&quot;: &quot;transformation&quot;, &quot;rule-id&quot;: &quot;4&quot;, &quot;rule-name&quot;: &quot;drop-pii&quot;,
+      &quot;rule-target&quot;: &quot;column&quot;,
+      &quot;object-locator&quot;: { &quot;schema-name&quot;: &quot;SALES&quot;, &quot;table-name&quot;: &quot;CUSTOMERS&quot;, &quot;column-name&quot;: &quot;PAN_NUMBER&quot; },
+      &quot;rule-action&quot;: &quot;remove-column&quot;
+    }
+  ]
+}</pre>
+
+  <h2 id="s3target" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">4. Landing CDC in S3</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">aws dms create-endpoint --endpoint-identifier s3-raw-target --endpoint-type target --engine-name s3 \
+  --s3-settings &#x27;{
+    &quot;BucketName&quot;: &quot;acme-lake-prod&quot;,
+    &quot;BucketFolder&quot;: &quot;raw/dms&quot;,
+    &quot;ServiceAccessRoleArn&quot;: &quot;arn:aws:iam::111122223333:role/dms-s3-access&quot;,
+    &quot;DataFormat&quot;: &quot;parquet&quot;,
+    &quot;ParquetVersion&quot;: &quot;parquet-2-0&quot;,
+    &quot;TimestampColumnName&quot;: &quot;dms_commit_ts&quot;,
+    &quot;IncludeOpForFullLoad&quot;: true,
+    &quot;DatePartitionEnabled&quot;: true,
+    &quot;DatePartitionSequence&quot;: &quot;YYYYMMDD&quot;,
+    &quot;EncryptionMode&quot;: &quot;SSE_KMS&quot;,
+    &quot;ServerSideEncryptionKmsKeyId&quot;: &quot;arn:aws:kms:ap-south-1:111122223333:key/1111-2222&quot;
+  }&#x27;
+
+aws dms create-replication-task --replication-task-identifier orders-to-s3 \
+  --source-endpoint-arn &lt;source-arn&gt; --target-endpoint-arn &lt;target-arn&gt; \
+  --replication-instance-arn &lt;instance-arn&gt; \
+  --migration-type full-load-and-cdc \
+  --table-mappings file://table-mappings.json</pre>
+  <p style="font-size: 16px; line-height: 1.75;">Each output row carries an <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">Op</code> column (<code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">I</code> insert, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">U</code> update, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">D</code> delete) and the commit timestamp. Downstream, keep the latest change per key and MERGE it into an Iceberg, Delta or Hudi table:</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">from pyspark.sql import functions as F, Window
+
+changes = spark.read.parquet(&quot;s3://acme-lake-prod/raw/dms/SALES/ORDERS/&quot;)
+latest = (changes
+    .withColumn(&quot;rn&quot;, F.row_number().over(
+        Window.partitionBy(&quot;order_id&quot;).orderBy(F.col(&quot;dms_commit_ts&quot;).desc())))
+    .filter(&quot;rn = 1&quot;).drop(&quot;rn&quot;))
+latest.createOrReplaceTempView(&quot;order_changes&quot;)
+
+spark.sql(&quot;&quot;&quot;
+    MERGE INTO glue_catalog.silver.orders t
+    USING order_changes s ON t.order_id = s.order_id
+    WHEN MATCHED AND s.Op = &#x27;D&#x27; THEN DELETE
+    WHEN MATCHED THEN UPDATE SET *
+    WHEN NOT MATCHED AND s.Op &lt;&gt; &#x27;D&#x27; THEN INSERT *
+&quot;&quot;&quot;)</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Full-load files have no <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">Op</code> value unless <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">IncludeOpForFullLoad</code> is true; enable it so one MERGE handles both phases.</p>
+
+  <h2 id="ops" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">5. Tuning, Validation &amp; Monitoring</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Topic</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Guidance</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Large tables</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Parallel full load by ranges or partitions (table-settings rules); more full-load subtasks</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">LOBs</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Limited LOB mode with a size cap is much faster than full LOB mode; choose based on real column sizes</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Validation</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Enable DMS data validation to compare source and target rows; still reconcile counts and sums yourself</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Latency</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Monitor <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">CDCLatencySource</code> and <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">CDCLatencyTarget</code>; high source latency points at the source or network, high target latency at the target</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Restarts</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Tasks resume CDC from a checkpoint; a task can also start CDC from a specific log position or time</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Sizing</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Memory matters for many tables and transactions; DMS Serverless removes instance sizing</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="faq" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">6. Common Interview Questions</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Question</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Short answer</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">How does DMS capture changes?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">It reads the source transaction log (binlog, WAL logical decoding, redo logs, MS-CDC) and applies or writes inserts, updates and deletes in commit order</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Full load vs CDC vs full load + CDC?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">One-time copy; ongoing changes only from a point; or a copy followed seamlessly by ongoing changes</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">How do you build a lake table from DMS output?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Land Parquet with Op and commit timestamp columns, keep the latest change per key, and MERGE into Iceberg/Delta/Hudi</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Why might CDC capture nothing?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Source logging not configured (binlog format, logical replication, supplemental logging) or insufficient log retention or permissions</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">How do you migrate a large Oracle database with minimal downtime?</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Convert schema (SCT/DMS Schema Conversion), full load + CDC, validate, keep CDC running, then a short cutover</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+</doc-page>

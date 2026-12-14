@@ -1,0 +1,248 @@
+<doc-page margin="0.9in">
+  <a href="devops.html" style="display: inline-block; text-decoration: none; background: #e7dcf0; color: #5e4580; font-weight: 700; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; padding: 6px 16px; border-radius: 999px; margin-bottom: 24px;">← DevOps</a>
+
+  <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #a9471e; margin-bottom: 8px;"><nav aria-label="Breadcrumb"><a href="index.html" style="color: inherit; text-decoration: none;">Home</a><span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span><a href="devops.html" style="color: inherit; text-decoration: none;">DevOps</a><span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span><span aria-current="page" style="color: #66594a;">Kubernetes</span></nav></div>
+  <h1 style="font-size: 46px; color: #2f2619; margin: 0 0 14px; line-height: 1.1;">Kubernetes Reference</h1>
+  <p style="font-size: 18px; line-height: 1.65; color: #66594a; margin: 0 0 40px; max-width: 640px;">Cluster architecture, core objects, manifests and kubectl, scaling and health checks, batch jobs, Spark on Kubernetes, troubleshooting, and Helm.</p>
+
+  <div id="mt-toc" style="background: #efe3d2; border-radius: 20px; padding: 24px 28px; margin-bottom: 48px;">
+    <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #a9471e; margin-bottom: 12px;">Contents</div>
+    <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 24px; font-size: 15px;">
+      <a href="#what" style="text-decoration: none;">1. What Kubernetes Is</a>
+      <a href="#objects" style="text-decoration: none;">2. Core Objects</a>
+      <a href="#deployment" style="text-decoration: none;">3. A Deployment and Service</a>
+      <a href="#kubectl" style="text-decoration: none;">4. kubectl Cheat Sheet</a>
+      <a href="#eks" style="text-decoration: none;">5. EKS: Checking Pods &amp; Logs</a>
+      <a href="#config" style="text-decoration: none;">6. Configuration &amp; Secrets</a>
+      <a href="#resources" style="text-decoration: none;">7. Resources, Scaling &amp; Health Checks</a>
+      <a href="#jobs" style="text-decoration: none;">8. Jobs &amp; CronJobs for Data Work</a>
+      <a href="#spark" style="text-decoration: none;">9. Spark on Kubernetes</a>
+      <a href="#troubleshooting" style="text-decoration: none;">10. Troubleshooting</a>
+      <a href="#helm" style="text-decoration: none;">11. Helm &amp; Managed Kubernetes</a>
+    </div>
+  </div>
+
+  <h2 id="what" style="font-size: 28px; color: #8a3716; margin: 0 0 16px;">1. What Kubernetes Is</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Kubernetes (K8s) runs containers across a cluster of machines. You declare the <strong>desired state</strong> ("run 3 copies of this image, reachable on port 80") and controllers continuously work to make the actual state match: restarting crashed containers, rescheduling them when a node dies, and scaling them up or down.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">            ┌──────────────── CONTROL PLANE ────────────────┐
+ kubectl ──►│ API server ◄──► etcd (cluster state)          │
+            │ scheduler (picks a node for each new pod)     │
+            │ controller manager (reconciles desired state) │
+            └───────────────────────┬───────────────────────┘
+                 ┌──────────────────┼──────────────────┐
+              NODE 1             NODE 2             NODE 3
+          kubelet · kube-proxy · container runtime (containerd)
+          [pod] [pod]          [pod] [pod]         [pod]</pre>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Component</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Role</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">API server</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Front door for every request (kubectl, controllers, CI); validates and stores objects</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">etcd</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Distributed key-value store holding all cluster state</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Scheduler</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Assigns new pods to nodes based on resource requests, affinity and taints</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Controller manager</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Runs control loops (Deployments, ReplicaSets, Jobs, nodes) that reconcile state</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">kubelet</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Agent on each node; starts and monitors the pod's containers</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">kube-proxy</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Programs node networking so Services route to the right pods</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="objects" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">2. Core Objects</h2>
+  <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px;"><div style="background: #efe3d2; border-radius: 16px; padding: 16px 20px;"><strong style="font-size: 14.5px;">Pod</strong><div style="font-size: 14px; color: #66594a; margin-top: 6px; line-height: 1.55;">Smallest unit: one or more containers sharing network and storage. Disposable; never edited in place.</div></div><div style="background: #efe3d2; border-radius: 16px; padding: 16px 20px;"><strong style="font-size: 14.5px;">Deployment</strong><div style="font-size: 14px; color: #66594a; margin-top: 6px; line-height: 1.55;">Keeps N identical pods running via a ReplicaSet; handles rolling updates and rollbacks.</div></div><div style="background: #efe3d2; border-radius: 16px; padding: 16px 20px;"><strong style="font-size: 14.5px;">Service</strong><div style="font-size: 14px; color: #66594a; margin-top: 6px; line-height: 1.55;">Stable virtual IP and DNS name in front of a changing set of pods (ClusterIP, NodePort, LoadBalancer).</div></div><div style="background: #efe3d2; border-radius: 16px; padding: 16px 20px;"><strong style="font-size: 14.5px;">Ingress</strong><div style="font-size: 14px; color: #66594a; margin-top: 6px; line-height: 1.55;">HTTP(S) routing from outside the cluster to Services by host and path.</div></div><div style="background: #efe3d2; border-radius: 16px; padding: 16px 20px;"><strong style="font-size: 14.5px;">ConfigMap / Secret</strong><div style="font-size: 14px; color: #66594a; margin-top: 6px; line-height: 1.55;">Configuration and sensitive values injected as environment variables or files.</div></div><div style="background: #efe3d2; border-radius: 16px; padding: 16px 20px;"><strong style="font-size: 14.5px;">Namespace</strong><div style="font-size: 14px; color: #66594a; margin-top: 6px; line-height: 1.55;">Logical partition for teams or environments, with its own quotas and permissions.</div></div><div style="background: #efe3d2; border-radius: 16px; padding: 16px 20px;"><strong style="font-size: 14.5px;">StatefulSet</strong><div style="font-size: 14px; color: #66594a; margin-top: 6px; line-height: 1.55;">Pods with stable names and their own persistent volumes (databases, Kafka, ZooKeeper).</div></div><div style="background: #efe3d2; border-radius: 16px; padding: 16px 20px;"><strong style="font-size: 14.5px;">DaemonSet</strong><div style="font-size: 14px; color: #66594a; margin-top: 6px; line-height: 1.55;">One pod on every node (log shippers, monitoring agents).</div></div><div style="background: #efe3d2; border-radius: 16px; padding: 16px 20px;"><strong style="font-size: 14.5px;">Job / CronJob</strong><div style="font-size: 14px; color: #66594a; margin-top: 6px; line-height: 1.55;">Run-to-completion pods, once or on a schedule: batch and data jobs.</div></div><div style="background: #efe3d2; border-radius: 16px; padding: 16px 20px;"><strong style="font-size: 14.5px;">PersistentVolume / PVC</strong><div style="font-size: 14px; color: #66594a; margin-top: 6px; line-height: 1.55;">Storage that outlives pods; a claim requests size and access mode.</div></div></div>
+
+  <h2 id="deployment" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">3. A Deployment and Service</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Manifests are YAML files applied with <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">kubectl apply -f</code>. This one runs three replicas of an API and exposes them inside the cluster:</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fraud-api
+  namespace: data
+spec:
+  replicas: 3
+  selector:
+    matchLabels: { app: fraud-api }
+  template:
+    metadata:
+      labels: { app: fraud-api }
+    spec:
+      containers:
+        - name: api
+          image: myregistry/fraud-api:1.4.2      # pin a version, never :latest
+          ports:
+            - containerPort: 8080
+          envFrom:
+            - configMapRef: { name: fraud-api-config }
+          resources:
+            requests: { cpu: &quot;250m&quot;, memory: &quot;512Mi&quot; }
+            limits:   { memory: &quot;1Gi&quot; }
+          readinessProbe:
+            httpGet: { path: /health, port: 8080 }
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fraud-api
+  namespace: data
+spec:
+  selector: { app: fraud-api }       # routes to pods with this label
+  ports:
+    - port: 80
+      targetPort: 8080</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Other pods reach it at <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">http://fraud-api.data.svc.cluster.local</code> (or just <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">fraud-api</code> from the same namespace). Labels and selectors are how Deployments find their pods and Services find their endpoints.</p>
+
+  <h2 id="kubectl" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">4. kubectl Cheat Sheet</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">kubectl config get-contexts / use-context prod      # which cluster am I talking to?
+kubectl get pods -n data -o wide                    # pods with node and IP
+kubectl get deploy,svc,ingress -n data
+kubectl describe pod fraud-api-7d9f -n data         # events: scheduling, pulls, probe failures
+kubectl logs fraud-api-7d9f -n data -f              # follow logs (add -c &lt;container&gt;, --previous)
+kubectl exec -it fraud-api-7d9f -n data -- sh       # shell inside the container
+kubectl apply -f k8s/                               # create or update from manifests
+kubectl diff -f k8s/                                # preview changes before applying
+kubectl rollout status deploy/fraud-api -n data
+kubectl rollout undo deploy/fraud-api -n data       # roll back to the previous version
+kubectl scale deploy/fraud-api --replicas=5 -n data
+kubectl port-forward svc/fraud-api 8080:80 -n data  # test a service from your laptop
+kubectl top pods -n data                            # CPU / memory (needs metrics-server)
+kubectl get events -n data --sort-by=.lastTimestamp</pre>
+
+  <h2 id="eks" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">5. EKS: Checking Pods &amp; Logs</h2>
+  <h3 id="eks--1-connect-kubectl-to-the-eks-cluster" style="font-size: 19px; margin: 28px 0 10px;">1. Connect kubectl to the EKS cluster</h3>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">aws sts get-caller-identity                          # which IAM user/role am I?
+aws eks list-clusters --region ap-south-1
+aws eks update-kubeconfig --region ap-south-1 --name data-platform-prod --alias prod
+kubectl config current-context                       # confirm you are on the right cluster
+kubectl get nodes -o wide                            # nodes, status, versions, IPs</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">If kubectl says <em>"You must be logged in to the server (Unauthorized)"</em>, your IAM identity has no access to the cluster. An admin must add it as an access entry (<code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">aws eks list-access-entries --cluster-name data-platform-prod</code>) or, on older clusters, to the <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">aws-auth</code> ConfigMap.</p>
+  <h3 id="eks--2-check-pods" style="font-size: 19px; margin: 28px 0 10px;">2. Check pods</h3>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">kubectl get pods -A                                   # all namespaces
+kubectl get pods -n data -o wide                      # + node and pod IP
+kubectl get pods -n data -l app=fraud-api             # filter by label
+kubectl get pods -n data --field-selector=status.phase!=Running   # anything not running
+kubectl get pods -n data -w                           # watch status changes live
+kubectl get pods -n data --sort-by=&#x27;.status.containerStatuses[0].restartCount&#x27;
+kubectl describe pod fraud-api-7d9f8-x2k4p -n data    # events at the bottom explain most failures
+kubectl get pod fraud-api-7d9f8-x2k4p -n data -o yaml # full spec and status
+kubectl get events -n data --sort-by=.lastTimestamp
+kubectl top pods -n data --containers                 # CPU/memory (needs the metrics-server add-on)
+kubectl top nodes</pre>
+  <h3 id="eks--3-read-pod-logs" style="font-size: 19px; margin: 28px 0 10px;">3. Read pod logs</h3>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">kubectl logs fraud-api-7d9f8-x2k4p -n data                    # current logs
+kubectl logs fraud-api-7d9f8-x2k4p -n data -f                 # follow (stream) new lines
+kubectl logs fraud-api-7d9f8-x2k4p -n data --tail=200 --timestamps
+kubectl logs fraud-api-7d9f8-x2k4p -n data --since=1h         # or --since-time=2026-10-25T02:00:00Z
+kubectl logs fraud-api-7d9f8-x2k4p -n data --previous         # the crashed container before a restart
+kubectl logs fraud-api-7d9f8-x2k4p -n data -c sidecar         # one container in a multi-container pod
+kubectl logs fraud-api-7d9f8-x2k4p -n data --all-containers
+kubectl logs fraud-api-7d9f8-x2k4p -n data -c init-db         # init container logs
+
+kubectl logs deploy/fraud-api -n data                         # logs from one pod of a deployment
+kubectl logs job/nightly-export -n data                       # logs of a Job&#x27;s pod
+kubectl logs -l app=fraud-api -n data --prefix --tail=100     # all matching pods, lines prefixed with pod name
+
+kubectl logs fraud-api-7d9f8-x2k4p -n data &gt; fraud-api.log    # save to a file</pre>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li>With a label selector (<code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">-l</code>), kubectl shows only the last <strong>10 lines per pod</strong> unless you pass <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">--tail</code>, and follows at most 5 pods at once (<code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">--max-log-requests</code>).</li><li><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">--previous</code> is the key flag for <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">CrashLoopBackOff</code>: the current container has just restarted and has no useful logs yet.</li><li>For many pods at once, the open-source <strong>stern</strong> tool tails them with colour per pod: <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">stern fraud-api -n data --since 15m</code>.</li></ul>
+  <h3 id="eks--4-get-inside-a-pod" style="font-size: 19px; margin: 28px 0 10px;">4. Get inside a pod</h3>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">kubectl exec -it fraud-api-7d9f8-x2k4p -n data -- sh                  # shell (bash if the image has it)
+kubectl exec -it fraud-api-7d9f8-x2k4p -n data -c api -- env          # check environment variables
+kubectl exec fraud-api-7d9f8-x2k4p -n data -- cat /app/logs/app.log   # app logs written to a file
+kubectl debug -it fraud-api-7d9f8-x2k4p -n data --image=busybox --target=api   # debug container for minimal images
+kubectl port-forward pod/fraud-api-7d9f8-x2k4p 8080:8080 -n data       # call the pod from your laptop</pre>
+  <h3 id="eks--5-spark-jobs-on-eks" style="font-size: 19px; margin: 28px 0 10px;">5. Spark jobs on EKS</h3>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">kubectl get pods -n spark-jobs -l spark-role=driver               # driver pods
+kubectl logs -f &lt;driver-pod&gt; -n spark-jobs                         # job progress and errors
+kubectl get pods -n spark-jobs -l spark-role=executor
+kubectl logs &lt;executor-pod&gt; -n spark-jobs --previous               # an executor that was OOMKilled
+kubectl port-forward &lt;driver-pod&gt; 4040:4040 -n spark-jobs          # open the Spark UI at localhost:4040</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Executor pods are deleted when the job ends, and their logs go with them. Set <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">spark.kubernetes.executor.deleteOnTermination=false</code> while debugging, and ship logs to CloudWatch or S3 for production.</p>
+  <h3 id="eks--6-logs-after-the-pod-is-gone-cloudwatch" style="font-size: 19px; margin: 28px 0 10px;">6. Logs after the pod is gone: CloudWatch</h3>
+  <p style="font-size: 16px; line-height: 1.75;">kubectl only reads logs from pods that still exist. For history, install the <strong>Amazon CloudWatch Observability</strong> EKS add-on (Container Insights with Fluent Bit), which ships container logs to CloudWatch Logs:</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">aws logs tail /aws/containerinsights/data-platform-prod/application --follow
+aws logs tail /aws/containerinsights/data-platform-prod/application \
+    --since 2h --filter-pattern &quot;ERROR&quot;
+
+# control-plane logs (API server, authenticator, audit) must be enabled first
+aws eks update-cluster-config --region ap-south-1 --name data-platform-prod \
+    --logging &#x27;{&quot;clusterLogging&quot;:[{&quot;types&quot;:[&quot;api&quot;,&quot;audit&quot;,&quot;authenticator&quot;],&quot;enabled&quot;:true}]}&#x27;
+aws logs tail /aws/eks/data-platform-prod/cluster --since 30m</pre>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">What you see</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Command to run first</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Pod stuck <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">Pending</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">kubectl describe pod</code> → events (insufficient CPU/memory, no matching node, PVC not bound)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">CrashLoopBackOff</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">kubectl logs &lt;pod&gt; --previous</code></sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">ImagePullBackOff</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">kubectl describe pod</code> → image name/tag; ECR permissions on the node role</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">OOMKilled</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">kubectl describe pod</code> → Last State: Terminated, Reason: OOMKilled, exit code 137</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Many restarts</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">kubectl get pods</code> RESTARTS column, then <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">--previous</code> logs</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Node problems</sc-raw-td><sc-raw-td style="padding: 9px 14px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">kubectl describe node &lt;node&gt;</code> → conditions (MemoryPressure, DiskPressure), allocated resources</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="config" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">6. Configuration &amp; Secrets</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">apiVersion: v1
+kind: ConfigMap
+metadata: { name: fraud-api-config, namespace: data }
+data:
+  KAFKA_BOOTSTRAP: &quot;kafka:9092&quot;
+  LOG_LEVEL: &quot;INFO&quot;
+---
+apiVersion: v1
+kind: Secret
+metadata: { name: mongo-credentials, namespace: data }
+type: Opaque
+stringData:                     # plain text here; stored base64-encoded
+  MONGO_USER: app
+  MONGO_PASSWORD: change-me</pre>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li>Inject with <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">envFrom</code> / <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">env.valueFrom.secretKeyRef</code>, or mount as files (files update when the object changes; environment variables need a pod restart).</li><li><strong>Secrets are only base64-encoded, not encrypted.</strong> Enable encryption at rest for etcd, restrict access with RBAC, and keep real secrets out of Git: use External Secrets Operator or the Secrets Store CSI driver with AWS Secrets Manager, Azure Key Vault or Vault.</li></ul>
+
+  <h2 id="resources" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">7. Resources, Scaling &amp; Health Checks</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Setting</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Meaning</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Effect</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">requests</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Guaranteed amount, used for scheduling</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A pod stays Pending if no node has this much free</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">limits.cpu</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Maximum CPU</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">The container is throttled, not killed</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">limits.memory</code></sc-raw-td><sc-raw-td style="padding: 9px 14px;">Maximum memory</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Exceeding it gets the container <strong>OOMKilled</strong> (exit code 137)</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 16px; line-height: 1.75;">Pods whose requests equal their limits get the <em>Guaranteed</em> QoS class and are evicted last under node pressure; pods with no requests are <em>BestEffort</em> and evicted first.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Probe</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Question it answers</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">On failure</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Liveness</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Is the process stuck?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Container restarted</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Readiness</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Can it serve traffic now?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Removed from Service endpoints, not restarted</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Startup</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Has a slow app finished starting?</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Liveness checks wait until it passes</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: { name: fraud-api, namespace: data }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: fraud-api }
+  minReplicas: 3
+  maxReplicas: 20
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: 70 }   # % of the CPU request</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">The HPA adds pods; the Cluster Autoscaler or Karpenter adds nodes when pods cannot be scheduled. For Kafka consumers, KEDA can scale on consumer lag instead of CPU.</p>
+
+  <h2 id="jobs" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">8. Jobs &amp; CronJobs for Data Work</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">apiVersion: batch/v1
+kind: CronJob
+metadata: { name: nightly-export, namespace: data }
+spec:
+  schedule: &quot;0 2 * * *&quot;            # 02:00 daily, in the controller&#x27;s time zone
+  timeZone: &quot;Asia/Kolkata&quot;         # supported in Kubernetes 1.27+
+  concurrencyPolicy: Forbid        # don&#x27;t start a run while the previous one is still going
+  jobTemplate:
+    spec:
+      backoffLimit: 2              # retries before the Job is marked failed
+      activeDeadlineSeconds: 7200
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: export
+              image: myregistry/exporter:2.0.1
+              args: [&quot;--lookback-days&quot;, &quot;1&quot;]
+              envFrom:
+                - secretRef: { name: warehouse-credentials }</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Make jobs idempotent: a pod can be retried, or (rarely) run twice. For multi-step pipelines with dependencies, use an orchestrator (Airflow's KubernetesPodOperator, Argo Workflows) rather than chaining CronJobs by time.</p>
+
+  <h2 id="spark" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">9. Spark on Kubernetes</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Kubernetes can replace YARN as Spark's cluster manager. <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">spark-submit</code> creates a driver pod, and the driver asks the API server for executor pods, deleting them when the job finishes.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">spark-submit \
+  --master k8s://https://&lt;api-server&gt;:443 \
+  --deploy-mode cluster \
+  --name txn-enrichment \
+  --conf spark.kubernetes.namespace=spark-jobs \
+  --conf spark.kubernetes.container.image=myregistry/spark-py:3.5.1 \
+  --conf spark.kubernetes.authenticate.driver.serviceAccountName=spark \
+  --conf spark.executor.instances=10 \
+  --conf spark.executor.cores=4 \
+  --conf spark.executor.memory=12g \
+  --conf spark.dynamicAllocation.enabled=true \
+  --conf spark.dynamicAllocation.shuffleTracking.enabled=true \
+  local:///opt/app/jobs/enrich_txn.py --run-date 2026-10-25</pre>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">local://</code> means the file is already inside the image. Bake code and dependencies into the image for reproducible runs.</li><li>The driver needs a service account allowed to create, watch and delete pods in the namespace.</li><li>There is no external shuffle service on Kubernetes, so dynamic allocation needs <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">shuffleTracking</code> (or Spark 3.1+ decommissioning).</li><li>The <strong>Spark Operator</strong> lets you declare a <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">SparkApplication</code> YAML instead of running spark-submit, which fits GitOps and Airflow well. Managed options include EMR on EKS.</li></ul>
+
+  <h2 id="troubleshooting" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">10. Troubleshooting</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Symptom</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Likely cause</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">First check</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">Pending</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">No node has the requested CPU/memory, or no PVC/node matches</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">kubectl describe pod</code> events; node capacity; autoscaler</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">ImagePullBackOff</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Wrong image name/tag, or missing registry credentials</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Image path, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">imagePullSecrets</code>, registry access from nodes</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">CrashLoopBackOff</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Container starts then exits repeatedly (bad config, missing env, app error)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">kubectl logs --previous</code></sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">OOMKilled</code> (exit 137)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Memory limit exceeded</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Raise the limit or reduce memory use; for Spark, raise memoryOverhead</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">Evicted</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Node ran out of memory or disk</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Requests/limits, ephemeral storage, log volume</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Service not reachable</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Selector does not match pod labels, wrong targetPort, pod not ready</sc-raw-td><sc-raw-td style="padding: 9px 14px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">kubectl get endpoints &lt;svc&gt;</code> (empty means no matching ready pods)</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="helm" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">11. Helm &amp; Managed Kubernetes</h2>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>Helm</strong> packages manifests into versioned, parameterised <em>charts</em>. One chart plus a values file per environment replaces copies of near-identical YAML:</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">helm repo add bitnami https://charts.bitnami.com/bitnami
+helm install kafka bitnami/kafka -n streaming -f values-dev.yaml
+helm upgrade --install fraud-api ./charts/fraud-api -f values-prod.yaml --set image.tag=1.4.3
+helm rollback fraud-api 3
+helm list -n data</pre>
+  <p style="font-size: 16px; line-height: 1.75;">In a chart template, values are referenced with Go templating, e.g. <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">image: "{<span></span>{ .Values.image.repository }}:{<span></span>{ .Values.image.tag }}"</code>.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Service</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Cloud</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Notes</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">EKS</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">AWS</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Managed control plane; Karpenter or managed node groups; IRSA / Pod Identity for AWS permissions</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">AKS</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Azure</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Managed control plane at no charge (Free tier); Entra ID integration</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">GKE</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Google Cloud</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Autopilot mode manages nodes for you</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Common GitOps setup: manifests or Helm values live in Git, and Argo CD or Flux continuously syncs the cluster to match, so Git is the source of truth and every change is reviewed.</p>
+
+</doc-page>

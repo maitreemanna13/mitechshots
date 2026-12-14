@@ -1,0 +1,160 @@
+<doc-page margin="0.9in">
+  <a href="devops.html" style="display: inline-block; text-decoration: none; background: #e7dcf0; color: #5e4580; font-weight: 700; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; padding: 6px 16px; border-radius: 999px; margin-bottom: 24px;">← DevOps</a>
+
+  <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #a9471e; margin-bottom: 8px;"><nav aria-label="Breadcrumb"><a href="index.html" style="color: inherit; text-decoration: none;">Home</a><span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span><a href="devops.html" style="color: inherit; text-decoration: none;">DevOps</a><span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span><span aria-current="page" style="color: #66594a;">Jenkins</span></nav></div>
+  <h1 style="font-size: 46px; color: #2f2619; margin: 0 0 14px; line-height: 1.1;">Jenkins Reference</h1>
+  <p style="font-size: 18px; line-height: 1.65; color: #66594a; margin: 0 0 40px; max-width: 640px;">Declarative pipelines, a full Jenkinsfile for a PySpark project, credentials, triggers and pull requests, agents, shared libraries and best practices.</p>
+
+  <div id="mt-toc" style="background: #efe3d2; border-radius: 20px; padding: 24px 28px; margin-bottom: 48px;">
+    <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #a9471e; margin-bottom: 12px;">Contents</div>
+    <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 24px; font-size: 15px;">
+      <a href="#what" style="text-decoration: none;">1. What Jenkins Is</a>
+      <a href="#jenkinsfile" style="text-decoration: none;">2. A Declarative Jenkinsfile</a>
+      <a href="#syntax" style="text-decoration: none;">3. Pipeline Syntax Reference</a>
+      <a href="#credentials" style="text-decoration: none;">4. Credentials &amp; Secrets</a>
+      <a href="#triggers" style="text-decoration: none;">5. Triggers, Branches &amp; Pull Requests</a>
+      <a href="#agents" style="text-decoration: none;">6. Agents: Static, Docker &amp; Kubernetes</a>
+      <a href="#shared-libs" style="text-decoration: none;">7. Shared Libraries</a>
+      <a href="#practices" style="text-decoration: none;">8. Best Practices</a>
+      <a href="#vs" style="text-decoration: none;">9. Jenkins vs Other CI/CD Tools</a>
+    </div>
+  </div>
+
+  <h2 id="what" style="font-size: 28px; color: #8a3716; margin: 0 0 16px;">1. What Jenkins Is</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Jenkins is an open-source automation server for CI/CD. A <strong>controller</strong> schedules work and stores configuration; <strong>agents</strong> (VMs, containers, Kubernetes pods) run the builds. Almost everything else (Git, Docker, Kubernetes, credentials, notifications) comes from plugins.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Job type</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Use</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Pipeline</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A pipeline defined in a <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">Jenkinsfile</code> stored with the code (the standard today)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Multibranch Pipeline</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Discovers branches and pull requests automatically and runs each one's Jenkinsfile</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Organization folder</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Scans a whole GitHub/GitLab organization for repositories with Jenkinsfiles</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Freestyle</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Legacy UI-configured jobs; avoid for new work, since configuration is not in version control</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="jenkinsfile" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">2. A Declarative Jenkinsfile</h2>
+  <p style="font-size: 16px; line-height: 1.75;">A CI/CD pipeline for a PySpark project: test on every branch, deploy to dev on <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">main</code>, and deploy to prod after manual approval.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">pipeline {
+  agent { docker { image &#x27;python:3.11-slim&#x27; } }
+
+  options {
+    timeout(time: 45, unit: &#x27;MINUTES&#x27;)
+    disableConcurrentBuilds()
+    buildDiscarder(logRotator(numToKeepStr: &#x27;30&#x27;))
+  }
+
+  parameters {
+    booleanParam(name: &#x27;DEPLOY_PROD&#x27;, defaultValue: false, description: &#x27;Promote to prod after dev&#x27;)
+  }
+
+  environment {
+    DATABRICKS_HOST = &#x27;https://adb-1234567890.11.azuredatabricks.net&#x27;
+  }
+
+  stages {
+    stage(&#x27;Install&#x27;) {
+      steps { sh &#x27;pip install -r requirements-dev.txt&#x27; }
+    }
+    stage(&#x27;Quality&#x27;) {
+      parallel {
+        stage(&#x27;Lint&#x27;)  { steps { sh &#x27;ruff check src tests&#x27; } }
+        stage(&#x27;Tests&#x27;) { steps { sh &#x27;pytest -q --junitxml=reports/junit.xml&#x27; } }
+      }
+    }
+    stage(&#x27;Build&#x27;) {
+      steps { sh &#x27;python -m build --wheel&#x27; }
+    }
+    stage(&#x27;Deploy dev&#x27;) {
+      when { branch &#x27;main&#x27; }
+      steps {
+        withCredentials([string(credentialsId: &#x27;databricks-dev-token&#x27;, variable: &#x27;DATABRICKS_TOKEN&#x27;)]) {
+          sh &#x27;databricks bundle deploy -t dev&#x27;
+        }
+      }
+    }
+    stage(&#x27;Deploy prod&#x27;) {
+      when { allOf { branch &#x27;main&#x27;; expression { params.DEPLOY_PROD } } }
+      steps {
+        input message: &#x27;Deploy to production?&#x27;, submitter: &#x27;release-managers&#x27;
+        withCredentials([string(credentialsId: &#x27;databricks-prod-token&#x27;, variable: &#x27;DATABRICKS_TOKEN&#x27;)]) {
+          sh &#x27;databricks bundle deploy -t prod&#x27;
+        }
+      }
+    }
+  }
+
+  post {
+    always  { junit allowEmptyResults: true, testResults: &#x27;reports/*.xml&#x27; }
+    failure { echo &quot;Build failed: ${env.BUILD_URL}&quot; }   // or slackSend / emailext
+  }
+}</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">The Databricks CLI must be installed in the agent image. Use single quotes for shell strings so secrets are expanded by the shell, not interpolated by Groovy into the build log.</p>
+
+  <h2 id="syntax" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">3. Pipeline Syntax Reference</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Directive</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Purpose</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Example</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">agent</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Where the pipeline or a stage runs</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">agent { label 'linux' }</code>, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">docker { image … }</code>, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">kubernetes { … }</code>, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">none</code></sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">stages / stage / steps</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Ordered phases and the commands within them</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">sh 'make test'</code></sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">environment</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Environment variables, optionally from credentials</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">AWS_CREDS = credentials('aws-ci')</code></sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">parameters</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Inputs chosen when triggering a build</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">string</code>, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">choice</code>, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">booleanParam</code></sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">options</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Timeouts, retries, concurrency, log retention</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">retry(2)</code>, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">timestamps()</code></sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">triggers</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Automatic starts</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">cron('H 2 * * *')</code>, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">pollSCM('H/5 * * * *')</code></sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">when</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Run a stage conditionally</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">branch 'main'</code>, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">changeset 'sql/**'</code>, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">expression { … }</code></sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">parallel</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Run stages concurrently</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Lint and tests side by side</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">input</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Pause for human approval</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Production gates</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">post</code></sc-raw-td><sc-raw-td style="padding: 9px 14px;">Actions after the run, by outcome</sc-raw-td><sc-raw-td style="padding: 9px 14px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">always</code>, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">success</code>, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">failure</code>, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">unstable</code>, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">cleanup</code></sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">In cron triggers, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">H</code> spreads start times by a hash of the job name so all jobs do not fire on the same minute. Declarative syntax is preferred; Scripted pipelines (<code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">node { … }</code>) give full Groovy but are harder to maintain.</p>
+
+  <h2 id="credentials" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">4. Credentials &amp; Secrets</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Store secrets in the Jenkins credentials store (or an external vault via plugins) and reference them by ID. Jenkins masks bound values in console output.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">environment {
+  // username/password credential exposes REGISTRY (user:pass), REGISTRY_USR and REGISTRY_PSW
+  REGISTRY = credentials(&#x27;docker-registry&#x27;)
+}
+steps {
+  sh &#x27;echo &quot;$REGISTRY_PSW&quot; | docker login -u &quot;$REGISTRY_USR&quot; --password-stdin myregistry.io&#x27;
+
+  withCredentials([file(credentialsId: &#x27;gcp-sa-key&#x27;, variable: &#x27;GOOGLE_APPLICATION_CREDENTIALS&#x27;)]) {
+    sh &#x27;gcloud auth activate-service-account --key-file=&quot;$GOOGLE_APPLICATION_CREDENTIALS&quot;&#x27;
+  }
+}</pre>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li>Never <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">echo</code> secrets or pass them in Groovy double-quoted strings, which interpolate them before masking applies.</li><li>Prefer short-lived credentials: OIDC federation to the cloud, or a Vault plugin, over long-lived static keys.</li><li>Scope credentials to folders so only the right teams' jobs can use them.</li></ul>
+
+  <h2 id="triggers" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">5. Triggers, Branches &amp; Pull Requests</h2>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li><strong>Webhooks</strong> (GitHub, GitLab, Bitbucket) trigger builds instantly on push or pull request. Prefer them to <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">pollSCM</code>, which repeatedly queries the repository.</li><li><strong>Multibranch pipelines</strong> build every branch and PR with its own Jenkinsfile and report status back to the PR, so merging can require a green build.</li><li>Use <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">when { changeRequest() }</code> for PR-only stages and <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">when { branch 'main' }</code> for deployments.</li><li>Scheduled runs: <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">triggers { cron('H 2 * * 1-5') }</code> for weekday nightly builds.</li><li>Chain pipelines with <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">build job: 'integration-tests', parameters: [string(name: 'VERSION', value: env.VERSION)]</code>.</li></ul>
+
+  <h2 id="agents" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">6. Agents: Static, Docker &amp; Kubernetes</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Agent type</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">How</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Trade-off</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Static agents</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Long-lived VMs connected to the controller, chosen by label</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Simple, but state leaks between builds and capacity is fixed</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Docker agent</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">agent { docker { image 'python:3.11' } }</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Clean, reproducible tool versions per build; needs Docker on the host</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Kubernetes agent</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Kubernetes plugin starts a pod per build from a pod template</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Elastic and isolated; the usual choice at scale</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">agent {
+  kubernetes {
+    yaml &quot;&quot;&quot;
+apiVersion: v1
+kind: Pod
+spec:
+  containers:
+    - name: python
+      image: python:3.11-slim
+      command: [&quot;sleep&quot;]
+      args: [&quot;infinity&quot;]
+&quot;&quot;&quot;
+    defaultContainer &#x27;python&#x27;
+  }
+}</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Do not run builds on the controller itself: it should only orchestrate. Set its executor count to 0.</p>
+
+  <h2 id="shared-libs" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">7. Shared Libraries</h2>
+  <p style="font-size: 16px; line-height: 1.75;">When many repositories need the same pipeline steps, put them in a shared library (its own Git repo) instead of copying Jenkinsfiles:</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;"># repository layout
+vars/
+  pysparkPipeline.groovy     # global step, callable as pysparkPipeline(...)
+src/org/data/Utils.groovy    # helper classes
+resources/                   # templates, scripts
+
+// vars/pysparkPipeline.groovy
+def call(Map cfg) {
+  pipeline {
+    agent { docker { image cfg.image ?: &#x27;python:3.11-slim&#x27; } }
+    stages {
+      stage(&#x27;Test&#x27;)   { steps { sh &#x27;pip install -r requirements-dev.txt &amp;&amp; pytest -q&#x27; } }
+      stage(&#x27;Deploy&#x27;) {
+        when { branch &#x27;main&#x27; }
+        steps { sh &quot;databricks bundle deploy -t ${cfg.target}&quot; }
+      }
+    }
+  }
+}
+
+// Jenkinsfile in each project
+@Library(&#x27;data-pipelines@v2&#x27;) _
+pysparkPipeline(target: &#x27;dev&#x27;)</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Pin library versions with tags (<code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">@v2</code>) so a library change cannot silently break every pipeline at once.</p>
+
+  <h2 id="practices" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">8. Best Practices</h2>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li>Keep pipelines as code (Jenkinsfile + shared libraries) and Jenkins itself as code (Configuration as Code plugin), so the server can be rebuilt.</li><li>Build once, deploy many: produce one versioned artifact (wheel, Docker image) and promote the same artifact through environments.</li><li>Fail fast: run lint and unit tests first, run stages in parallel, and set timeouts on every pipeline.</li><li>Use ephemeral agents (Docker/Kubernetes) for clean, reproducible builds.</li><li>Publish test results and coverage, and archive only artifacts you need.</li><li>Keep plugins few and updated; they are the main source of security issues and upgrade pain.</li><li>Back up <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">JENKINS_HOME</code> (or rely on Configuration as Code plus Git) and restrict who can configure jobs.</li></ul>
+
+  <h2 id="vs" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">9. Jenkins vs Other CI/CD Tools</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Tool</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Strengths</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Consider when</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Jenkins</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Self-hosted, very flexible, huge plugin ecosystem, works with any SCM</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">On-prem or regulated environments; complex existing pipelines</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">GitHub Actions</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Built into GitHub, YAML workflows, large marketplace, OIDC to clouds</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Code is on GitHub and you want minimal CI operations</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">GitLab CI</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Integrated with GitLab repos, registry and environments</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">The organisation uses GitLab</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Azure DevOps Pipelines</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Tight Azure integration, approvals, boards</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Microsoft/Azure-centric organisations</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Concepts carry over directly: a Jenkins stage ≈ a GitHub Actions job, agents ≈ runners, the credentials store ≈ repository or environment secrets.</p>
+
+</doc-page>

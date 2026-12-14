@@ -1,0 +1,198 @@
+<doc-page margin="0.9in">
+  <a href="data-engineering.html" style="display: inline-block; text-decoration: none; background: #e7dcf0; color: #5e4580; font-weight: 700; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; padding: 6px 16px; border-radius: 999px; margin-bottom: 24px;">← Data Engineering</a>
+
+  <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #a9471e; margin-bottom: 8px;"><nav aria-label="Breadcrumb"><a href="index.html" style="color: inherit; text-decoration: none;">Home</a><span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span><a href="data-engineering.html" style="color: inherit; text-decoration: none;">Data Engineering</a><span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span><span aria-current="page" style="color: #66594a;">Incremental Load</span></nav></div>
+  <h1 style="font-size: 46px; color: #2f2619; margin: 0 0 14px; line-height: 1.1;">Incremental Load Reference</h1>
+  <p style="font-size: 18px; line-height: 1.65; color: #66594a; margin: 0 0 40px; max-width: 640px;">Loading only what's new: watermarks, change data capture, file-based incremental ingestion, and merge/upsert patterns.</p>
+
+  <div id="mt-toc" style="background: #efe3d2; border-radius: 20px; padding: 24px 28px; margin-bottom: 48px;">
+    <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #a9471e; margin-bottom: 12px;">Contents</div>
+    <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 24px; font-size: 15px;">
+      <a href="#full-vs-incr" style="text-decoration: none;">1. Full vs Incremental Load</a>
+      <a href="#watermark" style="text-decoration: none;">2. Watermark-based Extraction</a>
+      <a href="#api" style="text-decoration: none;">3. Incremental Extraction from APIs</a>
+      <a href="#files" style="text-decoration: none;">4. Incremental Ingestion from Files</a>
+      <a href="#cdc" style="text-decoration: none;">5. Change Data Capture</a>
+      <a href="#cdc-tools" style="text-decoration: none;">6. CDC Tooling Compared</a>
+      <a href="#semantics" style="text-decoration: none;">7. Delivery Semantics &amp; Idempotency</a>
+      <a href="#streaming-late" style="text-decoration: none;">8. Late Data &amp; Streaming Watermarks</a>
+      <a href="#merge" style="text-decoration: none;">9. Merge / Upsert</a>
+      <a href="#partitioning" style="text-decoration: none;">10. Partitioned Incremental Loads</a>
+      <a href="#backfill" style="text-decoration: none;">11. Backfill &amp; Reprocessing</a>
+      <a href="#monitoring" style="text-decoration: none;">12. Monitoring &amp; Data Quality</a>
+      <a href="#design" style="text-decoration: none;">13. Design Checklist</a>
+    </div>
+  </div>
+
+  <h2 id="full-vs-incr" style="font-size: 28px; color: #8a3716; margin: 0 0 16px;">1. Full vs Incremental Load</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;">
+    <sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;"></sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Full load</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Incremental load</sc-raw-th></sc-raw-tr></sc-raw-thead>
+    <sc-raw-tbody>
+      <sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">What moves</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Entire source dataset, every run</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Only rows/files new or changed since the last run</sc-raw-td></sc-raw-tr>
+      <sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Cost</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Grows with total data size</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Grows with change volume only</sc-raw-td></sc-raw-tr>
+      <sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Complexity</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Simple, self-healing</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Needs a reliable way to identify "what's new"</sc-raw-td></sc-raw-tr>
+    </sc-raw-tbody>
+  </sc-raw-table>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 12px;">Incremental load reduces redundant processing but trades away full-load's simplicity: every design below is really a strategy for answering one question — "how do we know, cheaply and reliably, what changed?"</p>
+
+  <h2 id="watermark" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">2. Watermark-based Extraction</h2>
+  <p style="font-size: 16px; line-height: 1.75;">The classic database-side pattern: track a high-water-mark value (usually an updated_at timestamp or a monotonic ID) from the last successful run, and pull only rows past it next time.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7; min-width: 0; box-sizing: border-box; white-space: pre-wrap; word-break: break-word;">-- Store the watermark in a small control table
+SELECT last_loaded_at FROM etl_control WHERE source_table = 'orders';
+
+-- Extract only rows changed since the watermark
+SELECT * FROM orders
+WHERE updated_at &gt; :last_loaded_at
+ORDER BY updated_at;
+
+-- After a successful load, advance the watermark
+UPDATE etl_control
+SET last_loaded_at = :max_updated_at_this_run
+WHERE source_table = 'orders';</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65;">Pitfalls: clock skew between the source and the ETL host, rows updated with a stale/unchanged timestamp, and hard deletes (a watermark on <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">updated_at</code> never sees a row that was removed). Use a slightly overlapping window and dedupe by key, or pair with CDC for deletes.</p>
+
+  <h2 id="api" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">3. Incremental Extraction from APIs</h2>
+  <p style="font-size: 16px; line-height: 1.75;">SaaS and REST sources rarely expose a raw table to query — incremental pulls rely on whatever the API offers instead:</p>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;">
+    <li><strong>Cursor / since parameter</strong> — pass the last-seen ID or timestamp back as a query parameter (<code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">?updated_since=...</code>); the same watermark idea as a database pull.</li>
+    <li><strong>Pagination tokens</strong> — APIs that page results return an opaque <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">next_cursor</code>; persist it so a resumed job continues instead of restarting from page one.</li>
+    <li><strong>Webhooks</strong> — the source pushes a change event as it happens, avoiding polling entirely, at the cost of needing a durable receiver (queue or endpoint) that never drops an event.</li>
+    <li><strong>Rate limits</strong> — incremental pulls should shrink request volume, but a badly chosen page size can still throttle; back off and retry with jitter rather than failing the whole run.</li>
+  </ul>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7; min-width: 0; box-sizing: border-box; white-space: pre-wrap; word-break: break-word;">import requests, json
+
+state = json.load(open("state.json"))  # {"cursor": "...", "updated_since": "2026-07-28T00:00:00Z"}
+
+resp = requests.get(
+    "https://api.example.com/orders",
+    params={"updated_since": state["updated_since"], "cursor": state["cursor"]},
+    headers={"Authorization": f"Bearer {TOKEN}"}
+)
+data = resp.json()
+process(data["records"])
+
+state["cursor"] = data.get("next_cursor")
+state["updated_since"] = data["records"][-1]["updated_at"] if data["records"] else state["updated_since"]
+json.dump(state, open("state.json", "w"))</pre>
+
+  <h2 id="files" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">4. Incremental Ingestion from Files</h2>
+  <p style="font-size: 16px; line-height: 1.75;">When the source is files landing in object storage rather than a live database, the question becomes "which files haven't we loaded yet?" Databricks offers two built-in mechanisms:</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;">
+    <sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;"></sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">COPY INTO</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Auto Loader</sc-raw-th></sc-raw-tr></sc-raw-thead>
+    <sc-raw-tbody>
+      <sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Interface</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">SQL command, idempotent batch</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Structured Streaming source</sc-raw-td></sc-raw-tr>
+      <sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Scale</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Thousands of files; less efficient beyond that</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Millions to billions of files, near real-time</sc-raw-td></sc-raw-tr>
+      <sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Tracking new files</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Already-loaded files are skipped automatically</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Checkpointed file metadata — exactly-once, fault tolerant</sc-raw-td></sc-raw-tr>
+    </sc-raw-tbody>
+  </sc-raw-table>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7; margin-top: 14px; min-width: 0; box-sizing: border-box; white-space: pre-wrap; word-break: break-word;">-- COPY INTO: run repeatedly, only new files are picked up
+COPY INTO my_table
+FROM '/path/to/files'
+FILEFORMAT = CSV
+FORMAT_OPTIONS ('delimiter' = '|', 'header' = 'true')
+COPY_OPTIONS ('mergeSchema' = 'true');
+
+# Auto Loader: a streaming source that discovers new files as they land
+spark.readStream.format("cloudFiles") \
+    .option("cloudFiles.format", "json") \
+    .option("cloudFiles.schemaLocation", "/schema/orders") \
+    .load("/path/to/files") \
+  .writeStream \
+    .option("checkpointLocation", "/checkpoints/orders") \
+    .option("mergeSchema", "true") \
+    .trigger(availableNow=True) \
+    .table("orders")</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65;">Rule of thumb: reach for COPY INTO on modest, occasional batches; reach for Auto Loader once file counts climb into the millions or you need near-real-time pickup. <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">trigger(availableNow=True)</code> runs Auto Loader as a one-shot batch over everything new, rather than continuously.</p>
+
+  <h2 id="cdc" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">5. Change Data Capture</h2>
+  <p style="font-size: 16px; line-height: 1.75;">CDC reads database changes directly from the transaction log instead of polling with a watermark query — it captures inserts, updates, <em>and deletes</em>, in order, with minimal load on the source.</p>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;">
+    <li><strong>Log-based CDC</strong> (Debezium, AWS DMS, Kafka Connect) — tails the database's write-ahead/binlog and emits a change event per row mutation.</li>
+    <li><strong>Trigger-based CDC</strong> — database triggers write changes into a shadow table; simpler to set up, adds write overhead to the source.</li>
+    <li><strong>Delta Lake Change Data Feed</strong> — once enabled on a Delta table, every write automatically exposes a queryable stream of row-level changes.</li>
+  </ul>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7; min-width: 0; box-sizing: border-box; white-space: pre-wrap; word-break: break-word;">-- Enable Change Data Feed on a Delta table
+ALTER TABLE orders SET TBLPROPERTIES (delta.enableChangeDataFeed = true);
+
+-- Read only what changed between two versions
+SELECT * FROM table_changes('orders', 10, 15)
+WHERE _change_type IN ('insert', 'update_postimage', 'delete');</pre>
+
+  <h2 id="cdc-tools" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">6. CDC Tooling Compared</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;">
+    <sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Tool</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Approach</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Fits when</sc-raw-th></sc-raw-tr></sc-raw-thead>
+    <sc-raw-tbody>
+      <sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Debezium</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Log-based, publishes change events to Kafka</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Self-managed, streaming-first, open-source stack</sc-raw-td></sc-raw-tr>
+      <sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">AWS DMS</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Log-based, managed, full-load + ongoing CDC in one task</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Migrating into or replicating within AWS (RDS, S3, Redshift)</sc-raw-td></sc-raw-tr>
+      <sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Fivetran / Airbyte</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Managed connectors, mostly API/cursor-based</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">SaaS sources without a transaction log to tail</sc-raw-td></sc-raw-tr>
+      <sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Delta CDF</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Table-level, built into Delta Lake writes</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Downstream consumers already reading from Delta</sc-raw-td></sc-raw-tr>
+    </sc-raw-tbody>
+  </sc-raw-table>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Log-based CDC (Debezium, DMS) is preferred when available: it adds near-zero load to the source and captures deletes natively. Reach for connector-based tools when the source is a SaaS API with no accessible log.</p>
+
+  <h2 id="semantics" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">7. Delivery Semantics &amp; Idempotency</h2>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;">
+    <li><strong>At-most-once</strong> — a message may be lost, never duplicated. Rarely acceptable for analytical loads.</li>
+    <li><strong>At-least-once</strong> — nothing is lost, but retries after a partial failure can redeliver the same record. The common default for streaming systems (Kinesis, Kafka).</li>
+    <li><strong>Exactly-once</strong> — achieved not by magic delivery but by pairing at-least-once delivery with an <strong>idempotent write</strong>: dedupe by a natural or surrogate key (a MERGE/upsert, or a unique constraint) so replays are harmless.</li>
+  </ul>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65;">Practical idempotency levers: a deterministic primary key on every record (not an auto-increment assigned at write time), a MERGE/upsert instead of a blind INSERT, and checkpoints that record what was <em>durably committed</em> to the target — not just what was read from the source.</p>
+
+  <h2 id="streaming-late" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">8. Late Data &amp; Streaming Watermarks</h2>
+  <p style="font-size: 16px; line-height: 1.75;">In a continuous pipeline, "incremental" means handling data that arrives out of order, not just data that arrives late relative to wall-clock time. Structured Streaming's watermark tells the engine how long to keep waiting for stragglers before finalizing a window:</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7; min-width: 0; box-sizing: border-box; white-space: pre-wrap; word-break: break-word;">from pyspark.sql.functions import window
+
+events \
+  .withWatermark("event_time", "15 minutes") \
+  .groupBy(window("event_time", "5 minutes"), "device_id") \
+  .count()</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65;">A tighter watermark finalizes results sooner but drops more genuinely-late events; a looser one keeps more state in memory and delays output. Size it against how late your source realistically arrives, not an arbitrary default.</p>
+
+  <h2 id="merge" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">9. Merge / Upsert</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Once changed rows are identified, they're applied to the target with an upsert — insert new keys, update existing ones, optionally delete removed ones — rather than blindly appending duplicates.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7; min-width: 0; box-sizing: border-box; white-space: pre-wrap; word-break: break-word;">-- Delta Lake MERGE INTO
+MERGE INTO target AS t
+USING changes AS s
+ON t.order_id = s.order_id
+WHEN MATCHED AND s._change_type = 'delete' THEN DELETE
+WHEN MATCHED THEN UPDATE SET *
+WHEN NOT MATCHED THEN INSERT *;
+
+-- Redshift equivalent: stage, then merge with a delete+insert
+DELETE FROM target USING staging s WHERE target.order_id = s.order_id;
+INSERT INTO target SELECT * FROM staging;</pre>
+
+  <h2 id="partitioning" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">10. Partitioned Incremental Loads</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Partitioning the target by load date (or event date) turns most incremental writes into an <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">overwrite</code> of just the affected partitions, instead of a row-level merge — simpler and often faster when a source naturally arrives in daily batches.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7; min-width: 0; box-sizing: border-box; white-space: pre-wrap; word-break: break-word;">df.write \
+  .mode("overwrite") \
+  .option("partitionOverwriteMode", "dynamic") \
+  .partitionBy("load_date") \
+  .parquet("/data/orders/")</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65;">Dynamic partition overwrite replaces only the partitions present in the incoming DataFrame, leaving every other date's data untouched — a much cheaper substitute for a row-by-row merge when the grain of change is "a whole day changed," not "a few scattered rows changed."</p>
+
+  <h2 id="backfill" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">11. Backfill &amp; Reprocessing</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Incremental pipelines still need a path back to "reload everything" — a source fixes a bug retroactively, a bad job corrupts a partition, or business logic changes and history must be recomputed.</p>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;">
+    <li><strong>Parameterize the job by date range</strong> from the start, so a backfill is "run the same code for a wider range" rather than a special one-off script.</li>
+    <li><strong>Reprocess into a new location</strong>, validate, then swap/rename — safer than overwriting the live table in place.</li>
+    <li><strong>Reset the watermark or checkpoint deliberately</strong> and expect duplicates downstream; make sure the merge/upsert step is idempotent (§7) so replays don't double-count.</li>
+  </ul>
+
+  <h2 id="monitoring" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">12. Monitoring &amp; Data Quality</h2>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;">
+    <li><strong>Freshness</strong> — alert when the max loaded timestamp falls too far behind wall-clock time; a silent incremental job that stops finding "new" rows is easy to miss otherwise.</li>
+    <li><strong>Row-count sanity checks</strong> — a run that loads zero rows, or wildly more than a typical run, usually signals a broken watermark or an upstream outage rather than a genuinely quiet day.</li>
+    <li><strong>Duplicate / key-collision checks</strong> — periodically verify the primary key is still unique in the target; a leaking idempotency guarantee shows up here first.</li>
+    <li><strong>Checkpoint/watermark visibility</strong> — log the watermark value or offset committed each run so a stalled pipeline is diagnosable from history, not just its current state.</li>
+  </ul>
+
+  <h2 id="design" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">13. Design Checklist</h2>
+  <div style="background: #e7dcf0; border-radius: 18px; padding: 22px 26px;">
+    <p style="font-size: 15px; line-height: 1.7; color: #2f2619; margin: 0 0 12px;"><strong>Idempotency</strong> — re-running a load for the same window should not duplicate or corrupt data.</p>
+    <p style="font-size: 15px; line-height: 1.7; color: #2f2619; margin: 0 0 12px;"><strong>Deletes</strong> — a watermark alone misses them; use CDC, a soft-delete flag, or periodic full reconciliation.</p>
+    <p style="font-size: 15px; line-height: 1.7; color: #2f2619; margin: 0 0 12px;"><strong>Late-arriving data</strong> — widen the extraction window slightly and dedupe, rather than trusting a hard cutoff.</p>
+    <p style="font-size: 15px; line-height: 1.7; color: #2f2619; margin: 0 0 12px;"><strong>Checkpointing</strong> — persist "what's been loaded" outside the job itself, so a crash mid-run resumes correctly instead of reprocessing or skipping.</p>
+    <p style="font-size: 15px; line-height: 1.7; color: #2f2619; margin: 0;"><strong>Schema drift</strong> — decide upfront whether new columns should auto-merge or fail loudly (see the Glue schema-evolution notes in the AWS reference doc).</p>
+  </div>
+</doc-page>

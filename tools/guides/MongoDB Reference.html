@@ -1,0 +1,78 @@
+<doc-page margin="0.9in">
+  <a href="data-engineering.html" style="display: inline-block; text-decoration: none; background: #e7dcf0; color: #5e4580; font-weight: 700; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; padding: 6px 16px; border-radius: 999px; margin-bottom: 24px;">← Data Engineering</a>
+
+  <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #a9471e; margin-bottom: 8px;"><nav aria-label="Breadcrumb"><a href="index.html" style="color: inherit; text-decoration: none;">Home</a><span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span><a href="data-engineering.html" style="color: inherit; text-decoration: none;">Data Engineering</a><span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span><span aria-current="page" style="color: #66594a;">MongoDB</span></nav></div>
+  <h1 style="font-size: 46px; color: #2f2619; margin: 0 0 14px; line-height: 1.1;">MongoDB Reference</h1>
+  <p style="font-size: 18px; line-height: 1.65; color: #66594a; margin: 0 0 40px; max-width: 640px;">The document model, everyday mongosh commands, the aggregation pipeline, indexes, and writing to MongoDB from Spark.</p>
+
+  <div id="mt-toc" style="background: #efe3d2; border-radius: 20px; padding: 24px 28px; margin-bottom: 48px;">
+    <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #a9471e; margin-bottom: 12px;">Contents</div>
+    <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 24px; font-size: 15px;">
+      <a href="#concepts" style="text-decoration: none;">1. Documents &amp; Collections</a>
+      <a href="#commands" style="text-decoration: none;">2. Everyday Commands</a>
+      <a href="#aggregation" style="text-decoration: none;">3. Aggregation Pipeline</a>
+      <a href="#indexes" style="text-decoration: none;">4. Indexes &amp; Explain Plans</a>
+      <a href="#spark" style="text-decoration: none;">5. Writing from Spark</a>
+    </div>
+  </div>
+
+  <h2 id="concepts" style="font-size: 28px; color: #8a3716; margin: 0 0 16px;">1. Documents &amp; Collections</h2>
+  <p style="font-size: 16px; line-height: 1.75;">MongoDB is a document database. Records are JSON-like <strong>documents</strong> (stored as BSON) grouped into <strong>collections</strong>; documents in one collection can have different fields. In data platforms it typically serves low-latency lookups, such as the latest alert or profile for an account, while history and analytics live in the lake or warehouse.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Relational</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">MongoDB</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Database</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Database</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Table</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Collection</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Row</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Document</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Column</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Field (can be nested or an array)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Primary key</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">_id</code> (unique, auto-generated if omitted)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">JOIN</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Embedding related data, or <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">$lookup</code></sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li><strong>Embed</strong> data that is read together and owned by one parent (an alert's triggered rules). <strong>Reference</strong> data that is shared or grows without bound (transactions per account).</li><li>Design documents around query patterns: one read should ideally fetch one document.</li><li>Documents are limited to 16 MB.</li></ul>
+
+  <h2 id="commands" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">2. Everyday Commands</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">mongosh -u admin -p admin             # or: docker exec -it mongodb mongosh -u admin -p admin
+show dbs
+use fraud
+show collections
+db.transactions.countDocuments()
+db.transactions.findOne()</pre>
+  <h3 id="commands--find" style="font-size: 19px; margin: 28px 0 10px;">Find</h3>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">db.alerts.find({ risk_level: &quot;HIGH&quot; }, { _id: 0, account_id: 1, amount: 1, rules: 1 })
+db.transactions.find({ amount: { $gt: 50000 } })
+db.transactions.find({ channel: { $in: [&quot;ATM&quot;, &quot;CARD_POS&quot;] } })
+db.alerts.find({ rules: &quot;IMPOSSIBLE_TRAVEL&quot; })        // matches an element of an array
+db.transactions.find({ account_id: &quot;ACC000001&quot; }).sort({ event_time: -1 }).limit(5)
+db.transactions.distinct(&quot;channel&quot;)</pre>
+  <h3 id="commands--update" style="font-size: 19px; margin: 28px 0 10px;">Update</h3>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">db.alerts.updateOne({ txn_id: &quot;X&quot; },
+                    { $set: { case_status: &quot;CLOSED&quot;, reviewed_at: new Date() } })
+db.alerts.updateMany({ risk_level: &quot;LOW&quot; }, { $set: { case_status: &quot;AUTO_CLOSED&quot; } })</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Practise inserts and deletes in a scratch database (<code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">use practice</code>); deletes cannot be undone. If a streaming job upserts these documents, a replay will overwrite manual edits.</p>
+
+  <h2 id="aggregation" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">3. Aggregation Pipeline</h2>
+  <p style="font-size: 16px; line-height: 1.75;">The aggregation pipeline passes documents through a list of stages, each transforming the stream:</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">// transactions and total amount per channel
+db.transactions.aggregate([
+  { $group: { _id: &quot;$channel&quot;, txns: { $sum: 1 }, total: { $sum: &quot;$amount&quot; } } },
+  { $sort: { txns: -1 } }
+])
+
+// how often each fraud rule fires (rules is an array)
+db.alerts.aggregate([
+  { $unwind: &quot;$rules&quot; },
+  { $group: { _id: &quot;$rules&quot;, count: { $sum: 1 } } },
+  { $sort: { count: -1 } }
+])</pre>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Stage</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">SQL equivalent</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">$match</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">WHERE</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">$group</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">GROUP BY</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">$sort</code> / <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">$limit</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">ORDER BY / LIMIT</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">$project</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">SELECT columns</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">$lookup</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">JOIN</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">$unwind</code></sc-raw-td><sc-raw-td style="padding: 9px 14px;">One row per array element</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Put <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">$match</code> first so the pipeline can use indexes and process fewer documents.</p>
+
+  <h2 id="indexes" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">4. Indexes &amp; Explain Plans</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">db.alerts.getIndexes()
+db.transactions.createIndex({ channel: 1, amount: -1 })      // compound index
+db.transactions.find({ account_id: &quot;ACC000001&quot; }).explain(&quot;executionStats&quot;)</pre>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li>In <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">explain</code> output, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">COLLSCAN</code> means a full collection scan; <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">IXSCAN</code> means an index was used. Compare <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">totalDocsExamined</code> with <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">nReturned</code>.</li><li>Compound indexes follow the ESR rule: <strong>E</strong>quality fields first, then <strong>S</strong>ort fields, then <strong>R</strong>ange fields.</li><li>Every index speeds reads but slows writes and uses memory, so index for real query patterns only.</li></ul>
+
+  <h2 id="spark" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">5. Writing from Spark</h2>
+  <p style="font-size: 16px; line-height: 1.75;">The MongoDB Spark Connector (v10+) reads and writes collections as DataFrames, including from Structured Streaming:</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">(alerts_df.write.format(&quot;mongodb&quot;)
+    .option(&quot;connection.uri&quot;, &quot;mongodb://admin:admin@mongodb:27017&quot;)
+    .option(&quot;database&quot;, &quot;fraud&quot;)
+    .option(&quot;collection&quot;, &quot;alerts&quot;)
+    .option(&quot;operationType&quot;, &quot;replace&quot;)     # upsert by _id: replays don&#x27;t duplicate
+    .mode(&quot;append&quot;)
+    .save())</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Set a deterministic <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">_id</code> (such as the transaction ID) so that reprocessing replaces documents instead of inserting duplicates. This is what makes a streaming sink idempotent.</p>
+
+</doc-page>

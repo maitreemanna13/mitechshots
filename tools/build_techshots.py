@@ -776,7 +776,7 @@ TECHSHOT_CSS = r'''
 .ts-sched[hidden] { display: none; }
 .ts-daynav { display: flex; justify-content: space-between; gap: 12px; margin: 26px 0 0; max-width: 100%; font-weight: 600; }
 .ts-daynav a { color: var(--rust); }
-.ts-post .container > *:not(.crumbs) { max-width: 780px; }
+.ts-post .pf-body > * { max-width: 780px; }
 .ts-meta { color: var(--muted); font-size: 15px; font-weight: 600; }
 .ts-body { font-size: 18px; line-height: 1.7; }
 .ts-body h2 { font-family: var(--serif); font-size: 26px; margin: 34px 0 10px; }

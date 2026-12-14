@@ -53,7 +53,7 @@ ANALYTICS_CSS = r'''
 .mt-consent .acts { display: flex; gap: 8px; flex-wrap: wrap; }
 .mt-consent button { min-height: 40px; padding: 0 16px; border-radius: 999px; font: 700 14px 'DM Sans', system-ui, sans-serif; cursor: pointer;
   border: 1.5px solid var(--rust, #a9471f); background: transparent; color: var(--rust, #a9471f); }
-.mt-consent button.yes { background: var(--rust, #a9471f); color: #fff; }
+.mt-consent button.yes { background: var(--rust, #a9471f); color: var(--on-accent, #fff); }
 @media print { .mt-eng, .mt-consent { display: none !important; } }
 '''
 
@@ -185,7 +185,7 @@ ANALYTICS_JS = r'''
 
   // ---- reading measurement on this page
   var active = 0, lastInput = Date.now(), maxDepth = 0, readSent = false, viewSent = false, sentEnd = 0, need = null;
-  function content() { return document.querySelector('doc-page') || document.querySelector('main'); }
+  function content() { return document.querySelector('.gd') || document.querySelector('main'); }
   function thresholds() {
     if (need) return need;
     var el = content(); if (!el) return null;

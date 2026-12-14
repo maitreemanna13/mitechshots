@@ -1,0 +1,188 @@
+<doc-page margin="0.9in">
+  <a href="data-engineering.html" style="display: inline-block; text-decoration: none; background: #e7dcf0; color: #5e4580; font-weight: 700; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; padding: 6px 16px; border-radius: 999px; margin-bottom: 24px;">← Data Engineering</a>
+
+  <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #a9471e; margin-bottom: 8px;"><nav aria-label="Breadcrumb"><a href="index.html" style="color: inherit; text-decoration: none;">Home</a><span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span><a href="data-engineering.html" style="color: inherit; text-decoration: none;">Data Engineering</a><span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span><span aria-current="page" style="color: #66594a;">Delta Lake</span></nav></div>
+  <h1 style="font-size: 46px; color: #2f2619; margin: 0 0 14px; line-height: 1.1;">Delta Lake Reference</h1>
+  <p style="font-size: 18px; line-height: 1.65; color: #66594a; margin: 0 0 40px; max-width: 640px;">The transaction log, writes and MERGE, time travel and restore, schema evolution, OPTIMIZE and VACUUM, Change Data Feed, streaming, and interoperability.</p>
+
+  <div id="mt-toc" style="background: #efe3d2; border-radius: 20px; padding: 24px 28px; margin-bottom: 48px;">
+    <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #a9471e; margin-bottom: 12px;">Contents</div>
+    <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 24px; font-size: 15px;">
+      <a href="#what" style="text-decoration: none;">1. What Delta Lake Is</a>
+      <a href="#setup" style="text-decoration: none;">2. Setup &amp; Writing Data</a>
+      <a href="#merge" style="text-decoration: none;">3. MERGE: Upserts &amp; Deletes</a>
+      <a href="#time-travel" style="text-decoration: none;">4. Time Travel, History &amp; Restore</a>
+      <a href="#schema" style="text-decoration: none;">5. Schema Enforcement &amp; Evolution</a>
+      <a href="#optimize" style="text-decoration: none;">6. OPTIMIZE, Z-ORDER &amp; VACUUM</a>
+      <a href="#cdf" style="text-decoration: none;">7. Change Data Feed</a>
+      <a href="#streaming" style="text-decoration: none;">8. Delta with Structured Streaming</a>
+      <a href="#features" style="text-decoration: none;">9. Constraints, Generated Columns &amp; Deletion Vectors</a>
+      <a href="#interop" style="text-decoration: none;">10. Interoperability: UniForm, delta-rs &amp; Sharing</a>
+      <a href="#faq" style="text-decoration: none;">11. Common Interview Questions</a>
+    </div>
+  </div>
+
+  <h2 id="what" style="font-size: 28px; color: #8a3716; margin: 0 0 16px;">1. What Delta Lake Is</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Delta Lake is an open table format that adds a <strong>transaction log</strong> on top of Parquet files. The log turns a folder of files into a table with ACID transactions, MERGE/UPDATE/DELETE, schema enforcement, time travel and streaming support. It is the default table format on Databricks and is open source (Linux Foundation) for Spark, Flink, Trino and Python.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">s3://lake/silver/transactions/
+├── _delta_log/
+│   ├── 00000000000000000000.json      ← commit 0: schema, protocol, files added
+│   ├── 00000000000000000001.json      ← commit 1: files added / removed
+│   ├── …
+│   ├── 00000000000000000010.checkpoint.parquet   ← snapshot of the log every 10 commits
+│   └── _last_checkpoint
+├── event_date=2026-10-25/part-00000-….snappy.parquet
+└── event_date=2026-10-26/part-00000-….snappy.parquet</pre>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li>Every write adds a new numbered JSON commit listing the files it <strong>added</strong> and <strong>removed</strong>. Readers replay the log (starting from the latest checkpoint) to find the current set of files.</li><li><strong>Optimistic concurrency</strong>: writers prepare files, then try to create the next commit number atomically. If another writer got there first, Delta checks for logical conflicts and either retries or fails.</li><li>Old files are not deleted when data changes; they are only removed from the log. That is what makes time travel possible, and why <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">VACUUM</code> exists.</li><li>The log also stores per-file statistics (min/max/null counts for the first 32 columns by default), used for <strong>data skipping</strong>.</li></ul>
+
+  <h2 id="setup" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">2. Setup &amp; Writing Data</h2>
+  <p style="font-size: 16px; line-height: 1.75;">On Databricks Delta is built in. With open-source Spark, install <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">delta-spark</code> (match its version to your Spark version) and enable the extension:</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;"># pip install delta-spark==3.2.0      (Delta 3.2 ↔ Spark 3.5)
+from pyspark.sql import SparkSession
+from delta import configure_spark_with_delta_pip
+
+builder = (SparkSession.builder.appName(&quot;delta-demo&quot;)
+    .config(&quot;spark.sql.extensions&quot;, &quot;io.delta.sql.DeltaSparkSessionExtension&quot;)
+    .config(&quot;spark.sql.catalog.spark_catalog&quot;, &quot;org.apache.spark.sql.delta.catalog.DeltaCatalog&quot;))
+spark = configure_spark_with_delta_pip(builder).getOrCreate()</pre>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;"># write by path or as a catalog table
+df.write.format(&quot;delta&quot;).mode(&quot;append&quot;).partitionBy(&quot;event_date&quot;).save(&quot;/lake/silver/transactions&quot;)
+df.write.format(&quot;delta&quot;).mode(&quot;overwrite&quot;).saveAsTable(&quot;silver.transactions&quot;)
+
+# overwrite only one day, atomically (safe, idempotent reruns)
+(df.write.format(&quot;delta&quot;).mode(&quot;overwrite&quot;)
+   .option(&quot;replaceWhere&quot;, &quot;event_date = &#x27;2026-10-25&#x27;&quot;)
+   .save(&quot;/lake/silver/transactions&quot;))
+
+spark.read.format(&quot;delta&quot;).load(&quot;/lake/silver/transactions&quot;)
+spark.read.table(&quot;silver.transactions&quot;)</pre>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">-- Databricks SQL
+CREATE TABLE silver.transactions (
+  txn_id     STRING NOT NULL,
+  account_id STRING,
+  amount     DECIMAL(18,2),
+  event_ts   TIMESTAMP,
+  event_date DATE GENERATED ALWAYS AS (CAST(event_ts AS DATE))
+) USING DELTA
+PARTITIONED BY (event_date);</pre>
+  <p style="font-size: 16px; line-height: 1.75;">Open-source Delta with Spark 3.5 rejects <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">GENERATED ALWAYS AS</code> in SQL ("does not support generated columns"). Declare generated columns with the builder API instead:</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">from delta.tables import DeltaTable
+
+(DeltaTable.createIfNotExists(spark)
+   .tableName(&quot;silver.transactions&quot;)
+   .addColumn(&quot;txn_id&quot;, &quot;STRING&quot;, nullable=False)
+   .addColumn(&quot;account_id&quot;, &quot;STRING&quot;)
+   .addColumn(&quot;amount&quot;, &quot;DECIMAL(18,2)&quot;)
+   .addColumn(&quot;event_ts&quot;, &quot;TIMESTAMP&quot;)
+   .addColumn(&quot;event_date&quot;, &quot;DATE&quot;, <span></span>generatedAlwaysAs=&quot;CAST(event_ts AS DATE)&quot;)
+   .partitionedBy(&quot;event_date&quot;)
+   .execute())</pre>
+
+  <h2 id="merge" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">3. MERGE: Upserts &amp; Deletes</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">from delta.tables import DeltaTable
+
+target = DeltaTable.forName(spark, &quot;silver.customers&quot;)
+
+(target.alias(&quot;t&quot;)
+   .merge(updates.alias(&quot;s&quot;), &quot;t.customer_id = s.customer_id&quot;)
+   .whenMatchedUpdateAll(condition=&quot;s.updated_at &gt; t.updated_at&quot;)   # only newer data wins
+   .whenNotMatchedInsertAll()
+   .whenNotMatchedBySourceDelete()      # optional: delete rows missing from a full snapshot (Delta 2.3+)
+   .execute())</pre>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">MERGE INTO silver.customers AS t
+USING updates AS s
+ON t.customer_id = s.customer_id
+WHEN MATCHED AND s.op = &#x27;D&#x27;               THEN DELETE
+WHEN MATCHED AND s.updated_at &gt; t.updated_at THEN UPDATE SET *
+WHEN NOT MATCHED AND s.op &lt;&gt; &#x27;D&#x27;          THEN INSERT *;</pre>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li><strong>Deduplicate the source first</strong> (one row per key, e.g. latest by <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">updated_at</code>). If two source rows match the same target row, MERGE fails with "multiple source rows matched".</li><li>Add partition or clustering columns to the ON condition (e.g. <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">AND t.event_date = s.event_date</code>) so MERGE scans fewer files.</li><li>For SCD Type 2 with MERGE, see the staged-union pattern in the Data Warehouse reference.</li></ul>
+
+  <h2 id="time-travel" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">4. Time Travel, History &amp; Restore</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">DESCRIBE HISTORY silver.transactions;                 -- version, timestamp, operation, user, metrics
+
+SELECT * FROM silver.transactions VERSION AS OF 42;
+SELECT * FROM silver.transactions TIMESTAMP AS OF &#x27;2026-10-25 06:00:00&#x27;;
+
+RESTORE TABLE silver.transactions TO VERSION AS OF 42;   -- undo a bad load (itself a new commit)</pre>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">spark.read.format(&quot;delta&quot;).option(&quot;versionAsOf&quot;, 42).load(path)
+spark.read.format(&quot;delta&quot;).option(&quot;timestampAsOf&quot;, &quot;2026-10-25&quot;).load(path)
+DeltaTable.forName(spark, &quot;silver.transactions&quot;).restoreToVersion(42)</pre>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Property</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Default</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Controls</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">delta.logRetentionDuration</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">30 days</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">How long commit history is kept (how far back you can time travel)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">delta.deletedFileRetentionDuration</code></sc-raw-td><sc-raw-td style="padding: 9px 14px;">7 days</sc-raw-td><sc-raw-td style="padding: 9px 14px;">How long removed data files must be kept before VACUUM may delete them</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Time travel needs both the log entry <em>and</em> the data files. After <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">VACUUM</code> removes old files, versions that referenced them can no longer be read.</p>
+
+  <h2 id="schema" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">5. Schema Enforcement &amp; Evolution</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Delta rejects writes whose schema does not match the table (<strong>schema enforcement</strong>), so a bad upstream change fails loudly instead of corrupting the table. Allow changes explicitly:</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Change</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">How</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Add new columns on write</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">.option("mergeSchema", "true")</code> (or <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">spark.databricks.delta.schema.autoMerge.enabled</code> for MERGE)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Replace the whole schema</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">.mode("overwrite").option("overwriteSchema", "true")</code></sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Add a column</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">ALTER TABLE t ADD COLUMNS (channel STRING)</code></sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Rename or drop a column</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Enable column mapping first, then <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">RENAME COLUMN</code> / <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">DROP COLUMN</code> without rewriting data (see below)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Widen a type (e.g. INT → BIGINT)</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Type widening table feature in recent Delta/Databricks versions; otherwise rewrite with overwriteSchema</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">-- column mapping needs a protocol upgrade (reader v2, writer v5) in the same statement
+ALTER TABLE silver.customers SET TBLPROPERTIES (
+  &#x27;delta.minReaderVersion&#x27; = &#x27;2&#x27;,
+  &#x27;delta.minWriterVersion&#x27; = &#x27;5&#x27;,
+  &#x27;delta.columnMapping.mode&#x27; = &#x27;name&#x27;);
+
+ALTER TABLE silver.customers RENAME COLUMN name TO full_name;
+ALTER TABLE silver.customers DROP COLUMN legacy_flag;</pre>
+
+  <h2 id="optimize" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">6. OPTIMIZE, Z-ORDER &amp; VACUUM</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">OPTIMIZE silver.transactions;                                  -- compact small files (bin-packing)
+OPTIMIZE silver.transactions WHERE event_date &gt;= &#x27;2026-10-01&#x27;;  -- only recent partitions
+OPTIMIZE silver.transactions ZORDER BY (account_id);            -- co-locate rows for data skipping
+
+VACUUM silver.transactions;                    -- delete unreferenced files older than 7 days
+VACUUM silver.transactions RETAIN 168 HOURS;
+VACUUM silver.transactions DRY RUN;            -- list what would be deleted</pre>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li>Streaming and frequent small batches create many small files; compact them regularly. Databricks can do this automatically (optimized writes, auto compaction, predictive optimization).</li><li>For new tables, <strong>liquid clustering</strong> (<code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">CLUSTER BY</code>) replaces partitioning + Z-ORDER; see the Spark &amp; Databricks reference.</li><li>Do not lower VACUUM retention below the longest-running reader or stream; it can delete files they still need. A safety check blocks retention under 7 days unless you disable it.</li></ul>
+
+  <h2 id="cdf" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">7. Change Data Feed</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Change Data Feed (CDF) records row-level changes so downstream jobs can process only what changed, instead of re-reading the table.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">ALTER TABLE silver.customers SET TBLPROPERTIES (delta.enableChangeDataFeed = true);
+
+-- SQL: changes since version 5
+SELECT * FROM table_changes(&#x27;silver.customers&#x27;, 5);</pre>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">changes = (spark.read.format(&quot;delta&quot;)
+    .option(&quot;readChangeFeed&quot;, &quot;true&quot;)
+    .option(&quot;startingVersion&quot;, 5)
+    .table(&quot;silver.customers&quot;))
+# extra columns: _change_type (insert | update_preimage | update_postimage | delete),
+#                _commit_version, _commit_timestamp</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Typical uses: propagating silver changes to gold incrementally, feeding CDC to downstream systems, and auditing. Changes are only captured from the version where CDF was enabled.</p>
+
+  <h2 id="streaming" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">8. Delta with Structured Streaming</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;"># Delta as a streaming source and sink (bronze → silver)
+(spark.readStream.table(&quot;bronze.transactions&quot;)
+    .filter(&quot;amount IS NOT NULL&quot;)
+    .writeStream
+    .option(&quot;checkpointLocation&quot;, &quot;/chk/silver_transactions&quot;)
+    .trigger(availableNow=True)                # process all new data, then stop
+    .toTable(&quot;silver.transactions&quot;))</pre>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li>A Delta streaming source reads new commits in order; <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">maxFilesPerTrigger</code> / <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">maxBytesPerTrigger</code> limit batch size.</li><li>By default a stream fails if the source table has updates or deletes; set <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">skipChangeCommits</code> to ignore them, or read the Change Data Feed instead.</li><li>Idempotent upserts from a stream: use <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">foreachBatch</code> with a MERGE inside.</li></ul>
+
+  <h2 id="features" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">9. Constraints, Generated Columns &amp; Deletion Vectors</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">ALTER TABLE silver.transactions ALTER COLUMN txn_id SET NOT NULL;
+ALTER TABLE silver.transactions ADD CONSTRAINT positive_amount CHECK (amount &gt; 0);
+-- writes that violate a constraint fail the whole transaction
+
+ALTER TABLE silver.transactions SET TBLPROPERTIES (&#x27;delta.enableDeletionVectors&#x27; = true);</pre>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li><strong>Generated columns</strong> (<code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">GENERATED ALWAYS AS</code>) derive values such as a date from a timestamp, and let filters on the source column prune partitions.</li><li><strong>Deletion vectors</strong> mark deleted rows in a small side file instead of rewriting the whole Parquet file (merge-on-read). DELETE, UPDATE and MERGE become much faster; files are physically rewritten later by OPTIMIZE or REORG.</li><li><strong>Identity columns</strong> (<code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">GENERATED ALWAYS AS IDENTITY</code>) give surrogate keys on Databricks and recent Delta versions.</li><li>Enabling some features upgrades the table protocol, so older readers and writers may no longer open the table. Check engine versions before enabling.</li></ul>
+
+  <h2 id="interop" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">10. Interoperability: UniForm, delta-rs &amp; Sharing</h2>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li><strong>UniForm</strong> writes Iceberg metadata alongside the Delta log, so Iceberg engines (Athena, Snowflake, Trino) can read the same files without copying:</li></ul>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">CREATE TABLE gold.daily_sales (...) TBLPROPERTIES (
+  &#x27;delta.columnMapping.mode&#x27;             = &#x27;name&#x27;,
+  &#x27;delta.enableIcebergCompatV2&#x27;          = &#x27;true&#x27;,
+  &#x27;delta.universalFormat.enabledFormats&#x27; = &#x27;iceberg&#x27;
+);</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">UniForm is built into Databricks. On open-source Spark, also add the <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">io.delta:delta-iceberg_2.12</code> package (same version as delta-spark); without it the write fails with <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">DELTA_MISSING_ICEBERG_CLASS</code>.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;"># delta-rs: read and write Delta from plain Python, no Spark or JVM
+# pip install deltalake
+from deltalake import DeltaTable, write_deltalake
+
+dt = DeltaTable(&quot;s3://lake/silver/transactions&quot;)
+print(dt.version(), dt.schema())
+pdf = dt.to_pandas(columns=[&quot;txn_id&quot;, &quot;amount&quot;])
+write_deltalake(&quot;./local_table&quot;, pdf, mode=&quot;append&quot;)</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;"><strong>Delta Sharing</strong> is an open protocol for sharing live Delta tables with other organizations or tools (pandas, Spark, Power BI) without copying data.</p>
+
+  <h2 id="faq" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">11. Common Interview Questions</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Question</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Short answer</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Delta table vs plain Parquet?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Parquet is just files. Delta adds a transaction log: ACID commits, MERGE/UPDATE/DELETE, schema enforcement, time travel, file statistics for skipping, and safe concurrent reads during writes</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">How does Delta provide ACID on object storage?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Each write is an atomic creation of the next numbered log file (with a commit service where the storage lacks put-if-absent); readers only see files listed in committed log entries; optimistic concurrency resolves conflicts</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">OPTIMIZE vs VACUUM?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">OPTIMIZE rewrites many small files into fewer large ones (new commit); VACUUM physically deletes files no longer referenced and older than the retention period</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Why did MERGE fail with "multiple source rows matched"?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">The source has duplicate keys; deduplicate it to one row per key before merging</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">How do you undo a bad load?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">DESCRIBE HISTORY</code> to find the last good version, then <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">RESTORE TABLE … TO VERSION AS OF n</code></sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Partitioning vs Z-ORDER vs liquid clustering?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Partition only by low-cardinality filter columns (date); Z-ORDER co-locates high-cardinality columns within files; liquid clustering replaces both for new tables and can change keys without rewrites</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">How do you process only changed rows downstream?</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Enable Change Data Feed and read with readChangeFeed from the last processed version, or stream from the Delta table</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+</doc-page>

@@ -1,0 +1,113 @@
+<doc-page margin="0.9in">
+  <a href="cloud.html" style="display: inline-block; text-decoration: none; background: #e7dcf0; color: #5e4580; font-weight: 700; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; padding: 6px 16px; border-radius: 999px; margin-bottom: 24px;">← Cloud Platforms</a>
+
+  <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #a9471e; margin-bottom: 8px;"><nav aria-label="Breadcrumb"><a href="index.html" style="color: inherit; text-decoration: none;">Home</a><span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span><a href="cloud.html" style="color: inherit; text-decoration: none;">Cloud Platforms</a><span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span><span aria-current="page" style="color: #66594a;">AWS Lambda</span></nav></div>
+  <h1 style="font-size: 46px; color: #2f2619; margin: 0 0 14px; line-height: 1.1;">AWS Lambda for Data Engineers</h1>
+  <p style="font-size: 18px; line-height: 1.65; color: #66594a; margin: 0 0 40px; max-width: 640px;">Limits and invocation models, S3/SQS/Kinesis handler examples, packaging and deployment, configuration and secrets, idempotency, observability and anti-patterns.</p>
+
+  <div id="mt-toc" style="background: #efe3d2; border-radius: 20px; padding: 24px 28px; margin-bottom: 48px;">
+    <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #a9471e; margin-bottom: 12px;">Contents</div>
+    <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 24px; font-size: 15px;">
+      <a href="#what" style="text-decoration: none;">1. What AWS Lambda Is</a>
+      <a href="#invocation" style="text-decoration: none;">2. Invocation Models</a>
+      <a href="#s3-trigger" style="text-decoration: none;">3. Example: Validate a File and Start a Pipeline</a>
+      <a href="#sqs" style="text-decoration: none;">4. Example: Batch Processing from SQS</a>
+      <a href="#kinesis" style="text-decoration: none;">5. Example: Kinesis Stream Consumer</a>
+      <a href="#packaging" style="text-decoration: none;">6. Packaging &amp; Deployment</a>
+      <a href="#config" style="text-decoration: none;">7. Configuration, Secrets &amp; Networking</a>
+      <a href="#reliability" style="text-decoration: none;">8. Idempotency, Observability &amp; Anti-Patterns</a>
+      <a href="#faq" style="text-decoration: none;">9. Common Interview Questions</a>
+    </div>
+  </div>
+
+  <h2 id="what" style="font-size: 28px; color: #8a3716; margin: 0 0 16px;">1. What AWS Lambda Is</h2>
+  <p style="font-size: 16px; line-height: 1.75;">AWS Lambda runs your function in response to events without servers to manage. You pay per request and per GB-second of execution. In data engineering it is the glue for <strong>short, event-driven steps</strong>: validate a file, start a job, route a message, call an API, send an alert.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Limit</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Value</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Maximum run time</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">15 minutes per invocation</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Memory</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">128 MB – 10,240 MB (CPU scales with memory; about 1 vCPU at 1,769 MB)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Ephemeral /tmp storage</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">512 MB by default, configurable up to 10 GB</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Deployment package</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">50 MB zipped upload (250 MB unzipped, including layers); container images up to 10 GB</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Concurrency</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">1,000 concurrent executions per region by default (can be raised)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Payload</sc-raw-td><sc-raw-td style="padding: 9px 14px;">6 MB for synchronous requests; asynchronous events are smaller (check current docs)</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="invocation" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">2. Invocation Models</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Model</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Examples</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Retries and failures</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Synchronous</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">API Gateway, function URLs, SDK invoke</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Caller sees the error and decides</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Asynchronous</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">S3 notifications, SNS, EventBridge</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Lambda retries twice; then send to an on-failure destination or DLQ</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Poll-based (event source mapping)</sc-raw-td><sc-raw-td style="padding: 9px 14px;">SQS, Kinesis, DynamoDB Streams, MSK/Kafka</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Lambda polls and batches; failures retry per batch, with partial-batch responses, bisecting and DLQs</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="s3-trigger" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">3. Example: Validate a File and Start a Pipeline</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">import json, os, urllib.parse
+import boto3
+
+s3 = boto3.client(&quot;s3&quot;)
+sfn = boto3.client(&quot;stepfunctions&quot;)
+STATE_MACHINE_ARN = os.environ[&quot;STATE_MACHINE_ARN&quot;]  # configuration via environment variables
+MAX_BYTES = 5 * 1024 ** 3
+
+def handler(event, context):
+    for record in event[&quot;Records&quot;]:  # one S3 event can contain several records
+        bucket = record[&quot;s3&quot;][&quot;bucket&quot;][&quot;name&quot;]
+        key = urllib.parse.unquote_plus(record[&quot;s3&quot;][&quot;object&quot;][&quot;key&quot;])  # keys arrive URL-encoded
+        head = s3.head_object(Bucket=bucket, Key=key)
+
+        if not key.endswith(&quot;.csv.gz&quot;) or head[&quot;ContentLength&quot;] == 0 or head[&quot;ContentLength&quot;] &gt; MAX_BYTES:
+            s3.copy_object(Bucket=bucket, Key=f&quot;_quarantine/{key}&quot;, CopySource={&quot;Bucket&quot;: bucket, &quot;Key&quot;: key})
+            print(json.dumps({&quot;level&quot;: &quot;WARN&quot;, &quot;msg&quot;: &quot;rejected file&quot;, &quot;key&quot;: key}))
+            continue
+
+        sfn.start_execution(
+            <span></span>stateMachineArn=STATE_MACHINE_ARN,
+            name=f&quot;load-{head[&#x27;ETag&#x27;].strip(chr(34))}&quot;,  # same file → same name → no duplicate run
+            input=json.dumps({&quot;bucket&quot;: bucket, &quot;key&quot;: key, &quot;size&quot;: head[&quot;ContentLength&quot;]}),
+        )
+    return {&quot;status&quot;: &quot;ok&quot;}</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Using the object ETag in the execution name makes the trigger <strong>idempotent</strong>: if S3 delivers the same event twice, Step Functions rejects the duplicate name for a Standard workflow.</p>
+
+  <h2 id="sqs" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">4. Example: Batch Processing from SQS</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">import json
+
+def handler(event, context):
+    failures = []
+    for record in event[&quot;Records&quot;]:
+        try:
+            msg = json.loads(record[&quot;body&quot;])
+            process(msg)  # your logic; must be idempotent
+        except Exception as exc:
+            print(f&quot;failed {record[&#x27;messageId&#x27;]}: {exc}&quot;)
+            failures.append({&quot;itemIdentifier&quot;: record[&quot;messageId&quot;]})
+  # only the failed messages return to the queue; the rest are deleted
+    return {&quot;batchItemFailures&quot;: failures}</pre>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Event source mapping setting</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Purpose</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Batch size / batching window</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">How many records per invocation, and how long to wait to fill a batch</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">ReportBatchItemFailures</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Enables the partial-batch response shown above</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Maximum concurrency (SQS)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Caps parallel invocations to protect downstream databases</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Bisect batch on error (streams)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Splits a failing Kinesis/DynamoDB batch to isolate the poison record</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Destinations / DLQ</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Where records go after all retries fail</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Set the SQS visibility timeout to at least six times the function timeout, or messages reappear while still being processed.</p>
+
+  <h2 id="kinesis" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">5. Example: Kinesis Stream Consumer</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">import base64, json
+
+def handler(event, context):
+    rows = []
+    for record in event[&quot;Records&quot;]:
+        payload = base64.b64decode(record[&quot;kinesis&quot;][&quot;data&quot;])  # data arrives base64-encoded
+        txn = json.loads(payload)
+        if txn.get(&quot;amount&quot;, 0) &gt; 100000:
+            rows.append(txn)
+    if rows:
+        write_alerts(rows)  # e.g. DynamoDB batch_writer
+    return {&quot;batchItemFailures&quot;: []}</pre>
+
+  <h2 id="packaging" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">6. Packaging &amp; Deployment</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;"># zip deployment with dependencies
+pip install -r requirements.txt -t package/
+cp handler.py package/ &amp;&amp; (cd package &amp;&amp; zip -r ../function.zip .)
+aws lambda create-function --function-name file-validator \
+  --runtime python3.12 --handler handler.handler --architectures arm64 \
+  --role arn:aws:iam::111122223333:role/file-validator-role \
+  --memory-size 512 --timeout 60 --zip-file fileb://function.zip \
+  --environment &quot;Variables={STATE_MACHINE_ARN=arn:aws:states:ap-south-1:111122223333:stateMachine:daily-load}&quot;
+
+aws lambda update-function-code --function-name file-validator --zip-file fileb://function.zip
+aws lambda invoke --function-name file-validator --payload fileb://test_event.json out.json</pre>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li><strong>Layers</strong> share dependencies across functions; AWS publishes a managed layer for the AWS SDK for pandas (pandas, pyarrow, awswrangler).</li><li><strong>Container images</strong> (up to 10 GB) for heavy dependencies or native libraries.</li><li>Deploy with infrastructure as code (SAM, CDK, CloudFormation, Terraform) rather than the console.</li><li><strong>arm64 (Graviton)</strong> functions are typically about 20% cheaper with similar or better performance.</li></ul>
+
+  <h2 id="config" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">7. Configuration, Secrets &amp; Networking</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Topic</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Guidance</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Execution role</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Least privilege: only the S3 prefixes, queues and APIs the function needs</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Secrets</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Read from Secrets Manager or Parameter Store at cold start and cache in a global variable; never put secrets in plain environment variables</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">VPC access</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Attach to private subnets to reach RDS or internal services; add VPC endpoints or a NAT gateway for AWS APIs and the internet</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Database connections</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Use RDS Proxy: thousands of concurrent functions would otherwise exhaust database connections</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Reserved concurrency</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Guarantees and caps concurrency for one function (also a quick "off switch" at 0)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Provisioned concurrency / SnapStart</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Pre-initialised environments to remove cold starts for latency-sensitive paths</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Timeout</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Set close to real need; the default is only 3 seconds</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="reliability" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">8. Idempotency, Observability &amp; Anti-Patterns</h2>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li>Every event source can deliver the same event more than once, so make handlers <strong>idempotent</strong>: conditional writes, deterministic IDs, or the Powertools for AWS Lambda idempotency utility backed by DynamoDB.</li><li>Use <strong>Powertools for AWS Lambda (Python)</strong> for structured logging, metrics and tracing; enable X-Ray for request traces.</li><li>Alarm on <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">Errors</code>, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">Throttles</code>, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">Duration</code> near the timeout, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">IteratorAge</code> (streams) and DLQ depth.</li></ul>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Anti-pattern</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Do instead</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Heavy ETL or large joins in Lambda</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Glue, EMR, or Fargate; Lambda only starts them</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Work that may exceed 15 minutes</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Step Functions orchestrating Glue/EMR/Batch, or split the work (Distributed Map)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A function that invokes itself in a loop</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Step Functions; AWS detects and stops recursive loops</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Writing back into the prefix that triggers the function</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Write to a different prefix or bucket</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Opening a new DB connection per invocation</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Reuse connections outside the handler, and use RDS Proxy</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="faq" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">9. Common Interview Questions</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Question</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Short answer</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">What are Lambda's key limits?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">15-minute timeout, up to 10 GB memory and /tmp, deployment size limits, payload limits and account concurrency</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">How do you handle work longer than 15 minutes?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Hand it to Glue, EMR, Batch or Fargate and orchestrate with Step Functions, or split it into smaller parallel units</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">What is a cold start, and how do you reduce it?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Initialising a new execution environment; reduce with smaller packages, lazy imports, provisioned concurrency or SnapStart</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">How do retries work for async invocations?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Two retries with backoff, then an on-failure destination or DLQ; for SQS/stream sources, retries are per batch</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">What is a partial batch response?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Returning batchItemFailures so only failed SQS/stream records are retried instead of the whole batch</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">How do you connect Lambda to RDS safely?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Run in the VPC, use RDS Proxy for connection pooling, IAM authentication or Secrets Manager credentials</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">How do you make a Lambda idempotent?</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Deterministic keys and conditional writes, or record processed event IDs in DynamoDB before acting</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+</doc-page>

@@ -1,0 +1,155 @@
+<doc-page margin="0.9in">
+  <a href="cloud.html" style="display: inline-block; text-decoration: none; background: #e7dcf0; color: #5e4580; font-weight: 700; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; padding: 6px 16px; border-radius: 999px; margin-bottom: 24px;">← Cloud Platforms</a>
+
+  <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #a9471e; margin-bottom: 8px;"><nav aria-label="Breadcrumb"><a href="index.html" style="color: inherit; text-decoration: none;">Home</a><span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span><a href="cloud.html" style="color: inherit; text-decoration: none;">Cloud Platforms</a><span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span><span aria-current="page" style="color: #66594a;">Amazon Athena</span></nav></div>
+  <h1 style="font-size: 46px; color: #2f2619; margin: 0 0 14px; line-height: 1.1;">Amazon Athena for Data Engineers</h1>
+  <p style="font-size: 18px; line-height: 1.65; color: #66594a; margin: 0 0 40px; max-width: 640px;">Tables and partitions, partition projection, CTAS/INSERT/UNLOAD, Iceberg tables, cost optimisation, querying from Python, useful SQL, federation and troubleshooting.</p>
+
+  <div id="mt-toc" style="background: #efe3d2; border-radius: 20px; padding: 24px 28px; margin-bottom: 48px;">
+    <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #a9471e; margin-bottom: 12px;">Contents</div>
+    <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 24px; font-size: 15px;">
+      <a href="#what" style="text-decoration: none;">1. What Amazon Athena Is</a>
+      <a href="#tables" style="text-decoration: none;">2. Creating Tables &amp; Partitions</a>
+      <a href="#ctas" style="text-decoration: none;">3. CTAS, INSERT INTO &amp; UNLOAD</a>
+      <a href="#iceberg" style="text-decoration: none;">4. Iceberg Tables in Athena</a>
+      <a href="#performance" style="text-decoration: none;">5. Performance &amp; Cost Optimisation</a>
+      <a href="#python" style="text-decoration: none;">6. Running Queries from Python</a>
+      <a href="#sql" style="text-decoration: none;">7. Useful SQL for Lake Data</a>
+      <a href="#federated" style="text-decoration: none;">8. Federated Queries &amp; Security</a>
+      <a href="#faq" style="text-decoration: none;">9. Common Interview Questions</a>
+    </div>
+  </div>
+
+  <h2 id="what" style="font-size: 28px; color: #8a3716; margin: 0 0 16px;">1. What Amazon Athena Is</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Amazon Athena is serverless SQL over data in S3 (and other sources). It runs on a Trino/Presto-based engine, uses the Glue Data Catalog for table definitions, and charges <strong>per terabyte scanned</strong> (about $5/TB, 10 MB minimum per query), so data layout directly controls cost.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Concept</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Detail</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Workgroups</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Separate teams or workloads: their own query result location, encryption, engine version and per-query/per-workgroup scan limits</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Query results</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Written to an S3 location (or managed query results) as CSV plus metadata</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Engine</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Athena engine version 3 (Trino-based) for SQL; Athena for Apache Spark for notebooks</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Capacity</sc-raw-td><sc-raw-td style="padding: 9px 14px;">On-demand by default; provisioned capacity (DPUs) for predictable heavy workloads</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="tables" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">2. Creating Tables &amp; Partitions</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">CREATE EXTERNAL TABLE silver.transactions (
+  txn_id      string,
+  account_id  string,
+  channel     string,
+  amount      decimal(18,2),
+  event_ts    timestamp
+)
+PARTITIONED BY (dt string)
+STORED AS PARQUET
+LOCATION &#x27;s3://acme-lake-prod/silver/transactions/&#x27;
+TBLPROPERTIES (&#x27;parquet.compression&#x27; = &#x27;SNAPPY&#x27;);
+
+-- register partitions: scan all folders (slow on large tables)…
+MSCK REPAIR TABLE silver.transactions;
+-- …or add exactly the one you just wrote
+ALTER TABLE silver.transactions ADD IF NOT EXISTS PARTITION (dt = &#x27;2026-10-26&#x27;)
+LOCATION &#x27;s3://acme-lake-prod/silver/transactions/dt=2026-10-26/&#x27;;</pre>
+  <h3 id="tables--partition-projection-no-partition-management-at-all" style="font-size: 19px; margin: 28px 0 10px;">Partition projection: no partition management at all</h3>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">CREATE EXTERNAL TABLE raw.clickstream (user_id string, url string, ts timestamp)
+PARTITIONED BY (dt string)
+STORED AS PARQUET
+LOCATION &#x27;s3://acme-lake-prod/raw/clickstream/&#x27;
+TBLPROPERTIES (
+  &#x27;projection.enabled&#x27;          = &#x27;true&#x27;,
+  &#x27;projection.dt.type&#x27;          = &#x27;date&#x27;,
+  &#x27;projection.dt.format&#x27;        = &#x27;yyyy-MM-dd&#x27;,
+  &#x27;projection.dt.range&#x27;         = &#x27;2024-01-01,NOW&#x27;,
+  &#x27;projection.dt.interval&#x27;      = &#x27;1&#x27;,
+  &#x27;projection.dt.interval.unit&#x27; = &#x27;DAYS&#x27;,
+  &#x27;storage.location.template&#x27;   = &#x27;s3://acme-lake-prod/raw/clickstream/dt=${dt}/&#x27;
+);</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">With projection, Athena computes partition locations from the query filter instead of reading the catalog, so new days are queryable immediately and planning stays fast with thousands of partitions. Queries must filter on the projected column to benefit.</p>
+
+  <h2 id="ctas" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">3. CTAS, INSERT INTO &amp; UNLOAD</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">-- convert raw CSV into partitioned, compressed Parquet in one statement
+CREATE TABLE silver.orders_parquet
+WITH (
+  format = &#x27;PARQUET&#x27;,
+  write_compression = &#x27;SNAPPY&#x27;,
+  external_location = &#x27;s3://acme-lake-prod/silver/orders_parquet/&#x27;,
+  partitioned_by = ARRAY[&#x27;dt&#x27;]
+) AS
+SELECT order_id, customer_id, CAST(amount AS decimal(18,2)) AS amount,
+       date_format(order_ts, &#x27;%Y-%m-%d&#x27;) AS dt        -- partition column must be last
+FROM raw.orders_csv;
+
+-- append a new day
+INSERT INTO silver.orders_parquet
+SELECT order_id, customer_id, CAST(amount AS decimal(18,2)), date_format(order_ts, &#x27;%Y-%m-%d&#x27;)
+FROM raw.orders_csv WHERE date(order_ts) = date &#x27;2026-10-26&#x27;;
+
+-- export results to S3 without creating a table
+UNLOAD (SELECT * FROM gold.daily_sales WHERE dt = &#x27;2026-10-26&#x27;)
+TO &#x27;s3://acme-exports/daily_sales/2026-10-26/&#x27;
+WITH (format = &#x27;PARQUET&#x27;, compression = &#x27;SNAPPY&#x27;);</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">A single CTAS or INSERT INTO can write at most 100 partitions; for larger backfills, loop over date ranges.</p>
+
+  <h2 id="iceberg" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">4. Iceberg Tables in Athena</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">CREATE TABLE silver.customers (
+  customer_id string, name string, city string, updated_at timestamp)
+PARTITIONED BY (bucket(16, customer_id))
+LOCATION &#x27;s3://acme-lake-prod/warehouse/silver/customers/&#x27;
+TBLPROPERTIES (&#x27;table_type&#x27; = &#x27;ICEBERG&#x27;);
+
+MERGE INTO silver.customers t
+USING staging.customer_updates s ON t.customer_id = s.customer_id
+WHEN MATCHED THEN UPDATE SET name = s.name, city = s.city, updated_at = s.updated_at
+WHEN NOT MATCHED THEN INSERT (customer_id, name, city, updated_at)
+                      VALUES (s.customer_id, s.name, s.city, s.updated_at);
+
+SELECT * FROM silver.customers FOR TIMESTAMP AS OF TIMESTAMP &#x27;2026-10-25 00:00:00 UTC&#x27;;
+
+OPTIMIZE silver.customers REWRITE DATA USING BIN_PACK;   -- compact small files
+VACUUM silver.customers;                                  -- expire old snapshots, remove orphans</pre>
+
+  <h2 id="performance" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">5. Performance &amp; Cost Optimisation</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Technique</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Effect</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Parquet/ORC + compression</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Reads only the referenced columns, compressed: often 10×+ less data scanned than CSV</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Partition on filter columns</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Skips whole folders; always filter on the partition column</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Partition projection / indexes</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Fast planning on highly partitioned tables</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Files of 128 MB–1 GB</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Fewer S3 requests and better parallelism; compact small files</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Select only needed columns</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">SELECT * scans every column of a columnar file</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Approximate functions</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">approx_distinct</code>, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">approx_percentile</code> are far cheaper than exact versions on huge data</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Query result reuse</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Reuse recent identical results instead of re-scanning</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Workgroup limits</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Per-query data-scan limits stop accidental full scans</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="python" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">6. Running Queries from Python</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">import time, boto3
+
+athena = boto3.client(&quot;athena&quot;)
+
+def run_query(sql: str, workgroup: str = &quot;data-eng&quot;) -&gt; str:
+    qid = athena.start_query_execution(QueryString=sql, WorkGroup=workgroup)[&quot;QueryExecutionId&quot;]
+    while True:
+        status = athena.get_query_execution(QueryExecutionId=qid)[&quot;QueryExecution&quot;][&quot;Status&quot;]
+        if status[&quot;State&quot;] in (&quot;SUCCEEDED&quot;, &quot;FAILED&quot;, &quot;CANCELLED&quot;):
+            break
+        time.sleep(2)
+    if status[&quot;State&quot;] != &quot;SUCCEEDED&quot;:
+        raise RuntimeError(status.get(&quot;StateChangeReason&quot;, status[&quot;State&quot;]))
+    return qid
+
+qid = run_query(&quot;SELECT channel, count(*) AS txns FROM silver.transactions WHERE dt = &#x27;2026-10-26&#x27; GROUP BY 1&quot;)
+for page in athena.get_paginator(&quot;get_query_results&quot;).paginate(QueryExecutionId=qid):
+    for row in page[&quot;ResultSet&quot;][&quot;Rows&quot;][1:]:  # first row is the header
+        print([c.get(&quot;VarCharValue&quot;) for c in row[&quot;Data&quot;]])</pre>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">import awswrangler as wr
+df = wr.athena.read_sql_query(&quot;SELECT * FROM gold.daily_sales WHERE dt = &#x27;2026-10-26&#x27;&quot;,
+                              database=&quot;gold&quot;, workgroup=&quot;data-eng&quot;)</pre>
+
+  <h2 id="sql" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">7. Useful SQL for Lake Data</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">-- JSON stored as strings
+SELECT json_extract_scalar(payload, &#x27;$.customer.id&#x27;) AS customer_id
+FROM raw.events;
+
+-- arrays: one row per element
+SELECT o.order_id, item.sku, item.qty
+FROM silver.orders o
+CROSS JOIN UNNEST(o.items) AS t(item);
+
+-- dates and timestamps
+SELECT date_trunc(&#x27;hour&#x27;, event_ts), date_add(&#x27;day&#x27;, -7, current_date),
+       from_iso8601_timestamp(&#x27;2026-10-26T10:15:00Z&#x27;), at_timezone(event_ts, &#x27;Asia/Kolkata&#x27;)
+FROM silver.transactions LIMIT 10;
+
+-- which files and partitions are being read?
+SELECT &quot;$path&quot;, &quot;$file_size&quot;, count(*) FROM silver.transactions WHERE dt = &#x27;2026-10-26&#x27; GROUP BY 1, 2;</pre>
+
+  <h2 id="federated" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">8. Federated Queries &amp; Security</h2>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li><strong>Federated queries</strong> use Lambda-based connectors (DynamoDB, RDS/Aurora, Redshift, CloudWatch Logs, others) so one SQL statement can join S3 data with operational stores.</li><li><strong>Lake Formation</strong> enforces table, column, row and cell permissions for Athena users, instead of granting raw S3 access.</li><li>Encrypt query results (SSE-KMS) through workgroup settings, and enforce them so users cannot override.</li><li>CloudTrail records every query execution for audit.</li></ul>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Error</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Usual cause</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">HIVE_PARTITION_SCHEMA_MISMATCH</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A partition was crawled with a different schema than the table; align schemas or update partitions</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">HIVE_BAD_DATA</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">File content does not match the declared type (e.g. text in a numeric column)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Zero rows returned</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Partitions not registered, wrong LOCATION, or filtering on a partition value that does not exist</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">Access Denied</code></sc-raw-td><sc-raw-td style="padding: 9px 14px;">Missing S3 permission on data or the results location, or a missing KMS key permission</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="faq" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">9. Common Interview Questions</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Question</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Short answer</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">How is Athena priced and how do you reduce cost?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Per TB scanned: use Parquet, compression, partitioning with filters, partition projection, selected columns and larger files; set workgroup scan limits</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">What is partition projection?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Athena calculates partition locations from table properties instead of reading them from the catalog, so no crawlers or MSCK REPAIR are needed and planning is fast</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">CTAS vs INSERT INTO vs UNLOAD?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">CTAS creates a table from a query in a chosen format; INSERT INTO appends to an existing table; UNLOAD writes results to S3 without a table</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Can Athena update rows?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Yes, on Iceberg tables (MERGE, UPDATE, DELETE, time travel); Hive-style tables are append-only</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Athena vs Redshift?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Athena: serverless ad-hoc SQL on S3, pay per query. Redshift: a warehouse for frequent, concurrent, performance-critical BI on loaded data</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">A query suddenly costs 10× more. Why?</sc-raw-td><sc-raw-td style="padding: 9px 14px;">A missing partition filter, SELECT *, a table changed to CSV/JSON, or a small-file explosion</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+</doc-page>

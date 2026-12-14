@@ -1,4 +1,5 @@
-/* Python reference (source: tools/pyref/assets/pyref.js): search, theme, progress, filters and the Python playground.
+/* Python reference (source: tools/pyref/assets/pyref.js): progress, filters and the Python playground.
+   Theme, topic list, search and "on this page" are shared: tools/design/learn.js.
    Everything is stored in this browser only. Python runs in a module worker (assets/pyref-worker.mjs), started on the first run. */
 (function () {
   'use strict';
@@ -72,99 +73,7 @@
     else if (P) { P.toggleBookmark({ url: el.getAttribute('data-url'), title: 'Python: ' + el.getAttribute('data-title'), kind: 'question', track: 'adv' }); paint(); }
   });
 
-  // ---------------------------------------------------------------- theme and topic list
-  var theme = $('.py-theme');
-  function paintTheme() { var on = root.getAttribute('data-py-theme') === 'dark'; theme.textContent = on ? 'Light mode' : 'Dark mode'; theme.setAttribute('aria-pressed', String(on)); }
-  if (theme) {
-    theme.hidden = false; paintTheme();
-    theme.addEventListener('click', function () {
-      var on = root.getAttribute('data-py-theme') !== 'dark';
-      if (on) root.setAttribute('data-py-theme', 'dark'); else root.removeAttribute('data-py-theme');
-      put('mt_py_theme', on ? 'dark' : 'light'); paintTheme();
-    });
-  }
-  var side = $('.py-side'), sideBtn = $('.py-sidebtn'), wide = window.matchMedia('(min-width: 1001px)');
-  if (side && sideBtn) {
-    var paintSide = function () { sideBtn.setAttribute('aria-expanded', String(wide.matches ? root.getAttribute('data-py-side') !== '0' : root.classList.contains('py-open'))); };
-    var closeSide = function (focus) { root.classList.remove('py-open'); paintSide(); if (focus) sideBtn.focus(); };
-    sideBtn.hidden = false; paintSide();
-    sideBtn.addEventListener('click', function () {
-      if (wide.matches) {
-        var hide = root.getAttribute('data-py-side') !== '0';
-        if (hide) root.setAttribute('data-py-side', '0'); else root.removeAttribute('data-py-side');
-        put('mt_py_side', hide ? '0' : '1');
-      } else { root.classList.add('py-open'); $('.py-sideclose', side).focus(); }
-      paintSide();
-    });
-    $('.py-sideclose', side).addEventListener('click', function () { closeSide(true); });
-    side.addEventListener('click', function (ev) { if (ev.target.closest('a')) closeSide(); });
-    document.addEventListener('click', function (ev) { if (root.classList.contains('py-open') && !side.contains(ev.target) && !sideBtn.contains(ev.target)) closeSide(); });
-    document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape' && root.classList.contains('py-open')) closeSide(true); });
-    if (wide.addEventListener) wide.addEventListener('change', function () { closeSide(); });
-    var cur = $('.py-side [aria-current]');
-    if (cur && wide.matches) side.scrollTop = Math.max(0, cur.offsetTop - 120);
-  }
-
-  // ---------------------------------------------------------------- search
-  var find = $('#py-find'), found = $('#py-found'), index = null, pick = -1;
-  if (find) {
-    find.disabled = false;
-    if (window.innerWidth < 700) find.placeholder = 'Search';
-    var loadIndex = function () { if (!index) index = fetch('assets/pyref-index.json?v=' + V).then(function (r) { return r.json(); }).catch(function () { index = null; return []; }); return index; };
-    var closeFind = function () { found.hidden = true; find.setAttribute('aria-expanded', 'false'); find.removeAttribute('aria-activedescendant'); pick = -1; };
-    var show = function () {
-      var words = find.value.toLowerCase().split(/\s+/).filter(Boolean);
-      if (!words.length) { closeFind(); return; }
-      loadIndex().then(function (rows) {
-        var hits = [];
-        rows.forEach(function (r, i) {
-          var t = r.t.toLowerCase(), all = t + ' ' + r.k.toLowerCase() + ' ' + r.w.toLowerCase(), s = 0;
-          for (var j = 0; j < words.length; j++) {
-            if (all.indexOf(words[j]) < 0) return;
-            s += t.indexOf(words[j]) === 0 ? 4 : t.indexOf(' ' + words[j]) >= 0 ? 3 : t.indexOf(words[j]) >= 0 ? 2 : 0;
-          }
-          hits.push([s + (r.u.indexOf('practice/') < 0 ? 1 : 0), i, r]);
-        });
-        hits.sort(function (a, b) { return b[0] - a[0] || a[1] - b[1]; });
-        pick = -1;
-        found.innerHTML = hits.slice(0, 12).map(function (h, i) {
-          return '<li role="option" id="py-f' + i + '" aria-selected="false"><a tabindex="-1" href="' + esc(h[2].u) + '">' + esc(h[2].t) + '<small>' + esc(h[2].k) + '</small></a></li>';
-        }).join('') || '<li><p>Nothing found. Try a shorter word.</p></li>';
-        found.hidden = false; find.setAttribute('aria-expanded', 'true');
-      });
-    };
-    find.addEventListener('focus', loadIndex, { once: true });
-    find.addEventListener('input', show);
-    find.addEventListener('keydown', function (ev) {
-      var opts = $$('[role="option"]', found);
-      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
-        if (!opts.length) return;
-        ev.preventDefault();
-        pick = (pick + (ev.key === 'ArrowDown' ? 1 : -1) + opts.length) % opts.length;
-        opts.forEach(function (o, i) { o.setAttribute('aria-selected', String(i === pick)); });
-        opts[pick].scrollIntoView({ block: 'nearest' }); find.setAttribute('aria-activedescendant', opts[pick].id);
-      } else if (ev.key === 'Enter') { var o = opts[Math.max(0, pick)]; if (o && !found.hidden) { ev.preventDefault(); $('a', o).click(); closeFind(); } }
-      else if (ev.key === 'Escape') { if (!found.hidden) ev.preventDefault(); closeFind(); }
-    });
-    found.addEventListener('click', function () { setTimeout(closeFind, 0); });
-    document.addEventListener('click', function (ev) { if (!ev.target.closest('.py-search')) closeFind(); });
-    document.addEventListener('keydown', function (ev) {
-      if (ev.key === '/' && !ev.ctrlKey && !ev.metaKey && !/^(INPUT|TEXTAREA|SELECT)$/.test((ev.target || {}).tagName)) { ev.preventDefault(); find.focus(); }
-    });
-  }
-
-  // ---------------------------------------------------------------- "on this page"
-  var links = $$('.py-toc a'), spot = links.map(function (a) { return document.getElementById(decodeURIComponent(a.hash.slice(1))); });
-  if (links.length) {
-    var tick = null, spy = function () {
-      tick = null; var at = -1;
-      spot.forEach(function (n, i) { if (n && !n.hidden && n.getBoundingClientRect().top < 190) at = i; });
-      links.forEach(function (a, i) { a.classList.toggle('is-on', i === at); });
-      if (at >= 0) { var box = $('.py-toc'), a = links[at]; if (a.offsetTop < box.scrollTop || a.offsetTop > box.scrollTop + box.clientHeight - 40) box.scrollTop = a.offsetTop - 80; }
-    };
-    window.addEventListener('scroll', function () { if (!tick) tick = setTimeout(spy, 120); }, { passive: true });
-    spy();
-  }
+  var links = $$('.py-toc a'), spot = links.map(function (a) { return document.getElementById(decodeURIComponent(a.hash.slice(1))); });   // hidden with their questions by the filter
 
   // ---------------------------------------------------------------- copy and download
   function copyText(t) {

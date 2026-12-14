@@ -1,0 +1,83 @@
+<doc-page margin="0.9in">
+  <a href="cloud.html" style="display: inline-block; text-decoration: none; background: #e7dcf0; color: #5e4580; font-weight: 700; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; padding: 6px 16px; border-radius: 999px; margin-bottom: 24px;">← Cloud Platforms</a>
+
+  <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #a9471e; margin-bottom: 8px;"><nav aria-label="Breadcrumb"><a href="index.html" style="color: inherit; text-decoration: none;">Home</a><span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span><a href="cloud.html" style="color: inherit; text-decoration: none;">Cloud Platforms</a><span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span><span aria-current="page" style="color: #66594a;">Amazon SQS</span></nav></div>
+  <h1 style="font-size: 46px; color: #2f2619; margin: 0 0 14px; line-height: 1.1;">Amazon SQS for Data Engineers</h1>
+  <p style="font-size: 18px; line-height: 1.65; color: #66594a; margin: 0 0 40px; max-width: 640px;">Standard vs FIFO queues, visibility timeout and long polling, boto3 producers and consumers, DLQs and redrive, Lambda integration and pipeline patterns.</p>
+
+  <div id="mt-toc" style="background: #efe3d2; border-radius: 20px; padding: 24px 28px; margin-bottom: 48px;">
+    <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #a9471e; margin-bottom: 12px;">Contents</div>
+    <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 24px; font-size: 15px;">
+      <a href="#what" style="text-decoration: none;">1. What Amazon SQS Is</a>
+      <a href="#boto3" style="text-decoration: none;">2. Producing &amp; Consuming with boto3</a>
+      <a href="#dlq" style="text-decoration: none;">3. Dead-Letter Queues &amp; Redrive</a>
+      <a href="#lambda" style="text-decoration: none;">4. SQS with Lambda</a>
+      <a href="#patterns" style="text-decoration: none;">5. Data Engineering Patterns</a>
+      <a href="#faq" style="text-decoration: none;">6. Common Interview Questions</a>
+    </div>
+  </div>
+
+  <h2 id="what" style="font-size: 28px; color: #8a3716; margin: 0 0 16px;">1. What Amazon SQS Is</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Amazon Simple Queue Service is a fully managed message queue. Producers send messages; consumers receive, process and delete them. Queues decouple components, absorb bursts, and let work be retried safely.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;"></sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Standard queue</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">FIFO queue</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Delivery</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">At-least-once (occasional duplicates)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Exactly-once processing within the deduplication window</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Ordering</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Best effort</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Strict, per message group</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Throughput</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Nearly unlimited</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Lower per group; high-throughput mode for more</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Name</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Any</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Must end in <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">.fifo</code></sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Setting</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Meaning</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Visibility timeout</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">How long a received message stays hidden from other consumers; if not deleted in time, it reappears (default 30 s, max 12 h)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Message retention</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">1 minute to 14 days (default 4 days)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Long polling</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">WaitTimeSeconds</code> up to 20: fewer empty responses and lower cost</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Dead-letter queue</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">After <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">maxReceiveCount</code> failed receives, messages move to a DLQ for inspection and redrive</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Delay queues</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Postpone delivery of new messages by up to 15 minutes</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Message size</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Limited (historically 256 KB); for large payloads store the data in S3 and send a pointer</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="boto3" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">2. Producing &amp; Consuming with boto3</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">import json, boto3
+
+sqs = boto3.client(&quot;sqs&quot;)
+QUEUE_URL = sqs.get_queue_url(QueueName=&quot;file-jobs&quot;)[&quot;QueueUrl&quot;]
+
+# send in batches of up to 10
+entries = [{&quot;Id&quot;: str(i), &quot;MessageBody&quot;: json.dumps({&quot;key&quot;: k})} for i, k in enumerate(keys[:10])]
+sqs.send_message_batch(QueueUrl=QUEUE_URL, Entries=entries)
+
+# worker loop: long poll, process, delete only on success
+while True:
+    resp = sqs.receive_message(QueueUrl=QUEUE_URL, MaxNumberOfMessages=10,
+                               WaitTimeSeconds=20, VisibilityTimeout=300)
+    for msg in resp.get(&quot;Messages&quot;, []):
+        try:
+            process(json.loads(msg[&quot;Body&quot;]))  # must be idempotent
+            sqs.delete_message(QueueUrl=QUEUE_URL, ReceiptHandle=msg[&quot;ReceiptHandle&quot;])
+        except Exception as exc:
+            print(&quot;will retry after visibility timeout:&quot;, exc)  # not deleted → redelivered</pre>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;"># FIFO: ordering per account, deduplication per transaction
+sqs.send_message(
+    QueueUrl=FIFO_URL,
+    MessageBody=json.dumps(txn),
+    MessageGroupId=txn[&quot;account_id&quot;],  # ordered within an account; groups run in parallel
+    MessageDeduplicationId=txn[&quot;txn_id&quot;],  # duplicates within 5 minutes are dropped
+)</pre>
+
+  <h2 id="dlq" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">3. Dead-Letter Queues &amp; Redrive</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">aws sqs create-queue --queue-name file-jobs-dlq
+aws sqs set-queue-attributes --queue-url https://sqs.ap-south-1.amazonaws.com/111122223333/file-jobs \
+  --attributes &#x27;{&quot;RedrivePolicy&quot;: &quot;{\&quot;deadLetterTargetArn\&quot;:\&quot;arn:aws:sqs:ap-south-1:111122223333:file-jobs-dlq\&quot;,\&quot;maxReceiveCount\&quot;:\&quot;5\&quot;}&quot;}&#x27;
+
+# after fixing the bug, move messages back to the source queue
+aws sqs start-message-move-task --source-arn arn:aws:sqs:ap-south-1:111122223333:file-jobs-dlq</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Always alarm on DLQ depth (<code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">ApproximateNumberOfMessagesVisible</code> > 0) so failures are noticed, not silently parked.</p>
+
+  <h2 id="lambda" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">4. SQS with Lambda</h2>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li>Lambda polls the queue and invokes your function with batches (up to 10,000 with a batching window).</li><li>Return <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">batchItemFailures</code> (partial batch response) so only failed messages are retried; see the Lambda guide.</li><li>Set <strong>maximum concurrency</strong> on the event source to protect downstream databases.</li><li>Make the queue's visibility timeout at least 6× the function timeout.</li></ul>
+
+  <h2 id="patterns" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">5. Data Engineering Patterns</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Pattern</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">How</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Buffer S3 file events</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">S3 → SQS → workers: absorbs bursts of thousands of files and retries failures</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Fan-out</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">SNS topic → several SQS queues, each consumer processing independently</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Work queue for backfills</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Enqueue one message per date or file; a pool of workers (Lambda, ECS, EC2) drains it in parallel</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Backpressure</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">The queue grows when consumers are slow instead of overloading the database</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Large payloads</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Store the payload in S3 and send the S3 key (the extended client libraries automate this)</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">{
+  &quot;Version&quot;: &quot;2012-10-17&quot;,
+  &quot;Statement&quot;: [{
+    &quot;Sid&quot;: &quot;AllowS3ToSend&quot;,
+    &quot;Effect&quot;: &quot;Allow&quot;,
+    &quot;Principal&quot;: { &quot;Service&quot;: &quot;s3.amazonaws.com&quot; },
+    &quot;Action&quot;: &quot;sqs:SendMessage&quot;,
+    &quot;Resource&quot;: &quot;arn:aws:sqs:ap-south-1:111122223333:file-jobs&quot;,
+    &quot;Condition&quot;: { &quot;ArnEquals&quot;: { &quot;aws:SourceArn&quot;: &quot;arn:aws:s3:::acme-lake-prod&quot; } }
+  }]
+}</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">This queue policy lets S3 event notifications from one bucket send to the queue. Enable server-side encryption (SSE-SQS or SSE-KMS); with KMS, the sending service also needs permission on the key.</p>
+
+  <h2 id="faq" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">6. Common Interview Questions</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Question</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Short answer</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Standard vs FIFO?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Standard: near-unlimited throughput, at-least-once, best-effort order. FIFO: strict order per message group and deduplication, lower throughput</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">What is the visibility timeout?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">The period a received message is hidden; if the consumer does not delete it in time, it becomes visible again and is redelivered</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">How do you handle poison messages?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A redrive policy with maxReceiveCount moves them to a DLQ; alarm on it, fix, and redrive</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Why long polling?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">It waits up to 20 seconds for messages, reducing empty receives, latency and cost</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">SQS vs SNS vs Kinesis?</sc-raw-td><sc-raw-td style="padding: 9px 14px;">SQS: one consumer group pulls work. SNS: push to many subscribers. Kinesis: replayable ordered stream for many readers</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+</doc-page>

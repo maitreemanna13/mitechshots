@@ -1,0 +1,460 @@
+<doc-page margin="0.9in">
+  <a href="data-engineering.html" style="display: inline-block; text-decoration: none; background: #e7dcf0; color: #5e4580; font-weight: 700; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; padding: 6px 16px; border-radius: 999px; margin-bottom: 24px;">← Data Engineering</a>
+
+  <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #a9471e; margin-bottom: 8px;"><nav aria-label="Breadcrumb"><a href="index.html" style="color: inherit; text-decoration: none;">Home</a><span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span><a href="data-engineering.html" style="color: inherit; text-decoration: none;">Data Engineering</a><span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span><span aria-current="page" style="color: #66594a;">Data Modelling</span></nav></div>
+  <h1 style="font-size: 46px; color: #2f2619; margin: 0 0 14px; line-height: 1.1;">Data Modelling with erwin and Databricks</h1>
+  <p style="font-size: 18px; line-height: 1.65; color: #66594a; margin: 0 0 40px; max-width: 640px;">One project from business brief to running pipeline: conceptual, logical and physical models, star schemas, building the model in erwin, and running its DDL with PySpark on Databricks.</p>
+
+  <div id="mt-toc" style="background: #efe3d2; border-radius: 20px; padding: 24px 28px; margin-bottom: 48px;">
+    <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #a9471e; margin-bottom: 12px;">Contents</div>
+    <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 24px; font-size: 15px;">
+      <a href="#what" style="text-decoration: none;">1. What Data Modelling Is</a>
+      <a href="#levels" style="text-decoration: none;">2. The Three Levels of a Model</a>
+      <a href="#building-blocks" style="text-decoration: none;">3. Building Blocks</a>
+      <a href="#approaches" style="text-decoration: none;">4. Choosing a Modelling Approach</a>
+      <a href="#dimensional" style="text-decoration: none;">5. Designing the Star Schema</a>
+      <a href="#erwin" style="text-decoration: none;">6. What erwin Does</a>
+      <a href="#erwin-steps" style="text-decoration: none;">7. Using erwin: Our Model, Step by Step</a>
+      <a href="#ddl-review" style="text-decoration: none;">8. From erwin Script to Databricks DDL</a>
+      <a href="#enforced" style="text-decoration: none;">9. What Databricks Actually Enforces</a>
+      <a href="#pyspark" style="text-decoration: none;">10. Running the DDL and Loading with PySpark</a>
+      <a href="#change" style="text-decoration: none;">11. Changing the Model Safely</a>
+      <a href="#deploy" style="text-decoration: none;">12. Deploying on Databricks</a>
+      <a href="#mistakes" style="text-decoration: none;">13. Common Mistakes</a>
+      <a href="#faq" style="text-decoration: none;">14. Common Interview Questions</a>
+    </div>
+  </div>
+
+  <h2 id="what" style="font-size: 28px; color: #8a3716; margin: 0 0 16px;">1. What Data Modelling Is</h2>
+  <p style="font-size: 16px; line-height: 1.75;">A data model is an agreed plan for how data is organised: which things the business tracks, what is recorded about each one, how they relate, and which rules the data must follow. It does for a data platform what a blueprint does for a building: everyone can argue over the plan while changes are still cheap.</p>
+  <p style="font-size: 16px; line-height: 1.75;">This guide follows <strong>one project</strong> from start to finish, so each part leads to the next: an online retailer asks for a sales mart, we model it at three levels, draw it in erwin, generate a DDL script, run that script on Databricks, and load the tables with PySpark.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Without a model</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">With a model</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Each pipeline invents its own table and column names</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">One agreed name and meaning for each thing</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">"Revenue" differs between two dashboards</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A single definition, documented once</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Duplicate customers and broken joins are found by users</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Keys and rules are designed before the data arrives</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Nobody knows what a schema change will break</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Relationships show what depends on what</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <h3 id="what--the-brief-for-our-project" style="font-size: 19px; margin: 28px 0 10px;">The brief for our project</h3>
+  <p style="font-size: 16px; line-height: 1.75;">The sales team asks: <em>"Show revenue per day, per product category and per customer city. If a customer moves city, old orders must still count under the old city."</em> That last sentence will shape the design, so keep it in mind.</p>
+
+  <h2 id="levels" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">2. The Three Levels of a Model</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Modelling moves from business language to technical detail in three steps. Each level answers a different question for a different audience, and each is built from the one before it.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Level</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Question it answers</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Contains</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Audience</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Conceptual</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">What does the business care about?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Main entities and relationships only</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Business, analysts</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Logical</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">What exactly do we store, and by what rules?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Attributes, keys, cardinality, normalised</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Modellers, analysts, engineers</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Physical</sc-raw-td><sc-raw-td style="padding: 9px 14px;">How is it built on this platform?</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Tables, data types, constraints, clustering</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Data engineers, DBAs</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <h3 id="levels--level-1-conceptual" style="font-size: 19px; margin: 28px 0 10px;">Level 1: conceptual</h3>
+  <p style="font-size: 16px; line-height: 1.75;">We talk to the sales team and write down the nouns they use. A customer places orders, an order contains products. There are no data types or keys yet.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">CUSTOMER ── places ──&gt; ORDER ── contains ──&gt; PRODUCT</pre>
+  <h3 id="levels--level-2-logical" style="font-size: 19px; margin: 28px 0 10px;">Level 2: logical</h3>
+  <p style="font-size: 16px; line-height: 1.75;">Now we ask what is recorded about each thing. "Contains" turns out to be many-to-many, since an order holds many products and a product appears in many orders. A many-to-many relationship needs a table in the middle, so <strong>ORDER LINE</strong> appears. It is also where quantity and price belong, because they describe one product on one order.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">CUSTOMER 1 ───&lt; ORDER 1 ───&lt; ORDER LINE &gt;─── 1 PRODUCT
+
+CUSTOMER        ORDER            ORDER LINE      PRODUCT
+----------      ------------     -----------     ------------
+Customer Id PK  Order Id PK      Order Id PK,FK  Product Id PK
+Name            Customer Id FK   Line No PK      Name
+City            Order Time       Product Id FK   Category
+Segment                          Quantity        List Price
+                                 Unit Price</pre>
+  <h3 id="levels--level-3-physical" style="font-size: 19px; margin: 28px 0 10px;">Level 3: physical</h3>
+  <p style="font-size: 16px; line-height: 1.75;">Finally we fit the design to the platform. On Databricks that means Delta tables, types such as <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">DECIMAL(18,2)</code>, lowercase names, and clustering on the columns queries filter by. It is also where the brief forces a change: analysts need a <strong>star schema</strong>, not this normalised shape, as the next two sections explain.</p>
+
+  <h2 id="building-blocks" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">3. Building Blocks</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Those diagrams used a small vocabulary that every modelling tool shares, and erwin uses the same terms later on.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Term</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Meaning</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">In our project</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Entity</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A thing the business tracks (a table, once physical)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">CUSTOMER</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Attribute</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A fact about an entity (a column, once physical)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">City</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Primary key</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Uniquely identifies a row</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Order Id</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Composite key</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A primary key made of several columns</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Order Id + Line No</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Foreign key</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A column pointing to a key in another table</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Customer Id in ORDER</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Natural (business) key</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">An identifier from the source system</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">C100 from the CRM</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Surrogate key</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A meaningless number generated by the warehouse</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">customer_sk = 6</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Cardinality</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">How many rows relate: 1:1, 1:N, M:N</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">One customer, many orders</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Domain</sc-raw-td><sc-raw-td style="padding: 9px 14px;">A reusable definition of type and rules</sc-raw-td><sc-raw-td style="padding: 9px 14px;">"Money" = DECIMAL(18,2)</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <h3 id="building-blocks--identifying-and-non-identifying-relationships" style="font-size: 19px; margin: 28px 0 10px;">Identifying and non-identifying relationships</h3>
+  <p style="font-size: 16px; line-height: 1.75;">This distinction matters in erwin, because it changes where the foreign key goes and how the line is drawn.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;"></sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Identifying</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Non-identifying</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Meaning</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">The child cannot be identified without its parent</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">The child exists in its own right</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Foreign key goes</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Into the child's primary key</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Into the child's normal attributes</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Line in the diagram</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Solid</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Dashed</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Our example</sc-raw-td><sc-raw-td style="padding: 9px 14px;">ORDER to ORDER LINE: "line 2" means nothing without its order</sc-raw-td><sc-raw-td style="padding: 9px 14px;">CUSTOMER to ORDER: an order has its own Order Id</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <h3 id="building-blocks--why-surrogate-keys-matter-here" style="font-size: 19px; margin: 28px 0 10px;">Why surrogate keys matter here</h3>
+  <p style="font-size: 16px; line-height: 1.75;">Remember the brief: a customer who moves must keep old orders under the old city. Customer C100 will then need <strong>two rows</strong>, one per city, so <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">customer_id</code> can no longer be unique. A surrogate key gives each version its own identity, and each order points to the exact version that was true at the time.</p>
+
+  <h2 id="approaches" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">4. Choosing a Modelling Approach</h2>
+  <p style="font-size: 16px; line-height: 1.75;">The logical model above is normalised, which suits systems that write data. Analysts run the opposite workload, reading millions of rows at once, so the shape of a table should depend on who uses it.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Approach</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Shape</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Best for</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Trade-off</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">3NF (normalised)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Many small tables, no repetition</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Source systems, integration</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Many joins for reporting</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Dimensional</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Fact tables with dimensions around them</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">BI and analytics</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Repeats descriptive data</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Data Vault</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Hubs, links and satellites</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Many changing sources, full audit</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Complex to query directly</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">One big table</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Everything in one wide table</sc-raw-td><sc-raw-td style="padding: 9px 14px;">A single fast dashboard or ML features</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Hard to keep consistent</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 16px; line-height: 1.75;">On a lakehouse these are often combined, with one approach per medallion layer. This is the layout our project uses:</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Layer</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Typical model</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Our tables</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><span style="white-space: nowrap;">Bronze</span></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Source shape, unchanged</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Raw CRM and order files</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Silver</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Cleaned and conformed, close to 3NF</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">silver.customer</code>, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">silver.order_line</code></sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Gold</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Dimensional, built for questions</sc-raw-td><sc-raw-td style="padding: 9px 14px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">gold.dim_customer</code>, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">gold.fact_order_line</code></sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">For normal forms and for star vs snowflake schemas in depth, see the <a href="Data Warehouse Reference.html">Data Warehouse guide</a>.</p>
+
+  <h2 id="dimensional" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">5. Designing the Star Schema</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Since our gold layer is dimensional, we follow Kimball's four design steps. Each step is decided from the brief, and the order matters because every step depends on the one before it.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>1. Pick the business process.</strong> The brief is about sales, so the process is <strong>order placement</strong>.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>2. Declare the grain.</strong> Grain means what one fact row represents. We choose <strong>one row per order line</strong>, the lowest level available, since detail can always be summed up but never recovered once it is lost.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>3. Identify the dimensions.</strong> The brief says per day, per category and per city. Those answer "by what?", so they become <strong>dim_date</strong>, <strong>dim_product</strong> and <strong>dim_customer</strong>.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>4. Identify the facts.</strong> The numbers being added up are <strong>quantity</strong> and <strong>net_amount</strong>, measured at the grain chosen in step 2.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">                     dim_date
+                        |
+                        | order_date
+                        |
+ dim_customer ---- fact_order_line ---- dim_product
+ customer_sk       order_id  (PK)       product_sk
+ customer_id       line_number (PK)     product_id
+ city              order_date           category
+ valid_from        customer_sk (FK)
+ valid_to          product_sk  (FK)
+ is_current        quantity, net_amount</pre>
+  <h3 id="dimensional--handling-the-moved-customer" style="font-size: 19px; margin: 28px 0 10px;">Handling the moved customer</h3>
+  <p style="font-size: 16px; line-height: 1.75;">The brief's last sentence now has a precise design: <strong>dim_customer is a Slowly Changing Dimension Type 2</strong>. A change closes the old row and adds a new one, and each row has its own surrogate key. <strong>dim_product is Type 1</strong>, meaning changes overwrite the old value, because nobody asked for product history.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">customer_sk  customer_id  city    valid_from  valid_to    is_current
+1            C100         Pune    2025-01-01  2026-03-01  false
+6            C100         Mumbai  2026-03-01  9999-12-31  true</pre>
+  <p style="font-size: 16px; line-height: 1.75;">A February order stores <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">customer_sk = 1</code> and a March order stores <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">6</code>, so "revenue by city" is correct for both without any date logic in the report.</p>
+  <h3 id="dimensional--the-design-is-finished-so-who-writes-it-down" style="font-size: 19px; margin: 28px 0 10px;">The design is finished, so who writes it down?</h3>
+  <p style="font-size: 16px; line-height: 1.75;">At this point the model lives in meeting notes and a whiteboard, which cannot be reviewed, versioned or turned into tables. That gap is what a modelling tool such as erwin fills.</p>
+
+  <h2 id="erwin" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">6. What erwin Does</h2>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>erwin Data Modeler</strong> is a desktop tool for designing data models visually. It is now part of Quest. You draw entities and relationships once, and erwin keeps the logical and physical versions together and generates the DDL script for your target database. Databricks has been a supported target since release 12.0, with support for forward engineering, reverse engineering and comparing changes.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">What erwin does</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Why it matters on our project</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Logical and physical models in one file</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">The business view and the Databricks view stay in step</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Domains</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Every money column gets the same type from one definition</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Naming standards</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Business names convert to column names by rule, not by habit</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Forward engineering</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Turns the model into a DDL script</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Reverse engineering</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Turns an existing database into a model</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Complete Compare</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Finds differences between model and database, and writes the change script</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">erwin Mart</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A shared repository so a team can work on versioned models</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Reports</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Publishes the data dictionary for people without erwin</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Alternatives include ER/Studio, SqlDBM, PowerDesigner and dbt for code-first teams. The ideas in this guide carry over; only the screens differ.</p>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Menu names below come from the erwin Data Modeler documentation and can differ slightly between releases.</p>
+
+  <h2 id="erwin-steps" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">7. Using erwin: Our Model, Step by Step</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Here is the sales mart built in erwin. Each step uses the output of the one before it, ending with a script ready for Databricks.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>1. Create the model.</strong> Choose a <strong>Logical/Physical</strong> model and set the target database to <strong>Databricks</strong>. This single file holds both views, and the target decides which data types and options erwin offers. You can then switch between Logical and Physical mode.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>2. Define domains first.</strong> Before drawing, create the reusable definitions, so that every attribute using them agrees and a later change happens in one place.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Domain</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Physical type</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Used by</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Business Id</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">STRING, NOT NULL</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Customer Id, Product Id, Order Id</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Money</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">DECIMAL(18,2)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Unit Price, Net Amount</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Quantity</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">INT</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Quantity</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Surrogate Key</sc-raw-td><sc-raw-td style="padding: 9px 14px;">BIGINT, NOT NULL</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Customer SK, Product SK</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>3. Draw entities and attributes in Logical mode.</strong> Add CUSTOMER, PRODUCT, ORDER and ORDER LINE, using the business names from section 2. Fill in the definitions now: they feed the data dictionary, and column comments where your generation options include them.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>4. Connect them with relationships.</strong> Use an <strong>identifying</strong> relationship (solid line) from ORDER to ORDER LINE, so Order Id migrates into the child's key. Use <strong>non-identifying</strong> relationships (dashed lines) from CUSTOMER to ORDER and from PRODUCT to ORDER LINE. erwin migrates the foreign keys for you, which is why you never type them by hand.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>5. Apply naming standards.</strong> The business says "Customer Identifier" but tables need <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">customer_id</code>. A naming standard (NSM) file holds a glossary of words and abbreviations and the rules for logical and physical names, so names convert automatically.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Logical name</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Rule</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Physical name</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Customer Identifier</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Identifier becomes id, lowercase, underscores</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">customer_id</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Order Line</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Lowercase, underscores</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">order_line</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Net Amount</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Lowercase, underscores</sc-raw-td><sc-raw-td style="padding: 9px 14px;">net_amount</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Naming standards only apply while the physical name still inherits from the logical name. Typing over a physical name overrides that link, and later standard changes will skip it.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>6. Switch to Physical mode and shape the gold tables.</strong> Add the star schema from section 5 as <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dim_customer</code>, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dim_product</code> and <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">fact_order_line</code>, with the surrogate keys and SCD columns (valid_from, valid_to, is_current). Set data types and mark NOT NULL. Many teams keep these in a separate dimensional model; a subject area works for a smaller project like this one.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>7. Organise with subject areas.</strong> A subject area is a view of part of the model. Create <strong>Sales Mart</strong> for gold tables and <strong>Source</strong> for silver. This matters for the next step, because erwin generates schema for the current subject area. If you see "No Schema to Generate", you are probably in a subject area without those objects.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>8. Review, then publish.</strong> Walk the sales team through the diagram and generate a data dictionary report. Fixing a wrong grain here costs a conversation. Fixing it after go-live costs a reload of every table.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>9. Forward engineer the DDL.</strong> This is the step that connects the model to the project:</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Wizard step</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">What to do</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">In Physical mode, <strong>Actions &gt; Schema</strong></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Opens the Forward Engineer Schema Generation Wizard</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Option Selection</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><strong>Clear the Drop check boxes</strong>, so the script can never drop a live table</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Summary</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Check the chosen options</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Owner Override</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Enter the database names that own the objects</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Table Filter</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Pick the tables to include</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Preview</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Read the script, then <strong>Save</strong> it as a .sql file</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Generate</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Connects to Databricks and runs the script directly</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 16px; line-height: 1.75;">On a real project, stop at <strong>Preview and Save</strong>. Running <strong>Generate</strong> from a laptop would change the database with no pull request, no test and no record, which is exactly what the next sections avoid.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>10. Handle change with Complete Compare.</strong> Weeks later the business adds a loyalty tier. Add the attribute to the model, then run <strong>Complete Compare</strong> between the model and the database or script. It lists the differences and can generate an alter script containing just the change. We use exactly this in section 11.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>11. Share the model through erwin Mart.</strong> Once several modellers are involved, a local .erwin file stops working. <strong>Mart</strong> stores models centrally with versions, and can hold the shared naming standards too.</p>
+  <h3 id="erwin-steps--starting-from-an-existing-database" style="font-size: 19px; margin: 28px 0 10px;">Starting from an existing database</h3>
+  <p style="font-size: 16px; line-height: 1.75;">Projects often start with tables that already exist and were never modelled. <strong>Reverse engineering</strong> reads a database or a script and builds the model from it. From release 12.5.1 this includes Unity Catalog: you create a compute cluster, generate an access token, and connect using the JDBC string. Check the foreign keys afterwards, because a database can only give erwin the relationships that were declared.</p>
+
+  <h2 id="ddl-review" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">8. From erwin Script to Databricks DDL</h2>
+  <p style="font-size: 16px; line-height: 1.75;">The script saved in step 9 is a strong first draft, not the finished file. A data engineer reviews it before it reaches Git, because the model describes the tables while the project needs them to deploy safely and repeatedly.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Check</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Why</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">What we want</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">No DROP statements</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A rerun must never destroy data</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Clear Drop in the wizard, and confirm in the script</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Safe to rerun</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Jobs get retried</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">CREATE TABLE IF NOT EXISTS</code></sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Environment-neutral names</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">The same file must deploy to dev and prod</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">{catalog}</code> placeholder</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Delta features</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Options your erwin version may not generate</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Add <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">CLUSTER BY</code>, CHECK constraints, identity columns</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Comments present</sc-raw-td><sc-raw-td style="padding: 9px 14px;">They feed Unity Catalog and AI/BI tools</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Add <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">COMMENT</code> from the definitions in the model</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Exact output depends on your erwin release and options, so check the Preview to see what yours generates. If a Databricks feature is missing, put it in the reviewed script and record it in the model's notes, so the next regeneration does not lose it.</p>
+  <h3 id="ddl-review--the-final-ddl-one-file-per-change" style="font-size: 19px; margin: 28px 0 10px;">The final DDL, one file per change</h3>
+  <p style="font-size: 16px; line-height: 1.75;">Each file is numbered, because order matters: schemas before tables, dimensions before the fact that references them.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">-- ddl/V001__schemas.sql
+CREATE SCHEMA IF NOT EXISTS {catalog}.silver;
+CREATE SCHEMA IF NOT EXISTS {catalog}.gold;</pre>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">-- ddl/V002__dim_customer.sql
+CREATE TABLE IF NOT EXISTS {catalog}.gold.dim_customer (
+  customer_sk  BIGINT GENERATED BY DEFAULT AS IDENTITY NOT NULL
+               COMMENT &#x27;Surrogate key, -1 = unknown customer&#x27;,
+  customer_id  STRING    NOT NULL COMMENT &#x27;Business key from the CRM&#x27;,
+  full_name    STRING,
+  city         STRING,
+  segment      STRING    COMMENT &#x27;Retail, SMB or Enterprise&#x27;,
+  valid_from   TIMESTAMP NOT NULL COMMENT &#x27;SCD2: version start&#x27;,
+  valid_to     TIMESTAMP NOT NULL COMMENT &#x27;SCD2: version end&#x27;,
+  is_current   BOOLEAN   NOT NULL COMMENT &#x27;SCD2: latest version&#x27;,
+  CONSTRAINT pk_dim_customer PRIMARY KEY (customer_sk)
+)
+USING DELTA
+COMMENT &#x27;One row per version of a customer (SCD Type 2)&#x27;;</pre>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">-- ddl/V003__dim_product.sql
+CREATE TABLE IF NOT EXISTS {catalog}.gold.dim_product (
+  product_sk    BIGINT GENERATED BY DEFAULT AS IDENTITY NOT NULL
+                COMMENT &#x27;Surrogate key, -1 = unknown product&#x27;,
+  product_id    STRING NOT NULL COMMENT &#x27;Business key&#x27;,
+  product_name  STRING,
+  category      STRING,
+  CONSTRAINT pk_dim_product PRIMARY KEY (product_sk)
+)
+USING DELTA
+COMMENT &#x27;One row per product (SCD Type 1)&#x27;;</pre>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">-- ddl/V004__fact_order_line.sql
+CREATE TABLE IF NOT EXISTS {catalog}.gold.fact_order_line (
+  order_id     STRING        NOT NULL COMMENT &#x27;Degenerate dimension&#x27;,
+  line_number  INT           NOT NULL,
+  order_date   DATE          NOT NULL,
+  customer_sk  BIGINT        NOT NULL,
+  product_sk   BIGINT        NOT NULL,
+  quantity     INT           NOT NULL,
+  unit_price   DECIMAL(18,2) NOT NULL,
+  net_amount   DECIMAL(18,2) NOT NULL COMMENT &#x27;quantity x unit_price&#x27;,
+  CONSTRAINT pk_fact_order_line PRIMARY KEY (order_id, line_number),
+  CONSTRAINT fk_fact_customer FOREIGN KEY (customer_sk)
+    REFERENCES {catalog}.gold.dim_customer (customer_sk),
+  CONSTRAINT fk_fact_product FOREIGN KEY (product_sk)
+    REFERENCES {catalog}.gold.dim_product (product_sk)
+)
+USING DELTA
+CLUSTER BY (order_date)
+COMMENT &#x27;Grain: one row per order line&#x27;;
+
+ALTER TABLE {catalog}.gold.fact_order_line
+  ADD CONSTRAINT chk_quantity CHECK (quantity &gt; 0);
+ALTER TABLE {catalog}.gold.fact_order_line
+  ADD CONSTRAINT chk_net_amount CHECK (net_amount &gt;= 0);</pre>
+  <h3 id="ddl-review--why-the-keys-are-defined-this-way" style="font-size: 19px; margin: 28px 0 10px;">Why the keys are defined this way</h3>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">BIGINT GENERATED BY DEFAULT AS IDENTITY</code> generates surrogate keys for us. The values are unique but can have gaps. We use <strong>BY DEFAULT</strong>, not ALWAYS, because ALWAYS would block the -1 row below.</li><li><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">CLUSTER BY (order_date)</code> is liquid clustering, because most queries filter by date. It replaces partitioning for this table; a table cannot use both.</li><li><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">order_id</code> stays in the fact as a <strong>degenerate dimension</strong>: it has no attributes of its own, so it needs no dimension table.</li></ul>
+  <h3 id="ddl-review--seeding-the-unknown-members" style="font-size: 19px; margin: 28px 0 10px;">Seeding the unknown members</h3>
+  <p style="font-size: 16px; line-height: 1.75;">The fact's foreign keys are NOT NULL, yet an order can arrive before its customer does. We need a real row to point to, so each dimension gets a <strong>-1 "Unknown" row</strong> up front. The fact load in section 10 uses it.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">-- ddl/V005__seed_unknown_members.sql
+INSERT INTO {catalog}.gold.dim_customer
+  (customer_sk, customer_id, full_name, city, segment,
+   valid_from, valid_to, is_current)
+VALUES (-1, &#x27;UNKNOWN&#x27;, &#x27;Unknown&#x27;, &#x27;Unknown&#x27;, &#x27;Unknown&#x27;,
+        TIMESTAMP&#x27;1970-01-01&#x27;, TIMESTAMP&#x27;9999-12-31&#x27;, true);
+INSERT INTO {catalog}.gold.dim_product
+  (product_sk, product_id, product_name, category)
+VALUES (-1, &#x27;UNKNOWN&#x27;, &#x27;Unknown&#x27;, &#x27;Unknown&#x27;);</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Use a <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">valid_from</code> of 1970 rather than 1900. In our local test on Spark 3.5, inserting <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">TIMESTAMP'1900-01-01'</code> into Delta failed with INCONSISTENT_BEHAVIOR_CROSS_VERSION. Spark guards timestamps before 1900 UTC, and in a time zone ahead of UTC that local value falls just before the cut-off.</p>
+
+  <h2 id="enforced" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">9. What Databricks Actually Enforces</h2>
+  <p style="font-size: 16px; line-height: 1.75;">The DDL declares many rules, but they do not all behave the same way. This is the most important difference from a traditional database, and it decides what our pipeline has to check for itself.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Declared in DDL</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Enforced on write?</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Result of a bad row</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Data types and column names</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Yes</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Write fails (schema enforcement)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">NOT NULL</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Yes</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Write fails: NOT NULL constraint violated</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">CHECK</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Yes</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Write fails: CHECK constraint violated</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">PRIMARY KEY</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><strong>No</strong>, informational</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Duplicates are written with no error</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">FOREIGN KEY</code></sc-raw-td><sc-raw-td style="padding: 9px 14px;"><strong>No</strong>, informational</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Orphan rows are written with no error</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 16px; line-height: 1.75;">So why declare primary and foreign keys at all? They document the model in Unity Catalog, they show relationships in Catalog Explorer and BI tools, and with the <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">RELY</code> option the optimizer may use them. <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">RELY</code> is a promise from you, though: if the data breaks it, queries can return wrong results.</p>
+  <p style="font-size: 16px; line-height: 1.75;">Because nothing stops duplicates, the pipeline must guarantee uniqueness itself. That is why the fact load in the next section uses <strong>MERGE on the primary key</strong>, not a plain append.</p>
+  <h3 id="enforced--tested-behaviour" style="font-size: 19px; margin: 28px 0 10px;">Tested behaviour</h3>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Test on Delta 3.2 / Spark 3.5</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Result</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Insert NULL into a NOT NULL column</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Rejected: DELTA_NOT_NULL_CONSTRAINT_VIOLATED</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Insert quantity = 0 with CHECK (quantity &gt; 0)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Rejected: DELTA_VIOLATE_CONSTRAINT_WITH_VALUES</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Insert NULL with CHECK (a &gt;= 0)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><strong>Rejected</strong>, because the check is not true</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Insert NULL with CHECK (a IS NULL OR a &gt;= 0)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Accepted</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Add a constraint whose name already exists</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Rejected: DELTA_CONSTRAINT_ALREADY_EXISTS</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Primary keys, foreign keys, identity columns and tags need Databricks: PRIMARY KEY and FOREIGN KEY need Unity Catalog. They could not be run on local open-source Delta, so that behaviour comes from the Databricks documentation. In the local tests, surrogate keys were assigned by hand in place of IDENTITY.</p>
+
+  <h2 id="pyspark" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">10. Running the DDL and Loading with PySpark</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Our DDL files are in Git and the rules are clear. Two jobs remain: apply the files to Databricks, then load data into the tables they created. The key idea is that <strong>DDL creates the table once, and PySpark only ever loads it</strong>.</p>
+  <h3 id="pyspark--the-project-layout" style="font-size: 19px; margin: 28px 0 10px;">The project layout</h3>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">sales_mart/
+  databricks.yml                  bundle definition
+  ddl/
+    V001__schemas.sql
+    V002__dim_customer.sql        from the erwin script, reviewed
+    V003__dim_product.sql
+    V004__fact_order_line.sql
+    V005__seed_unknown_members.sql
+  src/
+    apply_ddl.py                  runs the DDL files
+    contract.py                   checks a DataFrame against a table
+    load_dim_customer.py
+    load_fact_order_line.py</pre>
+  <h3 id="pyspark--step-1-apply-the-ddl" style="font-size: 19px; margin: 28px 0 10px;">Step 1: apply the DDL</h3>
+  <p style="font-size: 16px; line-height: 1.75;">A small runner applies each file once, in order, and records it in a ledger table. On the next run it skips whatever is already recorded, so the job is safe to run on every deployment. This is the same idea as Flyway or Liquibase.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;"># src/apply_ddl.py
+import argparse, re
+from pathlib import Path
+from pyspark.sql import SparkSession
+
+def split_statements(text):
+    text = re.sub(r&quot;--.*$&quot;, &quot;&quot;, text, flags=re.M)  # drop comments
+    parts = re.split(r&quot;;\s*$&quot;, text, flags=re.M)  # ; at end of a line
+    return [s.strip() for s in parts if s.strip()]
+
+def run_migrations(spark, folder, catalog):
+    spark.sql(f&quot;CREATE SCHEMA IF NOT EXISTS {catalog}.meta&quot;)
+    ledger = f&quot;{catalog}.meta.schema_migrations&quot;
+    spark.sql(f&quot;&quot;&quot;CREATE TABLE IF NOT EXISTS {ledger}
+                  (version STRING NOT NULL, applied_at TIMESTAMP NOT NULL)
+                  USING DELTA&quot;&quot;&quot;)
+    rows = spark.table(ledger).select(&quot;version&quot;).collect()
+    applied = {r.version for r in rows}
+
+    for path in sorted(Path(folder).glob(&quot;V*.sql&quot;)):
+        version = path.stem.split(&quot;__&quot;)[0]  # V002__dim_customer -&gt; V002
+        if version in applied:
+            print(f&quot;skip {version}&quot;)
+            continue
+        sql = path.read_text().replace(&quot;{catalog}&quot;, catalog)
+        for statement in split_statements(sql):
+            spark.sql(statement)
+        spark.sql(f&quot;INSERT INTO {ledger} &quot;
+                  f&quot;VALUES (&#x27;{version}&#x27;, current_timestamp())&quot;)
+        print(f&quot;applied {version}&quot;)
+
+if __name__ == &quot;__main__&quot;:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(&quot;--catalog&quot;, required=True)
+    args = parser.parse_args()
+    spark = SparkSession.builder.getOrCreate()
+    run_migrations(spark, Path(__file__).parent.parent / &quot;ddl&quot;, args.catalog)</pre>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Run</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Output</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Meaning</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">First</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">applied V001 ... applied V005</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">All tables created</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Second</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">skip V001 ... skip V005</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Nothing to do</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">After adding V006</sc-raw-td><sc-raw-td style="padding: 9px 14px;">skip V001 ... skip V005, applied V006</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Only the new change runs</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">The splitter cuts at a semicolon at the end of a line, so keep semicolons inside strings away from line ends. A failed file is not recorded, so it runs again from its first statement. That is why section 11 keeps each ALTER in its own file.</p>
+  <h3 id="pyspark--step-2-check-the-dataframe-against-the-model" style="font-size: 19px; margin: 28px 0 10px;">Step 2: check the DataFrame against the model</h3>
+  <p style="font-size: 16px; line-height: 1.75;">Delta already rejects some bad writes, but this check fails earlier with a clear message that lists every problem at once. It treats the table as a <strong>contract</strong>: the model owns the schema, and the code must match it.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;"># src/contract.py
+def assert_contract(df, table):
+    &quot;&quot;&quot;Fail before writing if df does not match the table.&quot;&quot;&quot;
+    target = {f.name: f.dataType for f in df.sparkSession.table(table).schema}
+    source = {f.name: f.dataType for f in df.schema}
+    shared = target.keys() &amp; source.keys()
+    problems = []
+    problems += [f&quot;missing: {c}&quot; for c in target.keys() - source.keys()]
+    problems += [f&quot;not in model: {c}&quot; for c in source.keys() - target.keys()]
+    problems += [f&quot;type of {c}: {source[c]} should be {target[c]}&quot;
+                 for c in shared if source[c] != target[c]]
+    if problems:
+        raise ValueError(f&quot;{table} contract failed: {sorted(problems)}&quot;)</pre>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">DataFrame</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Result</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Matches the table</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Passes</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Dropped quantity, added discount</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Fails: ['missing: quantity', 'not in model: discount']</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">net_amount cast to double</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Fails: type of net_amount: DoubleType() should be DecimalType(18,2)</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <h3 id="pyspark--step-3-load-the-scd2-dimension" style="font-size: 19px; margin: 28px 0 10px;">Step 3: load the SCD2 dimension</h3>
+  <p style="font-size: 16px; line-height: 1.75;">Dimensions load first, because the fact needs their surrogate keys. The two steps below turn the Pune-to-Mumbai move into two rows. Note <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">&lt;=&gt;</code>, the null-safe comparison: with a plain <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">&lt;&gt;</code>, a city changing from NULL to Kochi would be missed.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;"># src/load_dim_customer.py -- silver.customer has one row per changed customer
+dim = f&quot;{catalog}.gold.dim_customer&quot;
+stg = f&quot;{catalog}.silver.customer&quot;
+
+# Step 1: close the current row of customers whose attributes changed
+spark.sql(f&quot;&quot;&quot;
+  MERGE INTO {dim} d
+  USING {stg} s
+  ON d.customer_id = s.customer_id AND d.is_current = true
+  WHEN MATCHED AND NOT (d.city &lt;=&gt; s.city
+                    AND d.segment &lt;=&gt; s.segment
+                    AND d.full_name &lt;=&gt; s.full_name) THEN
+    UPDATE SET d.valid_to = s.changed_at, d.is_current = false
+&quot;&quot;&quot;)
+
+# Step 2: insert a new version for anyone who now has no current row
+spark.sql(f&quot;&quot;&quot;
+  INSERT INTO {dim}
+    (customer_id, full_name, city, segment, valid_from, valid_to, is_current)
+  SELECT s.customer_id, s.full_name, s.city, s.segment,
+         s.changed_at, TIMESTAMP&#x27;9999-12-31&#x27;, true
+  FROM {stg} s
+  LEFT ANTI JOIN {dim} d
+    ON d.customer_id = s.customer_id AND d.is_current = true
+&quot;&quot;&quot;)</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Tested with a move, a new customer and a NULL-to-value change: 6 rows after the first run and 6 after the second, so a rerun adds nothing. The source must hold one row per customer, or the changes will conflict.</p>
+  <h3 id="pyspark--step-4-load-the-fact" style="font-size: 19px; margin: 28px 0 10px;">Step 4: load the fact</h3>
+  <p style="font-size: 16px; line-height: 1.75;">The fact load uses everything designed so far: the point-in-time join uses the SCD2 dates, the -1 row catches missing customers, the contract protects the schema, and MERGE on the primary key provides the uniqueness Databricks does not enforce.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;"># src/load_fact_order_line.py
+from delta.tables import DeltaTable
+from pyspark.sql import functions as F
+from contract import assert_contract
+
+target = f&quot;{catalog}.gold.fact_order_line&quot;
+lines = spark.table(f&quot;{catalog}.silver.order_line&quot;)
+customers = spark.table(f&quot;{catalog}.gold.dim_customer&quot;)
+products = spark.table(f&quot;{catalog}.gold.dim_product&quot;)
+
+unknown = F.lit(-1).cast(&quot;bigint&quot;)
+
+fact = (lines.alias(&quot;o&quot;)
+  # point-in-time join: the customer version valid when the order was placed
+  .join(customers.alias(&quot;c&quot;),
+        (F.col(&quot;o.customer_id&quot;) == F.col(&quot;c.customer_id&quot;))
+        &amp; (F.col(&quot;o.order_ts&quot;) &gt;= F.col(&quot;c.valid_from&quot;))
+        &amp; (F.col(&quot;o.order_ts&quot;) &lt; F.col(&quot;c.valid_to&quot;)), &quot;left&quot;)
+  .join(products.alias(&quot;p&quot;),
+        F.col(&quot;o.product_id&quot;) == F.col(&quot;p.product_id&quot;), &quot;left&quot;)
+  .select(
+     &quot;o.order_id&quot;, &quot;o.line_number&quot;,
+     F.to_date(&quot;o.order_ts&quot;).alias(&quot;order_date&quot;),
+     F.coalesce(&quot;c.customer_sk&quot;, unknown).alias(&quot;customer_sk&quot;),
+     F.coalesce(&quot;p.product_sk&quot;, unknown).alias(&quot;product_sk&quot;),
+     &quot;o.quantity&quot;, &quot;o.unit_price&quot;,
+     (F.col(&quot;o.quantity&quot;) * F.col(&quot;o.unit_price&quot;))
+       .cast(&quot;decimal(18,2)&quot;).alias(&quot;net_amount&quot;)))
+
+assert_contract(fact, target)  # stop here if the code drifted from the model
+
+(DeltaTable.forName(spark, target).alias(&quot;t&quot;)
+   .merge(fact.alias(&quot;s&quot;),
+          &quot;t.order_id = s.order_id AND t.line_number = s.line_number&quot;)
+   .whenMatchedUpdateAll()
+   .whenNotMatchedInsertAll()
+   .execute())</pre>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">order_id  order_date  city     category  net_amount
+O1        2026-02-10  Pune     Home          200.00   C100, before the move
+O2        2026-03-05  Mumbai   Home           50.00   C100, after the move
+O3        2026-03-05  Unknown  Unknown        70.00   C999, not known yet</pre>
+  <p style="font-size: 16px; line-height: 1.75;">That is the brief delivered: C100's old order still counts under Pune and the new one under Mumbai. The table held 3 rows after two runs, so a retry creates no duplicates.</p>
+  <h3 id="pyspark--which-write-method-keeps-the-model-safe" style="font-size: 19px; margin: 28px 0 10px;">Which write method keeps the model safe?</h3>
+  <p style="font-size: 16px; line-height: 1.75;">Because DDL owns the table, the way you write matters. These were all tested against a Delta table:</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Code</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">What happens</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">insertInto</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><strong>Matches by position.</strong> A DataFrame ordered last_name, first_name silently stored Rao as the first name</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">mode("append").saveAsTable</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Matches by name, so the same DataFrame was stored correctly. An extra column was rejected</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">mode("overwrite").saveAsTable</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Rejected when the schema differs</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">overwriteSchema=true</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Replaces the schema, and <strong>column comments were lost</strong>. The CHECK constraint stayed</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">MERGE</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Updates or inserts by key, and is the safest choice for facts and dimensions</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 16px; line-height: 1.75;">The rule that follows: in a modelled table, never let <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">overwriteSchema</code> or <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">mergeSchema</code> change the structure from a job. Structure changes go through a migration file.</p>
+  <h3 id="pyspark--the-same-idea-on-the-read-side" style="font-size: 19px; margin: 28px 0 10px;">The same idea on the read side</h3>
+  <p style="font-size: 16px; line-height: 1.75;">A schema can protect the start of the pipeline as well. A DDL-style string fixes the types when reading raw files, so a change upstream stops the job instead of creating wrong data. Tested: a date column containing "not-a-date" stopped the read with FAILFAST.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">raw_schema = (&quot;customer_id STRING, full_name STRING, &quot;
+              &quot;city STRING, signup_date DATE&quot;)
+
+df = (spark.read
+        .schema(raw_schema)  # no inferSchema: the model decides the types
+        .option(&quot;header&quot;, &quot;true&quot;)
+        .option(&quot;mode&quot;, &quot;FAILFAST&quot;)      # a bad value stops the job
+        .csv(landing_path))</pre>
+
+  <h2 id="change" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">11. Changing the Model Safely</h2>
+  <p style="font-size: 16px; line-height: 1.75;">A model is never finished. The business now wants a loyalty tier on each customer, and this is how the change travels through everything built so far.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>1. Change erwin first.</strong> Add Loyalty Tier to CUSTOMER, so the model stays the source of truth.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>2. Run Complete Compare.</strong> Compare the model with the database or the last script. It finds the single new column and generates an alter script.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>3. Save it as a new migration.</strong> Never edit a file that has already been applied. The ledger has recorded it, so the edit would never run.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">-- ddl/V006__add_loyalty_tier.sql
+ALTER TABLE {catalog}.gold.dim_customer
+  ADD COLUMN loyalty_tier STRING COMMENT &#x27;Bronze, Silver or Gold&#x27;
+  AFTER segment;</pre>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>4. Open a pull request.</strong> The reviewer sees exactly one new column, and CI can run it on a dev catalog.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>5. Deploy.</strong> The runner skips V001 to V005 and applies V006. Then update the load code, because the contract check will now fail until the DataFrame includes loyalty_tier. The check is doing its job: code and model can no longer disagree silently.</p>
+  <h3 id="change--which-changes-are-easy" style="font-size: 19px; margin: 28px 0 10px;">Which changes are easy?</h3>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Change</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Tested on Delta 3.2</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">How to do it</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Add a column</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Works</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">ADD COLUMN</code></sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Rename a column</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Fails without column mapping</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Enable column mapping, then <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">RENAME COLUMN</code></sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Drop a column</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Fails without column mapping</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Enable column mapping, then <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">DROP COLUMN</code></sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Change a type (INT to BIGINT)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Fails</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Rebuild the table, or use type widening where your runtime supports it</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Add the same column twice</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Fails: FIELDS_ALREADY_EXISTS</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Keep each ALTER in its own migration</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">ALTER TABLE gold.dim_customer SET TBLPROPERTIES (
+  &#x27;delta.columnMapping.mode&#x27; = &#x27;name&#x27;,
+  &#x27;delta.minReaderVersion&#x27;   = &#x27;2&#x27;,
+  &#x27;delta.minWriterVersion&#x27;   = &#x27;5&#x27;);
+
+ALTER TABLE gold.dim_customer RENAME COLUMN city TO town;</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Renames also break every query, view and dashboard using the old name. Check the lineage in Unity Catalog first, and update erwin in the same pull request.</p>
+
+  <h2 id="deploy" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">12. Deploying on Databricks</h2>
+  <p style="font-size: 16px; line-height: 1.75;">The last piece runs everything in the right order. The DDL task comes first, so tables always exist and match the model before any load starts. Task dependencies in the job guarantee that order.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;"># databricks.yml
+bundle:
+  name: sales_mart
+
+variables:
+  catalog:
+    description: Target Unity Catalog catalog
+
+targets:
+  dev:
+    default: true
+    variables:
+      catalog: dev_sales
+  prod:
+    variables:
+      catalog: prod_sales
+
+resources:
+  jobs:
+    sales_mart:
+      name: sales_mart
+      tasks:
+        - task_key: apply_ddl
+          spark_python_task:
+            python_file: src/apply_ddl.py
+            parameters: [&quot;--catalog&quot;, &quot;${var.catalog}&quot;]
+        - task_key: load_dim_customer
+          depends_on: [{ task_key: apply_ddl }]
+          spark_python_task:
+            python_file: src/load_dim_customer.py
+            parameters: [&quot;--catalog&quot;, &quot;${var.catalog}&quot;]
+        - task_key: load_fact_order_line
+          depends_on: [{ task_key: load_dim_customer }]
+          spark_python_task:
+            python_file: src/load_fact_order_line.py
+            parameters: [&quot;--catalog&quot;, &quot;${var.catalog}&quot;]</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Add your compute (a job cluster or serverless environment) to each task. The load_dim_product task follows the same pattern, and the load scripts read --catalog the same way apply_ddl.py does. The bundle, tags and GRANT statements need a Databricks workspace, so run them on dev first; they were not part of the local tests.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">databricks bundle validate
+databricks bundle deploy -t dev
+databricks bundle run sales_mart -t dev
+databricks bundle deploy -t prod</pre>
+  <h3 id="deploy--after-deployment-tags-and-permissions" style="font-size: 19px; margin: 28px 0 10px;">After deployment: tags and permissions</h3>
+  <p style="font-size: 16px; line-height: 1.75;">Governance belongs in migrations too, so that dev and prod match. Our dimension holds personal data, so we tag it and give analysts read access only.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">ALTER TABLE {catalog}.gold.dim_customer
+  ALTER COLUMN full_name SET TAGS (&#x27;pii&#x27; = &#x27;true&#x27;);
+
+GRANT USE SCHEMA ON SCHEMA {catalog}.gold TO `analysts`;
+GRANT SELECT ON TABLE {catalog}.gold.dim_customer TO `analysts`;
+GRANT SELECT ON TABLE {catalog}.gold.fact_order_line TO `analysts`;</pre>
+  <h3 id="deploy--the-whole-journey-in-one-picture" style="font-size: 19px; margin: 28px 0 10px;">The whole journey in one picture</h3>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">Business brief
+  └─► Conceptual model: customer, order, product
+  └─► Logical model: attributes, keys, ORDER LINE
+  └─► Grain and star schema: fact + dimensions, SCD2
+  └─► erwin: domains, naming standards, subject areas
+  └─► Actions &gt; Schema: Preview, then Save the .sql file
+  └─► Engineer review: IF NOT EXISTS, {catalog}, Delta features
+  └─► Git pull request
+  └─► CI/CD deploys the bundle
+  └─► apply_ddl task creates or alters the tables
+  └─► PySpark loads dimensions, then the fact
+  └─► Sales report</pre>
+  <p style="font-size: 16px; line-height: 1.75;">Each step exists because of the one before it: the <strong>brief</strong> sets the grain, the <strong>grain</strong> sets the star schema, the <strong>moved customer</strong> forces SCD2 and surrogate keys, <strong>erwin</strong> turns the design into DDL, <strong>Git and the runner</strong> make it repeatable, and <strong>PySpark</strong> loads tables whose shape it does not control.</p>
+
+  <h2 id="mistakes" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">13. Common Mistakes</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Mistake</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">What goes wrong</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Instead</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Grain not declared</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Facts at mixed levels double-count revenue</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Write the grain in the table comment</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Using business keys in the fact</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">History cannot be tracked, source changes break joins</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Surrogate keys</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Joining SCD2 on is_current only</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Old orders move to the new city</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Join on the date range</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Expecting a PK to stop duplicates</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Duplicates reach reports with no error</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">MERGE on the key, plus a data quality test</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Inner joining to dimensions</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Orders with unknown customers vanish, and totals fall short</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Left join, then default to -1</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Editing tables without updating the model</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">The diagram stops being true, and people stop trusting it</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Change the model first, every time</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Running Generate against production</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">No review and no history</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Save the script, then deploy through CI/CD</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Editing an applied migration</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">The change never runs</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Add a new numbered file</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Using insertInto</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Same-type columns can swap silently</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">saveAsTable append, or MERGE</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">FLOAT or DOUBLE for money</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Rounding errors in totals</sc-raw-td><sc-raw-td style="padding: 9px 14px;">DECIMAL(18,2), set by a domain</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="faq" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">14. Common Interview Questions</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Question</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Short answer</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">What are the three levels of a data model?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Conceptual (what the business cares about), logical (attributes, keys, rules, platform-independent), physical (tables and types for a specific platform)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">What is grain, and why decide it first?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">What one fact row represents. Dimensions and measures depend on it, and mixed grain causes double counting</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Surrogate vs natural key?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Natural keys come from the source. Surrogate keys are warehouse-generated, stay stable when sources change, and allow one row per version in SCD2</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">What is forward vs reverse engineering in erwin?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Forward: generate DDL or a schema from the physical model. Reverse: build a model from a database or script</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">What is Complete Compare?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">An erwin feature that compares a model with a database, script or model, shows differences, and can generate an alter script</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Identifying vs non-identifying relationship?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Identifying: the parent key becomes part of the child's primary key (solid line). Non-identifying: it is a normal attribute (dashed line)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">What are domains in erwin?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Reusable definitions of type and rules, so one change applies to all attributes that use them</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Does Databricks enforce primary keys?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">No. Primary and foreign keys are informational; NOT NULL and CHECK are enforced. Guarantee uniqueness with MERGE and data quality tests</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Why declare keys if they are not enforced?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Documentation, lineage and tooling, and the optimizer can use them with RELY</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">How do you run DDL in a Databricks project?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Keep numbered SQL files in Git, apply them through a job task before the loads using a ledger table, and deploy with Asset Bundles</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Why not let saveAsTable create the tables?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">The DataFrame would decide the schema, so comments, constraints and keys would be missing and types would drift from the model</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Who owns the schema, the DDL or the DataFrame?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">The DDL, generated from the model. The DataFrame must conform, which a contract check verifies before writing</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">How do you load a fact with SCD2 dimensions?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Left join on business key and date range to get the surrogate key valid at that time, default to -1, then MERGE on the fact's key</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">What if a customer arrives after their order?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">The late-arriving dimension row gets -1, or a placeholder row, and is corrected when the real data arrives</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">IDENTITY: ALWAYS or BY DEFAULT?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">ALWAYS blocks explicit values. BY DEFAULT allows them, which lets you seed a -1 unknown row. Values are unique, but gaps are normal</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Where does Data Vault fit?</sc-raw-td><sc-raw-td style="padding: 9px 14px;">In the integration layer when many sources change often and full history is required, usually with dimensional marts on top</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+</doc-page>

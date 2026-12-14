@@ -119,6 +119,7 @@ NAV_CSS = r'''
 .mn-panel::before { content: ''; position: absolute; left: 0; right: 0; top: -10px; height: 10px; }
 .mn-prof.is-current > .mn-top { color: var(--rust, #a9471f); background: none; }
 @media (min-width: 1200px) and (max-width: 1599px) { .mn-top { padding: 10px 8px; letter-spacing: .07em; font-size: 12px; } }
+@media (min-width: 1200px) and (max-width: 1365px) { .site-header .container { gap: 10px; } .mn-top { padding: 10px 5px; letter-spacing: .04em; } }
 @media (hover: hover) and (min-width: 1200px) { .mn-item:hover > .mn-panel { display: block; } }
 @media (max-width: 1199px) {
   .mn-burger { display: inline-flex; margin-left: 0; }

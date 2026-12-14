@@ -1,0 +1,494 @@
+<doc-page margin="0.9in">
+  <a href="data-engineering.html" style="display: inline-block; text-decoration: none; background: #e7dcf0; color: #5e4580; font-weight: 700; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; padding: 6px 16px; border-radius: 999px; margin-bottom: 24px;">← Data Engineering</a>
+
+  <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #a9471e; margin-bottom: 8px;"><nav aria-label="Breadcrumb"><a href="index.html" style="color: inherit; text-decoration: none;">Home</a><span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span><a href="data-engineering.html" style="color: inherit; text-decoration: none;">Data Engineering</a><span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span><span aria-current="page" style="color: #66594a;">Data Warehouse</span></nav></div>
+  <h1 style="font-size: 46px; color: #2f2619; margin: 0 0 14px; line-height: 1.1;">Data Warehouse Reference</h1>
+  <p style="font-size: 18px; line-height: 1.65; color: #66594a; margin: 0 0 40px; max-width: 640px;">OLTP vs OLAP, warehouse layers, schema design, slowly changing dimensions, ETL/ELT, and Redshift SQL.</p>
+
+  <div id="mt-toc" style="background: #efe3d2; border-radius: 20px; padding: 24px 28px; margin-bottom: 48px;">
+    <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #a9471e; margin-bottom: 12px;">Contents</div>
+    <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 24px; font-size: 15px;">
+      <a href="#purpose" style="text-decoration: none;">1. Why a Warehouse</a>
+      <a href="#layers" style="text-decoration: none;">2. Warehouse Layers</a>
+      <a href="#schema" style="text-decoration: none;">3. Star &amp; Snowflake Schemas</a>
+      <a href="#scd" style="text-decoration: none;">4. Slowly Changing Dimensions</a>
+      <a href="#etl-elt" style="text-decoration: none;">5. ETL vs ELT</a>
+      <a href="#redshift" style="text-decoration: none;">6. Redshift SQL</a>
+      <a href="#fact-types" style="text-decoration: none;">7. Fact Table Types</a>
+      <a href="#factless" style="text-decoration: none;">8. Factless Fact Tables</a>
+      <a href="#conformed" style="text-decoration: none;">9. Conformed Dimensions</a>
+      <a href="#performance" style="text-decoration: none;">10. Query Performance</a>
+      <a href="#normal-forms" style="text-decoration: none;">11. Normal Forms in Practice</a>
+      <a href="#normalization" style="text-decoration: none;">12. Normalization Step by Step</a>
+      <a href="#denormalization" style="text-decoration: none;">13. Denormalization</a>
+      <a href="#schema-exercises" style="text-decoration: none;">14. Star &amp; Snowflake Design Exercises</a>
+      <a href="#modelling-faq" style="text-decoration: none;">15. Modelling Interview Questions</a>
+      <a href="#cardinality" style="text-decoration: none;">16. High-Cardinality Columns</a>
+      <a href="#scd2-spark" style="text-decoration: none;">17. SCD Type 2 with Spark</a>
+    </div>
+  </div>
+
+  <h2 id="purpose" style="font-size: 28px; color: #8a3716; margin: 0 0 16px;">1. Why a Warehouse</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Operational systems (OLTP — Online Transactional Processing) and analytical systems (OLAP — Online Analytical Processing) have opposite needs. OLTP takes orders, fills stock, and handles complaints: one record at a time, fast writes, little history. OLAP answers "what's our best category?" or "how do sales compare to last month?": thousands of records scanned at once, fast read performance, deep historical context. A data warehouse is a database built and optimized specifically for that second job.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px; margin-top: 16px;">
+    <sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;"></sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">OLTP (operational)</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">OLAP (analytical / DWH)</sc-raw-th></sc-raw-tr></sc-raw-thead>
+    <sc-raw-tbody>
+      <sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Access pattern</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">One record at a time</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Thousands of records per query</sc-raw-td></sc-raw-tr>
+      <sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Priority</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Fast, safe writes</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Fast reads, historical context</sc-raw-td></sc-raw-tr>
+      <sc-raw-tr><sc-raw-td style="padding: 9px 14px;">History</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Little to none kept</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Long history retained deliberately</sc-raw-td></sc-raw-tr>
+    </sc-raw-tbody>
+  </sc-raw-table>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 12px;">Warehouse goals: a centralized, consistent location for data pulled from many source systems; user-friendly enough for business users, not just engineers; loaded consistently and repeatedly via ETL; fast enough to serve reporting and visualization directly.</p>
+
+  <h2 id="layers" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">2. Warehouse Layers</h2>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;">
+    <li><strong>Staging area</strong> — a short-lived landing zone that extracts data quickly from source systems (sales data, CRM, etc.) and gets it off those systems fast, before any transformation happens.</li>
+    <li><strong>Core / access layer</strong> — the cleaned, conformed warehouse itself, after cleansing and integration transformations run against staged data.</li>
+    <li><strong>Data marts</strong> — department-scoped subsets of the core warehouse (e.g. one mart for Sales, one for HR), shaped around what each team actually queries.</li>
+    <li><strong>Predictive analytics</strong> — a further modeling layer built on top of the core warehouse or its marts.</li>
+  </ul>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65;">Data lakes and warehouses both serve as centralized storage, but for different users and states of data: a lake holds raw, unstructured data for data scientists doing open-ended discovery; a warehouse holds processed, structured data for business users and IT running defined reports. Most organizations run both, side by side — see the AWS reference doc for the lake side of this comparison.</p>
+
+  <h2 id="schema" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">3. Star &amp; Snowflake Schemas</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Warehouse tables are modelled as <strong>fact tables</strong> (measurable events: an order, a click, a transaction; each row is one unit of activity at a declared grain) that reference <strong>dimension tables</strong> (the who/what/when/where context: customer, product, date, store). Star and snowflake schemas differ only in how the <strong>dimensions</strong> are structured:</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Schema</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Dimensions are…</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">In one line</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><strong>Star</strong></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><strong>Denormalized</strong>: one flat table per dimension</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Fewer joins, faster and simpler queries</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;"><strong>Snowflake</strong></sc-raw-td><sc-raw-td style="padding: 9px 14px;"><strong>Normalized</strong>: dimensions split into sub-tables along their hierarchy (roughly 3NF)</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Less redundancy, more joins</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <h3 id="schema--star-schema" style="font-size: 19px; margin: 28px 0 10px;">Star schema</h3>
+  <p style="font-size: 16px; line-height: 1.75;">The fact table sits in the middle and every dimension joins to it directly, so the diagram looks like a star. A dimension's whole hierarchy lives in one table: if 1,000 products belong to "Electronics", the word "Electronics" is stored 1,000 times. That redundancy is deliberate.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">                 dim_date
+                    │
+   dim_store ── fact_sales ── dim_product
+                    │          (product_name, subcategory, category,
+              dim_customer      department — all in one table)</pre>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">-- one join from the fact to the category
+SELECT p.category, SUM(f.sales_amount) AS revenue
+FROM fact_sales f
+JOIN dim_product p ON p.product_key = f.product_key
+GROUP BY p.category;</pre>
+  <h3 id="schema--snowflake-schema" style="font-size: 19px; margin: 28px 0 10px;">Snowflake schema</h3>
+  <p style="font-size: 16px; line-height: 1.75;">Dimensions are normalized into separate tables for each level of their hierarchy, so the diagram branches out like a snowflake. Each category name is stored once, but reaching it takes more joins.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">   fact_sales ── dim_product ── dim_subcategory ── dim_category
+        │
+     dim_store ── dim_city ── dim_region</pre>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">-- three joins from the fact to the category
+SELECT c.category_name, SUM(f.sales_amount) AS revenue
+FROM fact_sales f
+JOIN dim_product     p ON p.product_key    = f.product_key
+JOIN dim_subcategory s ON s.subcategory_id = p.subcategory_id
+JOIN dim_category    c ON c.category_id    = s.category_id
+GROUP BY c.category_name;</pre>
+  <h3 id="schema--star-vs-snowflake" style="font-size: 19px; margin: 28px 0 10px;">Star vs snowflake</h3>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;"></sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Star</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Snowflake</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Dimensions</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><strong>Denormalized</strong> (flat)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><strong>Normalized</strong> (split by hierarchy)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Joins per query</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Fewer</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">More</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Query performance</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Usually faster</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Slower on large data</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Ease for BI users</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Simple</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">More complex</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Storage</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">More (repeated values)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Less</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Changing an attribute (e.g. rename a category)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Update many dimension rows</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Update one row</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Typical use</sc-raw-td><sc-raw-td style="padding: 9px 14px;">The default for data marts and BI</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Large shared hierarchies, strict storage or update needs</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;"><strong>Common follow-up: "Is the fact table normalized?"</strong> In both schemas the fact table is normalized: it holds only foreign keys and measures. The schemas differ only in the dimensions, which is why a star schema is often described as "normalized facts, denormalized dimensions".</p>
+  <h3 id="schema--which-to-choose" style="font-size: 19px; margin: 28px 0 10px;">Which to choose?</h3>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li><strong>Star schema</strong> for most warehouses: columnar storage compresses repeated values so well that the extra storage costs little, while fewer joins mean faster queries and simpler SQL.</li><li><strong>Snowflake</strong> when a large hierarchy (such as geography) is shared by several dimensions, when a sub-dimension changes often and must be maintained in one place, or when tools already depend on the normalized structure.</li><li>A common compromise: keep normalized tables in the integration/silver layer and publish flattened star dimensions in gold. Exercise 2 in "Star &amp; Snowflake Design Exercises" converts a snowflake into a star.</li></ul>
+
+  <h2 id="scd" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">4. Slowly Changing Dimensions</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Dimension attributes change over time (a customer moves city, a product is re-categorized) and each SCD type handles that differently:</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;">
+    <sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Type</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Behavior</sc-raw-th></sc-raw-tr></sc-raw-thead>
+    <sc-raw-tbody>
+      <sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">SCD 0</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Never changes — fixed attribute (e.g. date of birth)</sc-raw-td></sc-raw-tr>
+      <sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">SCD 1</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Overwrite the old value — no history kept</sc-raw-td></sc-raw-tr>
+      <sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">SCD 2</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Insert a new row with effective/expiry dates and a current-row flag — full history preserved</sc-raw-td></sc-raw-tr>
+      <sc-raw-tr><sc-raw-td style="padding: 9px 14px;">SCD 3</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Add a "previous value" column — keeps just one prior state</sc-raw-td></sc-raw-tr>
+    </sc-raw-tbody>
+  </sc-raw-table>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7; margin-top: 14px; min-width: 0; box-sizing: border-box; white-space: pre-wrap; word-break: break-word;">-- SCD Type 2 pattern
+UPDATE dim_customer
+SET expiry_date = CURRENT_DATE, is_current = false
+WHERE customer_id = 101 AND is_current = true;
+
+INSERT INTO dim_customer (customer_id, city, effective_date, expiry_date, is_current)
+VALUES (101, 'Austin', CURRENT_DATE, NULL, true);</pre>
+
+  <h2 id="etl-elt" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">5. ETL vs ELT</h2>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;">
+    <li><strong>ETL</strong> (Extract, Transform, Load) — transform data in a separate processing layer before loading into the warehouse; the classic pattern when the warehouse's own compute is limited or expensive.</li>
+    <li><strong>ELT</strong> (Extract, Load, Transform) — load raw data straight into the warehouse and transform with its own SQL engine; the norm on cloud warehouses (Redshift, Snowflake, BigQuery) that have cheap, elastic compute.</li>
+  </ul>
+
+  <h2 id="redshift" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">6. Redshift SQL</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Amazon Redshift is a managed, columnar, MPP (massively parallel processing) data warehouse — the AWS home for the core/access layer described above.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7; min-width: 0; box-sizing: border-box; white-space: pre-wrap; word-break: break-word;">-- Load from S3 (COPY is Redshift's bulk-load command)
+COPY sales.orders
+FROM 's3://my-bucket/staging/orders/'
+IAM_ROLE 'arn:aws:iam::123456789012:role/RedshiftLoadRole'
+FORMAT AS PARQUET;
+
+-- Distribution &amp; sort keys control how rows spread across nodes
+CREATE TABLE fact_sales (
+    order_id BIGINT,
+    customer_id INT,
+    date_id INT,
+    amount DECIMAL(10,2)
+)
+DISTKEY(customer_id)
+SORTKEY(date_id);
+
+-- Redshift Spectrum: query data lake files directly, no load needed
+SELECT region, SUM(amount)
+FROM spectrum_schema.external_orders
+WHERE order_year = 2026
+GROUP BY region;</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">DISTKEY</code> picks which column co-locates rows on the same node (usually the most common join key, to avoid shuffling during joins); <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">SORTKEY</code> orders each node's blocks so range filters (like a date range) skip blocks entirely.</p>
+
+  <h2 id="fact-types" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">7. Fact Table Types</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;">
+    <sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Type</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Grain</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Example</sc-raw-th></sc-raw-tr></sc-raw-thead>
+    <sc-raw-tbody>
+      <sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Transaction fact</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">One row per discrete event</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">One row per order line</sc-raw-td></sc-raw-tr>
+      <sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Periodic snapshot</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">One row per entity per fixed interval</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">End-of-day account balance, every day</sc-raw-td></sc-raw-tr>
+      <sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Accumulating snapshot</sc-raw-td><sc-raw-td style="padding: 9px 14px;">One row per process instance, updated as it progresses</sc-raw-td><sc-raw-td style="padding: 9px 14px;">One row per order, columns for order/ship/deliver dates, updated as each milestone happens</sc-raw-td></sc-raw-tr>
+    </sc-raw-tbody>
+  </sc-raw-table>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Picking the grain first — "what does one row of this fact table mean?" — is the single most important dimensional-modeling decision; every measure in the table must be true at that grain.</p>
+
+  <h2 id="factless" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">8. Factless Fact Tables</h2>
+  <p style="font-size: 16px; line-height: 1.75;">A <strong>factless fact table</strong> is a fact table with <strong>no numeric measures</strong>: just foreign keys to dimensions (sometimes with a date or a degenerate ID). Each row records that an <strong>event happened</strong> or that a <strong>condition existed</strong>. You analyse it by <strong>counting rows</strong> rather than summing amounts.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Kind</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Records</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Examples (one row per…)</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Event tracking</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Something happened, but there is nothing to add up</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Student × class × date attended; customer × date × channel logged in; customer × branch × date visited</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Coverage</sc-raw-td><sc-raw-td style="padding: 9px 14px;">What <em>could</em> have happened, so you can find what did not</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Product × store × day on promotion; customer × product they are eligible for; product × store × day in stock</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <h3 id="factless--event-tracking-attendance" style="font-size: 19px; margin: 28px 0 10px;">Event tracking: attendance</h3>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">CREATE TABLE fact_attendance (
+  date_key    INT,          -- FK to dim_date
+  student_key INT,          -- FK to dim_student
+  course_key  INT           -- FK to dim_course
+  -- no measures: the row itself is the event
+);</pre>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">-- How many attendances per course in October 2026?
+SELECT c.course_name, COUNT(*) AS attendances
+FROM fact_attendance f
+JOIN dim_course c ON c.course_key = f.course_key
+JOIN dim_date   d ON d.date_key   = f.date_key
+WHERE d.year = 2026 AND d.month = 10
+GROUP BY c.course_name
+ORDER BY attendances DESC;</pre>
+  <h3 id="factless--coverage-finding-what-did-not-happen" style="font-size: 19px; margin: 28px 0 10px;">Coverage: finding what did not happen</h3>
+  <p style="font-size: 16px; line-height: 1.75;">A normal sales fact only has rows for things that sold, so it cannot answer "which promoted products did not sell?". A coverage table stores every product that <em>was</em> on promotion; an anti-join against the sales fact gives the gaps:</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">-- fact_promo_coverage: one row per product × store × day on promotion
+SELECT pc.date_key, pc.store_key, pc.product_key
+FROM fact_promo_coverage pc
+LEFT JOIN fact_sales f
+       ON f.date_key    = pc.date_key
+      AND f.product_key = pc.product_key
+      AND f.store_key   = pc.store_key
+      AND f.promo_key   = pc.promo_key
+WHERE f.product_key IS NULL;          -- promoted, but no promoted sale</pre>
+  <h3 id="factless--banking-examples" style="font-size: 19px; margin: 28px 0 10px;">Banking examples</h3>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Factless fact</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Question it answers</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Customer × product eligibility (by month)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Eligible customers who have not taken the product: a cross-sell list (eligibility minus holdings)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Customer × KYC document submitted</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Which customers are missing a required document</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Account × day with no activity</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Dormant accounts for regulatory reporting</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Customer × branch × date visited</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Branch footfall, and which customers never visit branches</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">-- cross-sell: eligible this month but not holding the product
+SELECT e.customer_key, e.product_key
+FROM fact_product_eligibility e
+LEFT JOIN fact_product_holding h
+       ON h.customer_key = e.customer_key
+      AND h.product_key  = e.product_key
+      AND h.month_key    = e.month_key
+WHERE e.month_key = 202610
+  AND h.customer_key IS NULL;</pre>
+  <h3 id="factless--interview-points" style="font-size: 19px; margin: 28px 0 10px;">Interview points</h3>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li><strong>"Why not add a column with value 1?"</strong> You can (some BI tools need a measure to sum), but it is still factless in nature: <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">COUNT(*)</code> does the same job.</li><li><strong>Grain first</strong>: state exactly what one row means, e.g. "one row per student per class session attended".</li><li><strong>Coverage + transaction fact</strong> together answer "what was possible vs what happened": the classic factless use case.</li><li>Keep the keys conformed (same dim_date, dim_product…) so factless and transaction facts can be compared directly.</li></ul>
+
+  <h2 id="conformed" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">9. Conformed Dimensions</h2>
+  <p style="font-size: 16px; line-height: 1.75;">A <strong>conformed dimension</strong> (e.g. <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dim_date</code>, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dim_customer</code>) is built once and shared across every fact table and data mart that needs it, with identical column names, keys and meaning everywhere. Without conformance, "customer" in the Sales mart and "customer" in the Support mart can silently mean different things, making cross-mart reporting unreliable.</p>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65;">A <strong>bus matrix</strong> — rows of business processes (facts) against columns of shared dimensions — is the standard planning tool for keeping dimensions conformed as a warehouse grows across teams.</p>
+
+  <h2 id="performance" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">10. Query Performance</h2>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;">
+    <li><strong>Materialized views</strong> — precompute and store an expensive aggregate query's result, refreshed on a schedule or incrementally; trades storage and staleness for query speed.</li>
+    <li><strong>Columnar storage</strong> — Redshift stores each column separately, so a query touching 3 of 50 columns reads only those 3 — the same principle behind Parquet in a data lake.</li>
+    <li><strong>Result caching</strong> — Redshift automatically caches identical query results, serving repeats near-instantly without rescanning data.</li>
+    <li><strong>Workload management (WLM)</strong> — queues that separate fast dashboard queries from long-running batch ETL, so one doesn't starve the other of cluster resources.</li>
+  </ul>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">CREATE MATERIALIZED VIEW mv_daily_sales AS
+SELECT date_id, region, SUM(amount) AS total_sales
+FROM fact_sales
+GROUP BY date_id, region;
+
+REFRESH MATERIALIZED VIEW mv_daily_sales;</pre>
+
+  <h2 id="normal-forms" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">11. Normal Forms in Practice</h2>
+  <p style="font-size: 16px; line-height: 1.75;">3NF is the usual target for transactional models. 1NF and 2NF are steps on the way (1NF ⊂ 2NF ⊂ 3NF ⊂ BCNF), and 2NF only matters when the key is composite.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Form</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Rule</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Violation → fix</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">1NF</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Atomic values, no repeating groups</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">phones = '98200…, 98201…'</code> → one row per phone in a child table</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">2NF</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">No dependency on part of a composite key</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">(account_id, product_code) → product_name depends only on product_code → product table</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">3NF</sc-raw-td><sc-raw-td style="padding: 9px 14px;">No transitive dependency</sc-raw-td><sc-raw-td style="padding: 9px 14px;">account → branch_id → branch_city → move city to a branch table</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <h3 id="normal-forms--which-form-where" style="font-size: 19px; margin: 28px 0 10px;">Which form, where</h3>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Layer</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Form</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Why</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">OLTP source systems</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">3NF (sometimes BCNF)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Updates without anomalies</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Inmon EDW / Data Vault</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">3NF / highly normalised</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Integrated, auditable history</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Bronze / staging</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Not normalised</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Raw, as received</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Silver</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">At least 1NF; 3NF-like entities</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Clean, joinable data</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Gold / marts</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Denormalised star schemas</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Fast analytical reads</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">NoSQL serving</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Denormalised documents</sc-raw-td><sc-raw-td style="padding: 9px 14px;">One lookup per entity</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;"># 1NF in Spark: explode an array column into one row per value
+phones_1nf = raw_customers.select(&quot;customer_id&quot;,
+                                  F.explode(&quot;phones&quot;).alias(&quot;phone_number&quot;))</pre>
+  <h2 id="normalization" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">12. Normalization Step by Step</h2>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>Normalization</strong> is the process of organising tables so that each fact is stored <strong>once</strong>, in the table whose key it truly depends on. It is driven by <strong>functional dependencies</strong>: <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">A → B</code> means "if you know A, you know exactly one B" (e.g. <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">customer_id → customer_city</code>). Normalized designs avoid three kinds of anomaly:</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Anomaly</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Example in an un-normalized orders table</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Update anomaly</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A customer moves city: you must update every one of their order rows, and missing one leaves contradictory data</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Insert anomaly</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">You cannot record a new product until someone orders it, because product data only exists on order rows</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Delete anomaly</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Deleting a customer's only order also deletes the only record of that customer</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <h3 id="normalization--worked-example-from-a-spreadsheet-to-bcnf" style="font-size: 19px; margin: 28px 0 10px;">Worked example: from a spreadsheet to BCNF</h3>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>0NF (unnormalized).</strong> One row per order, with a repeating group of products in a single cell:</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 13px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 7px 6px;">order_<wbr>id</sc-raw-th><sc-raw-th style="text-align: left; padding: 7px 6px;">order_<wbr>date</sc-raw-th><sc-raw-th style="text-align: left; padding: 7px 6px;">customer_<wbr>id</sc-raw-th><sc-raw-th style="text-align: left; padding: 7px 6px;">customer_<wbr>name</sc-raw-th><sc-raw-th style="text-align: left; padding: 7px 6px;">customer_<wbr>city</sc-raw-th><sc-raw-th style="text-align: left; padding: 7px 6px;">items</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">1001</sc-raw-td><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">2026-10-01</sc-raw-td><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">C1</sc-raw-td><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">Asha</sc-raw-td><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">Pune</sc-raw-td><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">P1 Laptop ×1 @ 50000; P2 Mouse ×2 @ 500</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">1002</sc-raw-td><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">2026-10-02</sc-raw-td><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">C2</sc-raw-td><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">Ben</sc-raw-td><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">Delhi</sc-raw-td><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">P2 Mouse ×1 @ 450</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 7px 6px;">1003</sc-raw-td><sc-raw-td style="padding: 7px 6px;">2026-10-05</sc-raw-td><sc-raw-td style="padding: 7px 6px;">C1</sc-raw-td><sc-raw-td style="padding: 7px 6px;">Asha</sc-raw-td><sc-raw-td style="padding: 7px 6px;">Pune</sc-raw-td><sc-raw-td style="padding: 7px 6px;">P3 Monitor ×1 @ 12000</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>1NF: atomic values, no repeating groups.</strong> One row per order line; the key becomes <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">(order_id, product_id)</code>:</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 13px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 7px 6px;">order_<wbr>id</sc-raw-th><sc-raw-th style="text-align: left; padding: 7px 6px;">product_<wbr>id</sc-raw-th><sc-raw-th style="text-align: left; padding: 7px 6px;">order_<wbr>date</sc-raw-th><sc-raw-th style="text-align: left; padding: 7px 6px;">customer_<wbr>id</sc-raw-th><sc-raw-th style="text-align: left; padding: 7px 6px;">customer_<wbr>name</sc-raw-th><sc-raw-th style="text-align: left; padding: 7px 6px;">customer_<wbr>city</sc-raw-th><sc-raw-th style="text-align: left; padding: 7px 6px;">product_<wbr>name</sc-raw-th><sc-raw-th style="text-align: left; padding: 7px 6px;">qty</sc-raw-th><sc-raw-th style="text-align: left; padding: 7px 6px;">unit_<wbr>price</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">1001</sc-raw-td><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">P1</sc-raw-td><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">2026-10-01</sc-raw-td><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">C1</sc-raw-td><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">Asha</sc-raw-td><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">Pune</sc-raw-td><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">Laptop</sc-raw-td><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">1</sc-raw-td><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">50000</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">1001</sc-raw-td><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">P2</sc-raw-td><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">2026-10-01</sc-raw-td><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">C1</sc-raw-td><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">Asha</sc-raw-td><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">Pune</sc-raw-td><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">Mouse</sc-raw-td><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">2</sc-raw-td><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">500</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">1002</sc-raw-td><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">P2</sc-raw-td><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">2026-10-02</sc-raw-td><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">C2</sc-raw-td><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">Ben</sc-raw-td><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">Delhi</sc-raw-td><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">Mouse</sc-raw-td><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">1</sc-raw-td><sc-raw-td style="padding: 7px 6px; border-bottom: 1px solid #e3d3bd;">450</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 7px 6px;">1003</sc-raw-td><sc-raw-td style="padding: 7px 6px;">P3</sc-raw-td><sc-raw-td style="padding: 7px 6px;">2026-10-05</sc-raw-td><sc-raw-td style="padding: 7px 6px;">C1</sc-raw-td><sc-raw-td style="padding: 7px 6px;">Asha</sc-raw-td><sc-raw-td style="padding: 7px 6px;">Pune</sc-raw-td><sc-raw-td style="padding: 7px 6px;">Monitor</sc-raw-td><sc-raw-td style="padding: 7px 6px;">1</sc-raw-td><sc-raw-td style="padding: 7px 6px;">12000</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 16px; line-height: 1.75;">Queryable now, but all three anomalies remain: Asha's city is stored three times.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>2NF: no partial dependencies</strong> on part of a composite key. <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">order_date</code> and the customer columns depend only on <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">order_id</code>; <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">product_name</code> depends only on <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">product_id</code>. Split them out:</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">orders      (order_id PK, order_date, customer_id, customer_name, customer_city)
+products    (product_id PK, product_name, list_price)
+order_lines (order_id, product_id, qty, unit_price,  PK (order_id, product_id))</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Notice <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">unit_price</code> stays on order_lines: the price actually charged depends on the order line (Ben paid 450 for a mouse listed at 500). Only the current <em>list</em> price belongs to products. Telling these apart is a favourite interview follow-up.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>3NF: no transitive dependencies</strong> (non-key column → non-key column). In orders, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">order_id → customer_id → customer_name, customer_city</code>, so customer data moves to its own table:</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">customers   (customer_id PK, customer_name, customer_city)
+orders      (order_id PK, order_date, customer_id FK → customers)
+products    (product_id PK, product_name, list_price)
+order_lines (order_id FK, product_id FK, qty, unit_price, PK (order_id, product_id))</pre>
+  <p style="font-size: 16px; line-height: 1.75;">Each fact now lives once: a city change is one UPDATE, products exist without orders, and deleting an order keeps the customer.</p>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>BCNF: every determinant is a candidate key.</strong> 3NF tables can still break this when there are overlapping candidate keys. Example: each customer has one advisor per product type, and each advisor handles exactly one product type:</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">customer_<wbr>id</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">product_<wbr>type</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">advisor_<wbr>id</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">C1</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">LOAN</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A7</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">C2</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">LOAN</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A7</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">C1</sc-raw-td><sc-raw-td style="padding: 9px 14px;">CARD</sc-raw-td><sc-raw-td style="padding: 9px 14px;">A9</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 16px; line-height: 1.75;">The key is <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">(customer_id, product_type)</code>, but <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">advisor_id → product_type</code> and advisor_id is not a key, so A7's product type is repeated and could become inconsistent. BCNF decomposition: <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">advisors(advisor_id PK, product_type)</code> and <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">customer_advisors(customer_id, advisor_id)</code>. The trade-off: the rule "one advisor per product type per customer" can no longer be enforced by a single table key (BCNF does not always preserve dependencies).</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Benefit of normalizing</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Cost</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Each fact stored once: no update, insert or delete anomalies</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">More tables and joins to answer questions</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Smaller rows, efficient writes, strong integrity via keys</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Analytical queries become complex and slower at scale</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Schema changes are local</sc-raw-td><sc-raw-td style="padding: 9px 14px;">BI users struggle with many-table models</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="denormalization" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">13. Denormalization</h2>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>Denormalization</strong> deliberately stores redundant or pre-joined data to make reads faster and simpler. It is not "bad design": it is the right choice for analytical workloads that read far more than they write, and where pipelines (not users) keep the copies consistent.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;"></sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Normalized (OLTP)</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Denormalized (OLAP)</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Optimised for</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Many small reads and writes, integrity</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Large scans and aggregations</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Typical form</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">3NF / BCNF</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Star schema, wide tables, aggregates</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Joins per query</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Many</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Few</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Redundancy</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Minimal</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Intentional</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Who keeps data consistent</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Keys and constraints</sc-raw-td><sc-raw-td style="padding: 9px 14px;">ETL/ELT pipelines (rebuilds, MERGE, SCD)</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Technique</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Example</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Flattened dimensions (star schema)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">dim_product carries subcategory, category and department names instead of separate tables</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Redundant columns on facts</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Store customer_segment or region on the fact so common filters need no join</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Derived / precomputed columns</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">line_amount = qty × unit_price, profit = revenue − cost</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Aggregate (summary) tables</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">daily_sales_by_store, refreshed after each load</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Materialized views</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Database-maintained precomputed joins or aggregates</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">One Big Table (OBT)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A single wide table for a dashboard or ML feature set</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Nested / repeated columns</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Order with an array of line items (BigQuery STRUCT/ARRAY, Spark structs, document stores)</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <h3 id="denormalization--example-building-a-denormalized-sales-table-from-the-3nf-mod" style="font-size: 19px; margin: 28px 0 10px;">Example: building a denormalized sales table from the 3NF model</h3>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">CREATE TABLE sales_wide AS
+SELECT ol.order_id,
+       o.order_date,
+       c.customer_id, c.customer_name, c.customer_city,      -- copied from customers
+       p.product_id,  p.product_name,                       -- copied from products
+       ol.qty, ol.unit_price,
+       ol.qty * ol.unit_price AS line_amount                 -- derived column
+FROM order_lines ol
+JOIN orders    o ON o.order_id    = ol.order_id
+JOIN customers c ON c.customer_id = o.customer_id
+JOIN products  p ON p.product_id  = ol.product_id;
+
+-- dashboards now query one table with no joins
+SELECT customer_city, SUM(line_amount) AS revenue
+FROM sales_wide
+GROUP BY customer_city;</pre>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li><strong>Costs</strong>: more storage (cheap, and columnar formats compress repeated values well), slower or more complex updates, and the risk of copies drifting apart if pipelines are wrong.</li><li><strong>Handle change explicitly</strong>: rebuild aggregates after loads, MERGE changed dimension attributes, and decide per attribute whether history matters (SCD Type 1 overwrite vs Type 2 history).</li><li><strong>Where it fits</strong>: normalized sources and silver entities; denormalized gold marts, serving tables and feature tables.</li></ul>
+
+  <h2 id="schema-exercises" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">14. Star &amp; Snowflake Design Exercises</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Interviewers usually give a business scenario and ask you to design the model, then write queries against it. Always answer in this order: <strong>business process → grain → dimensions → facts (measures)</strong>, then mention SCDs and special cases.</p>
+  <h3 id="schema-exercises--exercise-1-design-a-star-schema-for-a-retail-chain" style="font-size: 19px; margin: 28px 0 10px;">Exercise 1: Design a star schema for a retail chain</h3>
+  <div style="font-weight: 700; font-size: 16px; margin: 22px 0 8px;">Q. A retailer with 500 stores wants to analyse sales by product, store, date and promotion. Design the schema.</div>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li><strong>Grain</strong>: one row per product per sales receipt line.</li><li><strong>Dimensions</strong>: date, product (with subcategory/category flattened in), store (with city/region), promotion.</li><li><strong>Measures</strong>: quantity, sales_amount, discount_amount, cost_amount (all additive). Profit is derived as sales − cost.</li><li><strong>Degenerate dimension</strong>: receipt_number stays on the fact (useful for basket analysis) with no dimension table.</li></ul>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">          dim_date ─────┐                 ┌───── dim_product
+  (date_key, date,      │                 │      (product_key, sku, product_name,
+   month, quarter, year)│                 │       subcategory, category, brand)
+                        ▼                 ▼
+                    ┌──────── fact_sales ────────┐
+                    │ date_key, product_key,      │
+                    │ store_key, promo_key,       │
+                    │ receipt_number (degenerate),│
+                    │ qty, sales_amount,          │
+                    │ discount_amount, cost_amount│
+                    └─────────────────────────────┘
+                        ▲                 ▲
+          dim_store ────┘                 └───── dim_promotion
+  (store_key, store_name,                        (promo_key, promo_name,
+   city, region)                                  promo_type, start_date, end_date)</pre>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">CREATE TABLE dim_date (
+  date_key   INT PRIMARY KEY,          -- 20261026
+  full_date  DATE,
+  month      INT,
+  month_name VARCHAR(10),
+  quarter    INT,
+  year       INT
+);
+CREATE TABLE dim_product (
+  product_key  INT PRIMARY KEY,         -- surrogate key
+  sku          VARCHAR(20),             -- natural/business key
+  product_name VARCHAR(100),
+  subcategory  VARCHAR(50),
+  category     VARCHAR(50)
+);
+CREATE TABLE dim_store (
+  store_key  INT PRIMARY KEY,
+  store_name VARCHAR(100),
+  city       VARCHAR(50),
+  region     VARCHAR(50)
+);
+CREATE TABLE dim_promotion (
+  promo_key  INT PRIMARY KEY,
+  promo_name VARCHAR(100),
+  promo_type VARCHAR(30)                 -- includes a &quot;No promotion&quot; row (key 0)
+);
+CREATE TABLE fact_sales (
+  date_key        INT REFERENCES dim_date(date_key),
+  product_key     INT REFERENCES dim_product(product_key),
+  store_key       INT REFERENCES dim_store(store_key),
+  promo_key       INT REFERENCES dim_promotion(promo_key),
+  receipt_number  VARCHAR(30),
+  qty             INT,
+  sales_amount    DECIMAL(12,2),
+  discount_amount DECIMAL(12,2),
+  cost_amount     DECIMAL(12,2)
+);</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Use a "No promotion" row (key 0) instead of NULL foreign keys, so inner joins never drop sales and reports show an explicit label.</p>
+  <div style="font-weight: 700; font-size: 16px; margin: 22px 0 8px;">Q. Monthly revenue and profit by category and region for 2026.</div>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">SELECT d.year, d.month, p.category, s.region,
+       SUM(f.sales_amount)                 AS revenue,
+       SUM(f.sales_amount - f.cost_amount) AS profit
+FROM fact_sales f
+JOIN dim_date    d ON d.date_key    = f.date_key
+JOIN dim_product p ON p.product_key = f.product_key
+JOIN dim_store   s ON s.store_key   = f.store_key
+WHERE d.year = 2026
+GROUP BY d.year, d.month, p.category, s.region
+ORDER BY d.month, revenue DESC;</pre>
+  <div style="font-weight: 700; font-size: 16px; margin: 22px 0 8px;">Q. Top 2 products by revenue in each store.</div>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">SELECT store_name, product_name, revenue
+FROM (
+  SELECT s.store_name, p.product_name, SUM(f.sales_amount) AS revenue,
+         ROW_NUMBER() OVER (PARTITION BY s.store_key ORDER BY SUM(f.sales_amount) DESC) AS rn
+  FROM fact_sales f
+  JOIN dim_store   s ON s.store_key   = f.store_key
+  JOIN dim_product p ON p.product_key = f.product_key
+  GROUP BY s.store_key, s.store_name, p.product_name
+) ranked
+WHERE rn &lt;= 2
+ORDER BY store_name, revenue DESC;</pre>
+  <div style="font-weight: 700; font-size: 16px; margin: 22px 0 8px;">Q. How much revenue came from promotions vs no promotion, by quarter?</div>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">SELECT d.year, d.quarter,
+       SUM(CASE WHEN pr.promo_key &lt;&gt; 0 THEN f.sales_amount ELSE 0 END) AS promo_revenue,
+       SUM(CASE WHEN pr.promo_key =  0 THEN f.sales_amount ELSE 0 END) AS regular_revenue
+FROM fact_sales f
+JOIN dim_date      d  ON d.date_key   = f.date_key
+JOIN dim_promotion pr ON pr.promo_key = f.promo_key
+GROUP BY d.year, d.quarter
+ORDER BY d.year, d.quarter;</pre>
+  <h3 id="schema-exercises--exercise-2-snowflake-vs-star-for-the-same-question" style="font-size: 19px; margin: 28px 0 10px;">Exercise 2: Snowflake vs star for the same question</h3>
+  <div style="font-weight: 700; font-size: 16px; margin: 22px 0 8px;">Q. The product dimension is snowflaked: product → subcategory → category. Write revenue by category, then convert it to a star.</div>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">CREATE TABLE sf_category    (category_id INT PRIMARY KEY, category_name VARCHAR(50));
+CREATE TABLE sf_subcategory (subcategory_id INT PRIMARY KEY, subcategory_name VARCHAR(50),
+                             category_id INT REFERENCES sf_category(category_id));
+CREATE TABLE sf_product     (product_key INT PRIMARY KEY, product_name VARCHAR(100),
+                             subcategory_id INT REFERENCES sf_subcategory(subcategory_id));</pre>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">-- snowflake: three hops from the fact to reach the category
+SELECT c.category_name, SUM(f.sales_amount) AS revenue
+FROM fact_sales f
+JOIN sf_product     p  ON p.product_key     = f.product_key
+JOIN sf_subcategory sc ON sc.subcategory_id = p.subcategory_id
+JOIN sf_category    c  ON c.category_id     = sc.category_id
+GROUP BY c.category_name;</pre>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">-- flatten the hierarchy into one star dimension (rebuilt by the pipeline)
+CREATE TABLE dim_product_flat AS
+SELECT p.product_key, p.product_name,
+       sc.subcategory_name AS subcategory,
+       c.category_name     AS category
+FROM sf_product p
+JOIN sf_subcategory sc ON sc.subcategory_id = p.subcategory_id
+JOIN sf_category    c  ON c.category_id     = sc.category_id;
+
+-- star: one hop
+SELECT p.category, SUM(f.sales_amount) AS revenue
+FROM fact_sales f
+JOIN dim_product_flat p ON p.product_key = f.product_key
+GROUP BY p.category;</pre>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Prefer star when</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Snowflake can make sense when</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">BI users write or generate the SQL; simplicity matters</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A large hierarchy is shared by several dimensions (e.g. geography used by store, customer and supplier)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Columnar storage makes repeated attribute values cheap</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A sub-dimension changes often and must be maintained in one place</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Query speed and fewer joins matter most</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Tools or source models already depend on the normalized hierarchy</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <h3 id="schema-exercises--exercise-3-a-banking-transactions-mart" style="font-size: 19px; margin: 28px 0 10px;">Exercise 3: A banking transactions mart</h3>
+  <div style="font-weight: 700; font-size: 16px; margin: 22px 0 8px;">Q. Design a model to analyse card and UPI transactions by customer, account, merchant, channel and date. Accounts can be jointly owned, customer segments change over time, and each transaction has several yes/no flags.</div>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Design element</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Choice</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Why</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Grain</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">One row per transaction</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">The most atomic level; supports any aggregation</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">dim_customer</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">SCD Type 2 (segment, city)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Report each transaction against the customer's attributes at that time</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">dim_date (role-playing)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Used twice: transaction date and posting date</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">One physical date table, joined under two aliases</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">dim_txn_flags (junk dimension)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">All combinations of is_international, is_card_present, is_reversed</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Avoids many tiny flag columns or dimensions on the fact</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">txn_id</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Degenerate dimension on the fact</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Identifier with no other attributes</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">bridge_account_customer</sc-raw-td><sc-raw-td style="padding: 9px 14px;">account_key, customer_key, allocation_pct</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Resolves the many-to-many joint ownership between accounts and customers</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">CREATE TABLE dim_customer (
+  customer_key   INT PRIMARY KEY,       -- one row per version (SCD2)
+  customer_id    VARCHAR(20),
+  segment        VARCHAR(20),
+  effective_from DATE, effective_to DATE, is_current INT
+);
+CREATE TABLE dim_account (account_key INT PRIMARY KEY, account_no VARCHAR(20), product VARCHAR(20));
+CREATE TABLE bridge_account_customer (
+  account_key    INT REFERENCES dim_account(account_key),
+  customer_key   INT REFERENCES dim_customer(customer_key),
+  allocation_pct DECIMAL(5,2)              -- shares per account sum to 1.00
+);
+CREATE TABLE dim_txn_flags (
+  flags_key INT PRIMARY KEY, is_international INT, is_card_present INT, is_reversed INT
+);
+CREATE TABLE fact_card_txn (
+  txn_id         VARCHAR(30),               -- degenerate dimension
+  txn_date_key   INT,                       -- role-playing dim_date #1
+  post_date_key  INT,                       -- role-playing dim_date #2
+  account_key    INT REFERENCES dim_account(account_key),
+  flags_key      INT REFERENCES dim_txn_flags(flags_key),
+  channel        VARCHAR(10),
+  amount         DECIMAL(12,2)
+);</pre>
+  <div style="font-weight: 700; font-size: 16px; margin: 22px 0 8px;">Q. Total spend per customer, splitting joint accounts by ownership share, excluding reversed transactions.</div>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">SELECT c.customer_id,
+       SUM(f.amount * b.allocation_pct) AS allocated_spend
+FROM fact_card_txn f
+JOIN dim_txn_flags fl ON fl.flags_key = f.flags_key
+JOIN bridge_account_customer b ON b.account_key = f.account_key
+JOIN dim_customer c ON c.customer_key = b.customer_key
+WHERE fl.is_reversed = 0
+GROUP BY c.customer_id
+ORDER BY c.customer_id;</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Without the allocation, a ₹1,000 transaction on a joint account would count ₹1,000 for <em>each</em> owner and the grand total would be overstated. This "double counting through a bridge" is exactly what interviewers check.</p>
+  <div style="font-weight: 700; font-size: 16px; margin: 22px 0 8px;">Q. Transactions posted on a different day from when they happened (role-playing dates).</div>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">SELECT f.txn_id, td.full_date AS txn_date, pd.full_date AS posting_date
+FROM fact_card_txn f
+JOIN dim_date td ON td.date_key = f.txn_date_key     -- same table,
+JOIN dim_date pd ON pd.date_key = f.post_date_key    -- two roles
+WHERE f.txn_date_key &lt;&gt; f.post_date_key;</pre>
+  <h3 id="schema-exercises--exercise-4-which-kind-of-fact-table" style="font-size: 19px; margin: 28px 0 10px;">Exercise 4: Which kind of fact table?</h3>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Requirement</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Fact type</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Grain</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Daily closing balance of every account</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Periodic snapshot</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">One row per account per day (balances are semi-additive: never sum across days)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Track each loan application from submitted → approved → disbursed</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Accumulating snapshot</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">One row per application, milestone dates updated as it progresses</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Which products were on promotion but did not sell?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Factless fact (coverage)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">One row per product per store per day on promotion, compared with fact_sales</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Every card swipe</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Transaction fact</sc-raw-td><sc-raw-td style="padding: 9px 14px;">One row per transaction</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <div style="font-weight: 700; font-size: 16px; margin: 22px 0 8px;">Q. Using a factless promotion-coverage table, list promoted products with no sales.</div>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">CREATE TABLE fact_promo_coverage (date_key INT, product_key INT, store_key INT, promo_key INT);
+
+SELECT pc.date_key, pc.store_key, pc.product_key
+FROM fact_promo_coverage pc
+LEFT JOIN fact_sales f
+       ON f.date_key = pc.date_key AND f.product_key = pc.product_key
+      AND f.store_key = pc.store_key AND f.promo_key = pc.promo_key
+WHERE f.product_key IS NULL;</pre>
+  <h3 id="schema-exercises--exercise-5-year-over-year-growth-on-a-star-schema" style="font-size: 19px; margin: 28px 0 10px;">Exercise 5: Year-over-year growth on a star schema</h3>
+  <div style="font-weight: 700; font-size: 16px; margin: 22px 0 8px;">Q. Show yearly revenue per category and the growth % versus the previous year.</div>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">WITH yearly AS (
+  SELECT d.year, p.category, SUM(f.sales_amount) AS revenue
+  FROM fact_sales f
+  JOIN dim_date d    ON d.date_key    = f.date_key
+  JOIN dim_product p ON p.product_key = f.product_key
+  GROUP BY d.year, p.category
+)
+SELECT year, category, revenue,
+       LAG(revenue) OVER (PARTITION BY category ORDER BY year) AS prev_revenue,
+       ROUND(100.0 * (revenue - LAG(revenue) OVER (PARTITION BY category ORDER BY year))
+             / LAG(revenue) OVER (PARTITION BY category ORDER BY year), 1) AS growth_pct
+FROM yearly
+ORDER BY category, year;</pre>
+
+  <h2 id="modelling-faq" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">15. Modelling Interview Questions</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Question</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Short answer</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Normalization vs denormalization?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Normalization stores each fact once to avoid anomalies (OLTP); denormalization adds controlled redundancy for fast, simple reads (OLAP), kept consistent by pipelines</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Explain 1NF, 2NF and 3NF in one line each.</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">1NF: atomic values, no repeating groups. 2NF: no column depends on part of a composite key. 3NF: no non-key column depends on another non-key column</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">What is BCNF?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Every determinant is a candidate key; stricter than 3NF and occasionally gives up dependency preservation</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Is a star schema normalized?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Facts are normalized (keys and measures), dimensions are deliberately denormalized; a snowflake normalizes the dimensions</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">What is the grain, and why decide it first?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">What one fact row represents; it fixes which dimensions and measures are valid and prevents double counting</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Surrogate vs natural key?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Natural keys come from sources; surrogate keys are warehouse integers that survive source changes, enable SCD2 and join faster</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">What are degenerate, junk and role-playing dimensions?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Degenerate: an ID kept on the fact with no table (receipt number). Junk: one small table of low-cardinality flags. Role-playing: one dimension used in several roles (order date, ship date)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">How do you model many-to-many (joint accounts)?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">A bridge table between the fact's dimension and the related dimension, with an allocation factor to avoid double counting</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Additive vs semi-additive vs non-additive?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Additive sums across all dimensions (sales); semi-additive not across time (balances); non-additive never sums (ratios: store components and compute)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Kimball vs Inmon?</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Kimball: bottom-up dimensional marts with conformed dimensions. Inmon: top-down normalized enterprise warehouse feeding marts. Many modern platforms combine a normalized/silver layer with dimensional gold marts</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="cardinality" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">16. High-Cardinality Columns</h2>
+  <p style="font-size: 16px; line-height: 1.75;"><strong>Cardinality</strong> is the number of distinct values in a column. High: close to the row count (txn_id, account_id, email). Low: a few repeating values (channel, status, currency). Measure with <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">COUNT(DISTINCT col)</code> or <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">approx_count_distinct(col)</code>.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Use</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Low cardinality</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">High cardinality</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Partition key</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Good if medium (e.g. date); too few values → skew</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Never: millions of tiny files</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Clustering / Z-order key</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Little benefit</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Ideal</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">GROUP BY</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Few huge groups (skew risk)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Many groups (shuffle, memory)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">RDBMS index</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Bitmap</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">B-tree</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Compression</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Excellent (dictionary encoding)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Lower</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Kafka message key</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Hot partitions</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Even spread</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Streaming state</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Small</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Large; needs RocksDB and TTLs</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Rule: partition only by low-to-medium cardinality columns that queries filter on (usually a date, aiming for ≥ ~1 GB per partition); use clustering for high-cardinality filter columns. Rapidly changing high-cardinality attributes in SCD2 dimensions belong in banded mini-dimensions.</p>
+  <h2 id="scd2-spark" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">17. SCD Type 2 with Spark</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Partitioning is not required for SCD2. First prepare the source: one row per business key, plus a hash of the tracked columns.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">TRACKED = [&quot;name&quot;, &quot;city&quot;, &quot;segment&quot;]
+latest = Window.partitionBy(&quot;customer_id&quot;).orderBy(F.col(&quot;updated_at&quot;).desc())
+
+src = (raw.withColumn(&quot;_rn&quot;, F.row_number().over(latest))
+          .filter(&quot;_rn = 1&quot;).drop(&quot;_rn&quot;)
+          # NULL-safe: concat_ws skips NULLs, so a change to NULL would be missed
+          .withColumn(&quot;hash_diff&quot;, F.sha2(F.to_json(F.struct(*TRACKED)), 256))
+          .withColumn(&quot;effective_from&quot;, F.to_date(F.lit(load_date))))</pre>
+  <h3 id="scd2-spark--method-a-delta-one-merge-with-a-staged-union" style="font-size: 19px; margin: 28px 0 10px;">Method A: Delta, one MERGE with a staged union</h3>
+  <p style="font-size: 16px; line-height: 1.75;">Changed rows appear twice in the source: once with their key (to close the current row) and once with a NULL key (which never matches, so it is inserted as the new version).</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">MERGE INTO dim_customer AS t
+USING (
+  SELECT s.customer_id AS merge_key, s.* FROM stg_customer s
+  UNION ALL
+  SELECT NULL AS merge_key, s.*
+  FROM stg_customer s
+  JOIN dim_customer d
+    ON d.customer_id = s.customer_id AND d.is_current AND d.hash_diff &lt;&gt; s.hash_diff
+) AS s
+ON t.customer_id = s.merge_key AND t.is_current = true
+WHEN MATCHED AND t.hash_diff &lt;&gt; s.hash_diff THEN
+  UPDATE SET t.is_current = false, t.effective_to = date_sub(s.effective_from, 1)
+WHEN NOT MATCHED THEN
+  INSERT (customer_sk, customer_id, name, city, segment, hash_diff,
+          effective_from, effective_to, is_current)
+  VALUES (xxhash64(s.customer_id, s.effective_from), s.customer_id, s.name, s.city,
+          s.segment, s.hash_diff, s.effective_from, DATE&#x27;9999-12-31&#x27;, true);</pre>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Source row</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Result</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Unchanged</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Matches, hashes equal → no action</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Changed, copy with key</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Matches the current row → closed</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Changed, copy with NULL key</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">No match → inserted as new current version</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">New customer</sc-raw-td><sc-raw-td style="padding: 9px 14px;">No match → inserted</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">The MERGE is atomic and idempotent: rerunning the same batch changes nothing. Even without partitions, Delta rewrites only the files that contain matched rows.</p>
+  <h3 id="scd2-spark--method-b-parquet-hive-rebuild-and-swap" style="font-size: 19px; margin: 28px 0 10px;">Method B: Parquet / Hive, rebuild and swap</h3>
+  <p style="font-size: 16px; line-height: 1.75;">Build the new dimension as history ∪ unchanged current rows ∪ changed rows closed ∪ new versions and new keys (a full outer join of current vs source). Spark cannot overwrite a path it is reading, so write to a new location and swap with <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">ALTER TABLE … SET LOCATION</code>.</p>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li>Surrogate keys: an identity column on Databricks, a deterministic hash, or <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">max(sk) + row_number()</code>.</li><li>Decide how deletes are handled (keep current, or close with a deleted flag) and process extracts in order.</li><li>On Databricks, <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">AUTO CDC … STORED AS SCD TYPE 2</code> in declarative pipelines does this declaratively.</li></ul>
+</doc-page>

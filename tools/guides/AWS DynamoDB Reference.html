@@ -1,0 +1,89 @@
+<doc-page margin="0.9in">
+  <a href="cloud.html" style="display: inline-block; text-decoration: none; background: #e7dcf0; color: #5e4580; font-weight: 700; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; padding: 6px 16px; border-radius: 999px; margin-bottom: 24px;">← Cloud Platforms</a>
+
+  <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #a9471e; margin-bottom: 8px;"><nav aria-label="Breadcrumb"><a href="index.html" style="color: inherit; text-decoration: none;">Home</a><span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span><a href="cloud.html" style="color: inherit; text-decoration: none;">Cloud Platforms</a><span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span><span aria-current="page" style="color: #66594a;">Amazon DynamoDB</span></nav></div>
+  <h1 style="font-size: 46px; color: #2f2619; margin: 0 0 14px; line-height: 1.1;">Amazon DynamoDB for Data Engineers</h1>
+  <p style="font-size: 18px; line-height: 1.65; color: #66594a; margin: 0 0 40px; max-width: 640px;">Keys and capacity, access-pattern modelling, boto3 examples (conditional writes, queries, watermarks), streams and exports, transactions, TTL, backups and cost.</p>
+
+  <div id="mt-toc" style="background: #efe3d2; border-radius: 20px; padding: 24px 28px; margin-bottom: 48px;">
+    <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #a9471e; margin-bottom: 12px;">Contents</div>
+    <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 24px; font-size: 15px;">
+      <a href="#what" style="text-decoration: none;">1. DynamoDB Concepts</a>
+      <a href="#modeling" style="text-decoration: none;">2. Data Modelling: Access Patterns First</a>
+      <a href="#boto3" style="text-decoration: none;">3. Working with DynamoDB in Python</a>
+      <a href="#cdc" style="text-decoration: none;">4. Streams, Exports &amp; Analytics</a>
+      <a href="#ops" style="text-decoration: none;">5. Transactions, TTL, Backups &amp; Cost</a>
+      <a href="#faq" style="text-decoration: none;">6. Common Interview Questions</a>
+    </div>
+  </div>
+
+  <h2 id="what" style="font-size: 28px; color: #8a3716; margin: 0 0 16px;">1. DynamoDB Concepts</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Amazon DynamoDB is a serverless key-value and document database with single-digit millisecond latency at any scale. Data engineers use it as a <strong>source</strong> (application data, exported to the lake) and as <strong>pipeline infrastructure</strong>: watermarks, idempotency keys, job state, configuration and online feature serving.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Concept</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Detail</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Table / item / attribute</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Schemaless items (max 400 KB each) identified by a primary key</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Partition key (PK)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Hashed to choose the storage partition; must spread load evenly</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Sort key (SK)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Optional; orders items within a partition and enables range queries (begins_with, between)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Capacity modes</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><strong>On-demand</strong> (pay per request, no planning) or <strong>provisioned</strong> RCU/WCU with auto scaling (cheaper for steady load)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Consistency</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Eventually consistent reads by default; strongly consistent reads optional (on the base table)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Secondary indexes</sc-raw-td><sc-raw-td style="padding: 9px 14px;">GSI: different PK/SK, own capacity, eventually consistent. LSI: same PK, different SK, defined at table creation</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="modeling" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">2. Data Modelling: Access Patterns First</h2>
+  <p style="font-size: 16px; line-height: 1.75;">DynamoDB has no joins and no ad-hoc queries: design keys from the questions the application asks. A common approach is <strong>single-table design</strong>, storing related entities together so one query returns them:</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">PK</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">SK</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Attributes</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Serves</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">ACCOUNT#A1</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">PROFILE</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">name, tier, city</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Get account profile</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">ACCOUNT#A1</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">TXN#2026-10-26T10:15:00#T9</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">amount, channel</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Latest transactions for an account (SK range)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">ACCOUNT#A1</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">ALERT#2026-10-26#R7</code></sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">rule, status</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Open alerts for an account</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">PIPELINE#daily_txn</code></sc-raw-td><sc-raw-td style="padding: 9px 14px;"><code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">WATERMARK</code></sc-raw-td><sc-raw-td style="padding: 9px 14px;">last_ts, updated_at</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Incremental pipeline state</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li><strong>Hot partitions</strong>: one very busy key value is throttled even if the table has spare capacity. Spread writes (e.g. add a suffix shard to the key) for hot keys.</li><li><strong>Sparse GSIs</strong>: only items with the GSI key attribute appear in the index, e.g. index only items with <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">status = OPEN</code>.</li><li>Use DynamoDB for known access patterns; send analytics to S3/Athena/Redshift via exports or streams.</li></ul>
+
+  <h2 id="boto3" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">3. Working with DynamoDB in Python</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">import boto3
+from boto3.dynamodb.conditions import Key
+from botocore.exceptions import ClientError
+
+table = boto3.resource(&quot;dynamodb&quot;).Table(&quot;fraud-app&quot;)
+
+# idempotent insert: only if this key does not exist yet
+try:
+    table.put_item(
+        Item={&quot;PK&quot;: &quot;ACCOUNT#A1&quot;, &quot;SK&quot;: &quot;TXN#2026-10-26T10:15:00#T9&quot;, &quot;amount&quot;: 2500, &quot;channel&quot;: &quot;UPI&quot;},
+        ConditionExpression=&quot;attribute_not_exists(PK)&quot;,
+    )
+except ClientError as e:
+    if e.response[&quot;Error&quot;][&quot;Code&quot;] != &quot;ConditionalCheckFailedException&quot;:
+        raise  # anything else is a real error; duplicate is fine
+
+# query: last 20 transactions for an account, newest first
+resp = table.query(
+    KeyConditionExpression=Key(&quot;PK&quot;).eq(&quot;ACCOUNT#A1&quot;) &amp; Key(&quot;SK&quot;).begins_with(&quot;TXN#&quot;),
+    ScanIndexForward=False, Limit=20)
+items = resp[&quot;Items&quot;]
+
+# atomic counter / update
+table.update_item(
+    Key={&quot;PK&quot;: &quot;ACCOUNT#A1&quot;, &quot;SK&quot;: &quot;PROFILE&quot;},
+    UpdateExpression=&quot;SET txn_count = if_not_exists(txn_count, :zero) + :one, last_seen = :ts&quot;,
+    ExpressionAttributeValues={&quot;:zero&quot;: 0, &quot;:one&quot;: 1, &quot;:ts&quot;: &quot;2026-10-26T10:15:00Z&quot;})
+
+# bulk writes (handles batching and retries of unprocessed items)
+with table.batch_writer() as batch:
+    for row in rows:
+        batch.put_item(Item=row)</pre>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;"># pipeline watermark table: read, process, then advance only if nobody else did
+state = boto3.resource(&quot;dynamodb&quot;).Table(&quot;pipeline-state&quot;)
+current = state.get_item(Key={&quot;pipeline&quot;: &quot;daily_txn&quot;}, ConsistentRead=True).get(&quot;Item&quot;, {})
+old_wm = current.get(&quot;watermark&quot;, &quot;1970-01-01T00:00:00Z&quot;)
+new_wm = run_incremental_load(since=old_wm)
+state.update_item(
+    Key={&quot;pipeline&quot;: &quot;daily_txn&quot;},
+    UpdateExpression=&quot;SET watermark = :new&quot;,
+    ConditionExpression=&quot;attribute_not_exists(watermark) OR watermark = :old&quot;,  # optimistic lock
+    ExpressionAttributeValues={&quot;:new&quot;: new_wm, &quot;:old&quot;: old_wm})</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Avoid <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">Scan</code> in application paths: it reads the whole table. Paginate with <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">LastEvaluatedKey</code> when you must scan (e.g. small admin tasks).</p>
+
+  <h2 id="cdc" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">4. Streams, Exports &amp; Analytics</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Feature</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Use</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">DynamoDB Streams</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Ordered per-item change log (24 h retention) consumed by Lambda: triggers, aggregations, replication</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Kinesis Data Streams for DynamoDB</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Changes into a Kinesis stream for longer retention and more consumers (Firehose → S3)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Export to S3</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Full or incremental exports from point-in-time recovery data, in DynamoDB JSON or Ion, without consuming table capacity</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Zero-ETL integrations</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Replicate into Redshift or OpenSearch for analytics and search</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Import from S3</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Create a new table from CSV/JSON/Ion files in S3</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">aws dynamodb export-table-to-point-in-time \
+  --table-arn arn:aws:dynamodb:ap-south-1:111122223333:table/fraud-app \
+  --s3-bucket acme-lake-prod --s3-prefix raw/dynamodb/fraud-app/ \
+  --export-format DYNAMODB_JSON \
+  --export-type INCREMENTAL_EXPORT \
+  --incremental-export-specification &quot;ExportFromTime=2026-10-25T00:00:00Z,ExportToTime=2026-10-26T00:00:00Z,ExportViewType=NEW_AND_OLD_IMAGES&quot;</pre>
+
+  <h2 id="ops" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">5. Transactions, TTL, Backups &amp; Cost</h2>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li><strong>Transactions</strong> (<code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">TransactWriteItems</code>): all-or-nothing writes across up to 100 items, e.g. debit one account and credit another.</li><li><strong>TTL</strong>: set an epoch-seconds attribute and DynamoDB deletes expired items for free (useful for idempotency keys and sessions).</li><li><strong>Point-in-time recovery</strong>: restore to any second in the last 35 days; on-demand backups for long-term copies.</li><li><strong>Global tables</strong>: multi-region, multi-active replication.</li><li><strong>DAX</strong>: in-memory cache for microsecond reads on read-heavy tables.</li><li>Cost: on-demand is simplest; switch steady tables to provisioned with auto scaling. Keep items small, project only needed attributes into GSIs, and use TTL to drop stale data.</li></ul>
+
+  <h2 id="faq" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">6. Common Interview Questions</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Question</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Short answer</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">How do you choose a partition key?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">High cardinality, evenly distributed access, and present in your main access patterns, avoiding hot keys</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">GSI vs LSI?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">GSI: any partition and sort key, own capacity, created any time, eventually consistent. LSI: same partition key, different sort key, created with the table, strongly consistent reads possible</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">On-demand vs provisioned?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">On-demand: pay per request, no planning, good for spiky or new workloads. Provisioned + auto scaling: cheaper for steady traffic</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">How do you get DynamoDB data into the lake?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Incremental exports to S3, DynamoDB Streams or Kinesis → Firehose → S3, or zero-ETL to Redshift</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">How do you make writes idempotent?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Conditional writes such as attribute_not_exists on the key, or a version attribute for optimistic locking</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Why is Scan discouraged?</sc-raw-td><sc-raw-td style="padding: 9px 14px;">It reads every item (expensive, slow, consumes capacity); design keys and indexes so Query serves access patterns</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+</doc-page>

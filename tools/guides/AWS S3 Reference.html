@@ -1,0 +1,177 @@
+<doc-page margin="0.9in">
+  <a href="cloud.html" style="display: inline-block; text-decoration: none; background: #e7dcf0; color: #5e4580; font-weight: 700; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; padding: 6px 16px; border-radius: 999px; margin-bottom: 24px;">← Cloud Platforms</a>
+
+  <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #a9471e; margin-bottom: 8px;"><nav aria-label="Breadcrumb"><a href="index.html" style="color: inherit; text-decoration: none;">Home</a><span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span><a href="cloud.html" style="color: inherit; text-decoration: none;">Cloud Platforms</a><span aria-hidden="true" style="opacity: .5; margin: 0 8px;">/</span><span aria-current="page" style="color: #66594a;">Amazon S3</span></nav></div>
+  <h1 style="font-size: 46px; color: #2f2619; margin: 0 0 14px; line-height: 1.1;">Amazon S3 for Data Engineers</h1>
+  <p style="font-size: 18px; line-height: 1.65; color: #66594a; margin: 0 0 40px; max-width: 640px;">Buckets and keys, data-lake layout, CLI and boto3, storage classes and lifecycle, security and encryption, versioning and Object Lock, event notifications, performance and cost.</p>
+
+  <div id="mt-toc" style="background: #efe3d2; border-radius: 20px; padding: 24px 28px; margin-bottom: 48px;">
+    <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #a9471e; margin-bottom: 12px;">Contents</div>
+    <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 24px; font-size: 15px;">
+      <a href="#what" style="text-decoration: none;">1. What Amazon S3 Is</a>
+      <a href="#layout" style="text-decoration: none;">2. Data Lake Layout</a>
+      <a href="#cli" style="text-decoration: none;">3. AWS CLI Essentials</a>
+      <a href="#boto3" style="text-decoration: none;">4. S3 with Python (boto3)</a>
+      <a href="#classes" style="text-decoration: none;">5. Storage Classes &amp; Lifecycle</a>
+      <a href="#security" style="text-decoration: none;">6. Security: Access, Encryption &amp; Governance</a>
+      <a href="#protection" style="text-decoration: none;">7. Versioning, Object Lock &amp; Replication</a>
+      <a href="#events" style="text-decoration: none;">8. Event Notifications</a>
+      <a href="#performance" style="text-decoration: none;">9. Performance &amp; Cost</a>
+      <a href="#faq" style="text-decoration: none;">10. Common Interview Questions</a>
+    </div>
+  </div>
+
+  <h2 id="what" style="font-size: 28px; color: #8a3716; margin: 0 0 16px;">1. What Amazon S3 Is</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Amazon S3 (Simple Storage Service) is object storage: you store <strong>objects</strong> (files plus metadata) in <strong>buckets</strong>, addressed by a <strong>key</strong> such as <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">raw/transactions/dt=2026-10-26/part-0001.parquet</code>. It is the foundation of almost every AWS data lake: cheap, highly durable (designed for 11 nines), and read directly by Athena, Glue, EMR, Redshift Spectrum, SageMaker and Databricks.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Concept</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Detail</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Bucket</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Globally unique name, created in one region; holds unlimited objects</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Key and prefix</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">There are no real folders: "raw/transactions/" is just a key prefix. Prefixes matter for performance, lifecycle rules and permissions</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Consistency</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Strong read-after-write consistency for PUT, DELETE and LIST since December 2020</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Object size</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Single PUT up to 5 GB; larger objects (into the terabytes) need multipart upload</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Versioning</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Optional: keeps every version of an object, protecting against overwrites and deletes</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Durability vs availability</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Durability = not losing data (11 nines); availability = being able to read it now (99.9–99.99% depending on class)</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="layout" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">2. Data Lake Layout</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">s3://acme-lake-prod/
+├── raw/  # landing zone: files exactly as received (immutable)
+│   └── transactions/source=upi/ingest_date=2026-10-26/upi_20261026_0001.json.gz
+├── bronze/  # same data in an open table format (Delta / Iceberg), append-only
+├── silver/                   # cleaned, deduplicated, conformed
+│   └── transactions/dt=2026-10-26/part-00000.snappy.parquet
+├── gold/                     # business aggregates, star schemas
+└── _quarantine/              # records that failed validation
+
+s3://acme-lake-prod-logs/  # access logs and query results in a separate bucket</pre>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li><strong>Separate buckets</strong> (or at least prefixes) per zone and environment, so permissions, encryption keys, lifecycle and replication can differ.</li><li><strong>Hive-style partitions</strong> (<code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">dt=2026-10-26/</code>) on low-cardinality columns used in filters; Athena, Glue and Spark prune them automatically.</li><li><strong>File sizes of roughly 128 MB to 1 GB</strong>, columnar (Parquet/ORC) and compressed (Snappy/ZSTD). Millions of tiny files are the most common S3 performance problem.</li><li><strong>Never overwrite raw data</strong>; keep it as the replay point for every downstream layer.</li></ul>
+
+  <h2 id="cli" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">3. AWS CLI Essentials</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">aws s3 mb s3://acme-lake-dev --region ap-south-1
+aws s3 ls s3://acme-lake-dev/raw/transactions/ --recursive --human-readable --summarize
+aws s3 cp ./txn.json.gz s3://acme-lake-dev/raw/transactions/ingest_date=2026-10-26/
+aws s3 cp s3://acme-lake-dev/silver/ ./local/ --recursive --exclude &quot;*&quot; --include &quot;*.parquet&quot;
+aws s3 sync ./exports/ s3://acme-lake-dev/raw/exports/ --delete  # mirror a folder
+aws s3 mv s3://acme-lake-dev/raw/a.csv s3://acme-lake-dev/archive/a.csv
+aws s3 rm s3://acme-lake-dev/tmp/ --recursive
+
+aws s3api head-object --bucket acme-lake-dev --key raw/transactions/x.json.gz  # size, ETag, metadata
+aws s3api list-object-versions --bucket acme-lake-dev --prefix silver/customers/
+aws s3 presign s3://acme-lake-dev/reports/daily.csv --expires-in 3600  # temporary share link</pre>
+
+  <h2 id="boto3" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">4. S3 with Python (boto3)</h2>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">import boto3
+from boto3.s3.transfer import TransferConfig
+
+s3 = boto3.client(&quot;s3&quot;)  # credentials from the IAM role / environment, never hard-coded
+
+# upload with multipart for large files (parallel parts, automatic retries)
+cfg = TransferConfig(multipart_threshold=64 * 1024 * 1024, max_concurrency=8)
+s3.upload_file(&quot;big_extract.parquet&quot;, &quot;acme-lake-dev&quot;, &quot;raw/extracts/big_extract.parquet&quot;,
+               Config=cfg, ExtraArgs={&quot;ServerSideEncryption&quot;: &quot;aws:kms&quot;})
+
+# list every object under a prefix (a single call returns at most 1,000 keys)
+paginator = s3.get_paginator(&quot;list_objects_v2&quot;)
+keys = [obj[&quot;Key&quot;]
+        for page in paginator.paginate(Bucket=&quot;acme-lake-dev&quot;, Prefix=&quot;raw/transactions/&quot;)
+        for obj in page.get(&quot;Contents&quot;, [])]
+
+# stream a large object line by line without loading it all into memory
+body = s3.get_object(Bucket=&quot;acme-lake-dev&quot;, Key=&quot;raw/events/2026-10-26.jsonl&quot;)[&quot;Body&quot;]
+for line in body.iter_lines():
+    process(line)
+
+# write small results / markers
+s3.put_object(Bucket=&quot;acme-lake-dev&quot;, Key=&quot;raw/transactions/dt=2026-10-26/_SUCCESS&quot;, Body=b&quot;&quot;)
+
+url = s3.generate_presigned_url(&quot;get_object&quot;, Params={&quot;Bucket&quot;: &quot;acme-lake-dev&quot;, &quot;Key&quot;: &quot;reports/daily.csv&quot;},
+                                ExpiresIn=3600)</pre>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;"># pandas / Parquet straight from S3 with the AWS SDK for pandas (awswrangler)
+import awswrangler as wr
+
+df = wr.s3.read_parquet(&quot;s3://acme-lake-dev/silver/transactions/&quot;, dataset=True,
+                        partition_filter=lambda p: p[&quot;dt&quot;] == &quot;2026-10-26&quot;)
+wr.s3.to_parquet(df, path=&quot;s3://acme-lake-dev/gold/daily_summary/&quot;, dataset=True,
+                 partition_cols=[&quot;dt&quot;], mode=&quot;overwrite_partitions&quot;)</pre>
+
+  <h2 id="classes" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">5. Storage Classes &amp; Lifecycle</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Class</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Use</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Notes</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">S3 Standard</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Hot data, frequently read</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Default; no retrieval fee</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">S3 Intelligent-Tiering</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Unknown or changing access patterns</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Moves objects between tiers automatically; small monitoring fee per object</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">S3 Standard-IA</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Infrequently read, needs fast access</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">30-day minimum, per-GB retrieval fee</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">S3 One Zone-IA</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Re-creatable infrequent data</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">One AZ only, cheaper</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Glacier Instant Retrieval</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Archive read a few times a year, milliseconds</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">90-day minimum</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Glacier Flexible Retrieval</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Archive, minutes to hours to restore</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">90-day minimum</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Glacier Deep Archive</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Long-term retention (regulatory), hours to restore</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Cheapest; 180-day minimum</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">S3 Express One Zone</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Single-digit millisecond access for very hot data</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Directory buckets in one AZ; for latency-sensitive analytics/ML</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">{
+  &quot;Rules&quot;: [
+    {
+      &quot;ID&quot;: &quot;raw-tiering&quot;,
+      &quot;Filter&quot;: { &quot;Prefix&quot;: &quot;raw/&quot; },
+      &quot;Status&quot;: &quot;Enabled&quot;,
+      &quot;Transitions&quot;: [
+        { &quot;Days&quot;: 30,  &quot;StorageClass&quot;: &quot;STANDARD_IA&quot; },
+        { &quot;Days&quot;: 180, &quot;StorageClass&quot;: &quot;GLACIER&quot; }
+      ],
+      &quot;Expiration&quot;: { &quot;Days&quot;: 2555 },
+      &quot;NoncurrentVersionExpiration&quot;: { &quot;NoncurrentDays&quot;: 30 },
+      &quot;AbortIncompleteMultipartUpload&quot;: { &quot;DaysAfterInitiation&quot;: 7 }
+    }
+  ]
+}</pre>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">aws s3api put-bucket-lifecycle-configuration --bucket acme-lake-prod --lifecycle-configuration file://lifecycle.json</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">Always add <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">AbortIncompleteMultipartUpload</code>: failed multipart uploads leave invisible parts that you keep paying for.</p>
+
+  <h2 id="security" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">6. Security: Access, Encryption &amp; Governance</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Control</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Recommendation</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Block Public Access</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">On at the account level and for every bucket</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Object Ownership</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Bucket owner enforced (ACLs disabled); use policies only</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">IAM policies</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Least privilege: specific actions on specific bucket ARNs and prefixes</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Bucket policies</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Deny non-TLS requests, deny uploads without the required encryption, restrict to VPC endpoints</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Encryption</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">SSE-S3 is the default; use SSE-KMS with customer-managed keys for regulated data, plus S3 Bucket Keys to cut KMS costs</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">VPC gateway endpoint</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Keep S3 traffic from private subnets off the internet (and free of NAT charges)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Access Points</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Separate named entry points with their own policies for different consumers of a shared bucket</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Lake Formation</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Table- and column-level permissions for analytics engines instead of raw bucket access</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">{
+  &quot;Version&quot;: &quot;2012-10-17&quot;,
+  &quot;Statement&quot;: [
+    {
+      &quot;Sid&quot;: &quot;DenyInsecureTransport&quot;,
+      &quot;Effect&quot;: &quot;Deny&quot;,
+      &quot;Principal&quot;: &quot;*&quot;,
+      &quot;Action&quot;: &quot;s3:*&quot;,
+      &quot;Resource&quot;: [&quot;arn:aws:s3:::acme-lake-prod&quot;, &quot;arn:aws:s3:::acme-lake-prod/*&quot;],
+      &quot;Condition&quot;: { &quot;Bool&quot;: { &quot;aws:SecureTransport&quot;: &quot;false&quot; } }
+    },
+    {
+      &quot;Sid&quot;: &quot;DenyWrongKmsKey&quot;,
+      &quot;Effect&quot;: &quot;Deny&quot;,
+      &quot;Principal&quot;: &quot;*&quot;,
+      &quot;Action&quot;: &quot;s3:PutObject&quot;,
+      &quot;Resource&quot;: &quot;arn:aws:s3:::acme-lake-prod/*&quot;,
+      &quot;Condition&quot;: {
+        &quot;StringNotEqualsIfExists&quot;: {
+          &quot;s3:x-amz-server-side-encryption-aws-kms-key-id&quot;: &quot;arn:aws:kms:ap-south-1:111122223333:key/1111-2222&quot;
+        }
+      }
+    }
+  ]
+}</pre>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">{
+  &quot;Version&quot;: &quot;2012-10-17&quot;,
+  &quot;Statement&quot;: [
+    { &quot;Sid&quot;: &quot;ListSilverOnly&quot;, &quot;Effect&quot;: &quot;Allow&quot;, &quot;Action&quot;: &quot;s3:ListBucket&quot;,
+      &quot;Resource&quot;: &quot;arn:aws:s3:::acme-lake-prod&quot;,
+      &quot;Condition&quot;: { &quot;StringLike&quot;: { &quot;s3:prefix&quot;: [&quot;silver/*&quot;] } } },
+    { &quot;Sid&quot;: &quot;ReadWriteSilver&quot;, &quot;Effect&quot;: &quot;Allow&quot;,
+      &quot;Action&quot;: [&quot;s3:GetObject&quot;, &quot;s3:PutObject&quot;, &quot;s3:DeleteObject&quot;],
+      &quot;Resource&quot;: &quot;arn:aws:s3:::acme-lake-prod/silver/*&quot; }
+  ]
+}</pre>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;">The second policy is an IAM (identity) policy for a Glue job role: it can list and change only the silver prefix. Note that <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">ListBucket</code> applies to the bucket ARN, while object actions apply to <code style="background: #efe3d2; padding: 2px 7px; border-radius: 6px;">bucket/*</code> ARNs: a common source of AccessDenied errors.</p>
+
+  <h2 id="protection" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">7. Versioning, Object Lock &amp; Replication</h2>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li><strong>Versioning</strong>: a delete adds a delete marker and overwrites keep old versions, so you can recover. Pair it with a lifecycle rule that expires noncurrent versions.</li><li><strong>Object Lock</strong> (WORM): retention periods in <em>governance</em> mode (privileged users can override) or <em>compliance</em> mode (nobody, including root, can delete until expiry). Used for audit, AML and regulatory records. Legal holds block deletion indefinitely.</li><li><strong>Replication</strong>: Cross-Region (CRR) for disaster recovery or data residency copies, Same-Region (SRR) for log aggregation or separate accounts. Needs versioning on both buckets; Replication Time Control adds an SLA.</li><li><strong>Backups</strong>: AWS Backup can protect S3 with point-in-time restore.</li></ul>
+
+  <h2 id="events" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">8. Event Notifications</h2>
+  <p style="font-size: 16px; line-height: 1.75;">S3 can announce new or deleted objects to <strong>Lambda</strong>, <strong>SQS</strong>, <strong>SNS</strong>, or <strong>EventBridge</strong> (which allows richer filtering and many targets). This is how file-arrival pipelines start.</p>
+  <pre style="background: #2b2117; color: #fcf8f1; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;"># send all events to EventBridge, then route with rules
+aws s3api put-bucket-notification-configuration --bucket acme-lake-prod \
+  --notification-configuration &#x27;{&quot;EventBridgeConfiguration&quot;: {}}&#x27;
+
+# EventBridge rule pattern: new .csv files under raw/partner/
+{
+  &quot;source&quot;: [&quot;aws.s3&quot;],
+  &quot;detail-type&quot;: [&quot;Object Created&quot;],
+  &quot;detail&quot;: {
+    &quot;bucket&quot;: { &quot;name&quot;: [&quot;acme-lake-prod&quot;] },
+    &quot;object&quot;: { &quot;key&quot;: [{ &quot;wildcard&quot;: &quot;raw/partner/*.csv&quot; }] }
+  }
+}</pre>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li>Notifications are <strong>at-least-once</strong>: occasionally duplicated and not guaranteed in order. Make processing idempotent (track processed keys or ETags).</li><li>For bursts of thousands of files, put SQS between S3 and the consumer to buffer and control concurrency.</li><li>Avoid recursive loops: a function triggered by a prefix must not write back into the same prefix.</li></ul>
+
+  <h2 id="performance" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">9. Performance &amp; Cost</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Topic</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Guidance</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Request rates</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">At least 3,500 PUT/COPY/POST/DELETE and 5,500 GET/HEAD per second per prefix; spread hot workloads across prefixes</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Large objects</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Multipart upload (parallel parts) and byte-range GETs (parallel reads)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Small files</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Compact into larger files; each file is a separate request and a separate task for Spark/Athena</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Long distance</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">S3 Transfer Acceleration or Direct Connect for uploads from far away or on-premises</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">File system access</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Mountpoint for Amazon S3 mounts a bucket for read-heavy workloads that expect files</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Cost drivers</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Storage GB-month, requests (many small files are expensive), data transfer out and between regions, retrievals from IA/Glacier, KMS requests</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Visibility</sc-raw-td><sc-raw-td style="padding: 9px 14px;">S3 Storage Lens and S3 Inventory reports show growth, small files, incomplete uploads and access patterns</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 15px; color: #66594a; line-height: 1.65; margin-top: 10px;"><strong>S3 Tables</strong> offer table buckets with fully managed Apache Iceberg tables (automatic compaction and snapshot management); see the Apache Iceberg guide.</p>
+
+  <h2 id="faq" style="font-size: 28px; color: #8a3716; margin: 40px 0 16px;">10. Common Interview Questions</h2>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #efe3d2;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Question</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Short answer</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Is S3 a file system?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">No. It is a flat key-value object store; "folders" are key prefixes. Renames are copy + delete, which is why table formats avoid relying on renames</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">What consistency does S3 offer?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Strong read-after-write consistency for all PUTs, DELETEs and LISTs</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">How do you design an S3 data lake?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Zones (raw, bronze, silver, gold) in separate buckets or prefixes; columnar compressed files of 128 MB–1 GB; Hive-style partitions on filter columns; encryption, lifecycle, Glue Catalog and Lake Formation</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">How do you reduce S3 costs?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Lifecycle to IA/Glacier, Intelligent-Tiering, expire noncurrent versions, abort incomplete uploads, compact small files, VPC endpoints to avoid NAT charges</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">How do you secure a bucket for PII?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">Block Public Access, SSE-KMS with a customer key and Bucket Keys, deny non-TLS and unencrypted writes, least-privilege roles, VPC endpoint restrictions, Macie scanning, CloudTrail data events</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">How do you trigger processing when a file lands?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #e3d3bd;">S3 event notification (or EventBridge) to Lambda/SQS/Step Functions, with idempotent processing because events can repeat</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Governance vs compliance mode in Object Lock?</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Governance can be overridden by users with special permission; compliance cannot be shortened or removed by anyone until retention ends</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+</doc-page>
