@@ -34,13 +34,12 @@ HEADER_TOGGLE = (f'<button type="button" class="hd-theme" data-theme-toggle titl
 INDEX = 'assets/learn-index.json'      # sections, questions, practice and courses of the whole site (written by build_site.py)
 
 def toolbar(index=INDEX, label='Search this site', placeholder='Search topics, questions and code ( / )', near='', topics=True):
-    """Topics button, search box and theme switch. near: addresses starting with this rank first."""
+    """Topics button and search box (the theme switch is in the header). near: addresses starting with this rank first."""
     t = '<button type="button" class="py-tool py-sidebtn" aria-controls="py-side" aria-expanded="true" hidden>☰ Topics</button>\n      ' if topics else ''
     return f'''<div class="py-tools">
       {t}<div class="py-search"><label class="py-vh" for="py-find">{label}</label>
         <input id="py-find" type="search" placeholder="{placeholder}" data-index="{index}"{f' data-near="{html.escape(near)}"' if near else ''} autocomplete="off" role="combobox" aria-expanded="false" aria-controls="py-found" aria-autocomplete="list" disabled>
         <ul id="py-found" role="listbox" aria-label="Search results" hidden></ul></div>
-      <button type="button" class="py-tool py-theme" data-theme-toggle><span class="th-d">Dark mode</span><span class="th-l">Light mode</span></button>
     </div>'''
 
 def tabs(items, label, current=0):
