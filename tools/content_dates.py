@@ -26,7 +26,7 @@ def words(s):
     m = re.search(r'<article (?:class="gd|id="mt-static").*?</article>', s, re.S) or re.search(r'<main\b.*?</main>', s, re.S)
     body = m.group(0) if m else s
     body = re.sub(r'<(script|style|template|nav|aside)\b[^>]*>.*?</\1>', ' ', body, flags=re.S)
-    body = re.sub(r'<div class="py-tools">.*?</button>\s*</div>|<details class="py-otp">.*?</details>|<div id="mt-meta"[^>]*>.*?</div>', ' ', body, flags=re.S)
+    body = re.sub(r'<div class="py-tools">.*?</ul></div>(?:\s*<button.*?</button>)?\s*</div>|<details class="py-otp">.*?</details>|<div id="mt-meta"[^>]*>.*?</div>', ' ', body, flags=re.S)
     return re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', ' ', body))).strip()
 
 
