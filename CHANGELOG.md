@@ -3,6 +3,11 @@
 Work for the "completely free learning platform" brief happens on the branch `feature/free-learning-platform`.
 Nothing on this branch is live until the owner approves a deploy.
 
+## Unreleased (feature/course-page-left-menu): left menu on the course page
+
+- The Data Architecture course page has the contents menu of the study guides on the left: modules, filter and current position.
+- Its "Start with an available chapter" and "Learning paths" blocks are removed. The learning paths page stays.
+
 ## Unreleased (feature/python-advanced-link): link from the Python Reference to the advanced guide
 
 - `Python Reference.html` ends with a button to Python for Data Engineers, the guide on the Advanced Data Engineering page.
