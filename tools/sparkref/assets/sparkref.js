@@ -27,7 +27,8 @@
   var page = window.MT_PAGE || {};
 
   // ---------------------------------------------------------------- recently viewed and "continue learning"
-  var SEEN = 'mt_sparkref_seen';
+  var KEY0 = (window.MT_PYREF && window.MT_PYREF.key) || 'mt_sparkref_v1', STEM = KEY0.replace(/_v1$/, '');   // each guide has its own keys
+  var SEEN = STEM + '_seen';
   if (page.url) {
     var seen = get(SEEN, []).filter(function (x) { return x && x.u !== page.url; });
     seen.unshift({ u: page.url, t: String(page.title || '').replace(/ · .*$/, ''), at: Date.now() });
@@ -66,7 +67,7 @@
   });
 
   // ---------------------------------------------------------------- practice: editor, self-check, download, reset
-  var CODE = 'mt_sparkref_code', saved = get(CODE, {});
+  var CODE = STEM + '_code', saved = get(CODE, {});
   $$('.sp-edit').forEach(function (box) {
     var q = box.closest('.sp-q'), id = q.id, ta = $('textarea', box), first = ta.defaultValue, timer;
     if (saved[id]) ta.value = saved[id];
@@ -80,7 +81,8 @@
     var acts = $('.sp-pacts', box), self = $('.sp-self', box);
     acts.hidden = false;
     $('.sp-copy', box).addEventListener('click', function (ev) { var b = ev.target; copyText(ta.value).then(function () { flash(b, 'Copied', 'Copy'); }); });
-    $('.sp-dl', box).addEventListener('click', function () { download(id.replace(/-/g, '_') + '.py', ta.value); });
+    var dlb = $('.sp-dl', box);    // .dx-nb: the Databricks guides download a notebook instead (dbx.js)
+    if (dlb && !dlb.classList.contains('dx-nb')) dlb.addEventListener('click', function () { download(id.replace(/-/g, '_') + '.py', ta.value); });
     $('.sp-reset', box).addEventListener('click', function () {
       if (ta.value !== first && !window.confirm('Replace your code with the starter code?')) return;
       ta.value = first; keep(); self.hidden = true;
@@ -104,7 +106,7 @@
   var iform = $('.sp-ifilters');
   if (iform) {
     var cards = $$('.py-iq'), ictl = $$('[data-i]', iform), inone = $('.py-none'), P = window.MT_P;
-    var KEYS = 'mt_sparkref_v1';
+    var KEYS = KEY0;
     function done() { try { return (JSON.parse(localStorage.getItem(KEYS)) || {}).done || {}; } catch (e) { return {}; } }
     function visible() { return cards.filter(function (c) { return !c.hidden; }); }
     function apply() {
