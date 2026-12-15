@@ -387,6 +387,18 @@ MODULES = [
 
 # chapter (module slug, chapter slug) -> content module in tools/courses/data-architecture/ and its status
 CONTENT = {
+    ('distributed-systems-internals', 'available-platform-case-study'): ('ch_availcase', 'review'),
+    ('distributed-systems-internals', 'failure-detection-recovery'): ('ch_failure', 'review'),
+    ('distributed-systems-internals', 'distributed-query-execution'): ('ch_queryexec', 'review'),
+    ('distributed-systems-internals', 'compression-encoding-bloom'): ('ch_encoding', 'review'),
+    ('distributed-systems-internals', 'columnar-file-formats'): ('ch_columnar', 'review'),
+    ('distributed-systems-internals', 'storage-engines-wal'): ('ch_storage', 'review'),
+    ('distributed-systems-internals', 'mvcc-isolation'): ('ch_mvcc', 'review'),
+    ('distributed-systems-internals', 'distributed-transactions-saga-outbox'): ('ch_txn', 'review'),
+    ('distributed-systems-internals', 'consensus-raft-paxos'): ('ch_raft', 'review'),
+    ('distributed-systems-internals', 'replication-partitioning-sharding'): ('ch_sharding', 'review'),
+    ('distributed-systems-internals', 'consistency-models'): ('ch_consistency', 'review'),
+    ('distributed-systems-internals', 'distributed-fundamentals-cap-pacelc'): ('ch_cap', 'review'),
     ('metadata-driven-engineering', 'hundred-sources-case-study'): ('ch_hundred', 'review'),
     ('metadata-driven-engineering', 'framework-testing-docs'): ('ch_fwtest', 'review'),
     ('metadata-driven-engineering', 'errors-notifications-extensibility'): ('ch_errors', 'review'),

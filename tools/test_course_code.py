@@ -131,6 +131,18 @@ LABS = {
     'errors': [(['errors_lab.py'], 'errors_lab', False), (['-m', 'unittest', 'test_errors.py'], None, False)],
     'fwtest': [(['fwtest_lab.py'], 'fwtest_lab', False), (['-m', 'unittest', 'test_fwtest.py'], None, False)],
     'hundred': [(['hundred_lab.py'], 'hundred_lab', False), (['-m', 'unittest', 'test_hundred.py'], None, False)],
+    'cap_sim': [(['cap_lab.py'], 'cap_lab', False), (['-m', 'unittest', 'test_cap.py'], None, False)],
+    'consistency': [(['consistency_lab.py'], 'consistency_lab', False), (['-m', 'unittest', 'test_consistency.py'], None, False)],
+    'sharding': [(['sharding_lab.py'], 'sharding_lab', False), (['-m', 'unittest', 'test_sharding.py'], None, False)],
+    'raft': [(['raft_lab.py'], 'raft_lab', False), (['-m', 'unittest', 'test_raft.py'], None, False)],
+    'txn': [(['txn_lab.py'], 'txn_lab', False), (['-m', 'unittest', 'test_txn.py'], None, False)],
+    'mvcc': [(['mvcc_lab.py'], 'mvcc_lab', False), (['-m', 'unittest', 'test_mvcc.py'], None, False)],
+    'storage': [(['storage_lab.py'], 'storage_lab', False), (['-m', 'unittest', 'test_storage.py'], None, False)],
+    'columnar': [(['columnar_lab.py'], 'columnar_lab', False), (['-m', 'unittest', 'test_columnar.py'], None, False)],
+    'encoding': [(['encoding_lab.py'], 'encoding_lab', False), (['-m', 'unittest', 'test_encoding.py'], None, False)],
+    'queryexec': [(['queryexec_lab.py'], 'queryexec_lab', False), (['-m', 'unittest', 'test_queryexec.py'], None, False)],
+    'failure': [(['failure_lab.py'], 'failure_lab', False), (['-m', 'unittest', 'test_failure.py'], None, False)],
+    'avail_case': [(['avail_lab.py'], 'avail_lab', False), (['-m', 'unittest', 'test_avail.py'], None, False)],
     'de_agent': [(['run_demo.py'], 'run_demo', False), (['-m', 'unittest', 'test_agent.py'], None, False)],
 }
 
