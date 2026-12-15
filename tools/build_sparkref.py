@@ -250,8 +250,9 @@ def sidebar(tab, current):
         if here and s is not None and len(s['topics']) > 1:
             sub = '<ul>' + ''.join(f'<li><a href="{u}#{t["id"]}" data-t="{s["slug"]}/{t["id"]}">{inline(t["title"])}</a></li>' for t in s['topics']) + '</ul>'
         rows.append(f'<li{" class=is-here" if here else ""}><a href="{u}"{" aria-current=page" if here else ""}>{esc(label)}</a>{sub}</li>')
+    other = ''.join(f'<li><a href="{u}">{n}</a></li>' for i, (n, u) in enumerate(TABS) if i != tab)
     return (f'<nav class="py-side" id="py-side" aria-label="Topics"><button type="button" class="py-sideclose" aria-label="Close the topic list">×</button>'
-            f'<h2>{TABS[tab][0]}</h2><ol class="sp-side">{"".join(rows)}</ol></nav>')
+            f'<h2>{TABS[tab][0]}</h2><ol class="sp-side">{"".join(rows)}</ol><h2>Other tabs</h2><ol class="sp-other">{other}</ol></nav>')
 
 def tabs_html(current):
     return '<nav class="py-tabs sp-tabs" aria-label="Spark guide sections"><ul>' + ''.join(
@@ -315,7 +316,7 @@ def build(ns):
         if ld_html is None:
             h = h.replace('</head>', (ld(ld_obj) if ld_obj else '') + ld(breadcrumb_ld(all_crumbs)) + '</head>', 1)
         toc_html = (f'<aside class="py-toc" aria-label="On this page"><h2>On this page</h2><ul>' + ''.join(f'<li><a href="{path}#{i}">{inline(t)}</a></li>' for t, i in toc) + '</ul></aside>') if toc else ''
-        side_html = sidebar(tab, path) if side and len(TAB_PAGES[tab]) > 1 else ''   # the tabs move between sections; the side menu indexes this tab
+        side_html = sidebar(tab, path) if side else ''
         grid = 'py-grid' + (' has-side' if side_html else '') + (' has-toc' if toc else '')
         doc = f'''{h}
 <body class="py-page sp-page {cls}" data-track="de">
