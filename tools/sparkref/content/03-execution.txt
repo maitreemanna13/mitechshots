@@ -1,0 +1,107 @@
+#page internals/job-execution | Job Execution: Jobs, Stages and Tasks | 1 | Job execution
+#intro What happens between your action and the output files, with 12 worked examples.
+#revise
+- One action → one or more jobs. One shuffle → one more stage. One partition → one task.
+- Job count is not fixed: AQE, broadcasts, sorts and schema inference add jobs.
+- A task is retried up to 4 times, then the job fails.
+- A lost shuffle block triggers a stage retry, not only a task retry.
+@@ plan-to-tasks | From code to tasks | Beginner
+%what Spark turns your code into four plans, then into jobs, stages and tasks.
+%flow
+PySpark code -> Logical plan: as written -> Analyzed plan: names and types checked -> Optimized plan: rules applied -> Physical plan: join types chosen
+Physical plan -> Job: one per action or more -> Stages: split at shuffles -> Tasks: one per partition -> Output
+%how **This is simplified.** With AQE (on by default) Spark runs the shuffle stages first, reads their real sizes and then re-plans the rest. Each such query stage may appear as its own job in the Spark UI. Broadcasts also run as separate jobs.
+%table
+Step | Error you see here
+Analysis | `AnalysisException`: unknown column or table
+Optimisation | Rare
+Execution | `SparkException`, cast errors, OOM
+%q
+- Where does a typo in a column name fail? || In analysis, at the line of the transformation, before any job (in Spark Connect, at the first action or schema call).
+%doc
+sql-performance-tuning.html#adaptive-query-execution | Adaptive query execution
+@@ stages | Stage boundaries and stage types | Intermediate
+%what A stage is a group of tasks that run without moving data. A shuffle dependency ends it.
+%table
+Type | Does | Output
+ShuffleMapStage | Runs tasks before a shuffle | Shuffle files on local disk
+ResultStage | Last stage of a job | Result to driver or storage
+%how Narrow steps in one stage are pipelined: a row goes through filter, select and withColumn in one pass, with no copy between them.
+%tip "Skipped" stages in the UI are good news: Spark reused shuffle files from an earlier job.
+%doc
+rdd-programming-guide.html#shuffle-operations | Shuffle operations
+@@ tasks-partitions | How many tasks will run? | Intermediate
+%what Tasks in a stage = partitions of that stage.
+%table
+Stage | Partition count comes from
+File read | File sizes and `spark.sql.files.maxPartitionBytes` (128 MB)
+After a shuffle | `spark.sql.shuffle.partitions` (200), then merged by AQE
+After `repartition(n)` | n
+After `coalesce(n)` | At most n
+JDBC read | `numPartitions` (1 without partition options)
+%bad
+- Expecting exactly 200 tasks after a join. AQE merges small partitions.
+@@ multiple-jobs | Why one action can start several jobs | Intermediate
+%what Extra jobs come from work Spark must finish before it can plan or run the rest.
+%table
+Cause | Extra job
+AQE | One per shuffle stage it materialises
+Broadcast join | Collects the small table
+`orderBy` | Samples the data to find range boundaries
+`show()`, `take(n)` | Scans 1 partition, then more until n rows are found
+`inferSchema`, JSON without schema | Reads the file once for the schema
+RDD `zipWithIndex`, `sortBy` | Counts or samples first
+@@ retries | Task retries, stage retries and speculation | Intermediate
+%what Spark repeats failed work automatically.
+%table
+Event | Reaction | Setting
+Task throws an error | Retry, usually on another executor | `spark.task.maxFailures` = 4
+Executor lost | Its running tasks rerun; counted as failures unless the loss was not the task's fault | same
+Shuffle block missing (`FetchFailedException`) | Parent stage reruns for the lost part | `spark.stage.maxConsecutiveAttempts` = 4
+Task much slower than others | Optional second copy; first one to finish wins | `spark.speculation` = false
+%how With speculation on (Spark 4), a copy starts when 90% of tasks are done and a task takes more than 3× the median time.
+%bad
+- Speculation with a non-idempotent sink, such as a plain JDBC insert. Both copies may write.
+- Speculation against data skew. The copy gets the same big partition.
+%doc
+configuration.html#scheduling | Scheduling settings
+@@ worked-examples | Worked examples: count jobs, stages and tasks | Intermediate
+%what Cover the answer column and try. **Assumptions:** splittable Parquet, 10 input partitions per table, 200 shuffle partitions, AQE off, explicit schemas. With AQE on, counts change: check the Spark UI.
+%table
+# | Code | Jobs | Stages | Tasks | Why
+1 | `df.filter(..).count()` | 1 | 2 | 10 + 1 | Partial counts, then a one-partition shuffle for the total
+2 | `df.select(..).write.parquet(p)` | 1 | 1 | 10 | Narrow only: no shuffle
+3 | `df.groupBy("k").count().write...` | 1 | 2 | 10 + 200 | One shuffle by `k`
+4 | `df.distinct().write...` | 1 | 2 | 10 + 200 | `distinct` is a groupBy on all columns
+5 | `a.join(b,"k").write...` (sort merge) | 1 | 3 | 10 + 10 + 200 | Both sides shuffle, then join
+6 | `a.join(broadcast(b),"k").write...` | 2 | 2 | 10 + 10 | Broadcast job for b, then no shuffle
+7 | `a.join(b,"k").groupBy("k").count()` then write | 1 | 3 | 10 + 10 + 200 | Join output is already partitioned by `k`
+8 | `a.join(b,"k").groupBy("x").count()` then write | 1 | 4 | 10 + 10 + 200 + 200 | Different key: one more shuffle
+9 | `df.repartition(50).write...` | 1 | 2 | 10 + 50 | Shuffle to 50; 50 files
+10 | `df.coalesce(2).write...` | 1 | 1 | 2 | No shuffle; only 2 tasks read everything
+11 | `df.orderBy("k").write...` | 2 | 3 | 10, then 10 + up to 200 | Sampling job, then the sort
+12 | `df.count(); df.count()` (no cache) | 2 | 4 | 2 × (10 + 1) | Nothing is kept between actions
+%code
+spark.conf.set("spark.sql.adaptive.enabled", "false")
+tracker = spark.sparkContext.statusTracker()
+
+def describe(name, action):
+    spark.sparkContext.setJobGroup(name, name)
+    action()
+    jobs = tracker.getJobIdsForGroup(name)
+    stages = [s for j in jobs for s in tracker.getJobInfo(j).stageIds]
+    print(f"{name:12} jobs={len(jobs)} stages={len(stages)} tasks={sum(tracker.getStageInfo(s).numTasks for s in stages)}")
+
+df = spark.range(1000).repartition(10).withColumn("k", F.col("id") % 7).localCheckpoint()   # 10 partitions
+sink = lambda d: d.write.format("noop").mode("overwrite").save()
+spark.conf.set("spark.sql.shuffle.partitions", "200")
+describe("1 count", lambda: df.filter("k > 1").count())
+describe("2 select", lambda: sink(df.select("k")))
+describe("3 groupBy", lambda: sink(df.groupBy("k").count()))
+describe("4 distinct", lambda: sink(df.select("k").distinct()))
+describe("10 coalesce", lambda: sink(df.coalesce(2)))
+%q
+- Example 10 has no shuffle. Why can it still be slow? || Only 2 tasks do all the reading and filtering, because coalesce lowers the parallelism of the whole stage.
+- Why does example 7 not shuffle for the groupBy? || After the join the rows are already partitioned by `k`.
+%doc
+web-ui.html | Spark web UI

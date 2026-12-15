@@ -1,0 +1,374 @@
+@@ banking-transactions | Banking transaction processing | Daily batch: clean card and UPI transactions, flag suspicious ones and publish account-level daily totals. | Batch, Parquet, window functions
+%problem A bank receives 50–200 million transactions a day as CSV. Finance needs daily totals per account by 6 a.m., and risk needs a list of suspicious transactions (large amounts, many transactions in a short time).
+%flow
+Raw CSV (landing) -> read with schema + quarantine bad rows -> dedupe on txn_id -> enrich with accounts (broadcast) -> flag rules -> daily totals per account -> Parquet by day + flags table + audit row
+%data
+from pyspark.sql import Window
+txn = spark.createDataFrame([
+    ("T1", "A1", "2026-12-01 09:00:00", 1200.0, "UPI"), ("T2", "A1", "2026-12-01 09:02:00", 90000.0, "CARD"),
+    ("T3", "A1", "2026-12-01 09:03:00", 50.0, "UPI"), ("T3", "A1", "2026-12-01 09:03:00", 50.0, "UPI"),
+    ("T4", "A2", "2026-12-01 10:00:00", -5.0, "UPI"), ("T5", "A2", "2026-12-01 18:00:00", 300.0, "CARD"),
+    ("T6", "A9", "2026-12-01 11:00:00", 75.0, "UPI")],
+    "txn_id STRING, account STRING, ts STRING, amount DOUBLE, channel STRING").withColumn("ts", F.to_timestamp("ts"))
+accounts = spark.createDataFrame([("A1", "Pune", "retail"), ("A2", "Delhi", "business")], "account STRING, city STRING, segment STRING")
+%schema
+Input: txn_id STRING, account STRING, ts TIMESTAMP, amount DOUBLE, channel STRING
+Output daily_totals: day DATE, account STRING, city STRING, txns LONG, total DOUBLE
+Output flags: txn_id STRING, account STRING, reason STRING
+%rules
+- Quarantine rows with amount ≤ 0 or unknown account.
+- Remove duplicate txn_id (keep one).
+- Flag amount ≥ 50,000, or 3+ transactions by one account within 5 minutes.
+%code
+reason = F.when(F.col("amount") <= 0, "non-positive amount")
+checked = txn.join(F.broadcast(accounts), "account", "left") \
+    .withColumn("reason", F.coalesce(reason, F.when(F.col("city").isNull(), "unknown account")))
+bad = checked.filter("reason IS NOT NULL")
+good = checked.filter("reason IS NULL").drop("reason").dropDuplicates(["txn_id"])
+
+w = Window.partitionBy("account").orderBy(F.col("ts").cast("long")).rangeBetween(-300, 0)
+flags = good.withColumn("n5", F.count("*").over(w)) \
+    .withColumn("reason", F.when(F.col("amount") >= 50000, "large amount").when(F.col("n5") >= 3, "burst")) \
+    .filter("reason IS NOT NULL").select("txn_id", "account", "reason")
+
+daily = good.groupBy(F.to_date("ts").alias("day"), "account", "city") \
+    .agg(F.count("*").alias("txns"), F.round(F.sum("amount"), 2).alias("total"))
+daily.orderBy("account").show()
+flags.orderBy("txn_id").show()
+print("quarantined:", bad.count(), "| loaded:", good.count())
+%quality
+- Input count = loaded + quarantined + duplicates removed (log all four).
+- No null account or ts in output; totals reconcile with the source system's control total.
+%errors Bad rows go to a quarantine table with the reason; the run fails only if quarantined rows exceed 1% (configurable). Every run writes one audit row (counts, runtime, status).
+%retry Daily output is written with dynamic partition overwrite on `day`, so a rerun replaces the day instead of appending. Wait for the landing `_SUCCESS` marker before starting.
+%performance Broadcast the accounts table; window by account only within one day; write one file per ~256 MB. Burst detection is the most expensive step: it sorts each account's day.
+%sizing Starting point for 100 M rows (~20 GB CSV): 20 executors × 4 cores × 16 GB, shuffle partitions 200–400 with AQE. Validate with one run.
+%discuss
+- Why a range window on seconds instead of rows?
+- How do you keep reruns idempotent?
+- How would you move the burst rule to streaming?
+@@ insurance-claims | Insurance claims processing | Join claims with policies, validate coverage and compute payable amounts per claim. | Batch, joins, rules
+%problem An insurer receives claims daily. Each claim must match an active policy on the incident date, stay within the coverage limit, and pay out after a deductible. Invalid claims go to review.
+%flow
+Claims (JSON) + policies (Parquet, SCD2) -> join on policy and date range -> coverage rules -> payable amount -> approved table + review table
+%data
+claims = spark.createDataFrame([("C1", "P1", "2026-11-10", 50000.0), ("C2", "P1", "2026-12-20", 20000.0), ("C3", "P2", "2026-11-01", 900000.0), ("C4", "P9", "2026-11-05", 1000.0)],
+    "claim_id STRING, policy_id STRING, incident STRING, amount DOUBLE").withColumn("incident", F.to_date("incident"))
+policies = spark.createDataFrame([("P1", "2026-01-01", "2026-12-15", 200000.0, 5000.0), ("P2", "2026-01-01", "2026-12-31", 500000.0, 10000.0)],
+    "policy_id STRING, start STRING, end STRING, cover DOUBLE, deductible DOUBLE").select("policy_id", F.to_date("start").alias("start"), F.to_date("end").alias("end"), "cover", "deductible")
+%schema
+Input claims: claim_id, policy_id, incident DATE, amount DOUBLE
+Input policies: policy_id, start DATE, end DATE, cover DOUBLE, deductible DOUBLE
+Output: claim_id, status STRING, payable DOUBLE, note STRING
+%rules
+- No policy → review "no policy".
+- Incident outside policy dates → review "not covered on date".
+- Payable = min(amount, cover) − deductible, not below 0; amount above cover → note "capped".
+%code
+j = claims.join(policies, "policy_id", "left")
+status = F.when(F.col("start").isNull(), "review: no policy") \
+    .when(~F.col("incident").between(F.col("start"), F.col("end")), "review: not covered on date") \
+    .otherwise("approved")
+out = j.select("claim_id", status.alias("status"),
+               F.when(status == "approved", F.greatest(F.least("amount", "cover") - F.col("deductible"), F.lit(0.0))).alias("payable"),
+               F.when((status == "approved") & (F.col("amount") > F.col("cover")), "capped").alias("note"))
+out.orderBy("claim_id").show(truncate=False)
+%quality
+- Every claim appears exactly once in the output.
+- Sum of payable ≤ sum of claimed for approved claims.
+%errors Claims that fail parsing go to quarantine; claims that fail rules go to review with a reason, never dropped.
+%retry Output partitioned by processing day with dynamic overwrite; claim_id is the key for MERGE into the claims status table.
+%performance Policies are large in real life: join on policy_id (sort-merge) and filter dates after; avoid range-only joins.
+%sizing 5 M claims, 50 M policy versions: 10 executors × 4 cores × 16 GB is a reasonable start.
+%discuss
+- How would you use SCD2 policy versions instead of one row per policy?
+- Why keep rule results as data instead of exceptions?
+@@ kafka-monitoring | Kafka real-time transaction monitoring | Streaming: read payments from Kafka, flag high-value or high-frequency activity per minute and write alerts. | Structured Streaming, Kafka, watermark
+%problem Payments arrive on a Kafka topic. Operations wants alerts within a minute when an account spends over ₹1,00,000 in 5 minutes or makes more than 10 payments in a minute.
+%flow
+Kafka topic payments -> parse JSON + quarantine -> watermark 10 min -> 5-minute window per account -> alert rules -> alerts table (Delta) + Kafka alerts topic
+%data
+import json, os
+os.makedirs("pay", exist_ok=True)
+events = [("A1", "2026-12-01 10:00:10", 60000), ("A1", "2026-12-01 10:02:00", 45000), ("A2", "2026-12-01 10:01:00", 500), ("A1", "2026-12-01 10:20:00", 10)]
+with open("pay/batch1.json", "w") as f:
+    f.write("\n".join(json.dumps({"account": a, "ts": t, "amount": x}) for a, t, x in events))
+%schema
+Input value (JSON): account STRING, ts TIMESTAMP, amount DOUBLE
+Output alerts: window STRUCT<start, end>, account STRING, spend DOUBLE, payments LONG, reason STRING
+%rules
+- Sum per account per 5-minute tumbling window; alert when spend > 100,000.
+- Late events up to 10 minutes are accepted.
+%code local needs a Kafka broker and the spark-sql-kafka package; the same logic runs below on a file source
+raw = (spark.readStream.format("kafka").option("kafka.bootstrap.servers", "broker:9092")
+       .option("subscribe", "payments").option("maxOffsetsPerTrigger", 100000).load())
+pay = raw.select(F.from_json(F.col("value").cast("string"), "account STRING, ts TIMESTAMP, amount DOUBLE").alias("p")).select("p.*")
+%code
+pay = spark.readStream.schema("account STRING, ts TIMESTAMP, amount DOUBLE").json("pay")
+agg = (pay.withWatermark("ts", "10 minutes")
+          .groupBy(F.window("ts", "5 minutes"), "account")
+          .agg(F.sum("amount").alias("spend"), F.count("*").alias("payments")))
+alerts = agg.filter("spend > 100000").withColumn("reason", F.lit("high spend"))
+q = (alerts.writeStream.format("memory").queryName("alerts").outputMode("update")
+     .option("checkpointLocation", "chk_alerts").trigger(availableNow=True).start())
+q.awaitTermination()
+spark.sql("SELECT window.start, account, spend, payments, reason FROM alerts").show(truncate=False)
+%quality
+- Parse failures counted per batch and written to a quarantine topic.
+- Alert counts per hour monitored; zero for a long time is also an alert.
+%errors Malformed JSON → quarantine; sink errors fail the batch and the query restarts from the checkpoint.
+%retry Checkpoint on durable storage; alerts written with MERGE on (window, account) so replays do not duplicate.
+%performance Kafka partitions = read parallelism; RocksDB state store; watermark keeps state to ~15 minutes of windows.
+%sizing 5,000 events/s: 3 executors × 4 cores × 8 GB, 1-minute trigger; test catch-up after 1 hour of downtime.
+%discuss
+- Update vs append mode for alerts: which and why?
+- What happens to an event 30 minutes late?
+@@ metadata-etl | Metadata-driven ETL framework | One generic job loads many feeds from configuration: source, schema, mappings, rules and target. | Batch, configuration, reusable code
+%problem A team onboards 40 feeds a quarter, each a copy of the last pipeline. Changes take weeks. Goal: new feeds by configuration, same code.
+%flow
+Config (YAML/table) -> generic runner: read -> map + cast -> validate rules -> quarantine -> write (overwrite or merge) -> audit
+%data
+feeds = [{"name": "crm_customers", "rows": [("1", "asha ", "PUNE"), ("2", None, "goa"), ("x", "ravi", "delhi")],
+          "schema": "ID STRING, NAME STRING, CITY STRING",
+          "map": [("ID", "id", "int"), ("NAME", "name", "string"), ("CITY", "city", "string")],
+          "clean": {"name": "trim_lower", "city": "upper"},
+          "rules": [("id IS NOT NULL", "bad id"), ("name IS NOT NULL", "missing name")]}]
+%schema
+Config: name, source (format, path, options), schema, map [(source, target, type)], clean {column: rule}, rules [(SQL condition, reason)], target (path, mode, keys)
+Output: target table + quarantine table (row + reason + feed) + audit table
+%rules
+- Casts use try_cast; failed casts become null and are caught by rules.
+- Each rule is a SQL condition that must be true; the first failure becomes the reason.
+%code
+CLEAN = {"trim_lower": lambda c: F.lower(F.trim(c)), "upper": F.upper}
+def run_feed(cfg):
+    df = spark.createDataFrame(cfg["rows"], cfg["schema"])              # real runner: spark.read.format(...).options(...).load(path)
+    df = df.select([F.expr(f"try_cast({s} AS {t})").alias(n) for s, n, t in cfg["map"]])
+    for col, rule in cfg["clean"].items():
+        df = df.withColumn(col, CLEAN[rule](F.col(col)))
+    reason = F.lit(None).cast("string")
+    for cond, why in reversed(cfg["rules"]):
+        reason = F.when(~F.expr(cond), why).otherwise(reason)
+    tagged = df.withColumn("_reason", reason)
+    good, bad = tagged.filter("_reason IS NULL").drop("_reason"), tagged.filter("_reason IS NOT NULL")
+    good.show(); bad.show()
+    return {"feed": cfg["name"], "loaded": good.count(), "rejected": bad.count()}
+for cfg in feeds:
+    print(run_feed(cfg))
+%test Unit-test each building block (mapping, cleaning, rule evaluation) with small DataFrames; validate every config file against a JSON schema in CI.
+%quality Rules from config; per-feed thresholds decide fail vs warn; audit row per run with config version.
+%errors A bad config fails before reading data. Each feed runs independently so one failure does not stop others.
+%retry Writes are idempotent by mode: partition overwrite for snapshots, MERGE on keys for incremental feeds. A control table records the last successful run per feed.
+%performance Build expressions once per feed; one select for all mappings; avoid per-column actions.
+%sizing Small feeds share one cluster in sequence or a thread pool; very large feeds get their own job cluster.
+%discuss
+- Where does configuration stop and code start?
+- How do you version and roll back configs?
+@@ reconciliation | Source-to-target reconciliation | Compare a source extract with the loaded target: counts, sums, missing and changed rows. | Batch, joins, hashing
+%problem After every load the business wants proof that the target matches the source: same rows, same amounts, and a list of exceptions.
+%flow
+Source extract + target table -> counts and sums per partition -> key-level anti-joins -> hash compare for changed rows -> reconciliation report
+%data
+src = spark.createDataFrame([(1, "2026-12-01", 100.0), (2, "2026-12-01", 50.0), (3, "2026-12-02", 70.0), (4, "2026-12-02", 20.0)], "id INT, day STRING, amount DOUBLE")
+tgt = spark.createDataFrame([(1, "2026-12-01", 100.0), (2, "2026-12-01", 55.0), (3, "2026-12-02", 70.0), (5, "2026-12-02", 9.0)], "id INT, day STRING, amount DOUBLE")
+%schema
+Report summary: day, src_rows, tgt_rows, src_amount, tgt_amount, status
+Report detail: id, issue (missing in target / extra in target / changed)
+%rules
+- Status OK when rows and amounts match per day.
+- Detail lists every differing key.
+%code
+def summary(df, p):
+    return df.groupBy("day").agg(F.count("*").alias(p + "_rows"), F.sum("amount").alias(p + "_amount"))
+s = summary(src, "src").join(summary(tgt, "tgt"), "day", "full").fillna(0)
+s = s.withColumn("status", F.when((F.col("src_rows") == F.col("tgt_rows")) & (F.col("src_amount") == F.col("tgt_amount")), "OK").otherwise("CHECK"))
+s.orderBy("day").show()
+h = lambda df: df.select("id", F.sha2(F.concat_ws("|", *[F.col(c).cast("string") for c in df.columns]), 256).alias("h"))
+detail = (src.join(tgt, "id", "left_anti").select("id", F.lit("missing in target").alias("issue"))
+          .unionByName(tgt.join(src, "id", "left_anti").select("id", F.lit("extra in target").alias("issue")))
+          .unionByName(h(src).alias("a").join(h(tgt).alias("b"), "id").filter("a.h <> b.h").select("id", F.lit("changed").alias("issue"))))
+detail.orderBy("id").show()
+%quality The report itself is the quality check; publish only if all days are OK or exceptions are approved.
+%errors Missing source extract → fail with a clear message; no partial report.
+%retry Pure read-only comparison; safe to rerun any time.
+%performance Compare per partition (day) to avoid full scans; hash rows instead of comparing every column in the join.
+%sizing Comparing two 1 TB tables: similar to a 1 TB sort-merge join; start with 50 executors × 5 cores × 20 GB.
+%discuss
+- Why compare sums as well as counts?
+- How do you reconcile when the target transforms values?
+@@ cdc-incremental | CDC and incremental processing | Apply ordered change events (insert, update, delete) to a current-state table, safely re-runnable. | CDC, MERGE, window functions
+%problem A database streams changes (Debezium-style) for the customers table. The lake must hold the current state, handle deletes, and survive replays and out-of-order arrival within a batch.
+%flow
+CDC events (Kafka / files) -> latest event per key in the batch (by LSN) -> MERGE into current table (delete / update / insert, only if newer) -> audit
+%data
+from pyspark.sql import Window
+current = spark.createDataFrame([(1, "Pune", 10), (2, "Goa", 11)], "id INT, city STRING, lsn INT")
+cdc = spark.createDataFrame([(1, "U", "Delhi", 15), (1, "U", "Agra", 14), (2, "D", None, 16), (3, "I", "Mysore", 17), (2, "U", "Old", 9)],
+    "id INT, op STRING, city STRING, lsn INT")
+%schema
+Events: id, op (I/U/D), city, lsn (log sequence number)
+Current table: id, city, lsn
+%rules
+- Within a batch keep the highest LSN per key.
+- Apply only if the event LSN is greater than the stored one.
+- D removes the key.
+%code local MERGE needs Delta Lake (delta-spark); the same logic runs below with DataFrames
+from delta.tables import DeltaTable
+(DeltaTable.forName(spark, "silver.customers").alias("t").merge(latest.alias("s"), "t.id = s.id")
+    .whenMatchedDelete(condition="s.op = 'D' AND s.lsn > t.lsn")
+    .whenMatchedUpdate(condition="s.op <> 'D' AND s.lsn > t.lsn", set={"city": "s.city", "lsn": "s.lsn"})
+    .whenNotMatchedInsert(condition="s.op <> 'D'", values={"id": "s.id", "city": "s.city", "lsn": "s.lsn"})
+    .execute())
+%code
+latest = cdc.withColumn("rn", F.row_number().over(Window.partitionBy("id").orderBy(F.desc("lsn")))).filter("rn = 1").drop("rn")
+j = current.alias("t").join(latest.alias("s"), "id", "full")
+newer = F.col("s.lsn") > F.coalesce(F.col("t.lsn"), F.lit(-1))
+result = j.select("id",
+    F.when(newer, F.col("s.op")).alias("op"),
+    F.when(newer, F.col("s.city")).otherwise(F.col("t.city")).alias("city"),
+    F.when(newer, F.col("s.lsn")).otherwise(F.col("t.lsn")).alias("lsn")).filter("op IS NULL OR op <> 'D'").drop("op")
+result.orderBy("id").show()
+%quality Count events by op per batch; check no key appears twice in the current table; compare row count with a periodic source snapshot.
+%errors Events with unknown op or null key → quarantine. Schema changes in the source pause the pipeline for review.
+%retry The LSN condition makes replays harmless: an older event never overwrites a newer row. Streaming checkpoint + foreachBatch for continuous runs.
+%performance Deduplicate per key before MERGE (smaller source, no multiple-match errors); partition or cluster the target by key ranges.
+%sizing Driven by batch size, not table size: 1 M changes per batch on a 500 M row table → 10 executors × 4 cores × 16 GB.
+%discuss
+- What if events for one key arrive in different batches out of order?
+- How do you handle a full reload from the source?
+@@ file-ingestion | Large-scale file ingestion | Ingest thousands of files per hour from cloud storage with tracking, bad-file handling and compaction. | Batch, files, audit
+%problem Partners drop 20,000 JSON files an hour of very different sizes. Some are corrupt or partial. The lake must load each file exactly once and keep queries fast.
+%flow
+Landing prefix -> list new files (not in audit table) -> read with schema + _metadata file path -> quarantine corrupt rows/files -> write bronze (sized files) -> record files in audit -> periodic compaction
+%data
+import json, os
+os.makedirs("landing", exist_ok=True)
+for i in range(3):
+    with open(f"landing/f{i}.json", "w") as f:
+        f.write("\n".join(json.dumps({"id": i * 10 + j, "v": j}) for j in range(3)))
+with open("landing/bad.json", "w") as f:
+    f.write('{"id": 99, "v": \n')
+done = spark.createDataFrame([("f0.json",)], "file STRING")           # already loaded earlier
+%schema
+Input: id INT, v INT (+ _corrupt_record)
+Audit: file STRING, rows LONG, loaded_at TIMESTAMP, status STRING
+%rules
+- Load only files not in the audit table.
+- Rows that fail parsing go to quarantine with their file name.
+%code
+df = (spark.read.schema("id INT, v INT, _corrupt_record STRING").option("mode", "PERMISSIVE")
+      .json("landing").withColumn("file", F.regexp_extract(F.input_file_name(), r"([^/]+)$", 1)))
+new = df.join(done, "file", "left_anti").cache()
+good = new.filter("_corrupt_record IS NULL").drop("_corrupt_record")
+bad = new.filter("_corrupt_record IS NOT NULL")
+audit = new.groupBy("file").agg(F.count("*").alias("rows"), F.max(F.col("_corrupt_record").isNotNull()).alias("has_bad"))
+audit.orderBy("file").show()
+print("loaded rows:", good.count(), "| quarantined rows:", bad.count())
+%quality Per-file row counts in the audit table; alert on files with zero rows or a high bad-row share.
+%errors Corrupt rows → quarantine with file name; truncated files are retried next run if the producer re-uploads.
+%retry Audit table decides what is new; the bronze write and the audit insert happen in the same transaction with a table format, or audit is written last.
+%performance Listing is the bottleneck: read by hour prefixes, not the whole bucket; write 256 MB–1 GB files; compact daily. Incremental file sources (e.g. Auto Loader on Databricks) avoid repeated listing.
+%sizing 20,000 files/hour × 5 MB = 100 GB/hour: 8 executors × 4 cores × 16 GB, hourly availableNow runs.
+%discuss
+- How do you avoid listing 10 million objects each run?
+- Why record file names instead of a timestamp watermark?
+@@ data-quality | Data quality and quarantine framework | Declarative quality rules with severity levels, a results table and quarantine. | Batch, rules, reporting
+%problem Teams write ad hoc checks that nobody reads. Goal: one framework with rules as data, results stored per run, and clear actions: fail, warn or quarantine.
+%flow
+Rules (config) -> evaluate row rules (quarantine) + dataset rules (counts, uniqueness, ranges) -> results table -> fail / warn / publish
+%data
+df = spark.createDataFrame([(1, "a@x.com", 25), (2, None, 17), (2, "b@y", 40), (4, "c@z.com", 130)], "id INT, email STRING, age INT")
+rules = [
+    {"name": "email present", "type": "row", "expr": "email IS NOT NULL", "level": "quarantine"},
+    {"name": "email format", "type": "row", "expr": "email RLIKE '^[^@]+@[^@]+[.][a-z]+$'", "level": "warn"},
+    {"name": "age range", "type": "row", "expr": "age BETWEEN 18 AND 120", "level": "quarantine"},
+    {"name": "id unique", "type": "dataset", "expr": "count(*) = count(DISTINCT id)", "level": "fail"}]
+%schema
+Rule: name, type (row/dataset), expr (SQL), level (fail/warn/quarantine)
+Results: rule, failed_rows LONG, level, passed BOOLEAN
+%rules
+- Row rules count failures in one pass.
+- Quarantine rules remove rows; warn rules only report; fail rules stop publishing.
+%code
+row_rules = [r for r in rules if r["type"] == "row"]
+counts = df.agg(*[F.sum(F.when(F.expr(r["expr"]), 0).otherwise(1)).alias(r["name"]) for r in row_rules]).first().asDict()
+ds = {r["name"]: df.selectExpr(r["expr"]).first()[0] for r in rules if r["type"] == "dataset"}
+results = [(r["name"], int(counts[r["name"]]), r["level"], counts[r["name"]] == 0) for r in row_rules] + \
+          [(n, 0 if ok else 1, "fail", bool(ok)) for n, ok in ds.items()]
+spark.createDataFrame(results, "rule STRING, failed_rows INT, level STRING, passed BOOLEAN").show(truncate=False)
+q_cond = " AND ".join(f"coalesce({r['expr']}, false)" for r in row_rules if r["level"] == "quarantine")
+print("clean rows:", df.filter(q_cond).count(), "| publish:", all(ds.values()))
+%quality The framework is the quality layer; its own tests check each rule type on tiny DataFrames.
+%errors A rule with invalid SQL fails at start-up (validate configs before running data).
+%retry Results are keyed by (run_id, rule); reruns overwrite their own results.
+%performance All row rules in one aggregation pass; dataset rules reuse cached data when expensive.
+%sizing Adds one pass over the data; cache the input if it is reused for writing.
+%discuss
+- Which checks should block publishing and which should only warn?
+- How do you track rule trends over time?
+@@ customer-360 | Customer 360 data transformation | Combine CRM, orders and support tickets into one profile per customer. | Batch, joins, aggregates
+%problem Marketing and support see different versions of a customer. Build one profile per customer: identity, lifetime value, recent activity and open tickets, refreshed daily.
+%flow
+CRM (customers) + orders + tickets -> standardise keys (email lower-case) -> aggregate orders and tickets per customer -> join to CRM -> derived fields (segment) -> gold customer_360
+%data
+crm = spark.createDataFrame([("C1", "Asha@X.com", "Pune"), ("C2", "ravi@y.com", "Delhi"), ("C3", "meera@z.com", "Goa")], "cust STRING, email STRING, city STRING")
+orders = spark.createDataFrame([("C1", "2026-11-01", 1200.0), ("C1", "2026-12-01", 800.0), ("C2", "2026-06-01", 50.0)], "cust STRING, day STRING, amount DOUBLE").withColumn("day", F.to_date("day"))
+tickets = spark.createDataFrame([("C1", "open"), ("C1", "closed"), ("C3", "open")], "cust STRING, status STRING")
+%schema
+Output customer_360: cust, email, city, orders LONG, lifetime_value DOUBLE, last_order DATE, open_tickets LONG, segment STRING
+%rules
+- Email lower-cased and trimmed.
+- Segment: "high" if lifetime value ≥ 1,000; "dormant" if no order in 90 days before 2026-12-15; else "regular".
+%code
+o = orders.groupBy("cust").agg(F.count("*").alias("orders"), F.sum("amount").alias("lifetime_value"), F.max("day").alias("last_order"))
+t = tickets.groupBy("cust").agg(F.sum((F.col("status") == "open").cast("int")).alias("open_tickets"))
+asof = F.to_date(F.lit("2026-12-15"))
+p = (crm.withColumn("email", F.lower(F.trim("email")))
+        .join(o, "cust", "left").join(t, "cust", "left")
+        .fillna({"orders": 0, "lifetime_value": 0.0, "open_tickets": 0}))
+p = p.withColumn("segment", F.when(F.col("lifetime_value") >= 1000, "high")
+                 .when(F.col("last_order").isNull() | (F.datediff(asof, "last_order") > 90), "dormant").otherwise("regular"))
+p.orderBy("cust").show()
+%quality One row per customer (unique key check); lifetime value equals the orders total; no orphan orders.
+%errors Orders with unknown customers go to an exceptions table for the CRM team.
+%retry Full daily rebuild with overwrite (or MERGE by cust when the table is large).
+%performance Aggregate each source before joining (one row per customer per source), so joins are small.
+%sizing 50 M customers, 2 B orders: the orders aggregation dominates; 40 executors × 5 cores × 20 GB as a start.
+%discuss
+- How do you match customers without a shared id (identity resolution)?
+- Full rebuild or incremental: what decides?
+@@ tune-1tb | Performance optimization of a 1 TB pipeline | Take a slow 1 TB job from 3 hours to under 1 hour with measured, step-by-step changes. | Tuning, Spark UI, AQE
+%problem A nightly job reads 1 TB of events, joins customers and products, and aggregates. It takes 3 hours and misses its SLA of 1 hour.
+%flow
+Baseline run + event log -> find top stages -> fix in order: input (format, pruning) -> joins (broadcast, skew) -> shuffle sizing (AQE) -> output files -> resize cluster -> compare runs
+%data
+events = spark.range(200_000).select(F.col("id"), (F.col("id") % 1000).alias("prod"),
+    F.when(F.col("id") % 10 < 6, F.lit(0)).otherwise(F.col("id") % 5000).alias("cust"), (F.col("id") % 97).cast("double").alias("amount"))
+products = spark.range(1000).select(F.col("id").alias("prod"), (F.col("id") % 20).alias("category"))
+%schema
+Input events: id, prod, cust, amount (1 TB in production; small here)
+Output: category, revenue
+%rules
+- Same output before and after every change.
+%code
+slow = lambda: events.join(products, "prod").groupBy("category").agg(F.sum("amount").alias("revenue"))
+pre = events.groupBy("prod").agg(F.sum("amount").alias("a"))                    # aggregate before the join
+fast = lambda: pre.join(F.broadcast(products), "prod").groupBy("category").agg(F.sum("a").alias("revenue"))
+print("same result:", sorted(slow().collect()) == sorted(fast().collect()))
+print("rows entering the join: before", events.count(), "| after", pre.count())
+%test Compare the output of every optimisation with the baseline output (sorted rows or hashes).
+%quality Output totals must match the baseline exactly; any change is a bug, not an optimisation.
+%errors Keep the old job version deployable until the new one has run correctly for a week.
+%retry Unchanged: idempotent overwrite of the output partition.
+%performance
+Typical steps and what they removed in such jobs (example figures, not measurements):
+1. CSV → Parquet with column pruning: read time ÷ 3.
+2. Broadcast products, aggregate events before the join: one fewer shuffle of 1 TB.
+3. Skewed customer 0 → AQE skew join or salting: max task 40 min → 3 min.
+4. Shuffle partitions 200 → 4,000 with AQE: spill gone.
+5. Output repartitioned to 256 MB files: writer time ÷ 2.
+%sizing After tuning, measure task time again; the same job often needs fewer cores. Example start: 60 executors × 5 cores × 20 GB, then reduce until the SLA margin is ~30%.
+%discuss
+- Which metric told you each step was needed?
+- Why change one thing at a time?
+%note Timings on a laptop do not predict cluster timings; this project checks correctness and how much data reaches the join, which carry over.

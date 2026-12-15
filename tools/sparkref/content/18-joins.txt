@@ -1,0 +1,68 @@
+#page performance/joins | Join Optimization | 4 | Joins
+#intro How Spark picks a join strategy and how to steer it.
+#revise
+- Broadcast hash join: no shuffle of the big side. Best when one side is small.
+- Sort-merge join: the default for two large tables; both sides shuffle and sort.
+- A Cartesian product or broadcast nested loop join usually means a missing equality.
+- Check the key cardinality before you blame the strategy.
+@@ strategies | The five join strategies | Intermediate
+%what Spark needs an equality (`a.k = b.k`) for the hash and sort-merge joins.
+%table
+Strategy | How | Needs | Cost
+Broadcast hash join | Small side copied to every executor, hash lookup | Equality, small side | Cheapest
+Shuffle hash join | Both sides shuffled, hash table per partition | Equality, one side fits per partition | Medium
+Sort-merge join | Both sides shuffled and sorted, then merged | Equality, sortable keys | Medium, spills safely
+Broadcast nested loop join | Small side broadcast, every pair compared | Any condition | High
+Cartesian product | Every pair, both sides large | Any condition | Very high
+%flow
+Equality in the condition? -> yes: one side small or hinted? -> yes: Broadcast hash join
+Equality, no small side -> Sort-merge join (or shuffle hash with a hint or AQE)
+No equality -> one side small: Broadcast nested loop -> both large: Cartesian product
+%code
+big = spark.range(100_000).withColumn("k", F.col("id") % 1000)
+dim = spark.range(1000).withColumnRenamed("id", "k")
+spark.conf.set("spark.sql.autoBroadcastJoinThreshold", "-1")      # force the large-table plan
+spark.conf.set("spark.sql.adaptive.enabled", "false")
+import re
+def strategy(df):
+    return re.search(r"(\w+Join|CartesianProduct)\b", df._jdf.queryExecution().executedPlan().toString()).group(1)
+print(strategy(big.join(dim, "k")))
+print(strategy(big.join(dim.hint("broadcast"), "k")))
+print(strategy(big.join(dim.hint("shuffle_hash"), "k")))
+print(strategy(big.join(dim, big.k > dim.k).limit(1)))
+%doc
+sql-performance-tuning.html#join-strategy-hints-for-sql-queries | Join hints
+@@ decision | Decision table | Intermediate
+%what Pick the case, then check the plan.
+%table
+Situation | Choose | Watch out
+Dimension under ~10 MB | Automatic broadcast | -
+Dimension 10 MB–1 GB, executors have room | `broadcast()` hint | Driver memory, `broadcastTimeout`
+Two big tables, keys even | Sort-merge (default) | Shuffle partitions
+Two big tables, one key very common | AQE skew join, or salt | See [data skew](spark/performance/skew-aqe/)
+Same join every day on the same key | Bucketing or clustering | Same bucket count both sides
+Range or inequality only | Add an equality (e.g. day) or a bin column | Cartesian products
+Left join, left side small | Cannot broadcast the left side | Rewrite or accept sort-merge
+@@ broadcast-limits | Broadcast limits and timeout | Intermediate
+%what The small side is collected to the driver, then sent to every executor. It must fit in both.
+%table
+Problem | Message | Fix
+Too large for the driver | `OutOfMemoryError` on the driver, `maxResultSize` | Do not broadcast; or more driver memory
+Too slow to build | `Could not execute broadcast in 300 secs` | Raise `spark.sql.broadcastTimeout` or build the small side earlier
+Estimate wrong | Spark thought it was small | Statistics, or set the threshold lower
+Hard limit | 8 GB or 512 million rows | Not possible: use sort-merge
+%tip The size limit applies to the data **in memory**, which can be 5–10× the Parquet size.
+@@ fanout | Join fan-out and duplicate keys | Intermediate
+%what Rows out = sum over keys of left rows × right rows. A key with 1,000 rows on each side gives a million.
+%code
+a = spark.range(3000).withColumn("k", F.when(F.col("id") < 1000, 0).otherwise(F.col("id")))
+b = spark.range(3000).withColumn("k", F.when(F.col("id") < 1000, 0).otherwise(F.col("id")))
+print("rows in:", a.count(), " rows out:", a.join(b, "k").count())
+top = a.groupBy("k").count().orderBy(F.desc("count")).first()
+print("worst key:", top["k"], "with", top["count"], "rows on one side")
+%tip Before a join on new data, count rows per key on both sides. A many-to-many key is often a modelling error.
+@@ join-order | Join order | Advanced
+%what Join the most selective tables first, so later joins see fewer rows.
+%tip Filter dimensions before the join, not after. With statistics and `spark.sql.cbo.joinReorder.enabled`, Spark can reorder joins itself.
+%doc
+sql-performance-tuning.html | SQL performance tuning

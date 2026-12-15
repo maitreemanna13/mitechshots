@@ -1,0 +1,62 @@
+#page internals | Spark Architecture | 1 | Architecture
+#intro Which process does what, from your script to the executor cores.
+#revise
+- Driver: plans, schedules, tracks. Executor: runs tasks, holds cache and shuffle data.
+- DAGScheduler cuts a job into stages. TaskScheduler sends tasks to free cores.
+- Executor slots = executor cores ÷ `spark.task.cpus`.
+- Python UDFs run in separate Python processes, outside the JVM heap.
+@@ architecture | The architecture in one picture | Beginner
+%what One driver, many executors and a cluster manager that hands out machines.
+%flow
+spark-submit -> Cluster manager: YARN, Kubernetes, Standalone -> Driver: SparkSession, schedulers
+Driver: sends tasks -> Executor 1: cores, memory, cache -> Executor 2: cores, memory, cache -> Executor N
+Executors: shuffle blocks between each other -> Storage: S3, HDFS, tables
+%table
+Part | Job | If it fails
+Driver | Plans, schedules, collects results | The application ends (cluster mode may restart it)
+Executor | Runs tasks, stores cached and shuffle blocks | Tasks run again elsewhere
+Worker node | Machine that hosts executors | All its executors are lost
+Cluster manager | Allocates containers or pods | No new executors; running ones continue
+%q
+- Do executors talk to each other? || Yes, to fetch shuffle and broadcast blocks. Task control always goes through the driver.
+%doc
+cluster-overview.html | Cluster overview
+@@ driver-components | Inside the driver | Intermediate
+%what The driver holds the SparkSession and the components that turn a plan into tasks.
+%table
+Component | Role
+SparkContext | Connection to the cluster
+Catalyst (Spark SQL) | Query → optimised physical plan
+DAGScheduler | Job → stages; retries stages after lost shuffle data
+TaskScheduler | Sends tasks to executors, retries failed tasks
+MapOutputTracker | Knows where each shuffle block is
+BlockManagerMaster | Knows where cached and broadcast blocks are
+%tip Many small tasks, huge plans and `collect()` load the driver. A slow driver leaves executors idle.
+%doc
+job-scheduling.html | Job scheduling
+@@ executor-lifecycle | Executor lifecycle and heartbeats | Intermediate
+%what An executor is a JVM process that registers with the driver, runs tasks on its cores and reports every 10 seconds.
+%flow
+Requested -> Container starts -> Registers with the driver -> Runs tasks, sends heartbeats -> Idle or finished: removed
+%how `spark.executor.heartbeatInterval` is 10 s. If the driver hears nothing for `spark.network.timeout` (120 s), it removes the executor and reruns its tasks.
+%bad
+- Raising the timeout when the real cause is long garbage collection. Fix memory first.
+%q
+- Why does a healthy executor miss heartbeats? || Long full GC pauses, an overloaded node, or a network problem.
+%doc
+configuration.html#executor-behavior | Executor settings
+@@ block-shuffle-managers | Block Manager and Shuffle Manager | Advanced
+%what Each executor has a Block Manager that stores and serves blocks: cached partitions, broadcasts and shuffle data. The Shuffle Manager decides how map output is sorted, written and read.
+%how The default is sort-based shuffle: each map task writes one data file, ordered by target partition, and one index file.
+%doc
+configuration.html#shuffle-behavior | Shuffle settings
+@@ python-jvm | Python workers, Py4J and Arrow | Advanced
+%what Py4J links the Python driver to the JVM driver. On executors, Python UDFs run in Python worker processes next to the JVM.
+%flow
+JVM executor -> Arrow batches: 10,000 rows -> Python worker: your function -> Arrow batches -> JVM executor
+%how Arrow sends columns in batches and avoids row-by-row pickling. Since 4.2 regular Python UDFs use Arrow too.
+%tip Python workers use memory **outside** the JVM heap. If containers are killed, raise `spark.executor.memoryOverhead` or set `spark.executor.pyspark.memory`.
+%q
+- Does Py4J run on executors? || No, only on the driver. Executors exchange data with Python over sockets.
+%doc
+configuration.html#memory-management | Memory settings

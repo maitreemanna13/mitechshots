@@ -1,0 +1,80 @@
+#page performance/caching-and-checklist | Caching, Memory and the Tuning Checklist | 4 | Caching and checklist
+#intro When caching pays, the habits that keep jobs fast, and a decision tree for slow jobs.
+#revise
+- Cache data that two or more actions read. Unpersist it after.
+- Filter and select early; avoid repeated actions; avoid `collect`.
+- Start with the Spark UI, not with settings.
+@@ cache-when | When caching helps and when it hurts | Intermediate
+%what A cache saves recomputing. It costs memory, and the first action must fill it.
+%table
+Helps | Hurts
+Several actions on the same result | Data used once
+Iterative loops (ML, graph) | Larger than memory: evicted, recomputed
+Expensive source: JDBC, API | Filters later in the plan: the cache holds all rows
+Branches of a job from one cleaned DataFrame | Hides a plan you should fix
+%table
+Storage level | Note
+`MEMORY_AND_DISK` | DataFrame default for `cache()`; safe
+`MEMORY_ONLY` | Missing parts are recomputed
+`DISK_ONLY` | Saves recomputing a costly source
+`*_2` | Two copies; for fragile executors
+%code
+d = spark.range(1_000_000).withColumn("x", F.col("id") % 7).cache()
+print(d.storageLevel)
+d.count()                                         # fills the cache
+print(spark.sparkContext._jsc.sc().getRDDStorageInfo()[0].numCachedPartitions() > 0)
+d.unpersist()
+%bad
+- `df.cache()` and then a new variable `df2 = df.filter(...)` read without an action on `df` first. The filter can be pushed into the cache plan only if the cache exists.
+@@ checkpoint | checkpoint vs localCheckpoint | Advanced
+%what Both cut the lineage. `checkpoint` writes to reliable storage; `localCheckpoint` to executor storage.
+%code
+spark.sparkContext.setCheckpointDir("chk")
+d = spark.range(10)
+for i in range(30):
+    d = d.withColumn("id", F.col("id") + 1)       # the plan grows each round
+d = d.checkpoint()                                # plan is now a scan of saved files
+print(len(d._jdf.queryExecution().optimizedPlan().toString().splitlines()), "line plan, sum =", d.agg(F.sum("id")).first()[0])
+%when Loops with hundreds of iterations, or very long plans that take minutes to optimise.
+@@ habits | Habits that make jobs faster | Beginner
+%what Each one removes work Spark would otherwise do.
+%table
+Habit | Why
+Filter early, select only needed columns | Less read and shuffled
+Built-in functions, not Python UDFs | Stays in the JVM, keeps optimisations
+One `select` / `withColumns` instead of loops | Smaller plans
+No `count()` for logging between steps | Each one runs the plan
+No `collect()` or `toPandas()` on large data | Driver memory
+JDBC: partitioned reads, push filters into the query | Parallel and less data
+Parquet + snappy or zstd | Column pruning, pushdown
+Aggregate before joining when you only need totals | Smaller join
+Files of 128 MB–1 GB | Fast reads later
+%code
+plan = orders.withColumn("x", F.lit(1)).withColumn("y", F.lit(2)).withColumn("z", F.lit(3))._jdf.queryExecution().analyzed().toString()
+plan2 = orders.withColumns({"x": F.lit(1), "y": F.lit(2), "z": F.lit(3)})._jdf.queryExecution().analyzed().toString()
+print("Project nodes:", plan.count("Project"), "vs", plan2.count("Project"))
+@@ decision-tree | Performance decision tree | Intermediate
+%what Go down the tree with the Spark UI open.
+%flow
+Job slow -> Waiting for executors? -> yes: resources, queue, dynamic allocation limits
+Job slow -> One stage slow? -> max task ≫ median: skew -> all tasks slow: look at spill, GC, input size
+All tasks slow -> Spill? -> more partitions, less per task -> GC over 10%? -> smaller partitions, fewer cores per executor
+All tasks slow -> Python? -> UDF time: replace with built-ins -> Many tiny tasks? -> fewer partitions, compact files
+Stage count high -> Exchange you did not expect? -> repartition, joins on different keys -> Same plan twice? -> cache or write once
+%table
+First symptom | First check
+Slower than yesterday | Input size and file count, then the plan
+One task never ends | Key counts (skew)
+Executors die | Memory overhead, Python memory
+Driver dies | `collect`, broadcast, huge plans
+Low CPU use | Too few partitions, waiting on I/O or locality
+%tip Change one thing at a time and keep the event log of each run.
+@@ output-size | Output file sizing | Intermediate
+%what Aim for files of 128 MB to 1 GB.
+%code
+import math
+def files_for(output_gb, target_mb=256):
+    return max(1, math.ceil(output_gb * 1024 / target_mb))
+for gb in (0.2, 30, 800):
+    print(f"{gb} GB -> repartition({files_for(gb)}) before the write")
+%tip Output size is not input size. Measure it once: Parquet is often 3–10× smaller than CSV.

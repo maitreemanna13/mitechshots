@@ -1,0 +1,292 @@
+@@ dataframe-api | PySpark DataFrame API | pyspark-api
+%table
+Task | Code
+Select / rename | `df.select("a", F.col("b").alias("c"))`
+Add or replace columns | `df.withColumns({"x": expr1, "y": expr2})`
+Filter | `df.filter((F.col("a") > 1) & F.col("b").isNotNull())`
+Drop columns / duplicates | `df.drop("a")`, `df.dropDuplicates(["id"])`
+Sort | `df.orderBy(F.desc("amt"), "id")`
+Group | `df.groupBy("k").agg(F.sum("v").alias("s"), F.count("*"))`
+Join | `a.join(b, "k", "left")`, `a.join(F.broadcast(b), "k")`
+Union | `a.unionByName(b, allowMissingColumns=True)`
+Fill nulls | `df.fillna({"a": 0, "b": "NA"})`
+Pivot / unpivot | `df.groupBy("k").pivot("m", vals).sum("v")`, `df.unpivot("id", cols, "k", "v")`
+Partitions | `df.repartition(200, "k")`, `df.coalesce(10)`, `df.rdd.getNumPartitions()`
+Reusable steps | `df.transform(clean).transform(enrich)`
+@@ functions | PySpark functions | pyspark-api/functions
+%table
+Area | Functions
+Strings | `trim lower upper concat concat_ws substring split regexp_extract regexp_replace lpad format_string`
+Numbers | `round bround floor ceil abs greatest least pmod`
+Conditional | `when otherwise coalesce nullif nvl isnull`
+Aggregates | `sum avg min max count countDistinct approx_count_distinct collect_list collect_set min_by max_by median percentile_approx`
+Hashing | `sha2 md5 xxhash64 hash crc32`
+Safe (ANSI) | `try_cast try_divide try_add try_to_timestamp`
+@@ spark-sql | Spark SQL | sql
+%table
+Task | SQL
+Temp view | `df.createOrReplaceTempView("t")` then `spark.sql("SELECT ...")`
+Create table | `CREATE TABLE t USING parquet PARTITIONED BY (day) AS SELECT ...`
+Insert | `INSERT OVERWRITE t PARTITION (day) SELECT ...` (set dynamic mode)
+Upsert | `MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN UPDATE SET * WHEN NOT MATCHED THEN INSERT *` (table format)
+Top-N per group | `QUALIFY ROW_NUMBER() OVER (...) <= 3` (4.2+), else subquery
+Subtotals | `GROUP BY ROLLUP(a, b)`, `CUBE`, `GROUPING SETS`
+Statistics | `ANALYZE TABLE t COMPUTE STATISTICS FOR COLUMNS a, b`
+Plan | `EXPLAIN FORMATTED SELECT ...`
+@@ joins | Joins | pyspark-api/joins
+%table
+Type | Keeps
+inner | Matches only
+left / right | All of one side, nulls for missing
+full | All rows of both
+left_semi | Left rows with a match (no right columns)
+left_anti | Left rows without a match
+cross | Every pair
+%table
+Strategy | When
+Broadcast hash | One side small (≤10 MB auto, or hint)
+Sort-merge | Two large tables (default)
+Shuffle hash | One side fits per partition (hint or AQE)
+Broadcast nested loop / Cartesian | No equality in the condition
+%list
+- Null keys never match with `=`; use `eqNullSafe` / `<=>`.
+- Count rows per key on both sides before joining new data.
+@@ windows | Window functions | pyspark-api/windows
+%table
+Need | Code
+Rank | `F.row_number() / F.rank() / F.dense_rank().over(Window.partitionBy("g").orderBy(F.desc("v")))`
+Previous / next | `F.lag("v").over(w)`, `F.lead("v").over(w)`
+Running total | `F.sum("v").over(w.rowsBetween(Window.unboundedPreceding, 0))`
+Moving average | `F.avg("v").over(w.rowsBetween(-2, 0))`
+Date range frame | `w.orderBy(day_number).rangeBetween(-6, 0)`
+Group total | `F.sum("v").over(Window.partitionBy("g"))`
+Fill forward | `F.last("v", ignorenulls=True).over(running)`
+%list
+- With `orderBy`, the default frame is RANGE to the current row: ties are added together.
+- No `partitionBy` = all rows in one partition.
+@@ dates | Date and timestamp functions | pyspark-api/functions#dates
+%table
+Task | Code
+Parse | `F.to_date("s", "dd/MM/yyyy")`, `F.to_timestamp("s", "yyyy-MM-dd HH:mm:ss")`
+Format | `F.date_format("ts", "yyyy-MM")`
+Parts | `F.year F.month F.dayofweek F.hour`
+Add / diff | `F.date_add F.date_sub F.add_months F.datediff F.months_between`
+Truncate | `F.trunc("d", "month")`, `F.date_trunc("hour", "ts")`
+Time zones | `F.from_utc_timestamp("ts", "Asia/Kolkata")`, `F.to_utc_timestamp`
+Epoch | `F.unix_timestamp("ts")`, `F.from_unixtime(n)`, `ts.cast("long")`
+%list
+- Patterns are case-sensitive: `MM` month, `mm` minute, `HH` 24-hour.
+- Set `spark.sql.session.timeZone` (e.g. UTC) in every job.
+@@ arrays-json | Array and JSON functions | pyspark-api/functions#arrays
+%table
+Task | Code
+Explode | `F.explode`, `F.explode_outer`, `F.posexplode`
+Contains / size | `F.array_contains(c, x)`, `F.size(c)`
+Sort / distinct | `F.array_sort`, `F.array_distinct`
+Transform / filter | `F.transform(c, lambda x: x * 2)`, `F.filter(c, lambda x: x > 0)`
+Zip | `F.arrays_zip(a, b)`
+Collect | `F.collect_list`, `F.collect_set`
+Parse JSON | `F.from_json("s", "a INT, b ARRAY<STRING>")`
+To JSON | `F.to_json(F.struct("*"))`
+Path | `F.get_json_object("s", "$.a.b")`
+Infer | `F.schema_of_json(F.lit(sample))`
+Maps | `F.create_map`, `F.map_from_entries`, `F.map_keys`, `F.explode(map)`
+@@ read-write | Read and write options | pyspark-api/read-write
+%table
+Format | Key options
+CSV | `header`, `sep`, `quote`, `escape`, `mode`, `columnNameOfCorruptRecord`, `dateFormat`
+JSON | `multiLine`, `mode`, `columnNameOfCorruptRecord`
+Parquet | `mergeSchema`, compression (`snappy`, `zstd`)
+JDBC | `partitionColumn lowerBound upperBound numPartitions fetchsize query`
+Write | `.mode("overwrite"/"append")`, `.partitionBy`, `maxRecordsPerFile`, `compression`
+%list
+- Always pass a schema for CSV and JSON in production.
+- `spark.sql.sources.partitionOverwriteMode=dynamic` before partition overwrites.
+@@ architecture | Spark architecture | internals
+%table
+Part | Role
+Driver | Plans, schedules, collects; one per app
+Cluster manager | Gives resources (YARN, Kubernetes, Standalone)
+Executor | JVM that runs tasks, caches data, writes shuffle files
+Task | Work on one partition
+Stage | Tasks between two shuffles
+Job | Everything one action triggers
+%list
+- Client mode: driver on the submitting machine. Cluster mode: driver inside the cluster.
+- Python code runs in the driver; UDFs run in Python workers on executors.
+@@ transform-action | Transformations vs actions | lazy-evaluation
+%table
+Transformations (lazy) | Actions (run a job)
+select, filter, withColumn | count, collect, take, first
+join, groupBy, orderBy | show
+union, distinct, repartition | write, save, saveAsTable
+cache (marks only) | foreach, foreachPartition, toPandas
+@@ narrow-wide | Narrow vs wide transformations | narrow-wide
+%table
+Narrow (no shuffle) | Wide (shuffle)
+select, filter, withColumn | groupBy + agg
+union, coalesce | join (non-broadcast)
+map, flatMap (RDD) | distinct, dropDuplicates
+broadcast join | repartition, orderBy, window with partitionBy
+@@ shuffle-ops | Shuffle-causing operations | internals/shuffle
+%list
+- `groupBy`, `agg`, `distinct`, `dropDuplicates`
+- `join` (sort-merge, shuffle hash), not broadcast joins
+- `repartition`, `orderBy` / `sort` (global)
+- Window functions with `partitionBy` or a global `orderBy`
+- `intersect`, `exceptAll`, `pivot`
+- Avoid or reduce: aggregate first, broadcast small sides, prune columns.
+@@ partition-formulas | Partitioning formulas | performance
+%table
+Quantity | Formula
+Read partitions | input size ÷ maxPartitionBytes (128 MB), small files packed with 4 MB open cost
+Shuffle partitions | stage shuffle size ÷ 128–256 MB (AQE merges down)
+Waves | partitions ÷ total cores
+Output files | partitions of last stage × partition values per task
+Target file count | output size ÷ 256 MB–1 GB
+Example | 1 TB ÷ 128 MB = 8,192 tasks; 400 cores → 21 waves
+@@ sizing-formulas | Cluster sizing formulas | cluster-sizing
+%table
+Quantity | Formula
+Executors per node | (node cores − 1) ÷ cores per executor (4–5)
+Memory per executor | (node memory − OS share) ÷ executors per node
+Heap | memory per executor ÷ (1 + overhead factor) − Python memory
+Overhead | max(384 MB, 10% heap); 20–40% for PySpark
+Total cores | partitions ÷ acceptable waves
+Example | 16 cores / 64 GB → 3 × 5 cores, ~17 GB heap + ~2 GB overhead
+%list
+- Starting points only; validate with the Spark UI.
+@@ memory-calc | Spark memory calculations | internals/memory
+%table
+Part | Formula (8 GB heap example)
+Reserved | 300 MB
+Usable | heap − 300 MB = 7,892 MB
+Unified (execution + storage) | usable × 0.6 = 4,735 MB
+Storage protected | unified × 0.5 = 2,368 MB
+User memory | usable × 0.4 = 3,157 MB
+Per task (4 cores) | up to unified ÷ 4 ≈ 1.2 GB execution when all run
+Container | heap + overhead (+ pyspark memory + off-heap)
+@@ spark-submit | spark-submit commands | internals/deployment#submit
+%table
+Target | Command
+Local | `spark-submit --master "local[4]" job.py`
+YARN cluster | `spark-submit --master yarn --deploy-mode cluster --num-executors 20 --executor-cores 5 --executor-memory 16g job.py`
+Kubernetes | `spark-submit --master k8s://https://host:443 --deploy-mode cluster --conf spark.kubernetes.container.image=img job.py`
+Python deps | `--py-files deps.zip` or `--archives env.tar.gz#env --conf spark.pyspark.python=./env/bin/python`
+Packages | `--packages org.apache.spark:spark-sql-kafka-0-10_2.13:4.0.0`
+Configs | `--conf spark.sql.shuffle.partitions=400 --conf spark.executor.memoryOverhead=3g`
+@@ configs | Spark configuration parameters | config
+%table
+Config | Default | Use
+`spark.sql.shuffle.partitions` | 200 | Shuffle partition count
+`spark.sql.files.maxPartitionBytes` | 128MB | Read split size
+`spark.sql.autoBroadcastJoinThreshold` | 10MB | Auto broadcast limit
+`spark.sql.adaptive.enabled` | true | AQE
+`spark.executor.memoryOverhead` | max(10%, 384m) | Non-heap memory
+`spark.memory.fraction` | 0.6 | Unified share of heap
+`spark.dynamicAllocation.enabled` | false | Autoscale executors
+`spark.sql.ansi.enabled` | true (4.x), false (3.x) | Strict SQL errors
+`spark.sql.sources.partitionOverwriteMode` | STATIC | Use dynamic for reruns
+@@ performance | Performance optimization | performance/caching-and-checklist#habits
+%list
+- Read less: Parquet, select columns, filter on partition columns.
+- Shuffle less: broadcast small tables, aggregate before joins.
+- Even out work: fix skew (nulls, hot keys), AQE skew join, salting.
+- Right-size partitions: 128–256 MB, tasks 30 s – minutes.
+- No Python UDFs where built-ins exist.
+- Cache only reused results; unpersist.
+- Write 128 MB–1 GB files.
+- Change one thing at a time; compare event logs.
+@@ ui-metrics | Spark UI metrics | troubleshooting/spark-ui
+%table
+Metric | Healthy | Problem sign
+Task duration max vs median | max < 3× median | Skew or bad node
+Shuffle read per task | Even | One task huge: skew
+Spill (disk) | 0 | Partitions too big
+GC time | < 10% | Memory pressure
+Scheduler delay | ms | Too many tiny tasks
+Failed tasks | 0 | Read the first failure
+@@ errors | Common errors and solutions | troubleshooting
+%table
+Error | First fix
+OutOfMemoryError (executor) | Smaller partitions, fix skew
+OutOfMemoryError (driver) | Remove collect / large broadcast
+Container killed, exit 137 | Raise memoryOverhead / pyspark.memory
+FetchFailedException | Find why executors died
+maxResultSize exceeded | Write instead of collect
+Could not execute broadcast in 300 secs | Do not broadcast, or precompute side
+CAST_INVALID_INPUT | try_cast; clean data
+PATH_NOT_FOUND | Wait for readiness marker
+No space left on device | Reduce shuffle, bigger local disks
+Python worker version mismatch | Same Python on driver and executors
+@@ streaming | Structured Streaming | streaming
+%table
+Item | Remember
+Model | Micro-batches; table that keeps growing
+Checkpoint | Offsets, commits, state; one per query
+Triggers | default, processingTime, availableNow, real-time (4.1+)
+Output modes | append, update, complete
+Watermark | max event time − delay; drops late rows, cleans state
+Exactly-once | replayable source + checkpoint + idempotent sink
+foreachBatch | Batch writers, MERGE; must be idempotent
+State store | RocksDB for large state
+@@ kafka | Kafka integration | streaming/recipes
+%table
+Item | Code / note
+Read | `spark.readStream.format("kafka").option("kafka.bootstrap.servers", b).option("subscribe", "t").load()`
+Columns | key, value (binary), topic, partition, offset, timestamp
+Parse | `F.from_json(F.col("value").cast("string"), schema)`
+Start | `startingOffsets`: earliest / latest / JSON offsets
+Rate limit | `maxOffsetsPerTrigger`
+Parallelism | Kafka partitions, or `minPartitions`
+Write | `.writeStream.format("kafka").option("topic", "out")` (at-least-once)
+Package | `spark-sql-kafka-0-10_2.13` matching your Spark version
+@@ deployment-checklist | Production deployment checklist | troubleshooting
+%list
+- Explicit schemas; bad rows quarantined with reasons.
+- Idempotent writes (dynamic overwrite or MERGE).
+- Readiness checks on inputs.
+- Audit row per run: counts, runtime, config version.
+- Event logs on; alerts on failure and runtime drift.
+- Sized from a measured run; autoscaling limits set.
+- Same Python and library versions on driver and executors.
+- Tests for transformations; reconciliation after load.
+- Secrets in a secret store, never in code.
+- Runbook: rerun, backfill, rollback.
+@@ last-minute | Last-minute interview revision | interview
+%list
+- Lazy evaluation: transformations plan, actions run.
+- Stage boundary = shuffle. Tasks = partitions.
+- Driver failure kills the app; executor failure reruns tasks.
+- Skew: max ≫ median task; fix nulls, broadcast, AQE, salting.
+- Broadcast fails on driver memory, timeout, 8 GB limit.
+- Spill (memory) = in-memory size; spill (disk) = on-disk size of the same data.
+- 4–5 cores per executor; overhead ≥ 10%; partitions 128–256 MB.
+- Exactly-once = replayable source + checkpoint + idempotent sink.
+- Spark 4: ANSI on by default, Java 17+, Scala 2.13.
+@@ spark-30-min | Spark in 30 Minutes | what-is-spark
+%group 0–5 min: the model
+%list
+- Data is split into partitions; one task per partition; executors run tasks; the driver plans.
+- Transformations are lazy; actions run jobs; shuffles split jobs into stages.
+%group 5–10 min: the API
+%list
+- select, filter, withColumns, groupBy().agg(), join, window functions, unionByName.
+- Prefer built-in functions; pass schemas; never collect large data.
+%group 10–15 min: joins and shuffles
+%list
+- Broadcast small sides; sort-merge for two big tables; equality needed for fast joins.
+- Aggregate before joining; count keys to avoid fan-out.
+%group 15–20 min: partitions and skew
+%list
+- 128–256 MB per partition; AQE merges and splits at run time.
+- Nulls and hot keys cause skew: filter, broadcast, AQE skew join, salting.
+%group 20–25 min: memory and sizing
+%list
+- Unified memory 60% of (heap − 300 MB); overhead for Python and native memory.
+- 4–5 cores per executor; size from the largest stage; validate in the Spark UI.
+%group 25–30 min: production
+%list
+- Idempotent writes, quarantine, audit counts, reconciliation.
+- Streaming: checkpoint per query, watermark for state, idempotent sinks, maxOffsetsPerTrigger.
+- Troubleshoot by comparing a good and a bad run: input, plan, tasks, resources.

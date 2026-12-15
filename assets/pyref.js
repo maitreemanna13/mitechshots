@@ -3,7 +3,8 @@
    Everything is stored in this browser only. Python runs in a module worker (assets/pyref-worker.mjs), started on the first run. */
 (function () {
   'use strict';
-  var V = (window.MT_PYREF || {}).v || '', P = window.MT_P, root = document.documentElement;
+  var CFG = window.MT_PYREF || {}, V = CFG.v || '', P = window.MT_P, root = document.documentElement;
+  var ITEMS = CFG.items || '.py-topic, .py-q, .py-iq', NAME = CFG.name || 'Python';   // the Spark guide reuses this file with its own key and items
   var $ = function (s, n) { return (n || document).querySelector(s); };
   var $$ = function (s, n) { return Array.prototype.slice.call((n || document).querySelectorAll(s)); };
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
@@ -11,7 +12,7 @@
   function put(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
 
   // ---------------------------------------------------------------- saved state: { done: {key: time}, code: {question: text} }
-  var KEY = 'mt_pyref_v1';
+  var KEY = CFG.key || 'mt_pyref_v1';
   function load() {
     var d; try { d = JSON.parse(get(KEY) || '{}'); } catch (e) { d = null; }
     if (!d || typeof d !== 'object') d = {};
@@ -36,7 +37,7 @@
     return Object.keys(done).filter(function (k) { return k.indexOf(pre) === 0; }).length;
   }
   function paint() {
-    $$('.py-topic, .py-q, .py-iq').forEach(function (el) {
+    $$(ITEMS).forEach(function (el) {
       var on = isDone(el.getAttribute('data-key')), b = $('[data-act="done"]', el), bm = $('[data-act="bm"]', el), badge = $('.py-donebadge', el);
       if (b) {
         if (!b.hasAttribute('data-label')) b.setAttribute('data-label', b.textContent);
@@ -70,7 +71,7 @@
     var el = b.closest('[data-key]');
     if (!el) return;
     if (b.getAttribute('data-act') === 'done') setDone(el, b.getAttribute('aria-pressed') !== 'true');
-    else if (P) { P.toggleBookmark({ url: el.getAttribute('data-url'), title: 'Python: ' + el.getAttribute('data-title'), kind: 'question', track: 'adv' }); paint(); }
+    else if (P) { P.toggleBookmark({ url: el.getAttribute('data-url'), title: NAME + ': ' + el.getAttribute('data-title'), kind: 'question', track: 'adv' }); paint(); }
   });
 
   var links = $$('.py-toc a'), spot = links.map(function (a) { return document.getElementById(decodeURIComponent(a.hash.slice(1))); });   // hidden with their questions by the filter
@@ -272,7 +273,7 @@
   });
 
   // ---------------------------------------------------------------- filters
-  var form = $('.py-filters');
+  var form = $('.py-filters:not([data-own])');   // data-own: a page script runs that form
   if (form) {
     form.hidden = false;
     var items = $$('.py-q, .py-qi'), ctl = $$('[data-f]', form), none = $('.py-none');

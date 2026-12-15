@@ -1,0 +1,109 @@
+#page streaming/recipes | Streaming Recipes: Kafka, CDC and Production | 6 | Recipes
+#intro Complete pipelines you can adapt. Kafka examples need a broker and the Kafka package, so they were **not run** here; the logic matches the runnable examples on the concepts page.
+#revise
+- Kafka gives `key`, `value` (binary), `topic`, `partition`, `offset`, `timestamp`.
+- Parse with `from_json`, quarantine what fails, never drop silently.
+- `maxOffsetsPerTrigger` caps batch size after downtime.
+@@ kafka-delta | Kafka JSON → Delta Lake | Intermediate
+%what Read, parse, quarantine bad rows, write to a Delta table.
+%code local needs a Kafka broker and the spark-sql-kafka and delta-spark packages
+schema = "order_id STRING, cust STRING, amount DOUBLE, ts TIMESTAMP"
+raw = (spark.readStream.format("kafka")
+       .option("kafka.bootstrap.servers", "broker:9092")
+       .option("subscribe", "orders")
+       .option("startingOffsets", "earliest")
+       .option("maxOffsetsPerTrigger", 500_000)          # cap after downtime
+       .load())
+parsed = raw.select(F.col("value").cast("string").alias("json"), "partition", "offset",
+                    F.from_json(F.col("value").cast("string"), schema).alias("o"))
+good = parsed.filter("o.order_id IS NOT NULL").select("o.*", "partition", "offset")
+bad = parsed.filter("o.order_id IS NULL").select("json", "partition", "offset", F.current_timestamp().alias("seen"))
+
+good.writeStream.format("delta").option("checkpointLocation", "s3://lake/chk/orders").trigger(processingTime="1 minute").toTable("bronze.orders")
+bad.writeStream.format("delta").option("checkpointLocation", "s3://lake/chk/orders_bad").toTable("bronze.orders_quarantine")
+%tip Each sink needs its own checkpoint. Two outputs from one source = two queries (or one `foreachBatch` writing both).
+@@ kafka-s3 | Kafka → S3 Parquet, partitioned by day | Intermediate
+%what Land raw events as files for other tools.
+%code local needs a Kafka broker and the spark-sql-kafka package
+out = (raw.select(F.from_json(F.col("value").cast("string"), schema).alias("o")).select("o.*")
+          .withColumn("day", F.to_date("ts")))
+(out.writeStream.format("parquet").partitionBy("day")
+    .option("path", "s3://lake/orders/").option("checkpointLocation", "s3://lake/chk/orders_pq")
+    .trigger(processingTime="5 minutes").start())
+%tip Plain Parquet sinks are exactly-once only for Spark readers that use the `_spark_metadata` log. Other engines may see partial files: prefer a table format.
+@@ kafka-kafka | Kafka → Kafka enrichment | Intermediate
+%what Add customer details to each event and publish to a new topic.
+%code local needs a Kafka broker and the spark-sql-kafka package
+customers = spark.read.table("dim.customers")                     # static side, re-read on restart
+enriched = parsed.select("o.*").join(F.broadcast(customers), "cust", "left")
+(enriched.select(F.col("order_id").alias("key"), F.to_json(F.struct("*")).alias("value"))
+    .writeStream.format("kafka").option("kafka.bootstrap.servers", "broker:9092")
+    .option("topic", "orders_enriched").option("checkpointLocation", "s3://lake/chk/enrich").start())
+%bad
+- Expecting exactly-once in Kafka output: the Kafka sink is at-least-once. Consumers must dedupe by key.
+@@ cdc | CDC upserts with foreachBatch and MERGE | Advanced
+%what Change events (insert, update, delete) arrive in order per key. Keep the latest per key in each batch, then MERGE.
+%code local needs delta-spark and a CDC topic
+from delta.tables import DeltaTable
+from pyspark.sql import Window
+def apply_cdc(batch, batch_id):
+    w = Window.partitionBy("id").orderBy(F.desc("lsn"))
+    latest = batch.withColumn("rn", F.row_number().over(w)).filter("rn = 1").drop("rn")
+    (DeltaTable.forName(spark, "silver.customers").alias("t")
+        .merge(latest.alias("s"), "t.id = s.id")
+        .whenMatchedDelete(condition="s.op = 'D'")
+        .whenMatchedUpdateAll(condition="s.op != 'D' AND s.lsn > t.lsn")
+        .whenNotMatchedInsertAll(condition="s.op != 'D'")
+        .execute())
+cdc.writeStream.foreachBatch(apply_cdc).option("checkpointLocation", "s3://lake/chk/cust_cdc").start()
+%how Run locally on plain DataFrames, the keep-latest step gives the expected result:
+%code
+cdc = spark.createDataFrame([(1, "I", 1, "Pune"), (1, "U", 2, "Delhi"), (2, "I", 3, "Goa"), (2, "D", 4, None)], "id INT, op STRING, lsn INT, city STRING")
+from pyspark.sql import Window
+latest = cdc.withColumn("rn", F.row_number().over(Window.partitionBy("id").orderBy(F.desc("lsn")))).filter("rn = 1").drop("rn")
+latest.orderBy("id").show()
+%tip The `s.lsn > t.lsn` condition makes replays harmless: older events never overwrite newer rows.
+@@ dedup-stream | Deduplicate a stream | Intermediate
+%what Sources and producers retry, so the same event can arrive twice.
+%table
+Need | Use
+Same event id may repeat within 1 hour | `withWatermark("ts", "1 hour").dropDuplicatesWithinWatermark(["event_id"])`
+Exact dedup forever | MERGE into the target on event id (state would grow forever)
+@@ stream-join | Stream-static and stream-stream joins | Advanced
+%what Joins with a stream must know how long to keep rows waiting for a match.
+%table
+Join | Needs | Note
+Stream–static | Nothing special | Static side re-read each batch for Delta; cached for others
+Stream–stream inner | Watermarks + time bound for state cleanup | Otherwise state grows forever
+Stream–stream outer | Watermarks + time bound required | Unmatched rows come out after the watermark passes
+%code text python
+clicks = clicks.withWatermark("click_ts", "2 hours")
+imps = imps.withWatermark("imp_ts", "3 hours")
+imps.join(clicks, F.expr("click_ad = imp_ad AND click_ts BETWEEN imp_ts AND imp_ts + interval 1 hour"))
+@@ backfill | Backfill and restart safely | Advanced
+%what Plan for downtime, code changes and reprocessing before they happen.
+%table
+Situation | Do
+Job down for 6 hours | Restart with the same checkpoint; `maxOffsetsPerTrigger` limits batch size
+Logic changed, state incompatible | New checkpoint; set `startingOffsets` to a timestamp or offsets JSON
+Reprocess a past day | Separate batch job reading the source by offset or time, MERGE into the target
+Kafka data expired before restart | Query fails with offsets out of range: `failOnDataLoss=false` only if you accept the gap
+@@ small-files-stream | Small files from streaming | Intermediate
+%what Every batch writes at least one file per partition.
+%table
+Fix | Effect
+Longer trigger interval | Fewer, larger files; more latency
+`coalesce(n)` in `foreachBatch` | Controls files per batch
+Table format with compaction (OPTIMIZE / auto compaction) | Merges files after write
+@@ production-checklist | Streaming production checklist | Intermediate
+%what Check these before a stream goes live.
+%table
+Item | Why
+Checkpoint on durable storage, one per query | Recovery
+Explicit schema, quarantine for bad rows | No silent loss
+Watermark on every stateful operation | Bounded state
+RocksDB state store for big state | Heap stays small
+`maxOffsetsPerTrigger` | Survives catch-up
+Idempotent sink (MERGE or batch id) | Exactly-once results
+Alerts on lag, batch duration, state rows | Find trouble early
+Tested restart and code-change path | No surprises at 3 a.m.

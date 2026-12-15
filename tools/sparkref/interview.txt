@@ -1,0 +1,509 @@
+@@ f-what-spark | What is Apache Spark and why is it fast? | Spark fundamentals | Beginner | Data Engineer | what-is-spark
+%a Spark is a distributed engine that splits data into partitions and processes them in parallel on many machines.
+It is fast because it keeps intermediate data in memory where it can, plans whole queries before running them (Catalyst), and runs compact generated code on binary rows (Tungsten).
+It avoids writing to disk between steps, unlike classic MapReduce.
+@@ f-driver-executor | What do the driver and executors do? | Spark fundamentals | Beginner | Data Engineer | internals#architecture
+%a The driver runs your program: it builds the plan, splits it into stages and tasks, schedules them and collects results.
+Executors are JVM processes on worker nodes that run tasks, keep cached data and write shuffle files.
+One driver per application; many executors. If the driver dies, the application dies; if an executor dies, its tasks rerun elsewhere.
+@@ f-lazy | What is lazy evaluation? | Spark fundamentals | Beginner | Data Engineer | lazy-evaluation
+%a Transformations (select, filter, join) only build a plan. Nothing runs until an action (count, write, collect).
+This lets Spark optimise the whole chain: push filters down, prune columns, pick join strategies.
+A side effect: errors in transformations appear only when an action runs.
+@@ f-transform-action | Transformations vs actions? | Spark fundamentals | Beginner | Data Engineer | lazy-evaluation
+%a Transformations return a new DataFrame and are lazy: select, filter, join, groupBy.
+Actions trigger a job and return a result or write data: count, collect, show, write, foreach.
+Each action runs the plan from the source unless data is cached.
+@@ f-narrow-wide | Narrow vs wide transformations? | Spark fundamentals | Beginner | Data Engineer | narrow-wide
+%a Narrow: each output partition depends on one input partition (filter, select); no data moves.
+Wide: an output partition needs data from many input partitions (groupBy, join, distinct, repartition); this needs a shuffle.
+Every wide transformation starts a new stage.
+@@ f-rdd-df | RDD vs DataFrame vs Dataset? | Spark fundamentals | Beginner | Data Engineer | rdd-dataframe-dataset
+%a RDD: low-level distributed collection of objects; no schema, no optimiser.
+DataFrame: rows with a schema; optimised by Catalyst and Tungsten. The default for PySpark.
+Dataset: typed DataFrame for Scala and Java only.
+@@ f-partition | What is a partition? | Spark fundamentals | Beginner | Data Engineer | partitions
+%a A partition is a chunk of data processed by one task. Number of partitions = number of parallel tasks in a stage.
+Read partitions come from file splits (128 MB default), shuffle partitions from spark.sql.shuffle.partitions (200, adjusted by AQE).
+Too few wastes cores; too many adds overhead.
+@@ f-job-stage-task | What are jobs, stages and tasks? | Spark fundamentals | Beginner | Data Engineer | internals/job-execution#plan-to-tasks
+%a A job is created per action. A job splits into stages at shuffle boundaries. A stage runs one task per partition.
+Example: read → filter → groupBy → write is one job with two stages.
+@@ f-cache-persist | cache vs persist vs checkpoint? | Spark fundamentals | Intermediate | Data Engineer | cache-persist-checkpoint
+%a cache() = persist() with the default level (memory and disk for DataFrames).
+persist(level) chooses memory, disk, serialized or replicated.
+checkpoint() writes data to reliable storage and cuts the lineage. Caches are lost with executors; checkpoints survive.
+@@ f-broadcast-acc | What are broadcast variables and accumulators? | Spark fundamentals | Intermediate | Data Engineer | broadcast-accumulators
+%a A broadcast variable sends a read-only value once to each executor instead of with every task, e.g. a lookup dictionary.
+An accumulator lets tasks add to a counter the driver reads, e.g. bad-record counts.
+Accumulators updated in transformations can double-count on retries; trust them only in actions.
+@@ f-sparksession | What is SparkSession? | Spark fundamentals | Beginner | Data Engineer | sparksession
+%a The entry point for DataFrames and SQL since Spark 2.0. It wraps the SparkContext, catalog and configuration.
+One per application normally; newSession() gives separate SQL config and temp views over the same context.
+@@ f-spark4 | What changed in Spark 4? | Spark fundamentals | Intermediate | Senior Data Engineer | versions
+%a ANSI SQL mode on by default: bad casts and overflow fail instead of returning null.
+Java 17+ and Scala 2.13 required; Mesos removed. New VARIANT type, transformWithState, SQL pipe syntax, better Spark Connect.
+4.1 adds Declarative Pipelines and real-time streaming mode; 4.2 makes Arrow Python UDFs the default.
+@@ f-connect | What is Spark Connect? | Spark fundamentals | Intermediate | Senior Data Engineer | spark-connect
+%a A client-server protocol: the Python client sends unresolved plans over gRPC to a remote Spark server.
+The client is thin, can be upgraded separately, and a client crash cannot take the driver down.
+RDD and SparkContext APIs are not available through it.
+@@ f-local-cluster | Local mode vs cluster mode? | Spark fundamentals | Beginner | Data Engineer | local-distributed
+%a Local mode runs driver and executors in one JVM on your machine (local[n] threads): good for development and tests.
+Cluster mode runs on YARN, Kubernetes or Standalone with separate executor processes on many nodes. Same code, different scale.
+@@ i-dag | What is the DAG scheduler? | Spark internals | Intermediate | Data Engineer | internals/job-execution#stages
+%a The DAG scheduler turns a job's plan into stages split at shuffle boundaries and submits stages whose parents are done.
+It tracks which shuffle outputs exist, so after a failure only missing parts rerun.
+The task scheduler then sends each stage's tasks to executors, preferring data locality.
+@@ i-multi-stage | Why does a job have multiple stages? | Spark internals | Beginner | Data Engineer | internals/job-execution#stages
+%a Each shuffle (groupBy, join, distinct, repartition) ends a stage, because the next step needs data from all partitions of the previous one.
+Map-side tasks write shuffle files; the next stage reads them.
+Stages ≈ Exchanges in the plan + 1, minus reused or skipped ones.
+@@ i-catalyst | What does Catalyst do? | Spark internals | Intermediate | Data Engineer | internals/catalyst-tungsten#catalyst
+%a Catalyst turns DataFrame or SQL code into an optimised plan: analysis (resolve names and types), logical optimisation (push filters, prune columns, fold constants), physical planning (choose join and aggregate strategies) and code generation.
+Because all APIs share it, DataFrame and SQL perform the same.
+@@ i-tungsten | What is Tungsten? | Spark internals | Intermediate | Data Engineer | internals/catalyst-tungsten#tungsten
+%a Spark's execution layer: compact binary rows (UnsafeRow), its own memory management (on or off heap), and whole-stage code generation that fuses operators into one Java function.
+It cuts object creation and GC and keeps CPU caches busy.
+@@ i-aqe-internal | How does AQE change a plan at run time? | Spark internals | Intermediate | Data Engineer | performance/skew-aqe#aqe
+%a After each shuffle stage, AQE reads the real partition sizes and re-plans the rest.
+It merges small partitions, splits skewed join partitions, and switches sort-merge to broadcast when a side turns out small.
+You see AdaptiveSparkPlan and AQEShuffleRead nodes, with isFinalPlan=true at the end.
+@@ i-shuffle-how | What happens during a shuffle? | Spark internals | Intermediate | Data Engineer | internals/shuffle#write-read
+%a Map tasks partition their output by key hash, sort it, and write one data file plus an index per task to local disk.
+Reduce tasks fetch their blocks from every map output over the network, merge them and continue.
+Cost: disk I/O, serialisation, network and memory for sorting.
+@@ i-dpp | What is dynamic partition pruning? | Spark internals | Advanced | Senior Data Engineer | internals/catalyst-tungsten#dynamic-partition-pruning
+%a When a partitioned fact table joins a filtered dimension, Spark uses the dimension's keys at run time to skip fact partitions.
+Example: sales partitioned by day joined to a calendar filtered to one week reads only seven folders. The join must be on the partition column.
+@@ i-codegen | What is whole-stage code generation? | Spark internals | Advanced | Senior Data Engineer | internals/catalyst-tungsten#tungsten
+%a Spark fuses a chain of operators (scan, filter, project, partial aggregate) into one generated Java method, avoiding virtual calls and intermediate rows.
+In plans, operators prefixed with *(n) share codegen stage n. Python UDFs and some functions break the chain.
+@@ i-python-jvm | How does PySpark talk to the JVM? | Spark internals | Intermediate | Data Engineer | internals#python-jvm
+%a The Python driver controls the JVM driver through Py4J. DataFrame operations run fully in the JVM.
+Only Python UDFs, pandas UDFs and RDD functions send data to Python worker processes on executors (Arrow for vectorised UDFs).
+That transfer is why Python UDFs are slow.
+@@ i-exec-fail | What happens if an executor fails? | Spark internals | Intermediate | Data Engineer | internals/architecture#executor-lifecycle
+%a Its running tasks are rescheduled on other executors, up to spark.task.maxFailures (4) attempts per task.
+Shuffle files it held are lost, so parent stages rerun for those outputs unless an external shuffle service or decommissioning kept them.
+Cached partitions on it are recomputed from lineage when needed.
+@@ i-driver-fail | What happens if the driver fails? | Spark internals | Intermediate | Data Engineer | internals/deployment#client-cluster
+%a The whole application fails: the driver holds the plan, scheduling and state.
+In cluster mode the cluster manager can restart it (YARN attempts, Kubernetes restart policies), but the job starts over.
+Streaming resumes from the checkpoint; batch jobs need idempotent writes to rerun safely.
+@@ i-speculation | What is speculative execution? | Spark internals | Intermediate | Data Engineer | internals/job-execution#retries
+%a When a task runs much slower than its stage's median, Spark launches a copy elsewhere and uses the first to finish.
+Since 4.0 it triggers at 3× the median after 90% of tasks finish (3.x: 1.5× and 75%). Off by default.
+It helps with bad nodes, not skew, and output must be safe to write twice.
+@@ i-locality | What is data locality? | Spark internals | Advanced | Data Engineer | performance#locality
+%a Spark tries to run a task where its data lives: same process, node, rack, then anywhere, waiting spark.locality.wait (3 s) per level.
+On HDFS that saves network; on S3 or ADLS there is no locality, so long waits only delay tasks.
+@@ i-lineage | What is lineage and why does it matter? | Spark internals | Beginner | Data Engineer | lineage
+%a Lineage is the chain of transformations that produced a DataFrame. Spark uses it to recompute lost partitions instead of replicating data.
+Very long lineages (loops) make planning slow; checkpoint to cut them.
+@@ p-col-expr | How do you reference columns in PySpark? | PySpark programming | Beginner | Data Engineer | pyspark-api/transformations#select-columns
+%a F.col("a"), df.a, df["a"] or the plain string in most functions.
+F.col works without a DataFrame variable and in chained code, so it is the safest default. df["a"] disambiguates columns after a join.
+@@ p-withcolumn-loop | Why avoid withColumn in a loop? | PySpark programming | Intermediate | Data Engineer | pyspark-api/transformations#select-columns
+%a Each withColumn adds a projection to the plan. Hundreds of them make analysis slow and can cause StackOverflowError.
+Build all expressions in a list and use one select or withColumns (3.3+).
+@@ p-udf | When would you use a UDF? | PySpark programming | Intermediate | Data Engineer | pyspark-api/advanced#udf
+%a Only when no built-in function can do it.
+Python UDFs move rows to Python, block predicate pushdown and codegen, and are often 10× slower.
+Prefer built-ins, then SQL higher-order functions, then pandas UDFs, and plain UDFs last.
+@@ p-pandas-udf | pandas UDF vs Python UDF? | PySpark programming | Intermediate | Data Engineer | pyspark-api/advanced#pandas-udf
+%a A pandas UDF receives batches as pandas Series via Arrow and uses vectorised operations, so it is much faster than row-at-a-time UDFs.
+Grouped variants (applyInPandas) run pandas logic per group, but each group must fit in memory.
+@@ p-dropdup | dropDuplicates vs distinct vs window dedup? | PySpark programming | Intermediate | Data Engineer | pyspark-api/windows#dedup
+%a distinct removes rows identical in all columns. dropDuplicates(cols) keeps one arbitrary row per key.
+To keep a specific row (latest, highest priority), use row_number over a window with a full ordering and keep 1.
+@@ p-join-types | Explain join types in Spark. | PySpark programming | Beginner | Data Engineer | pyspark-api/joins#types
+%a inner: matches only. left/right/full: keep unmatched rows from one or both sides with nulls.
+left_semi: left rows with a match, no right columns, no duplicates. left_anti: left rows with no match. cross: every pair.
+Null keys never match with =; use <=> / eqNullSafe if needed.
+@@ p-window | How do window functions work? | PySpark programming | Intermediate | Data Engineer | pyspark-api/windows#ranking
+%a A window function computes a value per row from related rows without collapsing them.
+partitionBy groups rows (and shuffles by those keys), orderBy sorts within groups, the frame (rowsBetween / rangeBetween) picks rows.
+With orderBy the default frame is RANGE up to the current row, so ties are included.
+@@ p-null | How does Spark treat nulls? | PySpark programming | Beginner | Data Engineer | pyspark-api/functions#null-handling
+%a Comparisons with null return null, so filters drop those rows; use isNull / isNotNull.
+Aggregates skip nulls; count(col) counts non-null values, count(*) counts rows.
+concat returns null if any part is null; concat_ws skips nulls.
+@@ p-schema | Why define schemas explicitly? | PySpark programming | Beginner | Data Engineer | pyspark-api/create#schema
+%a Inference reads data an extra time and can guess wrong (numbers as strings, dates as text).
+Explicit schemas are faster, stable across runs, and turn producer changes into clear errors instead of silent nulls.
+@@ p-collect | Why is collect dangerous? | PySpark programming | Beginner | Data Engineer | performance/caching-and-checklist#habits
+%a It brings all rows to the driver, which has limited memory, and can crash it or hit maxResultSize.
+Use show, limit, take, aggregates, or write results to storage.
+@@ p-read-modes | How do you handle bad records on read? | PySpark programming | Intermediate | Data Engineer | pyspark-api/read-write#bad-records
+%a Modes: PERMISSIVE (default; bad fields null, raw line in _corrupt_record), DROPMALFORMED, FAILFAST.
+Production pattern: PERMISSIVE with a corrupt-record column, split good and bad rows, write bad ones to quarantine with counts and alerts.
+@@ p-test | How do you test PySpark code? | PySpark programming | Intermediate | Senior Data Engineer | pyspark-api/advanced#testing
+%a Write transformations as functions that take and return DataFrames.
+Test them with pytest and a local SparkSession fixture on small explicit inputs, including nulls, duplicates and ties.
+Compare with assertDataFrameEqual (3.5+) or collected rows.
+@@ p-arrow | What does Arrow do in PySpark? | PySpark programming | Intermediate | Data Engineer | pyspark-api/advanced#pandas-udf
+%a Apache Arrow is a columnar format used to move data between the JVM and Python efficiently.
+It speeds up toPandas, createDataFrame(pandas_df) and pandas UDFs. From Spark 4.2 plain Python UDFs use it by default too.
+@@ p-explode | explode vs explode_outer vs posexplode? | PySpark programming | Beginner | Data Engineer | pyspark-api/transformations#explode
+%a explode makes one row per array element and drops rows with empty or null arrays.
+explode_outer keeps them with a null element. posexplode also returns the position (from 0).
+@@ p-reusable | How do you structure reusable PySpark code? | PySpark programming | Intermediate | Senior Data Engineer | pyspark-api/advanced#reusable
+%a Small pure functions (DataFrame in, DataFrame out) chained with transform(); configs outside code; shared helpers for reading, writing, auditing and quality checks in a package with tests.
+@@ s-sql-vs-df | Spark SQL or DataFrame API: which is faster? | Spark SQL | Beginner | Data Engineer | sql#sql-vs-dataframe
+%a Neither. Both compile to the same logical plan and go through Catalyst.
+Choose by readability and team skills; mix them freely through temp views.
+@@ s-temp-views | Temp view vs global temp view vs table? | Spark SQL | Beginner | Data Engineer | sql#views
+%a Temp view: named query in one SparkSession. Global temp view: shared across sessions of one application under global_temp.
+Table: stored in the catalog with data in storage, visible to other applications.
+@@ s-merge | How do you implement upserts? | Spark SQL | Intermediate | Data Engineer | sql#merge
+%a Plain Parquet has no MERGE: you rewrite affected partitions (anti-join old rows, union new ones).
+Table formats (Delta, Iceberg, Hudi) support MERGE INTO and rewrite only touched files.
+Deduplicate the source per key first, or MERGE fails on multiple matches.
+@@ s-ansi | What is ANSI mode? | Spark SQL | Intermediate | Data Engineer | sql#ansi
+%a ANSI mode follows standard SQL errors: invalid casts, overflow and division by zero fail instead of returning null.
+Default on in Spark 4, off in 3.x. Use try_cast, try_divide where null is acceptable.
+@@ s-stats | Why compute table statistics? | Spark SQL | Intermediate | Senior Data Engineer | sql#statistics
+%a The optimiser uses sizes and column statistics for broadcast decisions, join order (CBO) and filter selectivity.
+Stale or missing statistics cause bad plans, such as sort-merge on a tiny table. ANALYZE TABLE ... COMPUTE STATISTICS [FOR COLUMNS ...].
+@@ s-hints | Which SQL hints do you use? | Spark SQL | Intermediate | Data Engineer | sql#hints
+%a Join hints: BROADCAST, MERGE, SHUFFLE_HASH, SHUFFLE_REPLICATE_NL.
+Partition hints: REPARTITION, COALESCE, REBALANCE (AQE evens partitions before a write).
+Use hints when you know more than the optimiser; recheck them when data grows.
+@@ s-partitioned-table | How do partitioned tables help? | Spark SQL | Beginner | Data Engineer | sql#tables
+%a Data is stored in folders per partition value (e.g. day=2026-12-01). Filters on that column skip whole folders.
+Choose low-cardinality columns used in filters; never ids or timestamps.
+@@ s-cte | Are CTEs cached? | Spark SQL | Advanced | Data Engineer | sql/queries#subqueries
+%a No. A CTE is inlined like a view; referenced twice, it may be computed twice (Spark sometimes reuses identical exchanges).
+Cache or write the intermediate result if it is expensive and reused.
+@@ s-grouping-sets | What are ROLLUP, CUBE and GROUPING SETS? | Spark SQL | Intermediate | Data Engineer | sql/queries#grouping
+%a They compute several group-by levels in one query: ROLLUP gives hierarchical subtotals, CUBE all combinations, GROUPING SETS the ones you list.
+Null marks a subtotal level; grouping(col) separates it from real nulls.
+@@ s-explain | How do you read EXPLAIN output? | Spark SQL | Intermediate | Data Engineer | internals/catalyst-tungsten#explain
+%a Read the physical plan bottom-up: scans (PartitionFilters, PushedFilters, ReadSchema), filters and projections, Exchanges (shuffles), joins and aggregates.
+explain("formatted") lists nodes with details. Count Exchanges and check join strategies.
+@@ s-window-sql | ROW_NUMBER vs RANK vs DENSE_RANK? | Spark SQL | Beginner | Data Engineer | pyspark-api/windows#ranking
+%a ROW_NUMBER gives unique numbers (ties broken arbitrarily unless ordered fully). RANK gives ties the same rank and leaves gaps (1,1,3). DENSE_RANK gives ties the same rank without gaps (1,1,2).
+@@ s-insert-overwrite | INSERT OVERWRITE with partitions: what is the risk? | Spark SQL | Intermediate | Data Engineer | sql#insert
+%a With static overwrite mode (default) Spark deletes all partitions matching the static spec, possibly the whole table.
+Set partitionOverwriteMode=dynamic so only partitions present in the new data are replaced.
+@@ o-1tb-hour | How would you process 1 TB within an hour? | Performance optimization | Advanced | Senior Data Engineer | cluster-sizing#scenarios
+%a Measure first: format, biggest shuffle, current task times.
+1 TB at 128–256 MB gives 4,000–8,000 tasks. At ~1 minute per task, 400 cores finish in 10–20 waves, well inside an hour.
+Use Parquet, prune columns, broadcast small dimensions, keep shuffle partitions at 128–256 MB, enable AQE.
+Start near 80 executors × 5 cores × 20–30 GB, validate with one run and adjust. Not a guarantee: it depends on logic and data.
+@@ o-unneeded-shuffle | How do you identify unnecessary shuffles? | Performance optimization | Intermediate | Data Engineer | performance/caching-and-checklist#decision-tree
+%a Count Exchange nodes in the plan or SQL tab and ask why each exists.
+Common waste: repartition before a join that repartitions anyway, joins on different keys back to back, distinct after a unique join, sorts nobody needs.
+Broadcast small sides and aggregate before joins.
+@@ o-partition-count | How do you determine the optimal partition count? | Performance optimization | Intermediate | Data Engineer | performance#read-1tb
+%a Partitions ≈ stage data size ÷ 128–256 MB, and at least 2–3 × total cores.
+Check the result: median task 30 s to a few minutes, no spill. With AQE, set shuffle partitions high and let it merge.
+@@ o-skew-identify | How do you identify partition skew? | Performance optimization | Intermediate | Data Engineer | performance/skew-aqe#find-skew
+%a In the Stages tab compare max with median task duration and shuffle read. Max ≫ median with large input = skew.
+Then count rows per key: groupBy(key).count().orderBy(desc) shows hot keys or nulls.
+@@ o-skew-fix | How do you fix skew? | Performance optimization | Advanced | Data Engineer | performance/skew-aqe#alternatives
+%a Cheapest first: filter null keys from the join, broadcast the small side, enable AQE skew join.
+If one key dominates: salt it (N sub-keys, replicate the other side N times for that key only) or handle hot keys separately and union.
+For aggregations: two-step aggregation.
+@@ o-broadcast-fail | Why can broadcast joins fail? | Performance optimization | Intermediate | Data Engineer | performance/joins#broadcast-limits
+%a The table is collected to the driver and copied to every executor, so it must fit in both.
+Failures: driver OOM, executor OOM, broadcast timeout (300 s) or the 8 GB hard limit.
+Estimates can be wrong after filters or UDFs; data in memory is several times its Parquet size.
+@@ o-join-choose | How does Spark choose a join strategy? | Performance optimization | Intermediate | Data Engineer | performance/joins#strategies
+%a With an equi-join: broadcast hash if a side is under the threshold (10 MB) or hinted; otherwise sort-merge, or shuffle hash if preferred and a side fits per partition.
+Without equality: broadcast nested loop if a side is small, otherwise Cartesian. AQE can switch to broadcast at run time.
+@@ o-cache-when | When do you cache? | Performance optimization | Intermediate | Data Engineer | performance/caching-and-checklist#cache-when
+%a When a result is used by two or more actions or in loops, and it fits.
+Cache after filters and selects, trigger it with an action, unpersist after use.
+Do not cache data used once or larger than memory.
+@@ o-small-files | How do you process millions of small files? | Performance optimization | Advanced | Senior Data Engineer | performance#small-files
+%a Listing and opening dominate. Spark packs small files into splits (openCostInBytes 4 MB), but listing millions of objects is slow.
+Read by partition prefixes, compact once into 128 MB–1 GB files, fix the producer.
+Table formats track files in metadata and avoid listing; use their compaction.
+@@ o-5tb | How would you optimise a 5 TB pipeline? | Performance optimization | Advanced | Senior Data Engineer | performance/caching-and-checklist#decision-tree
+%a Profile one run: biggest stages, shuffle sizes, skew, spill, GC.
+Then: columnar formats and pruning, filter early, partition pruning, broadcast dimensions, aggregate before joins, AQE with high shuffle partitions, fix skew, avoid UDFs, right-sized output files.
+Incremental processing of only changed partitions often beats any tuning. Size from measured task times; set autoscaling limits.
+@@ o-cost | How do you reduce Spark infrastructure costs? | Performance optimization | Advanced | Data Architect | cluster-sizing#worker-types
+%a Process less: incremental loads, partition and column pruning.
+Run efficiently: right-size executors from Spark UI metrics, autoscaling with a max, spot workers, the right node family.
+Remove waste: idle clusters, recomputation, small files, over-provisioned memory. Track cost per run and per TB.
+@@ o-aqe-settings | Which AQE settings do you tune? | Performance optimization | Advanced | Senior Data Engineer | performance/skew-aqe#aqe
+%a advisoryPartitionSizeInBytes (64 MB) for target partition size; skewJoin.skewedPartitionFactor (5) and ThresholdInBytes (256 MB) for skew detection; coalescePartitions.minPartitionSize.
+Start with a high spark.sql.shuffle.partitions so AQE has room to merge.
+@@ o-pushdown | What is predicate pushdown? | Performance optimization | Beginner | Data Engineer | internals/catalyst-tungsten#catalyst
+%a Filters are applied by the data source while reading: Parquet skips row groups using min/max statistics, JDBC adds a WHERE clause.
+Less data leaves storage. UDFs and some casts in filters stop pushdown; check PushedFilters in the plan.
+@@ m-unified | Explain Spark's unified memory model. | Memory management | Intermediate | Data Engineer | internals/memory#unified
+%a Executor heap minus 300 MB reserved; 60% (memory.fraction) is unified memory shared by execution (joins, sorts, aggregations) and storage (cache).
+Storage is protected up to 50% of it; execution can evict cache above that and borrow free storage space.
+The other 40% is user memory for your objects and metadata.
+@@ m-calc | Calculate usable memory for an 8 GB executor. | Memory management | Intermediate | Data Engineer | internals/memory#unified
+%a Heap 8192 MB − 300 reserved = 7892 MB. Unified = 0.6 × 7892 ≈ 4735 MB, about 2368 MB storage-protected.
+User memory ≈ 3157 MB. With 4 cores, a task gets at most about 1.2 GB of execution memory when all run.
+Overhead: max(384 MB, 10%) ≈ 819 MB, so the container is about 9 GB.
+@@ m-spill | Memory spill vs disk spill? | Memory management | Intermediate | Data Engineer | internals/memory#spill
+%a Both describe one event: data did not fit in execution memory and was written to disk.
+Spill (memory) is the size of that data deserialized in memory; Spill (disk) is its serialized, compressed size on disk, so it is smaller.
+Any spill costs I/O; fix with more or smaller partitions or more memory per task.
+@@ m-overhead | What is memory overhead? | Memory management | Intermediate | Data Engineer | internals/memory#python-memory
+%a Non-heap memory in the executor container: JVM internals, thread stacks, network buffers, and Python workers unless pyspark.memory is set.
+Default max(384 MB, 10% of heap). PySpark jobs often need 20–40%.
+Too little gets the container killed (exit 137) without a Java OOM.
+@@ m-gc | How do you reduce GC problems? | Memory management | Advanced | Data Engineer | internals/memory#gc
+%a Smaller partitions, heaps under ~32 GB (compressed pointers), DataFrames over RDDs of objects, unpersist unused caches.
+G1GC is the default on modern JVMs. Target GC under 10% of task time.
+@@ m-offheap | When use off-heap memory? | Memory management | Advanced | Senior Data Engineer | internals/memory#layout
+%a spark.memory.offHeap.enabled lets Tungsten store data outside the heap, reducing GC for very large memory use.
+Size offHeap.size and include it in the container limit. Useful for large caches or aggregations with GC trouble.
+@@ m-driver-mem | How do you size driver memory? | Memory management | Intermediate | Data Engineer | cluster-sizing#driver-sizing
+%a Most drivers need 4–8 GB. Increase for very many tasks or files, large broadcasts (2× their in-memory size), big plans, or deliberate collects.
+Set it before the JVM starts (spark-submit), not in code.
+@@ m-python-mem | Where does Python memory come from? | Memory management | Advanced | Data Engineer | internals/memory#python-memory
+%a Python workers are processes outside the JVM heap. Their memory counts against the container through overhead, or against spark.executor.pyspark.memory if set.
+pandas UDFs with big groups or batches are the usual cause of kills.
+@@ m-storage-evict | What happens when cached data does not fit? | Memory management | Intermediate | Data Engineer | cache-persist-checkpoint
+%a With MEMORY_AND_DISK (DataFrame default) extra partitions go to disk; with MEMORY_ONLY they are recomputed when needed.
+Execution can evict cached blocks above the protected storage share. Check the Storage tab for the fraction cached.
+@@ pt-repartition-coalesce | repartition vs coalesce? | Partitioning | Beginner | Data Engineer | pyspark-api/transformations#repartition-coalesce
+%a repartition(n) shuffles to n evenly sized partitions, up or down, optionally by columns.
+coalesce(n) merges partitions without a shuffle, only downwards; sizes can be uneven and it can reduce upstream parallelism.
+Use coalesce to cut output files; repartition to rebalance.
+@@ pt-null-repartition | What happens when repartitioning on a nullable column? | Partitioning | Intermediate | Data Engineer | performance#nulls-skew
+%a All nulls hash to the same value, so they go to one partition.
+If 80% of rows are null, one task gets 80% of the work: skew.
+Fill or salt nulls before repartitioning, or keep them out of the join.
+@@ pt-partitionby | partitionBy on write vs repartition? | Partitioning | Intermediate | Data Engineer | performance#write-layout
+%a repartition decides how rows are spread across tasks in memory; write.partitionBy decides folder layout on storage.
+repartition("day").write.partitionBy("day") gives one file per day; without it, every task writes into every day folder.
+@@ pt-128-256 | 128 MB vs 256 MB partitions? | Partitioning | Intermediate | Data Engineer | performance#read-1tb
+%a 128 MB gives twice the tasks: more parallelism, more overhead. 256 MB halves the tasks; each needs more memory.
+For 1 TB: 8,192 vs 4,096 tasks. Choose by cores and memory per core; check spill and task time.
+@@ pt-more-slower | Why can more partitions make a job slower? | Partitioning | Intermediate | Data Engineer | performance#more-slower
+%a Each task has fixed cost: scheduling, start-up, shuffle bookkeeping, output files.
+10,000 partitions of 1 MB spend more time on overhead than work, write many small files and load the driver.
+@@ pt-input-output | Input partitions vs output files? | Partitioning | Intermediate | Data Engineer | performance#three-counts
+%a Input partitions come from file splits; output files come from the last stage's tasks × partition values each holds.
+A job can read 4,000 splits and write 200 files because a shuffle with 200 partitions came last.
+@@ pt-bucketing | What is bucketing and when does it help? | Partitioning | Advanced | Senior Data Engineer | performance#bucketing
+%a Rows are hashed into a fixed number of files per table by a key. Two tables bucketed the same way on the join key join without a shuffle.
+Helps big tables joined repeatedly on one key. Needs the same bucket count and key types on both sides.
+@@ pt-hot-key | 80% of rows share one key: what do you do? | Partitioning | Advanced | Senior Data Engineer | performance/skew-aqe#salting
+%a More partitions do not help: one key always goes to one partition.
+Options: broadcast the other side, handle the hot key separately and union, salt just that key, two-step aggregation.
+Also ask whether the key is a default like 'UNKNOWN' that should be filtered.
+@@ pt-default-parallelism | spark.default.parallelism vs spark.sql.shuffle.partitions? | Partitioning | Beginner | Data Engineer | config
+%a default.parallelism applies to RDD operations; shuffle.partitions to DataFrame and SQL shuffles.
+Setting one does not change the other.
+@@ cs-exec-cores | How do you decide executor memory and cores? | Cluster sizing | Intermediate | Data Engineer | cluster-sizing#executor-math
+%a Start with 4–5 cores per executor. Leave 1 core and ~10% memory per node for the OS.
+Divide the remaining node memory by executors per node, then subtract overhead (10%, more for PySpark).
+Example: 16 cores / 64 GB node → 3 executors × 5 cores, about 17 GB heap + 2 GB overhead each.
+Validate with the Spark UI: spill, GC, task times.
+@@ cs-method | Walk through your sizing method. | Cluster sizing | Intermediate | Senior Data Engineer | cluster-sizing#method
+%a Largest stage's data → partitions at 128–256 MB → cores from the waves the SLA allows → executors of 4–5 cores → memory per core from the workload (2–8 GB) → overhead → node type and count.
+Run, read the Spark UI, adjust. A starting point, not a guarantee.
+@@ cs-fat-thin | Fat vs thin executors? | Cluster sizing | Intermediate | Data Engineer | cluster-sizing#executor-math
+%a Thin (1 core): many JVMs, no sharing of broadcasts or cache, more overhead.
+Fat (15+ cores, huge heap): long GC pauses and I/O client contention.
+4–5 cores with heaps under ~32 GB suits most jobs.
+@@ cs-impossible | Which configurations can never start? | Cluster sizing | Intermediate | Data Engineer | cluster-sizing#impossible
+%a Executor memory + overhead bigger than any node, more cores than a node has, task.cpus above executor.cores, min executors above max.
+The app waits in pending/ACCEPTED forever or is rejected.
+@@ cs-dynamic | When use dynamic allocation? | Cluster sizing | Intermediate | Data Engineer | cluster-sizing#dynamic
+%a Shared clusters and jobs with varying stage sizes: executors are added while tasks wait and removed when idle (60 s).
+Always set maxExecutors. It needs an external shuffle service or shuffle tracking so removed executors do not lose shuffle data.
+@@ cs-spot | Can you use spot instances for Spark? | Cluster sizing | Advanced | Senior Data Engineer | cluster-sizing#worker-types
+%a Yes, for workers in retryable batch jobs: lost work reruns from lineage.
+Keep the driver on-demand, enable decommissioning, mix instance types, make writes idempotent.
+Avoid for tight SLAs and big shuffle-heavy stages.
+@@ cs-node-type | Memory-optimised or compute-optimised nodes? | Cluster sizing | Intermediate | Data Engineer | cluster-sizing#worker-types
+%a Look at the bottleneck: spills, GC, big joins or caches → memory-optimised (~8 GB per core).
+CPU-bound parsing or UDFs with little shuffle → compute-optimised (~2 GB per core). Big shuffles → local NVMe disks.
+@@ cs-validate | How do you know the cluster is right-sized? | Cluster sizing | Intermediate | Data Engineer | cluster-sizing#validate
+%a Task times 30 s to minutes, GC under 10%, little spill, high CPU during stages, few idle executors, SLA met with margin.
+Track cost and runtime per run; resize when input grows.
+@@ cs-streaming | How do you size a streaming job? | Cluster sizing | Advanced | Senior Data Engineer | cluster-sizing#scenarios
+%a Size for peak input rate with headroom: batch duration should stay well under the trigger at peak.
+Kafka partitions set the read parallelism; state size decides memory (RocksDB for large state). Test catch-up speed after downtime.
+@@ st-what | What is Structured Streaming? | Structured Streaming | Beginner | Data Engineer | streaming#model
+%a A streaming engine on the DataFrame API: write a query as if on a static table, Spark runs it incrementally on new data.
+By default it runs micro-batches, recording progress in a checkpoint for fault tolerance and exactly-once results with replayable sources and idempotent sinks.
+@@ st-checkpoint | What is in a streaming checkpoint? | Structured Streaming | Intermediate | Data Engineer | streaming#checkpoint
+%a Offsets planned per batch, commits of finished batches, state store files and query metadata.
+On restart Spark reruns the last uncommitted batch and continues. One checkpoint per query; never share or edit it.
+@@ st-watermark | What is a watermark? | Structured Streaming | Intermediate | Data Engineer | streaming#watermark
+%a Watermark = max event time seen − allowed delay. Rows older than it are dropped from stateful operations, and older state is removed.
+It bounds state size and decides when append-mode windows are final.
+@@ st-output | Explain output modes. | Structured Streaming | Beginner | Data Engineer | streaming#output-modes
+%a Append: only final rows (aggregations need a watermark). Update: rows changed this batch. Complete: the whole result every batch (small aggregates only).
+@@ st-trigger | Which triggers exist? | Structured Streaming | Beginner | Data Engineer | streaming#triggers
+%a Default (next batch immediately), processingTime interval, availableNow (process all available data in several batches, then stop), continuous (experimental).
+Spark 4.1+ adds real-time mode for millisecond latency.
+@@ st-exactly-once | How does Spark achieve exactly-once? | Structured Streaming | Advanced | Senior Data Engineer | streaming#exactly-once
+%a Replayable source (Kafka offsets, files) + checkpointed offsets + idempotent or transactional sink.
+After a failure the same batch is replayed with the same data; the sink must make the replay harmless (file sink log, Delta transactions, MERGE, batch-id keyed writes).
+The Kafka sink is at-least-once.
+@@ st-state | How do you control state size? | Structured Streaming | Advanced | Senior Data Engineer | streaming#state
+%a Watermarks on every stateful operator, time bounds on stream-stream joins, TTL in transformWithState, dropDuplicatesWithinWatermark instead of unbounded dedup.
+Use the RocksDB state store for large state and monitor state rows per batch.
+@@ st-lag | Kafka lag keeps growing. What do you do? | Structured Streaming | Advanced | Senior Data Engineer | troubleshooting#kafka-lag
+%a Compare input and processing rates and the batch duration breakdown.
+Raise parallelism (more Kafka partitions or minPartitions, more executors), speed up the sink, check skew and state growth.
+Use maxOffsetsPerTrigger to keep batches predictable while catching up.
+@@ st-foreachbatch | Why use foreachBatch? | Structured Streaming | Intermediate | Data Engineer | streaming#exactly-once
+%a Each micro-batch arrives as a normal DataFrame, so you can use batch-only writers (JDBC, MERGE) or write to several sinks.
+The function can run twice for the same batch id after a failure, so it must be idempotent.
+@@ st-late | How do you handle late-arriving data? | Structured Streaming | Advanced | Senior Data Engineer | streaming#watermark
+%a Set the watermark from the measured lateness; later rows are dropped from streaming state.
+Keep raw events anyway and run a batch correction that recomputes affected windows with MERGE. In batch pipelines, reprocess a rolling lookback window.
+@@ st-restart | What changes can you make to a stream without a new checkpoint? | Structured Streaming | Advanced | Senior Data Engineer | streaming#checkpoint
+%a Usually allowed: filters, projections, rate limits, sink path.
+Not allowed: changing the source, grouping keys, aggregations, stateful operators or join type. Those need a new checkpoint and a planned start offset.
+@@ st-kafka-cols | What columns does the Kafka source return? | Structured Streaming | Beginner | Data Engineer | streaming/recipes#kafka-delta
+%a key and value (binary), topic, partition, offset, timestamp, timestampType, and optionally headers.
+Cast value to string and parse with from_json and an explicit schema.
+@@ st-stream-join | How do stream-stream joins clean up state? | Structured Streaming | Advanced | Senior Data Engineer | streaming/recipes#stream-join
+%a Both sides need watermarks and the join condition needs a time range (e.g. click within 1 hour of impression).
+Spark then knows when a row can no longer match and drops it. Outer joins emit unmatched rows only after the watermark passes.
+@@ t-30to3h | A job that took 30 minutes now takes 3 hours. How do you troubleshoot? | Production troubleshooting | Advanced | Senior Data Engineer | troubleshooting#sudden-slow
+%a Compare a good and a bad run in the History Server: input size and file count, number of tasks, plan (join strategies), executors granted, slowest stage.
+Typical causes: data growth, new skew, small files, a lost broadcast after size change, fewer resources, slower storage.
+Fix the changed factor, not the symptom.
+@@ t-oom | How do you debug an executor OOM? | Production troubleshooting | Intermediate | Data Engineer | troubleshooting#executor-oom
+%a Find the failing stage, compare max vs median task input and spill.
+One huge task means skew; all big means partitions too large; check broadcasts and caches. Fix data per task first; add memory after.
+@@ t-137 | Container killed with exit code 137. Why? | Production troubleshooting | Intermediate | Data Engineer | troubleshooting#container-killed
+%a The container exceeded its memory limit, usually outside the heap: Python workers, Arrow buffers, native memory.
+Raise memory overhead or set spark.executor.pyspark.memory, shrink pandas batches, or use fewer cores per executor.
+@@ t-fetchfailed | What does FetchFailedException mean? | Production troubleshooting | Intermediate | Data Engineer | troubleshooting#fetch-failed
+%a A reducer could not fetch shuffle data from a map output, almost always because the executor holding it died or was unreachable.
+Spark reruns the parent stage for missing outputs. Find why executors died (memory, spot loss) and fix that.
+@@ t-stuck | One task runs forever. What do you check? | Production troubleshooting | Intermediate | Data Engineer | troubleshooting#one-task-hours
+%a Its input or shuffle read vs other tasks: much larger means skew.
+Same input: check the host, GC time, and a thread dump for hanging external calls. Fix skew, or enable speculation for bad nodes.
+@@ t-missed-files | How do you identify files missed during processing? | Production troubleshooting | Advanced | Senior Data Engineer | troubleshooting#missing-files
+%a Record processed file names (input_file_name() or the _metadata.file_path column) in an audit table.
+Anti-join against a listing of the source or the producer's manifest. Table formats and incremental file sources track this for you.
+@@ t-dup-retry | How do you avoid duplicates during retries? | Production troubleshooting | Intermediate | Data Engineer | troubleshooting#retry-duplicates
+%a Make every write idempotent: dynamic partition overwrite, MERGE on business keys, or writes keyed by run or batch id.
+Never plain append without a dedup key.
+@@ t-completeness | How do you guarantee data completeness? | Production troubleshooting | Advanced | Data Architect | sql/queries#reconcile
+%a Wait for readiness markers, not clocks. Reconcile counts per partition between source and target; anti-join keys for missing rows.
+Quarantine bad rows instead of dropping them, track every file and batch in an audit table, and alert before publishing.
+@@ t-nospace | No space left on device during a job? | Production troubleshooting | Intermediate | Data Engineer | troubleshooting#no-space
+%a Local disks filled with shuffle and spill files.
+Reduce shuffle (select, filter, aggregate earlier), fix skew so one node does not take it all, use bigger or NVMe disks, add nodes.
+@@ t-waiting | App stuck waiting for resources? | Production troubleshooting | Beginner | Data Engineer | troubleshooting#waiting-resources
+%a Either the cluster is full or the executor request can never fit a node (memory + overhead > node memory).
+Check the cluster manager UI, queues and quotas; reduce executor size or add capacity.
+@@ t-ansi-upgrade | Jobs fail after upgrading to Spark 4. Why? | Production troubleshooting | Intermediate | Senior Data Engineer | troubleshooting#spark4-ansi-upgrade
+%a ANSI mode is on: invalid casts, overflow and divide-by-zero raise errors.
+Use try_cast / try_divide or clean the data; turning ANSI off is a short-term fallback. Also check removed APIs, Java 17+ and Scala 2.13 libraries.
+@@ t-low-cpu | Executors are idle most of the time. Why? | Production troubleshooting | Intermediate | Data Engineer | troubleshooting#low-cpu
+%a Too few tasks, driver-side work between jobs, waiting on I/O or listing, or locality waits.
+The Jobs timeline shows gaps (driver work); stage task counts show low parallelism.
+@@ sc-design-daily | Design a daily batch pipeline for 2 TB of transactions. | Scenario-based | Advanced | Senior Data Engineer | projects#banking-transactions
+%a Land raw files; read with an explicit schema and quarantine bad rows; dedupe by transaction id; enrich with broadcast dimensions; aggregate; write partitioned by day with dynamic overwrite.
+Readiness markers, audit counts and reconciliation before publishing.
+Size: ~10,000 tasks at 200 MB; start near 100 executors × 5 cores with autoscaling, then tune.
+@@ sc-late-tx | Late transactions arrive up to 3 days late. Design for it. | Scenario-based | Advanced | Senior Data Engineer | streaming#watermark
+%a Partition by event date but load by ingestion date.
+Each run reprocesses the last 3 event days and overwrites those partitions (or MERGEs). Downstream aggregates recompute the same window.
+Mark days older than 3 days as final.
+@@ sc-dedupe | The same event comes from two sources with different timestamps. Dedupe it. | Scenario-based | Advanced | Data Engineer | pyspark-api/windows#dedup
+%a Define the business key (event id), rank versions with a full ordering: source priority, timestamp, then a stable tie-breaker; keep row 1.
+In streaming, dropDuplicatesWithinWatermark on the key handles different timestamps.
+@@ sc-scd2 | Implement SCD type 2 in Spark. | Scenario-based | Advanced | Senior Data Engineer | practice#scd2
+%a Compare incoming rows with current dimension rows by business key, using a hash of tracked columns.
+Changed keys: close the current row (end date, current=false) and insert a new version. New keys: insert. Unchanged: keep.
+With Delta, one MERGE with a staged union handles both actions.
+@@ sc-reconcile | Source has 10 M rows, target 9.99 M. Find the gap. | Scenario-based | Intermediate | Data Engineer | sql/queries#reconcile
+%a Count per partition on both sides to locate it, then anti-join on the business key there.
+Check filters, inner joins that dropped rows, quarantine counts and time zone day boundaries.
+@@ sc-pii | How do you handle PII in a Spark pipeline? | Scenario-based | Advanced | Data Architect | practice#pii-mask
+%a Classify columns, mask or tokenise at ingestion (salted hash, tokens), restrict raw zones, encrypt at rest and in transit.
+Keep salts and keys in a secret store, never in code or logs. Audit access.
+@@ sc-metadata | Design a reusable metadata-driven Spark pipeline. | Scenario-based | Advanced | Data Architect | projects#metadata-etl
+%a Configs (JSON/YAML or a table) describe source, schema, mappings, quality rules, keys, target and load type.
+One generic job reads the config and runs standard steps: read, validate, quarantine, transform, write, audit.
+New feeds are configs, not code. Version and test configs; log every run with its config version.
+@@ sc-1-file-gzip | A 50 GB gzip CSV loads in one task. Fix it. | Scenario-based | Intermediate | Data Engineer | troubleshooting#too-few-partitions
+%a Gzip is not splittable, so one task reads it.
+Ask the producer for splittable output (Parquet, or many smaller files); otherwise read once, repartition at once, and store as Parquet for later steps.
+@@ sc-join-explosion | A join output is 100× bigger than expected. What happened? | Scenario-based | Intermediate | Data Engineer | performance/joins#fanout
+%a Duplicate keys on one or both sides (many-to-many), a wrong condition, or a missing equality causing a Cartesian product.
+Count rows per key on both sides and look for CartesianProduct in the plan.
+@@ sc-schema-change | The producer adds a column without notice. What breaks? | Scenario-based | Intermediate | Data Engineer | pyspark-api/read-write#schema-evolution
+%a unionByName, positional inserts and strict schemas can break; inferred schemas change silently.
+Read with an explicit expected schema, select expected columns, compare the actual schema each run and alert on drift. Use data contracts.
+@@ sc-hourly-to-15 | Business wants 15-minute freshness instead of daily. What changes? | Scenario-based | Advanced | Data Architect | streaming#triggers
+%a Move to incremental processing: Structured Streaming with a 15-minute or scheduled availableNow trigger, checkpoints and idempotent MERGE sinks.
+Recheck small-file growth (compaction), late data (watermarks), and the cost of always-on compute versus scheduled runs.
+@@ sc-billing | Aggregate 500 M daily events per customer per hour. | Scenario-based | Intermediate | Data Engineer | performance/skew-aqe#salting-agg
+%a Read only needed columns, truncate timestamps to the hour, groupBy(customer, hour) with partial aggregation.
+Check for hot customers (two-step aggregation if needed), write partitioned by day, sized files.
+@@ sc-api-enrich | You must enrich rows by calling an external API. How? | Scenario-based | Advanced | Senior Data Engineer | pyspark-api/advanced#partitions-api
+%a Deduplicate keys first so each is called once; call in mapPartitions or mapInPandas with one client per partition, batching, timeouts and retries.
+Limit parallelism to the API's rate limit and cache results in a table for reuse.
+@@ se-own-perf | How do you make performance part of the team's process? | Senior Data Engineer | Advanced | Senior Data Engineer | performance/caching-and-checklist#habits
+%a Store per-run metrics (input, runtime, cost, shuffle) and alert on regressions.
+Review plans of critical jobs in code review; keep standard configs per job size and event logs for comparison; fix the costliest jobs regularly.
+@@ se-standards | Which PySpark coding standards do you enforce? | Senior Data Engineer | Intermediate | Senior Data Engineer | pyspark-api/advanced#reusable
+%a Functions that take and return DataFrames, explicit schemas, no collect on large data, no UDF when built-ins exist, one select instead of withColumn loops.
+Idempotent writes, tests for edge cases, structured logging, configs outside code.
+@@ se-incident | Walk through a production incident you handled. | Senior Data Engineer | Advanced | Senior Data Engineer | troubleshooting#severe-skew
+%a Structure: symptom and impact, investigation (Spark UI, logs, data), root cause, immediate fix, permanent fix, prevention.
+Example: a new hot key from a partner caused a 6-hour task; AQE skew join unblocked it; selective salting and a key-profiling check prevented repeats.
+@@ se-review | What do you look for in a Spark code review? | Senior Data Engineer | Intermediate | Senior Data Engineer | performance/caching-and-checklist#habits
+%a Correctness first: join keys and types, null handling, dedup ordering, time zones.
+Then cost: extra actions, collect, UDFs, shuffles, cache misuse, file sizes. Then operations: idempotency, schema handling, logging, tests, configs.
+@@ se-migrate | How would you migrate from Spark 3.5 to 4.x? | Senior Data Engineer | Advanced | Senior Data Engineer | versions
+%a Inventory jobs and libraries (Scala 2.13, Java 17+). Run tests and a sample of production jobs on Spark 4 in parallel and compare outputs.
+Main changes: ANSI mode, timestamp parsing, default codecs, speculation defaults, removed APIs.
+Fix with try_* functions or explicit configs, migrate in waves with rollback.
+@@ se-sla | How do you guarantee an SLA for a critical pipeline? | Senior Data Engineer | Advanced | Senior Data Engineer | cluster-sizing#validate
+%a Know the runtime distribution and headroom. Dedicated or prioritised capacity, on-demand nodes for the critical path, retries with idempotent writes.
+Alert early on upstream delays and runtime drift; document rerun and backfill steps.
+@@ se-mentoring | How do you help juniors write efficient Spark? | Senior Data Engineer | Beginner | Senior Data Engineer | what-is-spark
+%a Teach the execution model (stages, shuffles, partitions) with the Spark UI on their own jobs.
+Templates and checklists, pairing on reviews, and before/after examples with real numbers.
+@@ se-backfill | How do you backfill 2 years of data safely? | Senior Data Engineer | Advanced | Senior Data Engineer | streaming/recipes#backfill
+%a Process date chunks with idempotent writes (partition overwrite or MERGE), track progress per chunk in a control table, throttle to protect sources and sinks.
+Validate counts per chunk and run on separate capacity so daily jobs are not affected.
+@@ se-observability | What do you log and monitor for Spark jobs? | Senior Data Engineer | Intermediate | Senior Data Engineer | troubleshooting/spark-ui#history
+%a Per run: start/end, input and output counts, rejected rows, runtime per step, config version, cost. Event logs for the History Server.
+Alerts on failures, runtime drift, data volume anomalies and quality check failures.
+@@ a-lakehouse | Design a lakehouse on Spark. | Data Architect | Advanced | Data Architect | projects#customer-360
+%a Object storage with an open table format (Delta, Iceberg, Hudi) for ACID, MERGE, time travel and schema enforcement.
+Layers: bronze (as received), silver (clean, conformed), gold (business aggregates).
+Catalog with access control and lineage, quality gates between layers, compute separate from storage.
+@@ a-batch-stream | When do you choose batch vs streaming? | Data Architect | Intermediate | Data Architect | streaming#triggers
+%a By freshness need and cost. Daily or hourly: batch or scheduled availableNow streaming (incremental, cheap).
+Seconds to minutes with continuous input: streaming with always-on compute. The same DataFrame logic works for both.
+@@ a-table-format | Why a table format instead of plain Parquet? | Data Architect | Intermediate | Data Architect | sql#merge
+%a ACID writes (no partial reads), MERGE/UPDATE/DELETE, schema enforcement and evolution, time travel, file statistics for skipping, compaction.
+Plain Parquet needs custom logic for all of these and suffers from listing and small files.
+@@ a-multi-tenant | How do you run Spark for many teams? | Data Architect | Advanced | Data Architect | cluster-sizing#dynamic
+%a Separate job clusters per workload or queues with quotas, autoscaling with limits, tags for cost allocation.
+Standard images and configs, central event logs and monitoring, access control at the catalog level.
+@@ a-platform | EMR, Databricks, Kubernetes or Dataproc: how do you choose? | Data Architect | Advanced | Data Architect | internals/deployment#managers
+%a Weigh team skills, current cloud, governance, cost model and features (managed table format, notebooks, serverless).
+Kubernetes gives control and portability with more operations work; managed platforms reduce operations at a price. Prototype key workloads and compare cost per run.
+@@ a-dq | Where do data quality checks belong? | Data Architect | Intermediate | Data Architect | projects#data-quality
+%a At ingestion (schema, nulls, duplicates, ranges), between layers (reconciliation, referential checks) and before publishing (business rules, trends).
+Rules as configuration, results in a table, quarantine instead of drop, blocking vs warning levels.
+@@ a-cost-govern | How do you govern Spark cost across a company? | Data Architect | Advanced | Data Architect | cluster-sizing#worker-types
+%a Tag every job, report cost per team and per TB, set cluster policies (max size, spot share, auto-termination), review top spenders monthly, make incremental processing the default.
+@@ a-failure | How do you design for failure in Spark pipelines? | Data Architect | Advanced | Data Architect | projects#metadata-etl
+%a Assume any step can fail and rerun: idempotent writes, checkpoints for streams, control tables for progress, retries with backoff, alerts and runbooks.
+Keep raw data immutable so every layer can be rebuilt.
+@@ a-format | Parquet, ORC, Avro or JSON: when? | Data Architect | Beginner | Data Architect | pyspark-api/read-write#formats
+%a Parquet (or ORC) for analytics: columnar, compressed, predicate pushdown. Avro for row-based messages and schema evolution in streams. JSON/CSV only at the edges for exchange.
+@@ a-partition-strategy | How do you choose a table partitioning strategy? | Data Architect | Intermediate | Data Architect | performance#write-layout
+%a Partition by the column most queries filter on, with low cardinality (day, region). Aim for partitions of at least ~1 GB.
+Avoid over-partitioning; use clustering or Z-order within partitions for other filter columns.
+@@ a-cdc-arch | Design CDC from an OLTP database into the lake. | Data Architect | Advanced | Data Architect | projects#cdc-incremental
+%a Log-based CDC (e.g. Debezium) into Kafka; Spark Structured Streaming lands raw events in bronze; foreachBatch applies latest-per-key MERGE into silver with ordering by LSN.
+Handle deletes, schema changes and replays; reconcile with periodic snapshot counts.

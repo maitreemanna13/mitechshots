@@ -1,0 +1,237 @@
+#page quick-reference | Quick Reference | 0 | Spark basics
+#intro The ideas behind every Spark job, one screen each. Read this page first; the other tabs go deeper.
+#revise
+- Spark splits data into partitions and runs one task per partition.
+- Transformations are lazy. An action starts a job.
+- Wide transformations (join, groupBy, distinct) shuffle data over the network. Shuffles cost the most.
+- Use DataFrames and built-in functions. Catalyst can optimise them; it cannot see into Python code.
+- The driver plans and collects. The executors do the work.
+- Lost partitions are recomputed from lineage.
+@@ what-is-spark | What is Apache Spark? | Beginner
+%what A distributed engine for large data: batch, SQL, streaming and machine learning in one API. It keeps working data in memory where possible and runs on many machines in parallel.
+%why One machine runs out of memory, disk or time. Spark adds machines without changing your code.
+%table
+Compare | Spark | Hadoop MapReduce | Traditional ETL tool
+Processing | Memory first, spills to disk | Disk between every step | Usually one server
+Steps per job | Many, planned together (DAG) | Map, then reduce | Tool-specific
+Interface | Python, SQL, Scala, Java | Java | GUI
+Streaming | Yes | No | Rarely
+Scaling | Add workers | Add workers | Bigger server
+%when Data larger than one machine, heavy joins, or a shared lakehouse. Under a few GB, DuckDB, Polars or pandas is simpler and often faster.
+%bad
+- Using Spark for small files. Start-up and scheduling cost more than the work.
+- Calling Spark a database. It stores nothing; it reads and writes external storage.
+%q
+- Why is Spark faster than MapReduce? || It plans many steps as one DAG, pipelines narrow steps in memory and avoids writing to HDFS between steps. Shuffle data still goes to local disk.
+%doc
+index.html | Spark overview
+@@ ecosystem | Spark components | Beginner
+%what Spark Core runs tasks. The libraries on top share the same engine.
+%table
+Component | Use it for | Status
+Spark Core | Scheduling, memory, shuffle, RDDs | Foundation
+Spark SQL and DataFrames | Almost all data engineering | Main API
+Structured Streaming | Streams with the DataFrame API | Main streaming API
+Declarative Pipelines | Datasets and flows declared in Python or SQL | New in 4.1
+MLlib | Distributed machine learning | Use the DataFrame API (`pyspark.ml`)
+pandas API on Spark | pandas syntax on large data | Useful for migration
+GraphX | Graph processing (Scala) | Deprecated
+DStreams | Old streaming API | Legacy; do not start new work with it
+%doc
+index.html | Spark overview
+@@ pyspark-architecture | How PySpark runs your code | Beginner
+%what Your Python script runs in the driver. It builds a plan and sends it to the JVM. Executors (JVM processes) run the tasks.
+%flow
+Python driver: your script -> JVM driver: plan and schedule -> Executors: run tasks -> Storage: read and write
+%how DataFrame code becomes a JVM plan, so it runs at the same speed as Scala. Only Python UDFs start Python workers on the executors, and rows must then travel between JVM and Python.
+%tip Keep logic in `pyspark.sql.functions`. Use a pandas UDF only when no built-in function fits.
+%q
+- Is PySpark slower than Scala Spark? || Not for DataFrame code: both produce the same plan. Plain Python UDFs are slower because of serialization.
+%doc
+cluster-overview.html | Cluster overview
+@@ sparksession | SparkSession vs SparkContext | Beginner
+%what `SparkSession` is the entry point for DataFrames, SQL and streaming. `SparkContext` is the older connection to the cluster, used for RDDs, broadcast variables and accumulators.
+%code
+print(spark.version[:1], type(spark).__name__, type(spark.sparkContext).__name__)
+spark.conf.set("spark.sql.shuffle.partitions", "64")      # SQL settings can change at run time
+print(spark.conf.get("spark.sql.shuffle.partitions"))
+%table
+ | SparkSession | SparkContext
+Since | 2.0 | 1.0
+API | DataFrame, SQL, streaming | RDD
+Per application | Many sessions possible | One
+Spark Connect | Yes | Not available
+%bad
+- Setting `spark.executor.memory` with `spark.conf.set`. Executors already run; set it at submit time.
+%q
+- Can one application have two sessions? || Yes, `spark.newSession()`. They share the SparkContext and cached data, but have separate SQL settings and temporary views.
+%doc
+sql-getting-started.html | Getting started
+@@ rdd-dataframe-dataset | RDD vs DataFrame vs Dataset | Beginner
+%what An RDD is a distributed collection of objects. A DataFrame is a distributed table with a schema. A Dataset is a typed DataFrame, in Scala and Java only.
+%table
+ | RDD | DataFrame | Dataset
+Languages | All | All | Scala, Java
+Schema | No | Yes | Yes, with types
+Catalyst optimiser | No | Yes | Yes; less for lambda functions
+Use it for | Low-level control | Default choice | Typed Scala code
+%code
+rdd = spark.sparkContext.parallelize([("C1", 10), ("C1", 5), ("C2", 7)])
+print(sorted(rdd.reduceByKey(lambda a, b: a + b).collect()))       # you say how
+
+df = rdd.toDF(["cust", "amount"])
+df.groupBy("cust").agg(F.sum("amount").alias("total")).orderBy("cust").show()   # you say what
+%doc
+rdd-programming-guide.html | RDD guide
+@@ partitions | Partitions and parallelism | Beginner
+%what A partition is a slice of the data. One task processes one partition on one core. Parallelism is the number of tasks that run at the same time.
+%flow
+1 TB input -> 8,192 partitions: 128 MB each -> 400 cores -> 21 waves of tasks
+%code
+df = spark.range(1000).repartition(4)
+print(df.rdd.getNumPartitions())
+print(df.groupBy(F.spark_partition_id().alias("p")).count().orderBy("p").collect())
+%bad
+- One huge partition: one core works, the others wait.
+- Millions of tiny partitions: scheduling costs more than the work.
+%q
+- 200 partitions and 50 cores: how many waves? || Four. 50 tasks run at a time.
+%doc
+sql-performance-tuning.html | SQL performance tuning
+@@ lazy-evaluation | Lazy evaluation: transformations vs actions | Beginner
+%what A transformation describes a new DataFrame and returns at once. An action needs a result, so Spark plans and runs everything before it.
+%why Spark sees the full chain first. It can drop unused columns and push filters to the source.
+%table
+Transformations (lazy) | Actions (run a job)
+`select`, `filter`, `withColumn` | `count`, `collect`, `take`, `first`
+`join`, `groupBy().agg()`, `distinct` | `show`, `toPandas`, `foreach`
+`repartition`, `orderBy`, `union` | `write.save`, `write.saveAsTable`
+%code
+big = orders.filter("amount > 100")        # nothing runs
+print(type(big).__name__, big.columns)     # schema only, still no job
+print(big.count())                         # action: the job runs now
+%bad
+- Debug `count()` calls left in production code. Each one runs the whole plan again.
+- Expecting an error at the line of the mistake. A bad cast fails at the action.
+%q
+- Is `cache()` an action? || No. It marks the data; the next action fills the cache.
+- Does reading a file start a job? || With a schema, usually not. Schema inference (`inferSchema`, JSON without schema) does.
+%doc
+rdd-programming-guide.html#rdd-operations | Transformations and actions
+@@ narrow-wide | Narrow vs wide transformations and the shuffle | Beginner
+%what Narrow: each output partition needs one input partition. Wide: an output partition needs rows from many input partitions, so Spark moves data between executors. That movement is the shuffle.
+%table
+Narrow: no shuffle | Wide: usually a shuffle
+`select`, `filter`, `withColumn` | `groupBy`, `distinct`, `dropDuplicates`
+`union`, `coalesce(n)` | `join` (except broadcast)
+`explode`, `mapInPandas` | `orderBy`, `repartition`, window with `partitionBy`
+%how Narrow steps run together in one stage. A shuffle ends the stage: rows are written to local disk by key, then read by the next stage.
+%code
+plan = orders.groupBy("cust").count()._jdf.queryExecution().toString()
+print("shuffle in groupBy:", "Exchange" in plan)
+plan = orders.filter("amount > 1").select("cust")._jdf.queryExecution().toString()
+print("shuffle in filter:", "Exchange" in plan)
+%tip Look for `Exchange` in `explain()`. Each one is a shuffle or a broadcast.
+%q
+- Does `groupBy` always shuffle? || No. If the data is already partitioned by the key (after a join on it, or in a bucketed table), Spark reuses that layout.
+%doc
+rdd-programming-guide.html#shuffle-operations | Shuffle operations
+@@ lineage | Immutability, lineage and fault tolerance | Beginner
+%what A DataFrame never changes; each step returns a new one. Spark remembers the steps. This lineage lets it rebuild a lost partition.
+%flow
+Executor lost -> Its partitions are missing -> Spark reruns only the tasks needed -> Job continues
+%how Retries need a source that gives the same data again. A step with `rand()` or an unstable order can return different rows when it is recomputed.
+%bad
+- Writing results from inside `foreach` without a key. A retried task writes them twice.
+%q
+- Does Spark replicate data in memory for safety? || Not by default. It recomputes from lineage. Replicated storage levels (`MEMORY_AND_DISK_2`) exist for cached data.
+%doc
+rdd-programming-guide.html | RDD guide
+@@ serialization | Serialization and deserialization | Intermediate
+%what Serialization turns objects into bytes for the network, disk or Python. Deserialization does the reverse. Both cost CPU.
+%table
+Where | Format | Note
+DataFrame rows | UnsafeRow (binary) | Fast, no Java objects
+RDD objects | Java serializer, or Kryo | Kryo is faster; only relevant for RDDs
+Python UDF | Arrow since 4.2, before that pickle | Rows go to Python and back
+`toPandas()` | Arrow (default since 4.2) | Set `spark.sql.execution.arrow.pyspark.enabled=true` on older versions
+%bad
+- `Task not serializable` or `PicklingError`: a UDF captured a connection, a lock or the Spark session. Create it inside the function.
+%doc
+tuning.html#data-serialization | Tuning: data serialization
+@@ cache-persist-checkpoint | Cache, persist and checkpoint | Intermediate
+%what `cache()` keeps computed data for reuse. `persist(level)` lets you choose where. `checkpoint()` writes data to reliable storage and cuts the lineage.
+%table
+ | cache / persist | checkpoint | localCheckpoint
+Stored in | Executor memory or disk | HDFS, S3 | Executor storage
+Lineage | Kept | Cut | Cut
+Survives executor loss | Recomputed | Yes | No
+Use it for | Data read by several actions | Very long or iterative plans | Same, faster, less safe
+%code
+from pyspark import StorageLevel
+
+paid = orders.filter("amount IS NOT NULL").persist(StorageLevel.MEMORY_AND_DISK)
+print(paid.count(), paid.agg(F.max("amount")).first()[0])   # second action reads the cache
+paid.unpersist()
+print(paid.is_cached)
+%bad
+- Caching data that is used once.
+- Forgetting `unpersist()` in long jobs.
+%doc
+rdd-programming-guide.html#rdd-persistence | Persistence
+@@ broadcast-accumulators | Broadcast variables and accumulators | Intermediate
+%what A broadcast variable sends read-only data to each executor once. An accumulator is a counter that tasks add to and the driver reads.
+%code
+rates = spark.sparkContext.broadcast({"UPI": 0.0, "CARD": 1.8})
+bad = spark.sparkContext.accumulator(0)
+
+def fee(row):
+    if row.amount is None:
+        bad.add(1)
+        return 0.0
+    return row.amount * rates.value.get(row.channel, 0) / 100
+
+print(round(orders.rdd.map(fee).sum(), 2), "rows without amount:", bad.value)
+%bad
+- Trusting accumulators in transformations. A retried or recomputed task adds again. Only updates inside actions are exact.
+- Mixing up a broadcast variable with a broadcast join. For DataFrames use `F.broadcast(df)`.
+%tip For row counts in DataFrame jobs, use `df.observe(...)` and not accumulators.
+%doc
+rdd-programming-guide.html#shared-variables | Shared variables
+@@ spark-connect | Spark Connect | Intermediate
+%what A thin client that talks to a remote Spark server over gRPC. The client sends the plan; the server runs it.
+%why A crash or a package conflict in one client does not stop the server. IDEs and apps can use Spark without a local JVM.
+%code local needs a running Spark Connect server
+spark = SparkSession.builder.remote("sc://spark-server:15002").getOrCreate()
+spark.range(5).show()
+%bad
+- Using `spark.sparkContext`, `df.rdd` or `_jdf`. They do not exist in Connect.
+%q
+- Who runs the plan? || The server. The client holds only an unresolved plan and the results.
+%doc
+spark-connect-overview.html | Spark Connect overview
+@@ local-distributed | Local vs distributed execution | Beginner
+%what `local[*]` runs driver and executor in one JVM with one thread per core. On a cluster they are separate processes on different machines.
+%table
+Works locally, fails on a cluster | Reason
+`open("data.csv")` in the driver, then used in tasks | File exists only on the driver
+Global variable changed in a task | Each executor has its own copy
+Package installed on your laptop | Missing on the executors
+`print()` in a UDF | Output goes to the executor log
+%doc
+submitting-applications.html#master-urls | Master URLs
+@@ versions | Version differences that matter | Intermediate
+%what Spark 4 keeps the DataFrame API, but some defaults changed. Test before you upgrade.
+%table
+Version | Change for data engineers
+3.0 | Adaptive Query Execution, dynamic partition pruning
+3.2 | AQE on by default
+3.4 | Spark Connect, `unpivot`, parameterised SQL
+4.0 | **ANSI mode on**: invalid casts and overflow raise errors. Java 17+, Scala 2.13. `VARIANT` type, SQL scripts, `transformWithState`
+4.1 | Declarative Pipelines, real-time streaming mode (stateless), S3A magic committer by default
+4.2 | Arrow for Python UDFs by default, `QUALIFY`, `CHANGES` clause for CDC
+4.3 | Real-time mode with state, SCD Type 2 in Auto CDC, `JSON_TABLE`, fractional `spark.task.cpus`
+%tip The main 4.0 trap: `CAST('abc' AS INT)` returned null before and now fails. Use `try_cast` where bad values are expected.
+%doc
+sql-migration-guide.html | SQL migration guide
+core-migration-guide.html | Core migration guide

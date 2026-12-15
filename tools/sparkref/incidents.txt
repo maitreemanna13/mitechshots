@@ -1,0 +1,775 @@
+@@ executor-oom | Executor OutOfMemoryError | Memory and executors | java.lang.OutOfMemoryError Java heap space executor | internals/memory#unified
+%incident A nightly join fails after input grew 3×.
+%see Tasks fail and retry, then the stage aborts.
+%error java.lang.OutOfMemoryError: Java heap space (in a task on an executor)
+%cause Partitions too large; skewed key; large broadcast; `collect_list` on a big group; cached data crowding the heap.
+%check Stages tab: max vs median shuffle read per task, spill, GC time. Executors tab: storage memory used.
+%now More shuffle partitions or more memory per executor; rerun.
+%fix Right-size partitions (128–256 MB), fix skew, drop unneeded caches, avoid giant arrays per key.
+%code
+spark.conf.set("spark.sql.shuffle.partitions", "2000")
+spark.conf.set("spark.sql.adaptive.advisoryPartitionSizeInBytes", "128MB")
+%prevent Alert on input growth; review max task input in each run.
+%say Usually partitions too big or skew. I check max vs median task input, then raise partitions or fix skew before adding memory.
+@@ driver-oom | Driver OutOfMemoryError | Memory and executors | driver OutOfMemoryError collect toPandas broadcast | internals/architecture#driver-components
+%incident The job dies at the end, after all stages succeed.
+%see Driver log shows OOM; executors were fine.
+%error java.lang.OutOfMemoryError on the driver, or "Driver stopped" / exit code 137 on the driver container
+%cause `collect`/`toPandas` on large data; big broadcast built on the driver; millions of files or tasks; huge plans from loops.
+%check The last action in the code; driver GC in the Executors tab (driver row); number of tasks and files.
+%now Raise `spark.driver.memory`; replace `collect` with a write.
+%fix Never bring large data to the driver; use `limit`, writes, or aggregates. Checkpoint long loop plans.
+%code
+# instead of: rows = df.collect()
+df.write.mode("overwrite").parquet("s3://bucket/out/")
+%prevent Code review rule: no unbounded `collect` or `toPandas`.
+%say Driver OOM means something pulls data to the driver: a collect, a broadcast or huge metadata. I remove that, not just add memory.
+@@ container-killed | Container killed for exceeding memory limits | Memory and executors | exit code 137 143 Container killed by YARN exceeding memory limits OOMKilled memoryOverhead | internals/memory#python-memory
+%incident PySpark job loses executors without any Java OOM in the logs.
+%see Executors disappear; tasks retried elsewhere.
+%error Container killed by YARN for exceeding memory limits. 10.5 GB of 10 GB physical memory used. / Kubernetes: OOMKilled, exit code 137
+%cause Off-heap use above overhead: Python workers, pandas UDFs, Arrow buffers, native libraries, netty.
+%check Executor logs for "exceeding memory limits"; whether Python UDFs or pandas are used; overhead setting.
+%now Raise `spark.executor.memoryOverhead` (e.g. 10% → 25%).
+%fix Set `spark.executor.pyspark.memory`; lower `arrow.maxRecordsPerBatch`; fewer cores per executor for Python-heavy jobs.
+%code
+--conf spark.executor.memoryOverhead=4g --conf spark.executor.pyspark.memory=2g
+%prevent Size containers as heap + overhead + Python, not heap alone.
+%say The container limit was hit outside the JVM heap, usually by Python. I raise overhead or cap Python memory rather than heap.
+@@ gc-overhead | GC overhead limit exceeded | Memory and executors | GC overhead limit exceeded | internals/memory#gc
+%incident Long-running aggregation stalls, then fails.
+%see Tasks very slow, then fail.
+%error java.lang.OutOfMemoryError: GC overhead limit exceeded
+%cause The JVM spends over 98% of time in GC and frees under 2% of heap: heap nearly full of live objects.
+%check Executors tab GC time column; task GC time in the stage summary.
+%now More memory per task: fewer cores per executor or more partitions.
+%fix Smaller partitions; avoid UDFs building big objects; use G1GC (default on Java 17).
+%code
+--conf spark.sql.shuffle.partitions=1000 --conf spark.executor.cores=4
+%prevent Watch GC time trends; keep it below 10% of task time.
+%say Same root as an OOM, just slower: the heap is full of live data. I reduce data per task first.
+@@ excessive-gc | Excessive garbage collection | Memory and executors | GC time high slow tasks garbage collection | internals/memory#gc
+%incident Job runs 2× slower than last month with no errors.
+%see GC time 30–40% of task time.
+%error Spark UI: Task GC Time column red; executor GC time high
+%cause Large partitions, many cached objects, too many cores sharing one heap, RDD code creating objects.
+%check Stages tab: GC time vs duration per task; Storage tab: cached size.
+%now Unpersist unneeded caches; reduce partition size.
+%fix Prefer DataFrames over RDDs; serialized caching; heap ≤ 32 GB; consider off-heap memory.
+%code
+df.unpersist()
+spark.conf.set("spark.sql.files.maxPartitionBytes", "64MB")
+%prevent Track GC % per job in run history.
+%say I look at GC time share per task; above ~10% I reduce data per task or caches before tuning the collector.
+@@ python-worker-memory | Python worker memory failure | Memory and executors | Python worker exited unexpectedly crashed MemoryError pandas UDF | pyspark-api/advanced#pandas-udf
+%incident pandas UDF job fails on the largest group.
+%see Python errors in task logs; executor may be killed.
+%error org.apache.spark.SparkException: Python worker exited unexpectedly (crashed) / MemoryError
+%cause One group or batch too big for Python; `applyInPandas` on a skewed key; large Arrow batches.
+%check Size of the largest group; `arrow.maxRecordsPerBatch`; executor overhead.
+%now Lower `spark.sql.execution.arrow.maxRecordsPerBatch`; raise overhead.
+%fix Split large groups; replace UDFs with built-in functions; set `spark.executor.pyspark.memory`.
+%code
+spark.conf.set("spark.sql.execution.arrow.maxRecordsPerBatch", "2000")
+%prevent Test UDFs with the largest real group, not a sample.
+%say Python memory lives outside the JVM. I shrink batches or groups and size overhead for Python.
+@@ executor-lost | ExecutorLostFailure | Memory and executors | ExecutorLostFailure executor lost exited caused by one of the running tasks | internals/architecture#executor-lifecycle
+%incident Stage retried several times, then the job fails.
+%see "Executor N lost"; tasks reassigned.
+%error ExecutorLostFailure (executor 7 exited caused by one of the running tasks) Reason: Container killed / Remote RPC client disassociated
+%cause Memory kill, spot instance reclaimed, node failure, long GC causing missed heartbeats.
+%check The executor's own log (stderr) and the cluster manager's reason; spot interruption events.
+%now Rerun; raise overhead if it was a memory kill.
+%fix Fix the cause: memory sizing, on-demand nodes for critical jobs, decommissioning for spot.
+%code
+--conf spark.decommission.enabled=true --conf spark.storage.decommission.enabled=true
+%prevent Mixed on-demand and spot; graceful decommissioning.
+%say ExecutorLost is a symptom. The executor log or cluster events tell me whether it was memory, spot loss or a node failure.
+@@ disk-spill | Excessive disk spilling | Memory and executors | spill memory disk spill slow sort | internals/memory#spill
+%incident Sort-merge join takes hours; disks busy.
+%see Spill (disk) of hundreds of GB in a stage.
+%error Spark UI: Spill (Memory) 400 GB, Spill (Disk) 120 GB
+%cause Partitions larger than execution memory; skew; too few shuffle partitions.
+%check Stage summary: spill per task, shuffle read per task, max vs median.
+%now Raise shuffle partitions.
+%fix Partitions of 128–256 MB; fix skew; more memory per core for wide operations.
+%code
+spark.conf.set("spark.sql.shuffle.partitions", "4000")
+%prevent Let AQE coalesce but set a high starting partition count for big joins.
+%say Spill means the partition did not fit in execution memory. More, smaller partitions usually fix it.
+@@ broadcast-oom | Broadcast out-of-memory | Memory and executors | broadcast OutOfMemoryError Not enough memory to build and broadcast the table | performance/joins#broadcast-limits
+%incident A join that ran for months fails after the dimension grew.
+%see Driver or executors OOM while building the broadcast.
+%error Not enough memory to build and broadcast the table to all worker nodes
+%cause Broadcast hint or threshold on a table that is no longer small; size estimate wrong.
+%check SQL tab: BroadcastExchange data size; hints in code.
+%now Remove the hint or set `autoBroadcastJoinThreshold` lower.
+%fix Broadcast only tables you know are small; refresh statistics.
+%code
+spark.conf.set("spark.sql.autoBroadcastJoinThreshold", "10MB")
+%prevent Assert dimension size in the job before forcing a broadcast.
+%say A table that used to be small grew. I remove forced broadcasts and let sort-merge or AQE decide.
+@@ max-result-size | Driver maxResultSize exceeded | Memory and executors | maxResultSize Total size of serialized results is bigger than spark.driver.maxResultSize | performance/caching-and-checklist#habits
+%incident Report job fails at `collect`.
+%see Job aborted after tasks finish.
+%error Total size of serialized results of 1200 tasks (1024.3 MiB) is bigger than spark.driver.maxResultSize (1024.0 MiB)
+%cause Collecting large results; also big broadcasts and many task results.
+%check Which action collects; how many rows it returns.
+%now Raise `spark.driver.maxResultSize` only if the result really must come back.
+%fix Write results to storage; aggregate before collecting.
+%code
+--conf spark.driver.maxResultSize=2g
+%prevent Treat this limit as a guard, not a knob.
+%say The guard worked: too much data was being pulled to the driver. I write it out instead.
+@@ sudden-slow | Spark job suddenly becomes slow | Performance | job slow suddenly slower than yesterday regression | performance/caching-and-checklist#decision-tree
+%incident A 40-minute job took 3 hours today.
+%see No errors; longer stages.
+%error Spark UI: stage duration up 4×, input size up 5×
+%cause More input or files, new skew, plan change (lost broadcast), fewer executors, slow storage.
+%check Compare with a good run: input bytes, file count, number of tasks, plan in the SQL tab, executors granted.
+%now Rerun with the old resource level if resources were short.
+%fix Address the changed factor: compact files, fix skew, restore statistics.
+%code
+spark.sql("ANALYZE TABLE sales COMPUTE STATISTICS FOR COLUMNS cust_id")
+%prevent Keep event logs and per-run metrics to compare.
+%say I diff a good run and a bad run: input, plan, tasks and resources. One of them changed.
+@@ one-task-hours | One task runs for hours | Performance | one task slow straggler long running task | performance/skew-aqe#find-skew
+%incident 199 of 200 tasks end in a minute; one runs for 3 hours.
+%see Stage stuck at 199/200.
+%error Spark UI: max task duration 3 h, median 40 s; max shuffle read 60 GB, median 300 MB
+%cause Skewed key; a huge unsplittable file; a bad node.
+%check Shuffle read of the slow task; if input is the same, compare its host with others.
+%now AQE skew join on; or kill and rerun with salting.
+%fix Salt the hot key or filter nulls; split large files; speculation for bad nodes.
+%code
+spark.conf.set("spark.sql.adaptive.skewJoin.enabled", "true")
+%prevent Monitor top keys per run.
+%say If its input is much larger it is skew; if not, a slow node. The task metrics tell which.
+@@ last-tasks-stuck | 99% of tasks complete, the rest are stuck | Performance | stuck tasks last tasks slow 99% | performance/skew-aqe#find-skew
+%incident Stage stays at 1,998/2,000 for an hour.
+%see A few tasks much longer than the rest.
+%error Spark UI: tasks in RUNNING for 60 min on two executors
+%cause Skew, slow nodes, external calls in UDFs that hang, locks on output.
+%check Thread dump of the stuck executor (Executors tab), task input size, host.
+%now Speculation on to rerun stragglers.
+%fix Fix skew or the hanging call (timeouts in UDF code).
+%code
+--conf spark.speculation=true
+%prevent Timeouts on every external call.
+%say I check whether stuck tasks have more data or just a bad host, and use a thread dump if neither.
+@@ severe-skew | Severe data skew | Performance | skew hot key uneven partition | performance/skew-aqe#salting
+%incident One customer accounts for 70% of rows.
+%see Joins and aggregations slow; one huge partition.
+%error Spark UI: max shuffle read 100× median
+%cause Real-world hot keys, default values, nulls.
+%check Key counts with `groupBy(key).count().orderBy(desc)`.
+%now Enable AQE skew join.
+%fix Selective salting, separate handling of hot keys, broadcast the other side.
+%code
+facts.withColumn("salt", F.when(F.col("cust") == "BIG", (F.rand() * 16).cast("int")).otherwise(0))
+%prevent Profile keys when onboarding a dataset.
+%say Find the key, then the cheapest fix: filter nulls, broadcast, AQE, then salting.
+@@ too-many-partitions | Too many shuffle partitions | Performance | too many partitions tiny tasks scheduler delay | performance#more-slower
+%incident Small daily job takes 10 minutes for 2 GB.
+%see Thousands of tasks of a few ms each.
+%error Spark UI: 20,000 tasks, median duration 40 ms, high scheduler delay
+%cause `shuffle.partitions` set high globally; AQE off.
+%check Task count and median duration per stage.
+%now Lower shuffle partitions or enable AQE coalescing.
+%fix Per-job settings; AQE on.
+%code
+spark.conf.set("spark.sql.adaptive.coalescePartitions.enabled", "true")
+%prevent Do not copy big-job settings to small jobs.
+%say Tasks under a second mean overhead dominates. Fewer partitions or AQE coalescing.
+@@ too-few-partitions | Too few partitions | Performance | few partitions low parallelism idle cores | performance#read-1tb
+%incident 100-core cluster, job uses 8 cores.
+%see Stage with 8 tasks; most executors idle.
+%error Spark UI: 8 tasks, each 20 min; CPU low on most executors
+%cause `coalesce(8)` early; gzip files; few input files; small `shuffle.partitions`.
+%check Number of tasks per stage; file format and count.
+%now `repartition(200)` after the read.
+%fix Splittable formats; avoid early `coalesce`.
+%code
+df = spark.read.json("s3://in/*.json.gz").repartition(200)
+%prevent Tasks ≥ 2–3 × total cores on big stages.
+%say Not enough tasks to use the cores. I raise partitions where the data is created.
+@@ heavy-shuffle | Excessive shuffle read and write | Performance | shuffle read write large exchange | internals/shuffle#write-read
+%incident Job shuffles 5 TB for a 1 TB input.
+%see Long shuffle stages, high network.
+%error Spark UI: Shuffle Write 5.1 TB
+%cause Joins on different keys in sequence; explode before join; wide rows; unnecessary repartition.
+%check SQL tab: each Exchange and its size.
+%now Select only needed columns before joins.
+%fix Aggregate before joining, broadcast small sides, reorder steps to reuse partitioning.
+%code
+facts.select("cust", "amount").groupBy("cust").sum("amount").join(F.broadcast(dims), "cust")
+%prevent Review Exchange count in plans of critical jobs.
+%say I count Exchanges in the plan and remove the ones the logic does not need.
+@@ low-cpu | Low CPU utilization | Performance | low CPU idle executors waiting | performance/caching-and-checklist#decision-tree
+%incident Cluster cost high, CPU 15%.
+%see Executors idle most of the time.
+%error Executors tab: low task time vs uptime
+%cause Too few tasks; I/O waits; driver-side work; small files listing; locality waits.
+%check Timeline in the Jobs tab: gaps between jobs = driver work.
+%now Fewer, busier executors.
+%fix More partitions; move driver loops into Spark; `locality.wait=0` on cloud storage.
+%code
+--conf spark.locality.wait=0s
+%prevent Dynamic allocation with sensible max.
+%say Low CPU means waiting: on the driver, on I/O, or for tasks. The job timeline shows which.
+@@ small-files-read | Large number of small files | Performance | small files listing slow too many files | performance#small-files
+%incident Job spends 20 minutes before the first task starts.
+%see Long gap before stage 0; many tiny tasks.
+%error Spark UI: 500,000 files; driver busy listing
+%cause Streaming or over-partitioned writes.
+%check File count and average size per partition.
+%now Read fewer partitions (filter on partition columns).
+%fix Compact files; fix the writer; table format with OPTIMIZE.
+%code
+spark.read.parquet("in").repartition(64).write.mode("overwrite").parquet("in_compacted")
+%prevent Target 128 MB–1 GB files at write.
+%say Cost goes into listing and opening files. Fix the writer, then compact.
+@@ wrong-join | Incorrect join strategy | Performance | sort merge join instead of broadcast wrong join strategy | performance/joins#decision
+%incident Join with a 5 MB table runs as sort-merge.
+%see Two big shuffles for a tiny dimension.
+%error SQL tab: SortMergeJoin with a 5 MB side
+%cause Size unknown (no stats, after UDFs), threshold disabled, left side small in a left join.
+%check The plan; table statistics.
+%now `broadcast()` hint.
+%fix Statistics; keep AQE on so it converts at run time.
+%code
+facts.join(F.broadcast(dim), "k")
+%prevent Check plans of new joins.
+%say Spark did not know the side was small. A hint or statistics fixes it; AQE also converts at run time.
+@@ cartesian | Unexpected Cartesian product | Performance | Cartesian product CartesianProduct BroadcastNestedLoopJoin explosion | performance/joins#strategies
+%incident Join never finishes; output count is billions.
+%see Huge output, one join stage.
+%error SQL tab: CartesianProduct or BroadcastNestedLoopJoin
+%cause Missing or wrong equality in the join condition; OR conditions.
+%check The join condition; plan node.
+%now Stop the job.
+%fix Add the key equality; split OR into two joins and `union`.
+%code
+a.join(b, (a.k == b.k) & (a.ts >= b.start))
+%prevent Assert expected row counts after joins.
+%say No equality means every pair is compared. I fix the condition.
+@@ fan-out | Join fan-out increases record count | Performance | duplicate rows after join more rows many to many | performance/joins#fanout
+%incident Revenue doubles after a new join.
+%see Output rows more than input.
+%error Rows in 10 M, rows out 31 M
+%cause Duplicate keys on the right side; many-to-many.
+%check Count rows per key on both sides.
+%now Deduplicate the right side.
+%fix Correct model or key; enforce uniqueness at the source.
+%code
+dim.groupBy("k").count().filter("count > 1").show()
+%prevent Uniqueness checks on dimension keys.
+%say I check key uniqueness on the side that should be unique.
+@@ recompute | Repeated DataFrame recomputation | Performance | recompute same stages run twice cache | performance/caching-and-checklist#cache-when
+%incident A job reads the same source 5 times.
+%see Same stages repeat across jobs.
+%error Jobs tab: 5 jobs with identical stage lists
+%cause Several actions on one uncached DataFrame.
+%check How many actions use the DataFrame.
+%now `cache()` it before the first action.
+%fix Restructure to one write, or cache and unpersist.
+%code
+base = expensive.cache(); base.count()
+%prevent Avoid counts for logging.
+%say Each action replays the lineage. I cache reused results or drop extra actions.
+@@ python-udf | Python UDF bottleneck | Performance | Python UDF slow BatchEvalPython ArrowEvalPython | pyspark-api/advanced#udf
+%incident Simple string cleanup takes 1 hour.
+%see BatchEvalPython in the plan; Python processes busy.
+%error SQL tab: BatchEvalPython node with most of the time
+%cause Row-at-a-time Python UDF.
+%check Plan nodes; whether built-in functions exist.
+%now Use a pandas UDF.
+%fix Replace with built-in functions.
+%code
+df.withColumn("clean", F.lower(F.trim("name")))
+%prevent Ban plain UDFs where built-ins exist.
+%say Python UDFs move every row to Python and block optimisations. Built-ins first, pandas UDFs second.
+@@ slow-jdbc | Slow JDBC extraction | Performance | JDBC slow single task partitionColumn | pyspark-api/read-write#jdbc
+%incident 200 M-row table extract takes 6 hours.
+%see One task reads everything.
+%error Spark UI: 1 task in the read stage
+%cause No `partitionColumn`; no pushed filters.
+%check Read options; database load.
+%now Partitioned read.
+%fix `partitionColumn`, `lowerBound`, `upperBound`, `numPartitions`, `fetchsize`; push filters in `query`.
+%code
+spark.read.jdbc(url, "orders", column="id", lowerBound=1, upperBound=200_000_000, numPartitions=32, properties={"fetchsize": "10000"})
+%prevent Agree a parallelism limit with the database team.
+%say Default JDBC reads use one connection. Partitioned reads parallelise it.
+@@ corrupt-csv | Corrupt records in CSV | Data quality | corrupt record malformed CSV _corrupt_record | pyspark-api/read-write#bad-records
+%incident Some rows have extra delimiters.
+%see Nulls in random columns or a failed read.
+%error Malformed records are detected in record parsing (FAILFAST)
+%cause Unescaped quotes or delimiters; wrong encoding.
+%check Read with PERMISSIVE and `columnNameOfCorruptRecord`.
+%now Quarantine bad rows.
+%fix Correct export settings at the source.
+%code
+spark.read.schema(schema_with_corrupt).option("mode", "PERMISSIVE").option("columnNameOfCorruptRecord", "_corrupt_record").csv(path)
+%prevent Count quarantined rows and alert.
+%say I keep bad rows in a quarantine column, never drop them silently.
+@@ corrupt-file | Entire input file is corrupt | Data quality | corrupt file ParquetDecodingException not a Parquet file | pyspark-api/read-write#bad-records
+%incident One truncated file breaks the batch.
+%see Read fails on one file.
+%error org.apache.spark.SparkException: ... is not a Parquet file / Can not read value at 0 in block -1
+%cause Partial upload; writer crash.
+%check The file path in the error.
+%now `ignoreCorruptFiles=true` to finish, then investigate.
+%fix Atomic writes (write then rename, committers, table formats).
+%code
+spark.conf.set("spark.sql.files.ignoreCorruptFiles", "true")
+%prevent Validate files on landing.
+%say Skip it to unblock, log it, fix the producer.
+@@ unexpected-nulls | Unexpected null values | Data quality | unexpected nulls null columns | pyspark-api/functions#null-handling
+%incident A column is suddenly 40% null.
+%see Downstream reports show blanks.
+%error -
+%cause Schema mismatch (wrong type parses to null); source change; failed casts in non-ANSI mode; outer joins.
+%check Null counts per column vs previous runs.
+%now Stop publishing; inspect raw values.
+%fix Explicit schema; ANSI mode; quality checks.
+%code
+df.select([F.sum(F.col(c).isNull().cast("int")).alias(c) for c in df.columns]).show()
+%prevent Null-rate thresholds per column.
+%say I compare null rates with history; sudden jumps usually mean a parse or schema problem.
+@@ schema-mismatch | Schema mismatch | Data quality | schema mismatch Parquet column cannot be converted | pyspark-api/read-write#schema-evolution
+%incident Read fails after the producer changed a type.
+%see Error reading some files.
+%error Parquet column cannot be converted in file ... Column: [amount], Expected: double, Found: INT64
+%cause Different types across files.
+%check Schema of old and new files.
+%now Read the two groups separately and cast.
+%fix Data contract; table format with schema enforcement.
+%code
+old = spark.read.parquet("p/day=2026-12-01"); new = spark.read.parquet("p/day=2026-12-02").withColumn("amount", F.col("amount").cast("double"))
+%prevent Schema checks in CI for producers.
+%say Files disagree on a type. I cast to one type and agree a contract upstream.
+@@ missing-files | Missing input files | Data quality | Path does not exist PATH_NOT_FOUND FileNotFoundException | pyspark-api/advanced#logging-errors
+%incident Job fails at 2 a.m.; upstream was late.
+%see Fails at read.
+%error [PATH_NOT_FOUND] Path does not exist / FileNotFoundException
+%cause Upstream delay; wrong date; files removed during the read.
+%check Path, date logic, upstream status.
+%now Rerun when data lands.
+%fix Wait for a success marker or table version, not a clock time.
+%code
+jvm = spark._jvm.org.apache.hadoop.fs
+marker = jvm.Path(path + "/_SUCCESS")
+if not marker.getFileSystem(spark._jsc.hadoopConfiguration()).exists(marker):
+    raise SystemExit("input not ready")
+%prevent Sensors in the scheduler.
+%say Depend on data readiness, not time.
+@@ retry-duplicates | Duplicate records after retry | Data quality | duplicates after retry rerun append | streaming#exactly-once
+%incident A rerun doubled yesterday's data.
+%see Counts 2× for one day.
+%error -
+%cause `append` writes are not idempotent.
+%check Write mode and rerun history.
+%now Delete the duplicate load.
+%fix Overwrite by partition (dynamic) or MERGE.
+%code
+spark.conf.set("spark.sql.sources.partitionOverwriteMode", "dynamic")
+df.write.mode("overwrite").partitionBy("day").parquet(path)
+%prevent Every load must be safe to run twice.
+%say Make writes idempotent: partition overwrite or MERGE on a key.
+@@ count-mismatch | Source and target count mismatch | Data quality | count mismatch reconciliation missing rows | sql/queries#reconcile
+%incident Target has 1,200 fewer rows than source.
+%see Reconciliation fails.
+%error -
+%cause Inner join dropped rows; filters; bad-record drops; duplicates removed; timezone day boundaries.
+%check Count after each step; anti-join source vs target on the key.
+%now Find the missing keys.
+%fix Fix the step that drops them; quarantine instead of drop.
+%code
+src.join(tgt, "id", "left_anti").show()
+%prevent Counts per step logged with the run.
+%say An anti-join on the key shows exactly which rows are missing.
+@@ timestamp-tz | Incorrect timestamp conversion | Data quality | timezone wrong hour timestamp shift | pyspark-api/functions#timezones
+%incident Daily totals differ from the source system.
+%see Rows near midnight in the wrong day.
+%error -
+%cause Session time zone differs from the data's zone; strings without offsets.
+%check `spark.sql.session.timeZone`; raw strings.
+%now Set the session zone explicitly.
+%fix Store UTC; convert with `from_utc_timestamp` for display.
+%code
+spark.conf.set("spark.sql.session.timeZone", "UTC")
+%prevent Fixed session zone in every job.
+%say Timestamps follow the session zone. I fix it to UTC and convert at the edge.
+@@ cast-fail | Data type casting failures | Data quality | CAST_INVALID_INPUT cast failure ANSI | pyspark-api/create#casting
+%incident After the Spark 4 upgrade, a job fails on casts.
+%see Job fails on bad strings.
+%error [CAST_INVALID_INPUT] The value 'abc' of the type "STRING" cannot be cast to "INT"
+%cause ANSI mode on by default in Spark 4.
+%check Which values fail.
+%now `try_cast` for that column.
+%fix Validate and quarantine bad values.
+%code
+df.withColumn("qty", F.expr("try_cast(qty AS INT)"))
+%prevent Test with ANSI on before upgrading.
+%say Spark 4 fails on bad casts instead of returning null. I use try_cast where nulls are acceptable.
+@@ null-skew | Null values causing partition skew | Data quality | null key skew join nulls one partition | performance#nulls-skew
+%incident Left join slow; one task huge.
+%see Max task far above median.
+%error Spark UI: one task reads 80% of the shuffle
+%cause Many null keys hash to one partition.
+%check Null count of the key.
+%now Filter nulls before the join and union them back.
+%fix Same, in the code.
+%code
+nulls = facts.filter("k IS NULL"); joined = facts.filter("k IS NOT NULL").join(dim, "k", "left").unionByName(nulls, allowMissingColumns=True)
+%prevent Profile key null rates.
+%say Null keys never match, so they need not go through the join.
+@@ late-transactions | Late-arriving transactions | Data quality | late data arrives after load backdated | streaming#watermark
+%incident Yesterday's totals change after publication.
+%see Rows with old dates appear today.
+%error -
+%cause Source sends late or corrected records.
+%check Event date vs load date distribution.
+%now Reprocess affected days.
+%fix Load by ingestion time; recompute a rolling window of days; MERGE.
+%code
+spark.read.table("raw").filter("load_date >= date_sub(current_date(), 3)")
+%prevent Agree a lateness window with the business.
+%say Reprocess a few days back each run, with idempotent writes.
+@@ wrong-dedup | Incorrect deduplication logic | Data quality | dedup wrong row kept dropDuplicates random | pyspark-api/windows#dedup
+%incident Old address shown after an update.
+%see Wrong version of a record kept.
+%error -
+%cause `dropDuplicates` keeps an arbitrary row.
+%check Dedup code.
+%now Use a window ordered by update time.
+%fix `row_number` over key ordered by timestamp desc, with a tie-breaker.
+%code
+df.withColumn("rn", F.row_number().over(Window.partitionBy("id").orderBy(F.desc("updated"), F.desc("seq")))).filter("rn = 1")
+%prevent Tests with ties.
+%say dropDuplicates does not choose. A window with a full ordering does.
+@@ schema-drift | Unexpected schema drift | Data quality | new column schema drift missing column | pyspark-api/read-write#schema-evolution
+%incident A new column breaks `unionByName` and a SELECT *.
+%see Failures or silently missing fields.
+%error [UNRESOLVED_COLUMN] / union mismatch
+%cause Producer added, renamed or removed columns.
+%check Compare current schema with the expected one.
+%now Select the expected columns explicitly.
+%fix Schema contract; `mergeSchema` where safe; alert on drift.
+%code
+missing = set(expected.fieldNames()) - set(df.columns); assert not missing, missing
+%prevent Store expected schemas in code.
+%say I compare against an expected schema each run and fail or alert on drift.
+@@ fetch-failed | Shuffle FetchFailedException | Infrastructure | FetchFailedException Failed to connect shuffle fetch MetadataFetchFailedException | internals/shuffle#fetch-failures
+%incident Stage retries several times, then the job fails.
+%see "Resubmitting stage" in the driver log.
+%error org.apache.spark.shuffle.FetchFailedException: Failed to connect to host:7337 / MetadataFetchFailedException: Missing an output location for shuffle 3
+%cause Executor holding shuffle files lost (OOM, spot); network issues; huge shuffle blocks.
+%check Executors lost before the failure; their reasons.
+%now Rerun; raise memory overhead if executors were killed.
+%fix Fix executor loss; external shuffle service or decommissioning; smaller partitions.
+%code
+--conf spark.shuffle.service.enabled=true
+%prevent Avoid spot-only for big shuffles.
+%say The map output was lost, usually because an executor died. I fix why it died.
+@@ no-space | No space left on device | Infrastructure | No space left on device disk full local dir | internals/shuffle#write-read
+%incident Big shuffle fails on several nodes.
+%see Task failures with IO errors.
+%error java.io.IOException: No space left on device
+%cause Local disks too small for shuffle and spill; leftover files.
+%check Shuffle write and spill sizes vs local disk size.
+%now Nodes with bigger disks; more nodes.
+%fix Reduce shuffle (select, filter, aggregate early); compress; NVMe-backed nodes.
+%code
+--conf spark.local.dir=/mnt/nvme1,/mnt/nvme2
+%prevent Size local disk ≥ 2× the largest shuffle per node.
+%say Shuffle and spill files fill local disk. Reduce them or give nodes more disk.
+@@ network-timeout | Network timeout | Infrastructure | network timeout RpcTimeoutException Futures timed out | internals/shuffle#fetch-failures
+%incident Intermittent failures under heavy load.
+%see Timeouts in logs.
+%error org.apache.spark.rpc.RpcTimeoutException: Futures timed out after [120 seconds]
+%cause Long GC pauses; overloaded nodes; network issues.
+%check GC times at the failure moment; node metrics.
+%now Raise `spark.network.timeout` to 300s.
+%fix Fix GC and overload; that timeout hides the cause.
+%code
+--conf spark.network.timeout=300s
+%prevent Keep GC low; avoid huge executors.
+%say Timeouts usually come from GC pauses. I raise the timeout only as a stopgap.
+@@ heartbeat-timeout | Executor heartbeat timeout | Infrastructure | heartbeat timed out Executor heartbeat timed out after | internals/architecture#executor-lifecycle
+%incident Executors marked dead while still running.
+%see ExecutorLost with heartbeat reason.
+%error Executor heartbeat timed out after 125000 ms
+%cause Full GC pauses; driver overloaded; network.
+%check Executor GC logs; driver CPU.
+%now Raise network timeout; keep heartbeat interval far below it.
+%fix Reduce GC; scale the driver.
+%code
+--conf spark.executor.heartbeatInterval=20s --conf spark.network.timeout=300s
+%prevent GC monitoring.
+%say A missed heartbeat is usually a GC pause. I fix memory pressure.
+@@ waiting-resources | Application stuck waiting for resources | Infrastructure | Initial job has not accepted any resources pending ACCEPTED | cluster-sizing#impossible
+%incident Job sits in ACCEPTED or pending for an hour.
+%see No executors.
+%error Initial job has not accepted any resources; check your cluster UI to ensure that workers are registered and have sufficient resources
+%cause Queue full; executor request bigger than any node; quotas.
+%check Cluster manager UI; requested memory + overhead vs node size.
+%now Smaller executors or another queue.
+%fix Fit executors to nodes; quotas and priorities.
+%code
+--executor-memory 20g --conf spark.executor.memoryOverhead=3g   # fits a 32 GB node
+%prevent Validate executor size against node types.
+%say Either no capacity, or the request can never fit a node.
+@@ s3-denied | S3 AccessDenied | Infrastructure | AccessDenied 403 Forbidden S3 | internals/deployment#emr
+%incident Write to a new bucket fails.
+%see 403 on S3 calls.
+%error com.amazonaws.services.s3.model.AmazonS3Exception: Access Denied (Service: Amazon S3; Status Code: 403)
+%cause Missing IAM permission (often `s3:ListBucket` or KMS); bucket policy; wrong role.
+%check Role used by executors; CloudTrail event for the denied call.
+%now Add the missing permission.
+%fix Least-privilege policy with List, Get, Put, Delete on the prefix and KMS use.
+%code
+# IAM: s3:ListBucket on arn:aws:s3:::bucket, s3:GetObject/PutObject/DeleteObject on arn:aws:s3:::bucket/prefix/*
+%prevent Test permissions in a lower environment.
+%say CloudTrail shows the exact action denied; I add only that.
+@@ s3-throttling | S3 throttling | Infrastructure | SlowDown 503 throttling S3 | performance#small-files
+%incident Large write slows and retries.
+%see Many 503 SlowDown retries.
+%error AmazonS3Exception: Slow Down (Status Code: 503)
+%cause Too many requests on one prefix; many small files.
+%check Request count; files per partition.
+%now Fewer tasks writing; retry with backoff.
+%fix Fewer, larger files; spread prefixes.
+%code
+--conf spark.hadoop.fs.s3a.retry.limit=10
+%prevent Avoid millions of small objects.
+%say S3 limits requests per prefix. Fewer, larger files fix it.
+@@ jar-conflict | Dependency and JAR conflicts | Infrastructure | NoSuchMethodError ClassNotFoundException jar conflict | internals/deployment#dependencies
+%incident Job fails after adding a library.
+%see Fails at first use of a class.
+%error java.lang.NoSuchMethodError / ClassNotFoundException
+%cause Two versions of a library; package built for another Scala or Spark version.
+%check `--packages` versions; Scala suffix (_2.12 vs _2.13).
+%now Align versions with the cluster's Spark.
+%fix Pin versions; shade conflicting libraries.
+%code
+--packages org.apache.spark:spark-sql-kafka-0-10_2.13:4.0.0
+%prevent One dependency list per Spark version.
+%say Version clash. Match Spark and Scala versions exactly.
+@@ python-mismatch | Python version mismatch | Infrastructure | Python in worker has different version than that in driver | internals/deployment#dependencies
+%incident Job fails at the first UDF.
+%see Python error in executor.
+%error Python in worker has different version 3.10 than that in driver 3.11
+%cause Different interpreters on driver and executors.
+%check `PYSPARK_PYTHON`, `PYSPARK_DRIVER_PYTHON`.
+%now Point both to the same interpreter.
+%fix Package the environment (venv/conda archive or container image).
+%code
+--conf spark.pyspark.python=./env/bin/python --archives env.tar.gz#env
+%prevent One image for driver and executors.
+%say Driver and executors must run the same Python.
+@@ node-failure | Executor node failure | Infrastructure | node lost host down decommission | internals/architecture#executor-lifecycle
+%incident A node dies mid-job.
+%see Executors on one host lost together.
+%error Lost executor 3 on ip-10-0-1-5: Unable to create executor due to host down
+%cause Hardware failure; spot interruption.
+%check Cluster events.
+%now Spark reruns the lost tasks.
+%fix Decommissioning; mixed node types.
+%code
+--conf spark.decommission.enabled=true
+%prevent Retries and idempotent writes.
+%say Spark recomputes lost work from lineage; I make writes safe to retry.
+@@ no-scale | Dynamic allocation not scaling | Infrastructure | dynamic allocation not scaling executors not added | cluster-sizing#dynamic
+%incident Job stays on 2 executors with 5,000 pending tasks.
+%see No new executors.
+%error Executors tab: 2 executors; pending tasks high
+%cause `maxExecutors` low; queue limits; shuffle tracking or service missing; cluster full.
+%check Settings; cluster capacity.
+%now Raise `maxExecutors`.
+%fix Shuffle tracking (Kubernetes) or shuffle service (YARN); quotas.
+%code
+--conf spark.dynamicAllocation.maxExecutors=50 --conf spark.dynamicAllocation.shuffleTracking.enabled=true
+%prevent Document limits per job.
+%say Check the max setting, then the cluster's capacity.
+@@ task-retries | Excessive task retries | Infrastructure | task failed retry maxFailures attempts | internals/job-execution#retries
+%incident Job finishes but takes 2× longer.
+%see Many failed task attempts.
+%error Task 12 in stage 4.0 failed 3 times
+%cause Flaky source; bad node; resource kills.
+%check Failure reasons per attempt; same host?
+%now Exclude bad nodes.
+%fix Fix the cause; do not just raise `maxFailures`.
+%code
+--conf spark.excludeOnFailure.enabled=true
+%prevent Alert on failed attempts.
+%say Retries hide problems. I read the first failure reason.
+@@ kafka-lag | Kafka consumer lag increasing | Streaming | consumer lag increasing falling behind | streaming#monitor
+%incident Lag grows all day.
+%see `inputRowsPerSecond` > `processedRowsPerSecond`.
+%error Streaming tab: processing rate below input rate
+%cause Too little parallelism; slow sink; state growth; skew.
+%check Batch durations; Kafka partition count; sink time.
+%now More executors; `minPartitions` on the source.
+%fix Speed up the sink; more Kafka partitions; RocksDB for state.
+%code
+.option("minPartitions", 48)
+%prevent Alert on lag.
+%say Processing rate below input rate. I find the slow part: source parallelism, query or sink.
+@@ batch-too-long | Micro-batch exceeds trigger interval | Streaming | batch duration exceeds trigger falling behind | streaming#triggers
+%incident 1-minute trigger; batches take 3 minutes.
+%see Warnings about falling behind.
+%error Current batch is falling behind. The trigger interval is 60000 milliseconds, but spent 180000 milliseconds
+%cause Too much data per batch; slow operations.
+%check `durationMs` breakdown.
+%now `maxOffsetsPerTrigger`.
+%fix Optimise the query; more resources.
+%code
+.option("maxOffsetsPerTrigger", 200000)
+%prevent Load test at peak volume.
+%say Batch time must stay below the trigger. Cap batch size, then optimise.
+@@ checkpoint-corrupt | Checkpoint corruption | Streaming | checkpoint corrupt cannot read offsets metadata | streaming#checkpoint
+%incident Stream fails at restart.
+%see Errors reading checkpoint files.
+%error Error reading streaming state file / Failed to read log file .../offsets/1234
+%cause Partial writes; manual edits; two queries on one checkpoint.
+%check Last offsets and commits files.
+%now Restore from backup or start a new checkpoint at known offsets.
+%fix One checkpoint per query; never edit by hand.
+%code
+.option("startingOffsets", '{"orders":{"0":1234567,"1":1230000}}')
+%prevent Back up checkpoints; restrict access.
+%say I restart from a new checkpoint with explicit offsets and reconcile.
+@@ offsets-gone | Kafka offsets no longer available | Streaming | OffsetOutOfRangeException failOnDataLoss offsets deleted | streaming/recipes#backfill
+%incident Stream down for 8 days; Kafka keeps 7.
+%see Fails at restart.
+%error Some data may have been lost because they are not available in Kafka any more ... failOnDataLoss
+%cause Retention shorter than downtime.
+%check Earliest available offsets vs checkpoint offsets.
+%now Decide: accept the gap (`failOnDataLoss=false`) or backfill from another store.
+%fix Longer retention; alerts on stopped streams.
+%code
+.option("failOnDataLoss", "false")
+%prevent Retention > worst-case recovery time.
+%say Data expired. Accept the gap knowingly or backfill from a raw copy.
+@@ dup-after-restart | Streaming duplicates after restart | Streaming | duplicates after restart replay | streaming#exactly-once
+%incident Rows duplicated around a restart.
+%see Same keys twice in the target.
+%error -
+%cause Non-idempotent sink; `foreachBatch` appends.
+%check Sink type and batch ids.
+%now Deduplicate the target.
+%fix MERGE on key or write keyed by batch id.
+%code
+target.alias("t").merge(src.alias("s"), "t.id = s.id").whenNotMatchedInsertAll().execute()
+%prevent Idempotent sinks only.
+%say A batch can be replayed after a failure, so the sink must handle replays.
+@@ state-growth | State store growing continuously | Streaming | state growing memory numRowsTotal | streaming#state
+%incident Stream slows weekly, then OOMs.
+%see `numRowsTotal` climbs.
+%error Streaming tab: state rows up every batch
+%cause No watermark; unbounded keys; stream-stream join without time bounds.
+%check Watermark on stateful operators.
+%now Restart on RocksDB state store.
+%fix Watermarks; time bounds; TTL.
+%code
+.withWatermark("ts", "1 hour").dropDuplicatesWithinWatermark(["id"])
+%prevent Alert on state size.
+%say State without a watermark never shrinks.
+@@ watermark-stuck | Watermark not advancing | Streaming | watermark not moving no output append | streaming#watermark
+%incident Append-mode aggregation writes nothing.
+%see No output rows.
+%error Streaming tab: watermark constant
+%cause No new data on some partitions; event times wrong (in the future or far past); idle source.
+%check Max event time per batch.
+%now Send data or check timestamps.
+%fix Correct timestamps; handle idle partitions; use update mode if needed.
+%code
+spark.conf.set("spark.sql.streaming.multipleWatermarkPolicy", "max")
+%prevent Monitor watermark lag.
+%say Output waits for the watermark, which only moves with new event time.
+@@ late-dropped | Late records being dropped | Streaming | late rows dropped watermark too short | streaming#watermark
+%incident Totals lower than in the source.
+%see Late rows missing.
+%error Metric: numRowsDroppedByWatermark > 0
+%cause Watermark delay shorter than real lateness.
+%check Distribution of event vs arrival time.
+%now Longer watermark.
+%fix Set the delay from real data; reconcile late rows in batch.
+%code
+.withWatermark("ts", "2 hours")
+%prevent Track dropped-row metric.
+%say The watermark is a trade-off: longer = more state, shorter = more drops.
+@@ stream-schema-change | Streaming query fails after schema changes | Streaming | schema change streaming restart incompatible state | streaming#checkpoint
+%incident Stream fails after a deploy.
+%see Error at restart.
+%error StateSchemaNotCompatible / incompatible schema for state
+%cause Changed grouping keys or aggregation with the same checkpoint.
+%check Change against the allowed list.
+%now Roll back or start a new checkpoint.
+%fix Plan state changes as migrations.
+%code
+.option("checkpointLocation", "s3://lake/chk/orders_v2")
+%prevent Review stateful changes.
+%say State layout changed; that needs a new checkpoint and a planned backfill.
+@@ foreachbatch-sink-fail | Sink failure during foreachBatch | Streaming | foreachBatch failed sink MERGE conflict | streaming#exactly-once
+%incident MERGE fails halfway in a batch.
+%see Query stops; restart replays the batch.
+%error Batch 512 failed / ConcurrentAppendException
+%cause Concurrent writers; partial writes in the function.
+%check Which step failed; other writers.
+%now Restart; ensure replay is safe.
+%fix Idempotent function; one writer per table or partition.
+%code
+def write(b, i): b.write.mode("overwrite").parquet(f"out/batch={i}")
+%prevent Test replay of the same batch id.
+%say foreachBatch can rerun a batch, so the function must be idempotent.
+@@ spark4-ansi-upgrade | Job fails after Spark 4 upgrade | Data quality | Spark 4 upgrade ANSI DIVIDE_BY_ZERO ARITHMETIC_OVERFLOW | sql#ansi
+%incident Jobs that passed on 3.5 fail on 4.0.
+%see New error classes.
+%error [DIVIDE_BY_ZERO] / [ARITHMETIC_OVERFLOW] / [CAST_INVALID_INPUT]
+%cause ANSI mode on by default.
+%check Which expressions fail.
+%now `try_divide`, `try_cast`; or `ansi.enabled=false` short term.
+%fix Clean data; explicit handling.
+%code
+F.expr("try_divide(revenue, units)")
+%prevent Run 3.5 jobs with ANSI on before upgrading.
+%say Spark 4 reports bad data instead of returning null.
+@@ plan-too-long | Driver hangs building a huge plan | Performance | slow planning loop withColumn long plan StackOverflowError | pyspark-api/transformations#select-columns
+%incident Job spends 20 minutes before any task.
+%see Driver CPU high; no jobs.
+%error java.lang.StackOverflowError or long time in planning
+%cause Loops adding hundreds of `withColumn` or unions.
+%check Code loops; plan length.
+%now Use one `select`/`withColumns`.
+%fix Build columns in a list; checkpoint in long loops.
+%code
+df.select("*", *[F.col(c).cast("double").alias(c + "_d") for c in cols])
+%prevent Avoid plan-building loops.
+%say Each withColumn adds a plan node; one select keeps the plan small.
+@@ broadcast-timeout | Broadcast timeout | Performance | Could not execute broadcast in 300 secs | performance/joins#broadcast-limits
+%incident Join fails after 5 minutes.
+%see Broadcast stage slow.
+%error Could not execute broadcast in 300 secs
+%cause Small side expensive to compute; driver busy.
+%check How the small side is built.
+%now Raise `broadcastTimeout`.
+%fix Compute and cache the small side first; or do not broadcast.
+%code
+small = small.cache(); small.count()
+%prevent Keep broadcast sides cheap.
+%say The broadcast side took too long to build. Precompute it.
+@@ s3-commit | Slow or inconsistent writes to S3 | Infrastructure | slow commit rename S3 output committer | pyspark-api/read-write#s3-hdfs-kafka
+%incident Writes take longer than the job.
+%see Long time after tasks finish.
+%error Driver log: long commitJob / renames
+%cause Rename-based committer on S3.
+%check Committer setting.
+%now Use the S3A magic committer (default since Spark 4.1).
+%fix Table formats; magic committer.
+%code
+--conf spark.hadoop.fs.s3a.committer.name=magic
+%prevent Standard committer settings per platform.
+%say S3 has no fast rename; use a committer built for it.

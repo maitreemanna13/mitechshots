@@ -1,0 +1,91 @@
+#page sql/queries | Spark SQL Queries next to PySpark | 3 | SQL vs PySpark
+#intro The same problem in both APIs. Both versions were run and return the same rows.
+#revise
+- CTEs make long queries readable. They are not cached.
+- `ROLLUP` adds subtotals, `CUBE` all combinations, `GROUPING SETS` exactly what you list.
+- `EXISTS` and `NOT EXISTS` are null-safe. `NOT IN` is not.
+@@ top-n | Top row per group with a CTE | Beginner
+%what Rank in a CTE, filter outside.
+%code
+emp.createOrReplaceTempView("emp")
+a = spark.sql("""
+WITH ranked AS (SELECT *, dense_rank() OVER (PARTITION BY dept ORDER BY salary DESC) AS r FROM emp)
+SELECT dept, name, salary FROM ranked WHERE r = 1 ORDER BY dept, name""")
+b = (emp.withColumn("r", F.dense_rank().over(Window.partitionBy("dept").orderBy(F.desc("salary"))))
+        .filter("r = 1").select("dept", "name", "salary").orderBy("dept", "name"))
+a.show(); print("same result:", a.collect() == b.collect())
+@@ subqueries | Subqueries: scalar, IN, EXISTS | Intermediate
+%what A query inside a query. Spark rewrites most of them to joins.
+%code
+orders.createOrReplaceTempView("orders"); customers.createOrReplaceTempView("customers")
+a = spark.sql("SELECT name FROM customers c WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.cust = c.cust)")
+b = customers.join(orders, "cust", "left_anti").select("name")
+print(a.collect(), a.collect() == b.collect())
+spark.sql("SELECT order_id, amount FROM orders WHERE amount > (SELECT avg(amount) FROM orders)").show()
+%bad
+- `WHERE x NOT IN (SELECT y ...)` returns nothing when `y` contains one null.
+%doc
+sql-ref-syntax-qry-select-subqueries.html | Subqueries
+@@ grouping | GROUPING SETS, ROLLUP and CUBE | Intermediate
+%what Several aggregation levels in one pass.
+%code
+orders.createOrReplaceTempView("orders")
+a = spark.sql("""SELECT cust, channel, sum(amount) AS total, grouping_id() AS level FROM orders WHERE amount IS NOT NULL AND channel IS NOT NULL
+GROUP BY ROLLUP (cust, channel) ORDER BY level, cust, channel""")
+b = orders.dropna().rollup("cust", "channel").agg(F.sum("amount").alias("total"), F.grouping_id().alias("level")).orderBy("level", "cust", "channel")
+a.show(); print("same result:", a.collect() == b.collect())
+%tip Use `grouping(col)` or `grouping_id()` to tell a subtotal from a real null.
+%doc
+sql-ref-syntax-qry-select-groupby.html | GROUP BY
+@@ lateral-view | LATERAL VIEW and explode | Intermediate
+%what Turn array elements into rows in SQL.
+%code
+d = spark.createDataFrame([(1, ["a", "b"]), (2, [])], "id INT, tags ARRAY<STRING>"); d.createOrReplaceTempView("d")
+spark.sql("SELECT id, tag FROM d LATERAL VIEW OUTER explode(tags) x AS tag").show()
+a = spark.sql("SELECT id, tag FROM d, LATERAL explode(tags) AS x(tag)")
+print(a.collect() == d.select("id", F.explode("tags").alias("tag")).collect())
+%tip `LATERAL VIEW OUTER` keeps rows with empty arrays, like `explode_outer`.
+%doc
+sql-ref-syntax-qry-select-lateral-view.html | LATERAL VIEW
+@@ complex | Arrays, maps and structs in SQL | Intermediate
+%what Build and read nested data.
+%code
+spark.sql("""SELECT array(1, 2)[0] AS first, map('a', 1)['a'] AS value, named_struct('city', 'Pune').city AS city,
+  transform(array(1, 2, 3), x -> x * x) AS squares, filter(array(5, 12), x -> x > 10) AS big""").show()
+%doc
+sql-ref-datatypes.html | Data types
+@@ running-sql | Window functions in SQL | Intermediate
+%what The same frames as in PySpark.
+%code
+orders.createOrReplaceTempView("orders")
+a = spark.sql("""SELECT order_id, sum(amount) OVER (ORDER BY day, order_id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running
+FROM orders ORDER BY order_id""")
+b = orders.select("order_id", F.sum("amount").over(Window.orderBy("day", "order_id").rowsBetween(Window.unboundedPreceding, 0)).alias("running")).orderBy("order_id")
+a.show(); print("same result:", a.collect() == b.collect())
+%tip Without `ROWS`, ties on the order column share one value.
+@@ reconcile | Compare two tables | Intermediate
+%what Find rows that are only in one of them.
+%code
+src = spark.createDataFrame([(1, 10), (2, 20), (3, 30)], "id INT, v INT"); tgt = spark.createDataFrame([(1, 10), (2, 25)], "id INT, v INT")
+src.createOrReplaceTempView("src"); tgt.createOrReplaceTempView("tgt")
+a = spark.sql("""SELECT id, s.v AS src, t.v AS tgt,
+  CASE WHEN t.id IS NULL THEN 'missing' WHEN s.id IS NULL THEN 'extra' ELSE 'different' END AS issue
+FROM src s FULL JOIN tgt t USING (id) WHERE NOT (s.v <=> t.v) ORDER BY id""")
+b = (src.withColumnRenamed("v", "src").withColumn("in_s", F.lit(1)).join(tgt.withColumnRenamed("v", "tgt").withColumn("in_t", F.lit(1)), "id", "full")
+     .filter(~F.col("src").eqNullSafe(F.col("tgt")))
+     .select("id", "src", "tgt", F.when(F.col("in_t").isNull(), "missing").when(F.col("in_s").isNull(), "extra").otherwise("different").alias("issue")).orderBy("id"))
+a.show(); print("same result:", a.collect() == b.collect())
+@@ sql-tuning | SQL performance checklist | Intermediate
+%what Most slow SQL has one of these problems.
+%table
+Problem | Instead
+`SELECT *` | Name the columns
+`WHERE date(ts) = '...'` on a partitioned table | Filter the partition column directly
+`count(DISTINCT x)` on billions of rows | `approx_count_distinct(x)` if 5% error is fine
+`ORDER BY` in a subquery or before a write | Remove it
+Join on expressions: `trim(a.id) = b.id` | Clean the key before
+`OR` in a join condition | Two joins and `UNION`
+Same CTE used three times | Write it to a temporary table
+%tip Next step: [performance tuning](spark/performance/).
+%doc
+sql-performance-tuning.html | SQL performance tuning

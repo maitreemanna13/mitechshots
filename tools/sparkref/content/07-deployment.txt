@@ -1,0 +1,101 @@
+#page internals/deployment | Deployment Modes and spark-submit | 1 | Deployment
+#intro Where the driver runs, which cluster manager to use, and submit commands you can copy.
+#revise
+- Client mode: driver where you submit. Cluster mode: driver inside the cluster. Production uses cluster mode.
+- The order of precedence: code > `spark-submit` flags > `spark-defaults.conf`.
+- Never put secrets on the command line.
+@@ client-cluster | Client vs cluster mode | Beginner
+%what The deploy mode decides where the driver runs. Executors always run in the cluster.
+%table
+ | Client | Cluster
+Driver runs on | Your machine or edge node | A cluster node
+If you close the terminal | The job dies | The job continues
+Logs | Your console | Cluster logs
+Use it for | Notebooks, shells, debugging | Scheduled production jobs
+%bad
+- Setting `spark.driver.memory` in code in client mode. The JVM is already running; use the flag.
+- Reading a local file in cluster mode. It is not on that node; use `--files` or shared storage.
+%doc
+submitting-applications.html | Submitting applications
+@@ managers | Cluster managers | Intermediate
+%what They all give you containers. The Spark code is the same.
+%table
+ | Standalone | YARN | Kubernetes
+Unit | Worker process | Container | Pod
+Good for | Simple, Spark-only clusters | Hadoop, EMR on EC2 | Shared container platforms
+Executor count | `spark.cores.max` ÷ executor cores | `--num-executors` | `spark.executor.instances`
+Dependencies | Files, packages | Files, packages, archives | Container image
+Shuffle service | Yes | Yes (YARN auxiliary service) | No; use shuffle tracking
+
+%doc
+running-on-yarn.html | Running on YARN
+running-on-kubernetes.html | Running on Kubernetes
+spark-standalone.html | Standalone mode
+@@ submit | Complete spark-submit examples | Intermediate
+%what Start from one of these and change the sizes. Numbers are examples, not recommendations for your data.
+%code text bash
+# YARN, cluster mode
+spark-submit --master yarn --deploy-mode cluster --name daily-orders \
+  --driver-memory 4g --driver-cores 2 \
+  --num-executors 12 --executor-cores 5 --executor-memory 17g \
+  --conf spark.executor.memoryOverhead=2g \
+  --conf spark.sql.shuffle.partitions=800 \
+  --py-files dist/pipeline.zip --files conf/prod.yaml \
+  main.py --run-date 2026-12-01
+%code text bash
+# Kubernetes
+spark-submit --master k8s://https://K8S_API:6443 --deploy-mode cluster --name daily-orders \
+  --conf spark.kubernetes.namespace=data \
+  --conf spark.kubernetes.container.image=registry.example.com/spark-app:1.4.0 \
+  --conf spark.kubernetes.authenticate.driver.serviceAccountName=spark \
+  --conf spark.executor.instances=12 --conf spark.executor.cores=4 --conf spark.executor.memory=14g \
+  local:///opt/app/main.py --run-date 2026-12-01
+%code text bash
+# Standalone: 60 cores / 5 per executor = up to 12 executors
+spark-submit --master spark://master:7077 --total-executor-cores 60 --executor-cores 5 --executor-memory 17g main.py
+%code text bash
+# EMR Serverless
+aws emr-serverless start-job-run --application-id "$APP_ID" --execution-role-arn "$ROLE_ARN" \
+  --job-driver '{"sparkSubmit": {"entryPoint": "s3://my-bucket/code/main.py",
+    "entryPointArguments": ["--run-date", "2026-12-01"],
+    "sparkSubmitParameters": "--conf spark.executor.cores=4 --conf spark.executor.memory=14g"}}'
+%bad
+- Passwords in `--conf` or arguments. They show up in the process list, the Spark UI and event logs.
+- `--num-executors` on Standalone. It is a YARN and Kubernetes option.
+%doc
+submitting-applications.html | Submitting applications
+@@ dependencies | Ship Python dependencies | Intermediate
+%what Every executor needs your packages, in the same Python version as the driver.
+%table
+Need | Use
+Your own modules | `--py-files app.zip`
+Packages with native code (pandas) | `venv-pack` or `conda-pack` archive with `--archives env.tar.gz#environment`
+JAR from Maven | `--packages org.apache.spark:spark-sql-kafka-0-10_2.13:4.3.0`
+Kubernetes | Build them into the image
+%tip Match the connector to your Spark **and** Scala version. `_2.12` with a Scala 2.13 build gives `NoSuchMethodError`.
+%doc
+api/python/tutorial/python_packaging.html | Python package management
+@@ allocation | Static vs dynamic allocation | Intermediate
+%what Static: a fixed number of executors for the whole run. Dynamic: Spark adds executors when tasks wait and removes idle ones.
+%code text ini
+spark.dynamicAllocation.enabled                  true
+spark.dynamicAllocation.minExecutors             2
+spark.dynamicAllocation.maxExecutors             40
+spark.dynamicAllocation.executorIdleTimeout      60s
+spark.dynamicAllocation.shuffleTracking.enabled  true
+%when Dynamic for shared clusters and uneven stages. Static for benchmarks, tight SLAs and low-latency streams.
+%bad
+- No `maxExecutors`. The default is infinity, so one job can take the whole cluster.
+- Cached data and dynamic allocation: executors with cached blocks stay forever by default.
+%doc
+job-scheduling.html#dynamic-resource-allocation | Dynamic allocation
+@@ emr | Spark on AWS EMR | Intermediate
+%what Managed Spark in three forms. The Spark code stays the same.
+%table
+Option | Choose it when
+EMR on EC2 | You need control, HDFS, long-running or very large clusters, Spot savings
+EMR Serverless | Scheduled jobs without cluster management
+EMR on EKS | Your company already runs Kubernetes
+%tip Keep primary and core nodes on-demand. Use Spot for task nodes only. Details: [EMR guide](AWS EMR Reference.html).
+%doc
+https://docs.aws.amazon.com/emr/latest/ReleaseGuide/emr-spark.html | Amazon EMR: Spark

@@ -1,0 +1,68 @@
+#page pyspark-api/joins | Joins | 2 | Joins
+#intro Every join type on the same two small tables.
+#revise
+- Null keys never match in a normal join.
+- One matching row on each side or the row count grows. Check key uniqueness first.
+- `left_semi` filters. `left_anti` finds what is missing. Neither adds columns.
+@@ types | Inner, left, right, full, semi, anti, cross | Beginner
+%what The type decides what happens to rows without a match.
+%code
+keys = orders.select("cust").distinct()                    # C1, C2, C3
+for how in ("inner", "left", "right", "full", "left_semi", "left_anti"):
+    rows = keys.join(customers, "cust", how).select("cust").collect()      # customers: C1, C2, C4
+    print(f"{how:10}", sorted(r[0] for r in rows))
+print("cross     ", keys.crossJoin(customers).count(), "rows")
+%table
+Type | Use it for
+`inner` | Only matches
+`left` | Keep all facts, add attributes
+`full` | Reconciliation
+`left_semi` | Rows that exist in the other table, without duplicates
+`left_anti` | Rows that are missing in the other table
+`cross` | Every combination: calendars, small parameter lists
+%bad
+- A filter on the right table after a left join: `where r.city = 'Pune'` removes the unmatched rows. Filter before the join.
+%doc
+sql-ref-syntax-qry-select-join.html | JOIN
+@@ conditions | Several columns, different names, range joins | Intermediate
+%what `on` takes a name, a list of names or an expression.
+%code
+price = spark.createDataFrame([("UPI", "2026-12-01", "2026-12-02", 1.0), ("UPI", "2026-12-03", "2026-12-31", 2.0)], "channel STRING, start STRING, stop STRING, fee DOUBLE")
+o, p = orders.alias("o"), price.alias("p")
+o.join(p, (F.col("o.channel") == F.col("p.channel")) & F.col("o.day").between(F.col("p.start"), F.col("p.stop"))).select("order_id", "o.channel", "fee").orderBy("order_id").show()
+%tip Put at least one equality in a range join. With only `between`, Spark must compare every pair.
+%bad
+- Join by expression keeps both key columns, and `select("cust")` becomes ambiguous. Join by name or use aliases.
+@@ self-join | Self join | Intermediate
+%what Join a table with itself, always with aliases.
+%code
+staff = spark.createDataFrame([(1, "Asha", None), (2, "Ravi", 1), (3, "Meera", 1)], "id INT, name STRING, boss INT")
+staff.alias("e").join(staff.alias("m"), F.col("e.boss") == F.col("m.id"), "left").select(F.col("e.name").alias("employee"), F.col("m.name").alias("manager")).orderBy("e.id").show()
+%tip To compare a row with the previous one, use `lag`. It needs one shuffle, not two.
+@@ null-safe | Null-safe join | Intermediate
+%what `=` never matches two nulls. `<=>` (`eqNullSafe`) does.
+%code
+a = spark.createDataFrame([("x", 1), (None, 2)], "k STRING, v INT"); b = spark.createDataFrame([("x", 10), (None, 20)], "k STRING, w INT")
+print(a.join(b, a.k == b.k).count(), a.join(b, a.k.eqNullSafe(b.k)).count())
+%bad
+- Null-safe join on a column with many nulls on both sides: 10,000 × 10,000 = 100 million rows.
+@@ duplicates | Duplicate keys and fan-out | Intermediate
+%what If the right side has two rows per key, every left row appears twice. Totals are then wrong, without an error.
+%code
+dim = customers.union(spark.createDataFrame([("C1", "Asha R.", "Pune")], customers.schema))      # C1 twice
+print("before:", orders.count(), orders.agg(F.sum("amount")).first()[0])
+j = orders.join(dim, "cust", "left")
+print("after :", j.count(), j.agg(F.sum("amount")).first()[0])
+print("duplicate keys:", [r.cust for r in dim.groupBy("cust").count().filter("count > 1").collect()])
+%tip Test the uniqueness of the dimension key before the join. Fail the job if it is broken; do not hide it with `distinct`.
+@@ broadcast | Broadcast join | Intermediate
+%what Spark copies the small table to every executor, so the large table does not shuffle.
+%code
+q = orders.join(F.broadcast(customers), "cust")
+print("BroadcastHashJoin" in q._jdf.queryExecution().executedPlan().toString())
+%when The small side fits easily in driver **and** executor memory. Automatic limit: 10 MB. With a hint, up to some hundred MB is common.
+%bad
+- Broadcasting the left table of a left join. Spark cannot use it there and ignores the hint.
+%tip How Spark picks a strategy: [Join optimization](spark/performance/joins/).
+%doc
+sql-performance-tuning.html#join-strategy-hints-for-sql-queries | Join hints

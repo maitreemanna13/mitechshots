@@ -1,0 +1,76 @@
+#group Resources
+spark.executor.memory | Heap per executor | Spills, GC, OOM | 16g | More memory per task | Huge heaps give long GC | submit, cluster config
+spark.executor.cores | Task slots per executor | Using node cores well | 5 | More parallel tasks per JVM | Too many: memory per task drops | submit, cluster config
+spark.executor.instances | Fixed executor count | Static allocation | 20 | More parallelism | Ignored or a start value with dynamic allocation | submit
+spark.executor.memoryOverhead | Off-heap memory per executor (Python, buffers) | Container killed (137, exceeding memory limits) | 4g | More non-heap room | Too little: container killed | submit
+spark.executor.memoryOverheadFactor | Overhead as a share of heap | PySpark jobs | 0.2 | Overhead scales with heap | - | submit
+spark.executor.minMemoryOverhead | Floor for overhead | Small executors | 384m | - | - | submit
+spark.executor.pyspark.memory | Python worker memory limit | pandas UDFs, Python UDFs | 2g | Python capped and counted in the container | Too low: Python MemoryError | submit
+spark.driver.memory | Driver heap | Many tasks, broadcasts, collects | 8g | Room for planning and results | Set it before the JVM starts | submit only
+spark.driver.cores | Driver cores (cluster mode) | Very many tasks | 4 | - | - | submit
+spark.driver.maxResultSize | Cap on collected results | Collect fails | 2g | Larger collects allowed | Driver OOM | submit, session
+spark.task.cpus | Cores per task | Multithreaded native libraries | 2 | Fewer tasks per executor | Wasted cores | submit
+#group Memory
+spark.memory.fraction | Share of heap for execution and storage | Spills while heap is free | 0.6 | More for Spark, less for user objects | OOM in UDF code | submit
+spark.memory.storageFraction | Part of that protected for cache | Cache evicted too soon | 0.5 | Cache safer | Less room for joins | submit
+spark.memory.offHeap.enabled | Use off-heap memory for Tungsten | Large heaps with GC trouble | true | Less GC | Must size `offHeap.size` and container | submit
+spark.memory.offHeap.size | Off-heap amount | With the above | 4g | - | Counts toward the container | submit
+#group Partitions and files
+spark.sql.shuffle.partitions | Partitions after a shuffle | Shuffles of large data | 2000 | Smaller shuffle partitions | Too many tiny tasks | session
+spark.default.parallelism | RDD partitions | RDD code only | 400 | - | No effect on DataFrames | submit
+spark.sql.files.maxPartitionBytes | Max bytes per read split | Read tasks too big or too many | 256MB | Fewer, larger read tasks | More memory per task | session
+spark.sql.files.openCostInBytes | Estimated cost to open a file | Many small files | 8MB | Fewer files per split | - | session
+spark.sql.files.maxRecordsPerFile | Rows per output file | Huge output files | 5000000 | Splits large files | Many files if too low | session, write option
+spark.sql.sources.partitionOverwriteMode | Overwrite whole table or only partitions present | Daily partition reloads | dynamic | Only touched partitions replaced | STATIC wipes others | session, write option
+#group Joins and AQE
+spark.sql.autoBroadcastJoinThreshold | Max size to broadcast automatically | Join strategy | 50MB | More broadcasts | Driver and executor OOM | session
+spark.sql.broadcastTimeout | Seconds to build a broadcast | Broadcast timeout errors | 600 | More time | Hides slow small sides | session
+spark.sql.adaptive.enabled | Adaptive query execution | Always | true | Re-plans at run time | - | session
+spark.sql.adaptive.coalescePartitions.enabled | Merge small shuffle partitions | Many tiny tasks | true | Fewer tasks | - | session
+spark.sql.adaptive.advisoryPartitionSizeInBytes | Target partition size for AQE | Tune merge and split size | 128MB | Bigger partitions | Memory per task | session
+spark.sql.adaptive.skewJoin.enabled | Split skewed join partitions | Skewed joins | true | Long tasks split | - | session
+spark.sql.adaptive.skewJoin.skewedPartitionFactor | Skew if this many times the median | Skew not detected | 3 | More partitions count as skewed | Extra splits | session
+spark.sql.adaptive.skewJoin.skewedPartitionThresholdInBytes | And bigger than this | Skew not detected | 128MB | Smaller partitions can be split | - | session
+spark.sql.adaptive.autoBroadcastJoinThreshold | Broadcast limit used at run time by AQE | Separate static and runtime limits | 30MB | - | - | session
+spark.sql.adaptive.localShuffleReader.enabled | Read shuffle locally after join conversion | - | true | Less network | - | session
+spark.sql.cbo.enabled | Cost-based optimiser | Many-table joins with statistics | true | Better join order | Stale stats give bad plans | session
+spark.sql.cbo.joinReorder.enabled | Reorder joins by cost | Star schemas | true | - | Needs statistics | session
+spark.sql.optimizer.dynamicPartitionPruning.enabled | Skip fact partitions using the dimension filter | Star joins on partition columns | true | Less data read | - | session
+#group Shuffle, network and failures
+spark.shuffle.compress | Compress shuffle output | - | true | Less I/O | CPU | submit
+spark.io.compression.codec | Codec for shuffle, broadcast, cache | - | zstd | Smaller shuffle | More CPU | submit
+spark.reducer.maxSizeInFlight | Data fetched at once per reducer | Slow fetches on fast networks | 96m | Faster fetch | More memory | submit
+spark.shuffle.file.buffer | Write buffer per shuffle file | Many small writes | 1m | Fewer disk writes | Memory per file | submit
+spark.shuffle.service.enabled | External shuffle service | Dynamic allocation on YARN | true | Shuffle files survive executor removal | Needs the service on nodes | cluster config
+spark.network.timeout | Default network timeout | Timeouts under GC or load | 300s | Fewer false failures | Slower detection of dead nodes | submit
+spark.executor.heartbeatInterval | Executor heartbeat | - | 20s | - | Must stay well below network timeout | submit
+spark.task.maxFailures | Attempts per task | Flaky sources | 4 | - | Higher hides real bugs | submit
+spark.speculation | Rerun slow tasks elsewhere | Bad nodes | true | Stragglers end sooner | Duplicates for non-idempotent writes | submit
+spark.speculation.multiplier | How much slower than the median | - | 3 | - | - | submit
+spark.speculation.quantile | Share of tasks done before checking | - | 0.9 | - | - | submit
+spark.locality.wait | Wait for a local slot | Cloud storage | 0s | Tasks start sooner | Lose locality on HDFS | submit
+#group Dynamic allocation
+spark.dynamicAllocation.enabled | Add and remove executors | Shared or variable load | true | Pays for what is used | Slower start | submit
+spark.dynamicAllocation.minExecutors | Lower limit | Warm start | 2 | - | Idle cost | submit
+spark.dynamicAllocation.maxExecutors | Upper limit | Cost control | 50 | Caps cost | Too low slows jobs | submit
+spark.dynamicAllocation.initialExecutors | Start count | Fast first stage | 10 | - | - | submit
+spark.dynamicAllocation.executorIdleTimeout | Remove idle executors after | - | 120s | - | - | submit
+spark.dynamicAllocation.shuffleTracking.enabled | Keep executors holding shuffle data | No shuffle service (Kubernetes) | true | Works without a shuffle service | Executors live longer | submit
+#group Serialization and Python
+spark.serializer | Serializer for RDD data and shuffles of RDDs | RDD-heavy code | org.apache.spark.serializer.KryoSerializer | Faster, smaller | Register classes for best results | submit
+spark.kryoserializer.buffer.max | Largest Kryo object | Buffer overflow errors | 512m | Big objects allowed | - | submit
+spark.sql.execution.arrow.pyspark.enabled | Arrow for `toPandas`/`createDataFrame(pandas)` | pandas conversion | true | Much faster conversion | Some types unsupported | session
+spark.sql.execution.arrow.maxRecordsPerBatch | Rows per Arrow batch | pandas UDF memory | 5000 | Less memory per batch | More batches | session
+spark.sql.execution.pythonUDF.arrow.enabled | Arrow for plain Python UDFs | Python UDFs | true | Faster UDFs | Small type differences | session
+spark.python.worker.reuse | Reuse Python workers | - | true | Less start cost | - | submit
+#group SQL behaviour
+spark.sql.ansi.enabled | ANSI SQL errors on bad casts and overflow | Upgrades to Spark 4 | true | Bad data fails loudly | Old jobs that relied on nulls fail | session
+spark.sql.session.timeZone | Time zone for timestamps | Mixed regions | UTC | Same results everywhere | - | session
+spark.sql.parquet.compression.codec | Parquet compression | Storage cost | zstd | Smaller files | A little more CPU | session, write option
+spark.sql.debug.maxToStringFields | Fields shown in plans | Truncated plans in logs | 100 | Full plans | Longer logs | session
+#group Streaming
+spark.sql.streaming.checkpointLocation | Default checkpoint folder | All production streams | s3://bucket/chk/ | - | Never share between queries | session, query option
+spark.sql.streaming.minBatchesToRetain | Batches of state and metadata kept | Recovery window | 100 | - | Storage | session
+#group Monitoring
+spark.eventLog.enabled | Write the event log | Always in production | true | History server works | Storage | submit
+spark.rdd.compress | Compress serialized cached RDD partitions | Memory-tight caches | true | Less memory | CPU | submit

@@ -1,0 +1,65 @@
+#page pyspark-api/windows | Window Functions | 2 | Window functions
+#intro Compute over related rows and keep every row.
+#revise
+- `partitionBy` = which rows belong together. `orderBy` = their order. Frame = which of them count.
+- With `orderBy` and no frame, the default is `RANGE` up to the current row, **including ties**.
+- `row_number` for exactly one row. `dense_rank` for "top n values".
+- A window without `partitionBy` moves all data to one task.
+@@ ranking | row_number, rank, dense_rank | Beginner
+%what Three ways to number rows. They differ only for ties.
+%code
+w = Window.partitionBy("dept").orderBy(F.desc("salary"))
+emp.select("*", F.row_number().over(w).alias("row_number"), F.rank().over(w).alias("rank"), F.dense_rank().over(w).alias("dense_rank")).orderBy("dept", "row_number").show()
+%table
+Need | Function
+One latest row per key | `row_number` = 1 with a unique tie-breaker
+Second highest salary | `dense_rank` = 2
+Competition ranking | `rank`
+Percentile groups | `ntile(4)`, `percent_rank`
+%bad
+- `row_number` with ties and no tie-breaker. The winner can change between runs.
+%doc
+sql-ref-syntax-qry-select-window.html | Window functions
+@@ lead-lag | lead, lag, first, last | Beginner
+%what Read a value from another row.
+%code
+w = Window.partitionBy("cust").orderBy("day", "order_id")
+(orders.withColumns({"prev": F.lag("amount").over(w), "next": F.lead("amount", 1, 0.0).over(w),
+                     "last_known": F.last("amount", ignorenulls=True).over(w.rowsBetween(Window.unboundedPreceding, 0))})
+       .select("cust", "order_id", "amount", "prev", "next", "last_known").orderBy("cust", "order_id").show())
+%bad
+- `last()` with the default frame returns the **current** row. Set the frame to `unboundedPreceding, unboundedFollowing`.
+@@ running | Running totals and moving averages | Intermediate
+%what The frame decides which rows are included.
+%code
+d = spark.createDataFrame([("2026-12-01", 10), ("2026-12-02", 20), ("2026-12-02", 5), ("2026-12-05", 40)], "day STRING, amt INT")
+w = Window.orderBy("day")
+d.select("day", "amt", F.sum("amt").over(w).alias("default_range"),
+         F.sum("amt").over(w.rowsBetween(Window.unboundedPreceding, 0)).alias("running_rows"),
+         F.avg("amt").over(w.rowsBetween(-1, 0)).alias("avg_2_rows")).show()
+%how Both rows of 2 December show 35 in `default_range`: ties are in the frame together. With `ROWS` the total grows row by row.
+%bad
+- Assuming the default frame is `ROWS`.
+@@ rows-range | rowsBetween vs rangeBetween | Intermediate
+%what `rowsBetween` counts rows. `rangeBetween` uses the value of the order column, e.g. seven days.
+%code
+d = spark.createDataFrame([("C1", "2026-12-01", 10), ("C1", "2026-12-05", 20), ("C1", "2026-12-09", 40)], "cust STRING, day STRING, amt INT")
+w = Window.partitionBy("cust").orderBy(F.unix_date(F.to_date("day")))
+d.select("day", "amt", F.sum("amt").over(w.rangeBetween(-6, 0)).alias("last_7_days"), F.sum("amt").over(w.rowsBetween(-6, 0)).alias("last_7_rows")).show()
+%tip "Rolling 7 days" needs `rangeBetween` on a day number, or a calendar without gaps.
+@@ sessions | Sessionization | Intermediate
+%what Start a new session when the gap to the last event is too long.
+%code
+e = spark.createDataFrame([("u1", "10:00"), ("u1", "10:10"), ("u1", "11:30"), ("u2", "10:05")], "user STRING, t STRING").withColumn("ts", F.to_timestamp(F.concat(F.lit("2026-12-01 "), "t")))
+w = Window.partitionBy("user").orderBy("ts")
+gap = F.unix_timestamp("ts") - F.unix_timestamp(F.lag("ts").over(w))
+(e.withColumn("new", F.when(gap.isNull() | (gap > 1800), 1).otherwise(0))
+  .withColumn("session", F.sum("new").over(w)).select("user", "t", "new", "session").orderBy("user", "ts").show())
+%tip For a simple count per session, `groupBy("user", F.session_window("ts", "30 minutes"))` is shorter.
+@@ dedup | Deduplicate with a window | Beginner
+%what Keep the newest version of each key.
+%code
+v = spark.createDataFrame([("P1", 1, "new"), ("P1", 3, "paid"), ("P1", 2, "sent"), ("P2", 1, "new")], "policy STRING, version INT, status STRING")
+w = Window.partitionBy("policy").orderBy(F.desc("version"))
+v.withColumn("rn", F.row_number().over(w)).filter("rn = 1").drop("rn").orderBy("policy").show()
+%tip Spark 4.2 and later: `SELECT * FROM v QUALIFY row_number() OVER (PARTITION BY policy ORDER BY version DESC) = 1`.

@@ -1,0 +1,101 @@
+#page performance | Partitioning and File Layout | 4 | Partitioning
+#intro The number of partitions decides how much work runs in parallel. Seven questions with real numbers.
+#revise
+- Three different numbers: input partitions, shuffle partitions, output files.
+- Target about 128–256 MB per partition. Tasks under a second are too small.
+- Small files cost listing, opening and scheduling, not reading.
+- A hot key or many nulls in a key give one giant partition. More partitions do not fix that.
+@@ three-counts | Input, shuffle and output partitions | Beginner
+%what The count can change three times in one job.
+%table
+Stage | Default rule | Setting
+Read | Pack files into splits of up to 128 MB | `spark.sql.files.maxPartitionBytes`
+Shuffle | 200, then AQE merges small ones | `spark.sql.shuffle.partitions`
+Write | One file per task and partition value | `repartition`, `REBALANCE`, `maxRecordsPerFile`
+%q
+- A job reads 4,000 splits and writes 200 files. Why? || The last stage after a shuffle had 200 tasks. Output files follow the last stage, not the input.
+@@ read-1tb | How many partitions for 1 TB? | Intermediate
+%what For large splittable files: input size ÷ 128 MB.
+%code
+import math
+def read_partitions(total_gb, files, cores, max_mb=128, open_mb=4):
+    total = total_gb * 1024 + files * open_mb                    # every file "costs" 4 MB extra
+    split = min(max_mb, max(open_mb, total / cores))            # the rule in Spark's FilePartition
+    size_each = total_gb * 1024 / files + open_mb
+    per_part = max(1, math.floor(split / size_each)) if size_each < split else None
+    return math.ceil(files / per_part) if per_part else math.ceil(total_gb * 1024 / split)
+
+print("1 TB in 1,000 files, 400 cores :", read_partitions(1024, 1000, 400))
+print("same with 256 MB splits        :", read_partitions(1024, 1000, 400, max_mb=256))
+print("10 GB in 100,000 files of 100 KB:", read_partitions(10, 100_000, 200))
+%how 1 TB = 1,048,576 MB ÷ 128 MB = 8,192 tasks. With 400 cores that is 21 waves. With 256 MB: 4,096 tasks and 11 waves of tasks that each take twice as long: fewer tasks, same total work.
+%table
+Target | Tasks for 1 TB | Effect
+64 MB | 16,384 | More scheduling, more parallelism for small clusters
+128 MB | 8,192 | Default
+256 MB | 4,096 | Fewer, longer tasks; more memory per task
+1 GB | 1,024 | Risk of spills and long retries
+%bad
+- Gzip CSV: one task per file, whatever the size. Convert to Parquet first.
+%doc
+sql-performance-tuning.html#other-configuration-options | File settings
+@@ small-files | Thousands of small files | Intermediate
+%what Each file costs a listing call, an open and metadata. Spark packs small files into one split, counting 4 MB per file (`openCostInBytes`).
+%code
+from pathlib import Path
+spark.range(200).repartition(200).write.mode("overwrite").parquet("many")       # up to 200 tiny files (empty tasks write none)
+print(len(list(Path("many").glob("*.parquet"))), "files ->", spark.read.parquet("many").rdd.getNumPartitions(), "partitions")
+spark.read.parquet("many").coalesce(1).write.mode("overwrite").parquet("one")
+print(len(list(Path("one").glob("*.parquet"))), "file after compaction")
+%how The 10 GB in 100,000 files above becomes about 3,200 tasks, but listing 100,000 objects on S3 can take minutes before the first task starts.
+%tip Fix it at the writer: fewer, larger files (128 MB–1 GB). Then compact old data once.
+%bad
+- Streaming every few seconds into plain Parquet. Each batch adds files. Use a table format with compaction.
+@@ nulls-skew | Repartition on a column with nulls | Intermediate
+%what All nulls have the same hash, so they all land in one partition.
+%code
+d = spark.range(10_000).withColumn("k", F.when(F.col("id") % 10 < 8, None).otherwise(F.col("id") % 100))       # 80% null
+sizes = d.repartition(8, "k").groupBy(F.spark_partition_id().alias("p")).count().orderBy(F.desc("count"))
+print([r["count"] for r in sizes.collect()])
+salted = d.withColumn("k2", F.coalesce(F.col("k").cast("string"), F.concat(F.lit("null-"), (F.rand(7) * 8).cast("int").cast("string"))))
+print([r["count"] for r in salted.repartition(8, "k2").groupBy(F.spark_partition_id()).count().orderBy(F.desc("count")).collect()])
+%how The same happens when 80% of rows share one real key. One task does 80% of the work; the job takes as long as that task.
+%tip Nulls that will never match in a join can be filtered out before the join and added back with `union`.
+@@ more-slower | Why more partitions can be slower | Intermediate
+%what Each task has fixed costs: scheduling, start, shuffle blocks and output files.
+%table
+Partitions for 10 GB | Per task | Effect
+10 | 1 GB | Spills, long retries, low parallelism
+80 | 128 MB | Good
+10,000 | 1 MB | Driver busy, 10,000 small files, shuffle blocks = map tasks × 10,000
+%tip If median task time in the Stages tab is under 1 second, you have too many partitions.
+@@ write-layout | Output files and compaction | Intermediate
+%what Files = tasks in the last stage × partition values each task holds.
+%code
+from pathlib import Path
+d = spark.range(1000).withColumn("day", F.col("id") % 5)
+d.repartition(10).write.mode("overwrite").partitionBy("day").parquet("a")          # 10 tasks × 5 days
+d.repartition("day").write.mode("overwrite").partitionBy("day").parquet("b")       # each day in one task
+print(len(list(Path("a").rglob("*.parquet"))), "files vs", len(list(Path("b").rglob("*.parquet"))), "files")
+%table
+Tool | Effect
+`repartition("day")` | One file per day; a big day becomes one big task
+`repartition(n, "day", salt)` | Several files per day, evenly sized
+`REBALANCE` hint | AQE makes even partitions before the write
+`maxRecordsPerFile` | Caps file size by rows
+@@ bucketing | Bucketing | Advanced
+%what Rows are hashed into a fixed number of files per table. Two tables bucketed the same way on the join key join without a shuffle.
+%code
+spark.range(1000).withColumnRenamed("id", "k").write.bucketBy(8, "k").mode("overwrite").saveAsTable("b1")
+spark.range(1000).withColumnRenamed("id", "k").write.bucketBy(8, "k").mode("overwrite").saveAsTable("b2")
+plan = spark.table("b1").join(spark.table("b2"), "k")._jdf.queryExecution().executedPlan().toString()
+print("shuffle needed:", "Exchange hashpartitioning" in plan)
+spark.sql("DROP TABLE b1"); spark.sql("DROP TABLE b2")
+%when Large tables joined again and again on the same key. Not with Delta Lake; it uses liquid clustering or Z-order instead.
+%bad
+- Different bucket counts or key types on the two sides. The shuffle comes back.
+@@ locality | Data locality | Advanced
+%what Spark prefers to run a task where its data is: process, node, rack, any. It waits `spark.locality.wait` (3 s) per level.
+%tip On S3 or ADLS there is no locality: data always comes over the network. Long waits then only delay tasks; on cloud storage some teams set the wait to 0.
+%doc
+tuning.html#data-locality | Data locality

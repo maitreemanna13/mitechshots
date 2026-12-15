@@ -1,0 +1,105 @@
+#page pyspark-api/transformations | DataFrame Transformations | 2 | Transformations
+#intro The methods that make up most batch jobs, each with input and output.
+#revise
+- `select` and `withColumns` once, not `withColumn` in a loop.
+- `union` matches by position. `unionByName` matches by name.
+- `explode` drops null and empty arrays. `explode_outer` keeps them.
+- `repartition` shuffles. `coalesce` does not.
+@@ select-columns | select, selectExpr, withColumn, alias, cast | Beginner
+%what Choose, rename and compute columns.
+%code
+(orders.select("order_id", F.col("amount").alias("gross"))
+       .withColumns({"net": F.round(F.col("gross") * 0.82, 2), "src": F.lit("app")})
+       .withColumnRenamed("order_id", "id").show(2))
+orders.selectExpr("order_id", "cast(amount AS INT) AS rupees", "upper(channel) AS ch").show(2)
+%table
+Method | Use
+`select` | Final list of columns
+`selectExpr` | SQL expressions as text
+`withColumns({...})` | Several new columns in one step
+`withColumnsRenamed({...})` | Several renames (3.4+)
+`drop("a", "b")` | Remove columns; missing names are ignored
+%bad
+- 200 × `withColumn` in a loop. Each call adds a projection; planning becomes slow and can overflow the stack.
+%doc
+api/python/reference/pyspark.sql/dataframe.html | DataFrame API
+@@ filter-dedup | filter, distinct, dropDuplicates | Beginner
+%what `filter` and `where` are the same. `dropDuplicates` keeps one row per key.
+%code
+orders.filter((F.col("amount") >= 100) & F.col("channel").isin("UPI", "CARD")).select("order_id").show()
+print(orders.filter("channel != 'UPI'").count(), orders.filter("channel != 'UPI' OR channel IS NULL").count())
+print(orders.dropDuplicates(["cust"]).count())
+%bad
+- `channel != 'UPI'` also removes null channels. Add `IS NULL` or use `eqNullSafe`.
+- `dropDuplicates(["cust"])` keeps **any** row. For the latest one, use a window.
+- `and`, `or` in Python. Use `&`, `|` and parentheses.
+%doc
+sql-ref-null-semantics.html | NULL semantics
+@@ when-otherwise | when, otherwise and null handling | Beginner
+%what Conditional columns and default values.
+%code
+(orders.withColumn("size", F.when(F.col("amount") >= 200, "big").when(F.col("amount") >= 80, "mid").otherwise("small"))
+       .withColumn("amount", F.coalesce("amount", F.lit(0.0)))
+       .select("order_id", "amount", "size").orderBy("order_id").show())
+%table
+Function | Use
+`coalesce(a, b)` | First value that is not null
+`fillna({"amount": 0})` | Defaults per column
+`dropna(subset=["cust"])` | Remove rows without a key
+`nullif(a, b)` | Null if equal, e.g. avoid division by zero
+`a.eqNullSafe(b)` | Null = null is true
+%bad
+- Order 5 above has no amount and became "small". Without a rule for null, it falls into `otherwise`. Check null first.
+@@ set-operations | union, unionByName, intersect, subtract, exceptAll | Beginner
+%what Combine or compare rows of two DataFrames.
+%code
+a = spark.createDataFrame([(1, "x"), (1, "x"), (2, "y")], "id INT, v STRING")
+b = spark.createDataFrame([("y", 2), ("z", 3)], "v STRING, id INT")
+print("by name :", a.unionByName(b).count())
+print("subtract:", a.subtract(b.select("id", "v")).collect())      # distinct rows
+print("except  :", a.exceptAll(b.select("id", "v")).collect())     # keeps duplicates
+print("common  :", a.intersect(b.select("id", "v")).collect())
+%tip `unionByName(b, allowMissingColumns=True)` fills missing columns with null.
+%bad
+- `union` with another column order. Values land in the wrong columns without an error if the types fit.
+@@ explode | explode, explode_outer, posexplode | Beginner
+%what One row per array element or map entry.
+%code
+d = spark.createDataFrame([(1, ["a", "b"]), (2, []), (3, None)], "id INT, tags ARRAY<STRING>")
+print("explode      ", d.select("id", F.explode("tags").alias("t")).collect())
+print("explode_outer", d.select("id", F.explode_outer("tags").alias("t")).count(), "rows")
+d.select("id", F.posexplode("tags").alias("pos", "t")).show()
+%bad
+- `explode` in a pipeline that must keep all parents. Use `explode_outer`.
+- Two `explode` calls in one `select`. Spark allows only one; use `arrays_zip` or two steps.
+@@ pivot-unpivot | pivot, unpivot, stack | Intermediate
+%what Rows to columns and back.
+%code
+p = orders.groupBy("cust").pivot("channel", ["UPI", "CARD"]).agg(F.sum("amount"))      # list = no extra job
+p.orderBy("cust").show()
+p.unpivot("cust", ["UPI", "CARD"], "channel", "amount").filter("amount IS NOT NULL").orderBy("cust", "channel").show()
+%tip Give `pivot` the list of values. Without it, Spark runs an extra job to find them, and the columns change with the data. Before 3.4 use `stack(2, 'UPI', UPI, 'CARD', CARD)`.
+%bad
+- Pivot on a column with thousands of values. The limit is 10,000 (`spark.sql.pivotMaxValues`).
+@@ repartition-coalesce | repartition, coalesce, repartitionByRange | Intermediate
+%what Change the number and layout of partitions.
+%table
+Method | Shuffle | Layout | Use it for
+`repartition(n)` | Yes | Round robin, even | Even work after a filter
+`repartition(n, "key")` | Yes | Hash of key | Before several steps on the same key
+`repartitionByRange(n, "key")` | Yes | Sorted ranges | Files with narrow min/max ranges
+`coalesce(n)` | No | Merges neighbours | Fewer output files
+%code
+d = spark.range(100).repartition(8)
+print(d.coalesce(2).rdd.getNumPartitions(), d.coalesce(20).rdd.getNumPartitions(), d.repartition(20).rdd.getNumPartitions())
+%bad
+- `coalesce(1)` after heavy work. The whole stage then runs in one task. Use `repartition(1)`, or write several files.
+%doc
+sql-performance-tuning.html | Performance tuning
+@@ sorting | sort, orderBy, sortWithinPartitions | Beginner
+%what `orderBy` gives a total order and shuffles. `sortWithinPartitions` sorts each partition only.
+%code
+orders.orderBy(F.desc_nulls_last("amount"), "order_id").select("order_id", "amount").show(3)
+%tip Before writing Parquet, `sortWithinPartitions("cust")` makes files smaller and filters on `cust` faster.
+%bad
+- Sorting before a `groupBy` or `join`. The shuffle destroys the order.

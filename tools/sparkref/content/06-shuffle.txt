@@ -1,0 +1,76 @@
+#page internals/shuffle | Shuffle Internals | 1 | Shuffle
+#intro The most expensive step in most jobs, shown with six rows.
+#revise
+- Map side: partition by key, sort, write to local disk. Reduce side: fetch over the network, merge, process.
+- `reduceByKey` and DataFrame aggregates combine rows before the shuffle. `groupByKey` does not.
+- Target about 100–200 MB per shuffle partition.
+- Lost executor = lost shuffle files, unless an external shuffle service keeps them.
+@@ small-shuffle | A shuffle with six rows | Beginner
+%what `groupBy("cust").sum("amount")` on two input partitions and two shuffle partitions.
+%flow
+Input 1: C1 10 · C2 5 · C1 20 -> Partial sum: C1 30 · C2 5 -> Write files: p0 = C1 30, p1 = C2 5
+Input 2: C2 7 · C1 1 · C2 3 -> Partial sum: C2 10 · C1 1 -> Write files: p0 = C1 1, p1 = C2 10
+Reduce 0: fetches p0 from both -> C1 30 + C1 1 -> Result: C1 31
+Reduce 1: fetches p1 from both -> C2 5 + C2 10 -> Result: C2 15
+%how Six rows became four before the network: that is map-side aggregation. The target is `hash(key) % partitions`, so equal keys always meet.
+%code
+d = spark.createDataFrame([("C1", 10), ("C2", 5), ("C1", 20), ("C2", 7), ("C1", 1), ("C2", 3)], "cust STRING, amount INT")
+p = d.repartition(4, "cust").withColumn("partition", F.spark_partition_id()).withColumn("computed", F.expr("pmod(hash(cust), 4)"))
+p.groupBy("cust", "partition", "computed").agg(F.sum("amount").alias("total")).orderBy("cust").show()
+%q
+- What is a shuffle? || Moving rows between executors so that rows with the same key are in the same partition. It costs disk writes, network, sorting and serialization.
+@@ write-read | Shuffle write and read, step by step | Intermediate
+%what Every map task writes one sorted data file plus an index. Every reduce task reads its slice from all map outputs.
+%flow
+Map task -> Buffer and sort: by partition -> Spill if full -> Merge to 1 file + index -> Reduce task fetches blocks -> Merge or hash -> Next operator
+%table
+Term | Meaning
+Shuffle write | Bytes written by map tasks (compressed)
+Shuffle read | Bytes fetched by reduce tasks, local and remote
+Fetch wait time | Reduce tasks waiting for data: network or overloaded peers
+Blocks | Map tasks × reduce tasks: 10,000 × 2,000 = 20 million
+%tip Too many small blocks are as bad as too much data. Reduce the number of map tasks or shuffle partitions.
+%doc
+configuration.html#shuffle-behavior | Shuffle settings
+@@ shuffle-partitions | Choose the number of shuffle partitions | Intermediate
+%what `spark.sql.shuffle.partitions` (default 200) is the start value. AQE merges small partitions afterwards; it does not split normal large ones.
+%code
+import math
+def shuffle_partitions(shuffle_gb, target_mb=128, cores=1):
+    need = math.ceil(shuffle_gb * 1024 / target_mb)
+    return max(need, cores)
+
+for gb in (5, 100, 500):
+    print(gb, "GB ->", shuffle_partitions(gb, cores=200))
+%tip Set it high enough for the largest stage and let AQE merge. Read the real shuffle size from the Stages tab.
+%bad
+- Copying a fixed number from another job.
+- Changing it on a streaming query with state. The number is fixed in the checkpoint.
+%doc
+sql-performance-tuning.html#coalescing-post-shuffle-partitions | Coalescing partitions
+@@ fetch-failures | Shuffle fetch failures | Advanced
+%what A reduce task cannot read a map output, so Spark reruns the missing map tasks.
+%table
+Cause | Evidence | Fix
+Executor was killed (memory) | `ExecutorLostFailure` before it | Fix the memory problem
+Spot node lost | Node gone in cluster events | Decommissioning, on-demand core nodes
+Long GC on the serving side | High GC time | Smaller partitions, more memory
+Overloaded network or disk | High fetch wait time | Fewer concurrent fetches, better disks
+%tip Find the **first** failure in the log. Fetch failures are usually the second.
+%doc
+configuration.html#shuffle-behavior | Shuffle settings
+@@ shuffle-service | External shuffle service and shuffle tracking | Advanced
+%what Shuffle files live on the executor's disk. If an idle executor is removed, its files go too. Two solutions exist.
+%table
+ | External shuffle service | Shuffle tracking
+How | A process per node serves the files | Executors with needed shuffle data stay alive
+Setting | `spark.shuffle.service.enabled=true` | `spark.dynamicAllocation.shuffleTracking.enabled=true` (default)
+Available on | YARN, Standalone | Everywhere, also Kubernetes
+Scale-down | Fast | Slower
+%doc
+job-scheduling.html#dynamic-resource-allocation | Dynamic allocation
+@@ local-reader | Local shuffle reader | Advanced
+%what When AQE changes a sort-merge join to a broadcast join, the shuffle files already exist. The local reader lets tasks read them on the same node, without the network.
+%why The shuffle write is already paid. This saves the read.
+%doc
+sql-performance-tuning.html#converting-sort-merge-join-to-broadcast-join | AQE join conversion

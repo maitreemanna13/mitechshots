@@ -1,0 +1,158 @@
+#page pyspark-api/read-write | Read and Write Data | 2 | Read and write
+#intro Formats, options, bad records, save modes and file layout.
+#revise
+- Parquet for analytics, Avro for streams between systems, CSV and JSON only at the border.
+- Schema first. Keep bad rows in a separate place with the source file name.
+- `overwrite` on a partitioned path deletes **all** partitions unless the mode is dynamic.
+- Files written = tasks × partition values each task sees.
+@@ formats | File formats compared | Beginner
+%what `spark.read.format(x).options(...).load(path)` works for all of them.
+%table
+Format | Layout | Splittable | Use it for
+Parquet | Columns | Yes | Default for tables and analytics
+ORC | Columns | Yes | Hive-centred platforms
+Avro | Rows, with schema | Yes | Kafka, row-wise exchange
+JSON lines | Text | Yes, if not gzip | APIs, logs
+CSV | Text | Yes, if not gzip and not multiline | Partner files
+Text | Lines | Yes, if not gzip | Custom parsing
+%tip Avro needs a package: `org.apache.spark:spark-avro_2.13:<spark version>`. Gzip files are never split: one file, one task.
+%doc
+sql-data-sources.html | Data sources
+@@ read-csv-json | Read CSV and JSON with a schema | Beginner
+%what Give the schema and the parse mode. Never depend on inference in a pipeline.
+%code
+from pathlib import Path
+Path("in").mkdir()
+Path("in/a.csv").write_text("id,amount,day\n1,10.5,2026-12-01\n2,abc,2026-12-01\n", encoding="utf-8")
+Path("in/b.csv").write_text("id,amount,day\n3,7,2026-12-02\n", encoding="utf-8")
+
+schema = "id INT, amount DOUBLE, day DATE, _corrupt_record STRING"
+df = (spark.read.schema(schema).option("header", True).option("mode", "PERMISSIVE")
+        .csv("in").withColumn("file", F.element_at(F.split(F.input_file_name(), "/"), -1)).cache())
+df.orderBy("id").show(truncate=False)
+%table
+Option | Formats | Purpose
+`header`, `sep`, `quote`, `escape` | CSV | Layout
+`multiLine` | CSV, JSON | Records with line breaks; the file is no longer split
+`dateFormat`, `timestampFormat` | CSV, JSON | Parse patterns
+`enforceSchema=false` | CSV | Check the header against the schema
+`nullValue`, `emptyValue` | CSV | Text to treat as null
+%bad
+- A CSV with columns in another order. Spark maps by **position** when you give a schema. Set `enforceSchema=false`.
+%doc
+sql-data-sources-csv.html | CSV options
+sql-data-sources-json.html | JSON options
+@@ bad-records | Corrupt records and corrupt files | Intermediate
+%what Two different problems: a line that does not parse, and a file that cannot be opened.
+%table
+Setting | Problem it handles | Result
+`mode=PERMISSIVE` (default) | Bad line | Nulls, raw text in `_corrupt_record` if it is in the schema
+`mode=DROPMALFORMED` | Bad line | Line disappears without a message
+`mode=FAILFAST` | Bad line | Job fails at once
+`ignoreCorruptFiles=true` | Broken file | Rest of the file is skipped, only a log warning
+`ignoreMissingFiles=true` | File deleted after listing | Skipped
+%code
+from pathlib import Path
+Path("j.json").write_text('{"id": 1, "amt": 5}\n{"id": 2, "amt":\n', encoding="utf-8")
+df = spark.read.schema("id INT, amt INT, _corrupt_record STRING").json("j.json").cache()
+good = df.filter("_corrupt_record IS NULL").drop("_corrupt_record")
+bad = df.filter("_corrupt_record IS NOT NULL").select("_corrupt_record")
+print(good.count(), "good,", bad.count(), "bad:", bad.first()[0])
+%tip `ignoreCorruptFiles` hides data loss. If you use it, compare the list of input files with `input_file_name()`.
+%q
+- Why cache before splitting good and bad rows? || Spark refuses queries that read only the corrupt column from the raw file, and the cache avoids reading the file twice.
+%doc
+sql-data-sources-generic-options.html | Generic file options
+@@ choose-files | Choose which files to read | Beginner
+%what Paths can be a list, a pattern or a folder tree.
+%table
+Need | Code
+Several paths | `spark.read.parquet("s3://b/a", "s3://b/c")`
+Pattern | `spark.read.json("s3://b/2026-12-0[1-7]/*.json")`
+Nested folders | `.option("recursiveFileLookup", True)`
+By name | `.option("pathGlobFilter", "*.parquet")`
+Only new files | `.option("modifiedAfter", "2026-12-01T00:00:00")`
+Keep partition columns when reading one folder | `.option("basePath", "s3://b/table")`
+%bad
+- `recursiveFileLookup` on a partitioned table. Partition columns disappear.
+%doc
+sql-data-sources-generic-options.html | Generic file options
+@@ write | Save modes, partitionBy, bucketBy | Intermediate
+%what `df.write` creates a folder with one file per task and partition value.
+%table
+Mode | If the target exists
+`errorifexists` (default) | Fails
+`append` | Adds files; a retry of the job adds them twice
+`overwrite` | Deletes, then writes
+`ignore` | Does nothing
+%code
+from pathlib import Path
+orders.write.mode("overwrite").partitionBy("day").parquet("t")
+fix = orders.filter("day = '2026-12-02'").withColumn("amount", F.lit(1.0))
+
+spark.conf.set("spark.sql.sources.partitionOverwriteMode", "dynamic")     # replace only the days in fix
+fix.write.mode("overwrite").partitionBy("day").parquet("t")
+spark.read.parquet("t").groupBy("day").agg(F.count("*").alias("rows"), F.sum("amount").alias("total")).orderBy("day").show()
+%table
+Method | Effect on files | Use it for
+`partitionBy("day")` | One folder per value | Filters on a low-cardinality column
+`bucketBy(64, "id")` | Fixed number of hash files; only with `saveAsTable` | Repeated joins on the same key
+`sortBy("id")` | Sort inside each bucket | With `bucketBy`
+%bad
+- `partitionBy("customer_id")`: millions of folders with tiny files. Aim for at least 1 GB per partition value.
+- Reading a path and overwriting the same path. The source is deleted before it is read. Write to a new path, then switch.
+%doc
+sql-data-sources-load-save-functions.html | Load and save functions
+@@ compression | Compression | Beginner
+%what Smaller files mean less network and storage, for some CPU.
+%table
+Codec | Size | Speed | Use
+snappy | Medium | Fast | Parquet default
+zstd | Small | Good | Cold and large tables; ORC default since 4.0
+gzip | Small | Slow | Exchange files; CSV or JSON in gzip cannot be split
+none | Large | - | Temporary data
+%tip Inside Parquet every codec is splittable, because blocks are compressed one by one.
+%code text python
+df.write.option("compression", "zstd").parquet(path)
+%doc
+sql-data-sources-parquet.html | Parquet files
+@@ schema-evolution | Schema evolution and merging | Intermediate
+%what Old files lack new columns. `mergeSchema` reads the footers and builds the union of all columns.
+%code
+spark.createDataFrame([(1,)], "id INT").write.parquet("ev/v=1")
+spark.createDataFrame([(2, "x")], "id INT, note STRING").write.parquet("ev/v=2")
+print(sorted(spark.read.option("mergeSchema", True).parquet("ev").columns))
+spark.read.schema("id INT, note STRING, v INT").parquet("ev").orderBy("id").show()
+%tip An explicit schema is faster than `mergeSchema` and gives the same result. Merging cannot change a type from string to int.
+%bad
+- Relying on plain Parquet for frequent schema changes. Delta Lake and Iceberg track the schema for you (external table formats).
+%doc
+sql-data-sources-parquet.html#schema-merging | Schema merging
+@@ jdbc | JDBC: read in parallel | Intermediate
+%what Without partition options one task reads the whole table over one connection.
+%code local needs a database and its JDBC driver
+df = (spark.read.format("jdbc")
+      .option("url", "jdbc:postgresql://db:5432/shop")
+      .option("dbtable", "(SELECT * FROM orders WHERE day = DATE '2026-12-01') AS o")
+      .option("user", user).option("password", password)          # from a secret manager
+      .option("partitionColumn", "order_id").option("lowerBound", 1).option("upperBound", 10_000_000)
+      .option("numPartitions", 8).option("fetchsize", 10_000).load())
+%table
+Option | Meaning
+`partitionColumn` | Numeric, date or timestamp column, indexed and evenly spread
+`lowerBound`, `upperBound` | Only set the step size; they do **not** filter rows
+`numPartitions` | Parallel queries on the database: ask its owner
+`fetchsize` / `batchsize` | Rows per round trip for reads / writes
+%doc
+sql-data-sources-jdbc.html | JDBC
+@@ s3-hdfs-kafka | S3, HDFS and Kafka paths | Intermediate
+%what The path prefix or format selects the connector.
+%table
+Source | Code | Note
+S3 (open-source Spark) | `s3a://bucket/path` | Needs `hadoop-aws`; use IAM roles, not keys
+S3 on EMR | `s3://bucket/path` | EMR's own connector
+HDFS | `hdfs:///data/in` | Locality helps
+Kafka, batch | `spark.read.format("kafka")` | Needs the Kafka package; see [Structured Streaming](spark/streaming/)
+%tip Since 4.1 Spark uses the S3A magic committer by default. It avoids slow and unsafe renames on S3.
+%doc
+cloud-integration.html | Cloud integration

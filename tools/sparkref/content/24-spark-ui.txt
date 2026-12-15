@@ -1,0 +1,75 @@
+#page troubleshooting/spark-ui | Spark UI Guide | 7 | Spark UI
+#intro Where to look and what the numbers mean. All metric tables on this page are **illustrative examples**, not output from a real cluster.
+#revise
+- Jobs → Stages → Tasks: find the slow stage, then compare max and median task.
+- SQL tab shows the physical plan with real row counts.
+- Executors tab: GC, failures, storage.
+@@ tabs | What each tab answers | Beginner
+%what Each tab answers one question.
+%table
+Tab | Answers
+Jobs | Which action is slow? Gaps between jobs = driver work
+Stages | Which stage is slow? Input, shuffle, spill per stage
+Tasks (in a stage) | Is the time spread evenly? Skew, bad hosts
+SQL / DataFrame | Which operator? Plan with rows and sizes per node
+Storage | What is cached and how much is in memory or disk
+Executors | GC time, failed tasks, memory per executor, logs, thread dumps
+Environment | Effective configs and versions
+Structured Streaming | Input vs processing rate, batch duration, state
+History Server | The same views for finished apps, from event logs
+@@ task-summary | Read the task summary | Intermediate
+%what The summary metrics show min, 25th, median, 75th percentile and max for each metric.
+%table
+Metric (example) | Min | Median | Max | Reading
+Duration | 18 s | 25 s | 41 min | Skew or a bad node
+Shuffle read size | 90 MB | 120 MB | 58 GB | Skew: one key
+GC time | 0.2 s | 0.5 s | 9 min | Memory pressure in the big task
+Spill (disk) | 0 | 0 | 22 GB | Big task does not fit
+Scheduler delay | 5 ms | 8 ms | 30 ms | Normal
+%tip Max ≈ median ×1–3 is healthy. Max ≫ median with the same input = slow host; with larger input = skew.
+@@ metrics | What each metric means | Intermediate
+%what The columns you will see in stage and task tables.
+%table
+Metric | Meaning | Worry when
+Input / Output | Bytes and records read from or written to storage | Output ≫ input (fan-out)
+Shuffle write | Data written for the next stage | Larger than input
+Shuffle read | Data fetched from other executors | Uneven across tasks
+Spill (memory) | Size in memory of data spilled | Any large value
+Spill (disk) | Size on disk after spilling | Any large value
+GC time | JVM garbage collection | Over 10% of duration
+Scheduler delay | Waiting to start | Over ~100 ms with tiny tasks
+Peak execution memory | Most memory used by joins, sorts, aggregations | Near the limit
+Task deserialization time | Loading task code | High with huge closures or broadcasts in closures
+@@ sql-tab | Read the SQL tab | Intermediate
+%what Each node shows real numbers after the run.
+%table
+Node (example) | Shows | Look for
+Scan parquet | files read, size, rows | Partition pruning worked? Rows far above expected?
+Filter | rows out | Filter after the scan, not pushed?
+Exchange | data size, partitions | Unneeded shuffles
+SortMergeJoin / BroadcastHashJoin | rows out | Fan-out; wrong strategy
+HashAggregate | spill size, peak memory | Spills
+AQEShuffleRead | coalesced or skew-split | AQE did its work
+@@ executors-tab | Read the Executors tab | Intermediate
+%what One row per executor, plus the driver.
+%table
+Column (example) | Healthy | Problem
+Task time (GC time) | 2 h (5 min) | 2 h (50 min): GC pressure
+Failed tasks | 0 | Many on one executor: bad node
+Storage memory | 2 GB / 8 GB | Full: cache evictions
+Shuffle read / write | similar across executors | One executor much higher: skew
+Logs, thread dump | - | Use for stuck tasks
+@@ streaming-tab | Read the Structured Streaming tab | Intermediate
+%what Charts per streaming query, one point per batch.
+%table
+Chart | Healthy | Problem
+Input rate vs process rate | Process ≥ input | Lag grows
+Batch duration | Below the trigger | Above: falling behind
+Aggregated state rows | Flat | Climbing: no watermark
+Operation duration | Mostly addBatch | Long getBatch/latestOffset: source slow
+@@ history | History Server and event logs | Beginner
+%what Event logs record every event of an app. The History Server replays them as the UI after the app ends.
+%code text bash
+--conf spark.eventLog.enabled=true --conf spark.eventLog.dir=s3a://logs/spark-events
+$SPARK_HOME/sbin/start-history-server.sh     # reads spark.history.fs.logDirectory
+%tip Since 4.0, event logs are rolled and compressed by default, so long apps stay readable.

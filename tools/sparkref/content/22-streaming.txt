@@ -1,0 +1,139 @@
+#page streaming | Structured Streaming | 6 | Concepts
+#intro A stream is a table that keeps growing. You write a normal DataFrame query; Spark runs it again on each new slice of data.
+#revise
+- Micro-batch by default; each batch = read new offsets → process → write → commit to the checkpoint.
+- The checkpoint is the job's memory: offsets, state, commits. Never share or delete it casually.
+- Watermark = how late data may be; it also lets Spark drop old state.
+- Output mode: append (final rows), update (changed rows), complete (whole result).
+@@ model | The streaming model | Beginner
+%what Spark reads new data from the source in small batches, runs your query on it, writes the result and records progress.
+%flow
+Source (Kafka, files) -> new offsets -> micro-batch query -> sink (Delta, Kafka, files) -> commit to checkpoint
+%code
+import json, os
+os.makedirs("in", exist_ok=True)
+for i, rows in enumerate([[{"cust": "C1", "amt": 10}, {"cust": "C2", "amt": 5}], [{"cust": "C1", "amt": 7}]]):
+    with open(f"in/part{i}.json", "w") as f:
+        f.write("\n".join(json.dumps(r) for r in rows))
+stream = spark.readStream.schema("cust STRING, amt INT").json("in")
+q = (stream.groupBy("cust").sum("amt").writeStream.format("memory").queryName("totals")
+     .outputMode("complete").option("checkpointLocation", "chk").trigger(availableNow=True).start())
+q.awaitTermination()
+spark.sql("SELECT * FROM totals ORDER BY cust").show()
+print("batches:", len(q.recentProgress))
+%tip Streaming sources need a schema up front: no inference on files unless you enable it.
+%doc
+streaming/getting-started.html | Getting started
+@@ triggers | Triggers | Beginner
+%what A trigger decides when the next batch starts.
+%table
+Trigger | Runs | Use for
+Default (none) | Next batch as soon as the last ends | Low latency
+`processingTime="1 minute"` | Every minute | Steady load, fewer files
+`availableNow=True` | All data now, in several batches, then stops | Scheduled incremental jobs
+`once=True` | Deprecated; one batch | Use `availableNow`
+`continuous="1 second"` | Experimental, limited operations | Rarely used
+Real-time mode (4.1+) | Long-running batches, millisecond latency | Low-latency stateless and (4.3) stateful jobs
+%tip `availableNow` plus a scheduler gives streaming guarantees (exactly-once, checkpoints) at batch prices.
+@@ output-modes | Output modes | Beginner
+%what Which rows of the result go to the sink each batch.
+%table
+Mode | Writes | Works with
+append | Only rows that will never change | No aggregation, or aggregation with a watermark
+update | Rows that changed this batch | Aggregations; sinks that can upsert
+complete | The whole result each time | Aggregations; small results only
+%bad
+- Aggregation without a watermark in append mode: Spark refuses to start.
+@@ watermark | Event time, watermark and late data | Intermediate
+%what Watermark = max event time seen − allowed delay. Rows older than that are dropped from stateful operations, and windows before it are final.
+%code
+import json, os
+os.makedirs("ev", exist_ok=True)
+def drop(i, rows):
+    with open(f"ev/b{i}.json", "w") as f:
+        f.write("\n".join(json.dumps({"t": t, "n": 1}) for t in rows))
+s = (spark.readStream.schema("t TIMESTAMP, n INT").option("maxFilesPerTrigger", 1).json("ev")
+     .withWatermark("t", "10 minutes").groupBy(F.window("t", "10 minutes")).count())
+q = s.writeStream.format("memory").queryName("w").outputMode("append").option("checkpointLocation", "chk2").start()
+drop(0, ["2026-12-01 10:01:00", "2026-12-01 10:05:00"])
+q.processAllAvailable()
+drop(1, ["2026-12-01 10:25:00"])                 # moves the watermark to 10:15
+q.processAllAvailable()
+drop(2, ["2026-12-01 10:03:00", "2026-12-01 10:31:00"])        # 10:03 is too late now
+q.processAllAvailable()
+drop(3, ["2026-12-01 10:50:00"])
+q.processAllAvailable()
+q.stop()
+spark.sql("SELECT window.start, `count` FROM w ORDER BY 1").show(truncate=False)
+%how The 10:00 window appears with count 2: the 10:03 row came after the watermark passed 10:10 and was dropped. Append mode writes a window only after the watermark passes its end.
+%table
+Batch | Max time seen | Watermark after | Emitted
+1 | 10:05 | 09:55 | nothing
+2 | 10:25 | 10:15 | 10:00–10:10 (2)
+3 | 10:31 (10:03 late) | 10:21 | 10:20 window still open
+4 | 10:50 | 10:40 | 10:20–10:30, 10:30–10:40
+@@ windows | Window types | Intermediate
+%what Windows group events by event time.
+%table
+Window | Code | Example
+Tumbling | `window("t", "10 minutes")` | Sales per 10 minutes
+Sliding | `window("t", "10 minutes", "5 minutes")` | Moving 10-minute total every 5 minutes
+Session | `session_window("t", "30 minutes")` | User visits split by 30 minutes of silence
+@@ state | Stateful operations and the state store | Intermediate
+%what Aggregations, dedup, stream-stream joins and custom state keep data between batches in the state store.
+%table
+Operation | State grows with | Keep it small by
+`groupBy` with window | Open windows × keys | Watermark
+`dropDuplicates` | Distinct keys | `dropDuplicatesWithinWatermark` (3.5+)
+Stream-stream join | Rows waiting for a match | Watermarks on both sides + time range in the condition
+`transformWithState` (4.0+) | What you store | TTL on state variables
+%tip Use the RocksDB state store for large state: it keeps state on local disk, not the JVM heap.
+%code text python
+spark.conf.set("spark.sql.streaming.stateStore.providerClass",
+               "org.apache.spark.sql.execution.streaming.state.RocksDBStateStoreProvider")
+spark.conf.set("spark.sql.streaming.stateStore.rocksdb.changelogCheckpointing.enabled", "true")
+@@ checkpoint | Checkpoints and restarts | Intermediate
+%what The checkpoint folder holds offsets, commits, state and metadata. A restart with the same folder continues where it stopped.
+%table
+Folder | Holds
+`offsets/` | What each batch planned to read
+`commits/` | Which batches finished
+`state/` | State store files
+`sources/`, `metadata` | Source details, query id
+%table
+Change | Allowed after restart?
+Add a filter or a new column | Usually yes
+Change the source topic | No
+Change grouping keys or the aggregation | No: new checkpoint
+Change the sink path | Yes, but the new sink starts empty
+%bad
+- Two queries with one checkpoint folder. Both break.
+- Deleting the checkpoint to "fix" a job: it re-reads from the start offset.
+%doc
+streaming/apis-on-dataframes-and-datasets.html#recovery-semantics-after-changes-in-a-streaming-query | Changes allowed after restart
+@@ exactly-once | Exactly-once and foreachBatch | Intermediate
+%what Replayable source + checkpoint + idempotent sink = exactly-once results. Kafka as a sink is at-least-once.
+%code
+import json, os
+os.makedirs("in3", exist_ok=True)
+with open("in3/a.json", "w") as f:
+    f.write('{"id": 1, "v": "a"}\n{"id": 2, "v": "b"}\n{"id": 1, "v": "a2"}')
+def upsert(batch, batch_id):
+    latest = batch.dropDuplicates(["id"])            # one row per key within the batch
+    latest.write.mode("append").parquet(f"out/batch_id={batch_id}")   # batch_id makes a retry overwrite, not duplicate
+    print("batch", batch_id, "rows", latest.count())
+q = (spark.readStream.schema("id INT, v STRING").json("in3").writeStream
+     .foreachBatch(upsert).option("checkpointLocation", "chk3").trigger(availableNow=True).start())
+q.awaitTermination()
+%tip In `foreachBatch`, a `MERGE` on a table format or a write keyed by `batch_id` keeps retries safe.
+@@ monitor | Monitor a stream | Intermediate
+%what `lastProgress` shows per batch: input rows, processing rate, durations, state rows, watermark.
+%table
+Field | Healthy | Trouble
+`inputRowsPerSecond` vs `processedRowsPerSecond` | Processed ≥ input | Falling behind
+`durationMs.triggerExecution` | Below the trigger interval | Batches pile up
+`stateOperators.numRowsTotal` | Flat over time | Grows: missing watermark
+`sources.endOffset` vs latest Kafka offset | Close | Lag grows
+%code text python
+p = query.lastProgress
+print(p["batchId"], p["numInputRows"], p["processedRowsPerSecond"], p["durationMs"]["triggerExecution"])

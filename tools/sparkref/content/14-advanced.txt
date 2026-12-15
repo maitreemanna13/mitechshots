@@ -1,0 +1,142 @@
+#page pyspark-api/advanced | Advanced PySpark | 2 | UDFs, RDDs and testing
+#intro Custom Python at scale, low-level APIs, and code you can test.
+#revise
+- Order of choice: built-in function → higher-order function → pandas UDF → Python UDF.
+- `applyInPandas` loads one whole group into memory. Watch large groups.
+- `mapPartitions`: open a connection once per partition, not once per row.
+- Write transformations as `DataFrame → DataFrame` functions and test them.
+@@ udf | Python UDF vs built-in function | Intermediate
+%what A UDF runs your Python function for each row in a Python worker. Catalyst cannot look inside it.
+%code
+@F.udf("string")
+def mask(s):
+    return None if s is None else s[:2] + "*" * (len(s) - 2)          # handle null yourself
+
+d = customers.select("name", mask("name").alias("udf"), F.expr("concat(left(name, 2), repeat('*', length(name) - 2))").alias("builtin"))
+d.show()
+%table
+ | Built-in | pandas UDF | Python UDF
+Runs in | JVM | Python, in batches | Python, per row
+Filter pushdown | Yes | No | No
+Speed | Best | Good | Slowest
+Arrow | Not needed | Yes | Since 4.2 by default; before that `useArrow=True`
+%bad
+- Wrong return type: the result is null, without an error (without Arrow).
+- A UDF in a filter or a join key. It blocks pushdown and can be called more than once per row.
+%doc
+api/python/tutorial/sql/arrow_pandas.html | Pandas and Arrow
+@@ pandas-udf | Pandas UDF | Intermediate
+%what Your function receives a pandas Series per batch and returns a Series of the same length.
+%code
+import pandas as pd
+
+@F.pandas_udf("double")
+def with_tax(amount: pd.Series) -> pd.Series:
+    return (amount * 1.18).round(2)
+
+orders.select("order_id", with_tax("amount").alias("gross")).orderBy("order_id").show(3)
+%tip Batch size: `spark.sql.execution.arrow.maxRecordsPerBatch` (10,000 rows). Lower it for very wide rows.
+%doc
+api/python/tutorial/sql/arrow_pandas.html | Pandas and Arrow
+@@ group-apply | applyInPandas and mapInPandas | Advanced
+%what `applyInPandas`: one pandas DataFrame per group. `mapInPandas`: a stream of batches, no shuffle.
+%code
+import pandas as pd
+
+def share(g: pd.DataFrame) -> pd.DataFrame:
+    g["share"] = (g["salary"] / g["salary"].sum()).round(2)
+    return g
+
+emp.groupBy("dept").applyInPandas(share, "name string, dept string, salary int, share double").orderBy("dept", "name").show()
+
+def only_high(batches):
+    for b in batches:
+        yield b[b["salary"] >= 70]
+
+print(emp.mapInPandas(only_high, emp.schema).count())
+%bad
+- `applyInPandas` for a sum or a rank. A window function is simpler and spills to disk.
+@@ partitions-api | mapPartitions and foreachPartition | Advanced
+%what Work once per partition: ideal for connections and clients.
+%code
+def send(rows):
+    sent = 0                       # open the connection here, on the executor
+    for batch_start in rows:
+        sent += 1                  # collect rows and send them in batches
+    yield sent                     # close the connection here
+
+print(sum(orders.repartition(2).rdd.mapPartitions(send).collect()), "rows sent")
+%bad
+- Creating the connection in the driver: `cannot pickle` error.
+- `list(rows)` on a big partition. Iterate and send batches.
+%tip A task can run twice. Send a key with each row, so the target can ignore repeats.
+@@ rdd | RDD operations: reduceByKey vs groupByKey | Intermediate
+%what RDDs are the low-level API. Use them for custom partitioning or non-tabular data.
+%code
+pairs = spark.sparkContext.parallelize([("a", 1), ("b", 1), ("a", 1), ("a", 1)], 2)
+print(sorted(pairs.reduceByKey(lambda x, y: x + y).collect()))          # combines before the shuffle
+print(sorted(pairs.groupByKey().mapValues(sum).collect()))              # ships every value
+%table
+ | reduceByKey | groupByKey
+Combines on the map side | Yes | No
+Data in the shuffle | One value per key and map partition | All values
+Memory risk | Low | All values of a key in memory
+%tip In DataFrames, `groupBy().agg(sum)` combines on the map side automatically.
+%doc
+rdd-programming-guide.html | RDD guide
+@@ reusable | Reusable transformations with transform | Intermediate
+%what Small functions that take and return a DataFrame. Chain them with `.transform()`.
+%code
+def clean(df):
+    return df.filter("amount IS NOT NULL").fillna({"channel": "UNKNOWN"})
+
+def add_fee(df, percent):
+    return df.withColumn("fee", F.round(F.col("amount") * percent / 100, 2))
+
+orders.transform(clean).transform(add_fee, percent=2).select("order_id", "channel", "fee").orderBy("order_id").show()
+%tip Keep `spark.read` and `write` outside these functions. Then you can test them with five rows.
+@@ testing | Test DataFrame code | Intermediate
+%what Build five rows, run the function, compare with the rows you expect. `pyspark.testing.assertDataFrameEqual` (3.5+) shows a readable difference.
+%code local on Spark 3.5 it needs NumPy 1.x; on Spark 4 it runs as shown
+from pyspark.testing import assertDataFrameEqual
+
+def test_total(spark):
+    got = orders.groupBy("cust").agg(F.sum("amount").alias("total"))
+    want = spark.createDataFrame([("C1", 420.0), ("C2", 130.0), ("C3", None)], "cust STRING, total DOUBLE")
+    assertDataFrameEqual(got, want)          # ignores the row order
+%code
+got = orders.groupBy("cust").agg(F.sum("amount").alias("total"))
+want = [("C1", 420.0), ("C2", 130.0), ("C3", None)]
+assert sorted(map(tuple, got.collect()), key=str) == sorted(want, key=str), got.collect()
+print("test passed")
+%table
+Test these cases | Why
+Empty input | Schema must still be right
+Null in every key | Lost rows
+Duplicate keys | Fan-out
+Same run twice | Idempotent write
+%doc
+api/python/getting_started/testing_pyspark.html | Testing PySpark
+@@ logging-errors | Logging and exception handling | Intermediate
+%what Catch what you can handle, add context, and let the job fail with a non-zero exit code.
+%code
+import logging
+from pyspark.errors import AnalysisException, PySparkException
+
+log = logging.getLogger("orders")
+
+def load(path):
+    try:
+        return spark.read.parquet(path)
+    except AnalysisException as e:                      # wrong path, wrong column
+        log.error("input missing path=%s error=%s", path, e.getErrorClass())
+        raise
+
+try:
+    load("no/such/path")
+except PySparkException as e:
+    print("job stops with:", e.getErrorClass())
+%bad
+- `except Exception: pass`. The scheduler reports success and the data is missing.
+- Logging inside a UDF. It goes to the executor logs, once per row.
+%tip Catch errors around **actions**. Transformations fail later, when the action runs.
