@@ -26,10 +26,6 @@
   function hasAll(text, ws) { text = text.toLowerCase(); return ws.every(function (w) { return text.indexOf(w) >= 0; }); }
   var page = window.MT_PAGE || {};
 
-  // ---------------------------------------------------------------- current tab visible on narrow screens
-  var cur = $('.sp-tabs [aria-current]');
-  if (cur && cur.scrollIntoView) { var ul = cur.closest('ul'); ul.scrollLeft = cur.offsetLeft - ul.clientWidth / 2 + cur.clientWidth / 2; }
-
   // ---------------------------------------------------------------- recently viewed and "continue learning"
   var SEEN = 'mt_sparkref_seen';
   if (page.url) {

@@ -570,7 +570,7 @@ def build(ns):
 <ul class="py-cards sp-pcards">{cards}</ul>
 <p class="py-where">Code marked as run was executed on PySpark 3.5.10 with the sample data shown. Kafka and Delta Lake parts need those services and are labelled as not run.</p>'''
     desc = f'{len(PROJECTS)} end-to-end PySpark projects: banking, insurance, Kafka monitoring, metadata-driven ETL, reconciliation, CDC, file ingestion, data quality, customer 360 and tuning.'
-    page(path, f'Real-world Spark projects · {SITE}', desc, 10, body, [('Real-World Projects', path)], ld_obj=resource('Real-world Spark projects', desc, path, 'CollectionPage'))
+    page(path, f'Real-world Spark projects · {SITE}', desc, 10, body, [('Real-World Projects', path)], side=False, ld_obj=resource('Real-world Spark projects', desc, path, 'CollectionPage'))
     pages.append((path, 'tools/sparkref/projects.txt'))
     search.append(dict(title='Real-world Spark projects', desc=', '.join(p['title'] for p in PROJECTS), topics=['Spark', 'Project'], url=path, track='Apache Spark guide', key='de', q=1))
 
@@ -608,24 +608,11 @@ def build(ns):
         ['Make jobs fast', '[Job execution](spark/internals/job-execution/), [memory](spark/internals/memory/), [performance](spark/performance/), [cluster sizing](spark/cluster-sizing/)', '[Advanced practice](spark/practice/advanced/)'],
         ['Run Spark in production', '[Streaming](spark/streaming/), [troubleshooting](spark/troubleshooting/), [Spark UI](spark/troubleshooting/spark-ui/), [projects](spark/projects/)', '[Production practice](spark/practice/production/)'],
         ['Interview next week', '[Spark in 30 minutes](spark/cheat-sheets/#spark-30-min), [interview questions](spark/interview/), [cheat sheets](spark/cheat-sheets/)', 'Revision mode on the interview page']])
-    tiles = ''.join(f'<li><a href="{u}"><strong>{n}</strong><span>{d}</span></a></li>' for n, u, d in [
-        ('Spark Internals', 'spark/internals/', 'Driver, executors, stages, Catalyst, memory, shuffle'),
-        ('PySpark API', 'spark/pyspark-api/', f'DataFrames, functions, joins, windows, UDFs and a {n_f}-entry directory'),
-        ('Spark SQL', 'spark/sql/', 'Tables, MERGE, ANSI mode, SQL next to PySpark'),
-        ('Performance Tuning', 'spark/performance/', 'Partitions, joins, skew, AQE, caching'),
-        ('Cluster Sizing', 'spark/cluster-sizing/', f'Method, 10 scenarios, layout checker, {len(CONFIGS)} configs'),
-        ('Structured Streaming', 'spark/streaming/', 'Watermarks, state, Kafka, CDC'),
-        ('Production Troubleshooting', 'spark/troubleshooting/', f'{len(INCIDENTS)} incidents with fixes'),
-        ('Coding Practice', 'spark/practice/', f'{len(PRACTICE)} questions with tested solutions'),
-        ('Interview Questions', 'spark/interview/', f'{len(INTERVIEW)} questions, random and revision modes'),
-        ('Real-World Projects', 'spark/projects/', f'{len(PROJECTS)} end-to-end projects'),
-        ('Cheat Sheets', 'spark/cheat-sheets/', f'{len(CHEATS)} sheets and Spark in 30 minutes')])
     top = f'''<h1 class="display">{esc(NAME)} <span>{esc(SUB)}</span></h1>
 <p class="lead">{INTRO}</p>
 <div class="py-jump"><a class="btn btn-rust" href="{HUB_URL}#what-is-spark">Start learning</a><a class="btn btn-line" href="spark/practice/">Practise PySpark</a></div>
 <div class="sp-continue" hidden></div>
 <div class="py-stats" data-total-t="{n_topics}" data-total-q="{len(PRACTICE)}" hidden></div>
-<ul class="py-cards sp-tiles">{tiles}</ul>
 <h2 id="paths">Learning paths</h2>{paths}
 <h2 id="how">How this guide was checked</h2>
 <ul><li>{n_run} examples and all {len(PRACTICE)} practice solutions and {len(PROJECTS)} projects ran on PySpark 3.5.10 in local mode with ANSI mode on, so results match Spark 4. The output under each example is the real result.</li>
