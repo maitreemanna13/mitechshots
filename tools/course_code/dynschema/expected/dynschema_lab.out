@@ -1,0 +1,22 @@
+== 1. One function, two datasets, no new code ==
+CREATE TABLE "claims" AS SELECT CAST(trim("claim_ref") AS TEXT) AS "claim_id", CAST(round("amount_pence" / 100.0, 2) AS REAL) AS "amount", CAST(upper(trim("status")) AS TEXT) AS "status", CAST(substr("loss_date", 1, 4) AS INTEGER) AS "loss_year" FROM "raw_claims"
+   ('C-101', 1250.0, 'OPEN', 2026)
+   ('C-102', 99.5, 'CLOSED', 2025)
+   ('C-103', 400.0, 'OPEN', 2026)
+   ('C-104', 0.0, 'REJECTED', 2026)
+CREATE TABLE "brokers" AS SELECT CAST(trim("broker_code") AS TEXT) AS "broker_id", CAST(trim("broker_name") AS TEXT) AS "name", CAST(round("commission_bp" / 100.0, 2) AS REAL) AS "commission_pct" FROM "raw_brokers"
+   ('B7', 'Harbour Cover', 12.5)
+   ('B9', 'Northgate', 8.75)
+
+== 2. Metadata cannot smuggle in SQL ==
+refused: unsafe identifier: 'amount_pence); DROP TABLE claims; --'
+refused: unknown function: 'eval'; known: ['bp_to_percent', 'pence_to_pounds', 'trim', 'upper', 'year']
+tables still present: ['brokers', 'claims', 'raw_brokers', 'raw_claims']
+
+== 3. Schema drift under three policies ==
+file                        evolve  ignore  fail    reasons (evolve)
+day 1: as registered        load    load    load    -
+day 2: new column channel   load    load    stop    channel added to metadata, pending review
+day 3: loss_date dropped    load    load    load    loss_date missing, loaded as NULL
+day 4: status dropped       stop    stop    stop    status required but missing
+day 5: amount has decimals  load    stop    stop    amount_pence widened integer to decimal, pending review
