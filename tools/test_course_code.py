@@ -119,6 +119,18 @@ LABS = {
     'ddd_data': [(['ddd_lab.py'], 'ddd_lab', False), (['-m', 'unittest', 'test_ddd.py'], None, False)],
     'batch_stream_share': [(['share_lab.py'], 'share_lab', False), (['-m', 'unittest', 'test_share.py'], None, False)],
     'pattern_selection': [(['selection_lab.py'], 'selection_lab', False), (['-m', 'unittest', 'test_selection.py'], None, False)],
+    'metadata_why': [(['why_lab.py'], 'why_lab', False), (['-m', 'unittest', 'test_why.py'], None, False)],
+    'metadata_repo': [(['repo_lab.py'], 'repo_lab', False), (['-m', 'unittest', 'test_repo.py'], None, False)],
+    'onboarding': [(['onboard_lab.py'], 'onboard_lab', False), (['-m', 'unittest', 'test_onboard.py'], None, False)],
+    'watermarks': [(['watermark_lab.py'], 'watermark_lab', False), (['-m', 'unittest', 'test_watermarks.py'], None, False)],
+    'dynschema': [(['dynschema_lab.py'], 'dynschema_lab', False), (['-m', 'unittest', 'test_dynschema.py'], None, False)],
+    'dqrules': [(['dq_lab.py'], 'dq_lab', False), (['-m', 'unittest', 'test_dq.py'], None, False)],
+    'recon': [(['recon_lab.py'], 'recon_lab', False), (['-m', 'unittest', 'test_recon.py'], None, False)],
+    'restart': [(['restart_lab.py'], 'restart_lab', False), (['-m', 'unittest', 'test_restart.py'], None, False)],
+    'dyndag': [(['dyndag_lab.py'], 'dyndag_lab', False), (['-m', 'unittest', 'test_dyndag.py'], None, False)],
+    'errors': [(['errors_lab.py'], 'errors_lab', False), (['-m', 'unittest', 'test_errors.py'], None, False)],
+    'fwtest': [(['fwtest_lab.py'], 'fwtest_lab', False), (['-m', 'unittest', 'test_fwtest.py'], None, False)],
+    'hundred': [(['hundred_lab.py'], 'hundred_lab', False), (['-m', 'unittest', 'test_hundred.py'], None, False)],
     'de_agent': [(['run_demo.py'], 'run_demo', False), (['-m', 'unittest', 'test_agent.py'], None, False)],
 }
 

@@ -1,0 +1,94 @@
+== 1. 4 metadata rows produced 8 files ==
+dags/hourly_quotes.py               14 lines
+dags/nightly_core.py                24 lines
+models/sources.yml                  10 lines
+models/staging/schema.yml           38 lines
+models/staging/stg_claims.sql        7 lines
+models/staging/stg_payments.sql      6 lines
+models/staging/stg_policies.sql      6 lines
+models/staging/stg_quotes.sql        6 lines
+
+== 2. The generated nightly DAG ==
+# GENERATED from metadata: group nightly_core. Do not edit by hand.
+import datetime
+from airflow.sdk import DAG
+from airflow.providers.standard.operators.bash import BashOperator
+from airflow.providers.standard.operators.python import PythonOperator
+from framework import load, check, publish
+
+with DAG(dag_id='nightly_core', schedule='0 2 * * *', catchup=False,
+         start_date=datetime.datetime(2026, 1, 1), tags=['generated']) as dag:
+    load_claims = PythonOperator(task_id='load_claims', python_callable=load, op_args=['claims'])
+    check_claims = PythonOperator(task_id='check_claims', python_callable=check, op_args=['claims'])
+    publish_claims = PythonOperator(task_id='publish_claims', python_callable=publish, op_args=['claims'])
+    load_payments = PythonOperator(task_id='load_payments', python_callable=load, op_args=['payments'])
+    check_payments = PythonOperator(task_id='check_payments', python_callable=check, op_args=['payments'])
+    publish_payments = PythonOperator(task_id='publish_payments', python_callable=publish, op_args=['payments'])
+    load_policies = PythonOperator(task_id='load_policies', python_callable=load, op_args=['policies'])
+    check_policies = PythonOperator(task_id='check_policies', python_callable=check, op_args=['policies'])
+    publish_policies = PythonOperator(task_id='publish_policies', python_callable=publish, op_args=['policies'])
+    dbt_nightly_core = BashOperator(task_id='dbt_nightly_core', bash_command='dbt build --select tag:nightly_core')
+    load_claims >> check_claims >> publish_claims >> dbt_nightly_core
+    publish_policies >> load_claims
+    load_payments >> check_payments >> publish_payments >> dbt_nightly_core
+    publish_policies >> load_payments
+    load_policies >> check_policies >> publish_policies >> dbt_nightly_core
+
+== 3. Parsed without Airflow: tasks and edges ==
+10 tasks; 11 edges
+  cross-dataset: publish_policies >> load_claims
+  cross-dataset: publish_policies >> load_payments
+
+== 4. dbt tests generated from metadata ==
+# GENERATED from metadata
+version: 2
+models:
+  - name: stg_claims
+    columns:
+      - name: claim_id
+        data_tests:
+          - unique
+          - not_null
+      - name: status
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["OPEN", "CLOSED"]
+      - name: policy_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('stg_policies')
+                field: policy_id
+  - name: stg_payments
+    columns:
+      - name: payment_id
+        data_tests:
+          - unique
+          - not_null
+  - name: stg_policies
+    columns:
+      - name: policy_id
+        data_tests:
+          - unique
+          - not_null
+  - name: stg_quotes
+    columns:
+      - name: quote_id
+        data_tests:
+          - unique
+          - not_null
+
+== 5. A staging model rendered by simple substitution and run on SQLite ==
+-- GENERATED from metadata
+{{ config(tags=['nightly_core']) }}
+SELECT
+    trim(claim_ref) AS claim_id,
+    trim(policy_ref) AS policy_id,
+    upper(trim(status)) AS status
+FROM {{ source('calder', 'claims') }}
+rows: [('C-1', 'P-1', 'OPEN'), ('C-2', 'P-2', 'CLOSED')]
+
+== 6. Same metadata, same files; one new row, a small diff ==
+regenerated identical: True
+files added or changed by one new dataset: dags/nightly_core.py, models/sources.yml, models/staging/schema.yml, models/staging/stg_brokers.sql

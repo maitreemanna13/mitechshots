@@ -387,6 +387,18 @@ MODULES = [
 
 # chapter (module slug, chapter slug) -> content module in tools/courses/data-architecture/ and its status
 CONTENT = {
+    ('metadata-driven-engineering', 'hundred-sources-case-study'): ('ch_hundred', 'review'),
+    ('metadata-driven-engineering', 'framework-testing-docs'): ('ch_fwtest', 'review'),
+    ('metadata-driven-engineering', 'errors-notifications-extensibility'): ('ch_errors', 'review'),
+    ('metadata-driven-engineering', 'dynamic-airflow-dbt'): ('ch_dyndag', 'review'),
+    ('metadata-driven-engineering', 'restartability-idempotency'): ('ch_restart', 'review'),
+    ('metadata-driven-engineering', 'audit-reconciliation'): ('ch_recon', 'review'),
+    ('metadata-driven-engineering', 'configurable-quality-rules'): ('ch_dqrules', 'review'),
+    ('metadata-driven-engineering', 'dynamic-schema-transformations'): ('ch_dynschema', 'review'),
+    ('metadata-driven-engineering', 'full-incremental-watermarks'): ('ch_watermarks', 'review'),
+    ('metadata-driven-engineering', 'source-onboarding'): ('ch_onboarding', 'review'),
+    ('metadata-driven-engineering', 'metadata-repository-design'): ('ch_metadata_repo', 'review'),
+    ('metadata-driven-engineering', 'why-metadata-driven'): ('ch_metadata_why', 'review'),
     ('data-architecture-patterns', 'pattern-selection-case-study'): ('ch_pattern_case', 'review'),
     ('data-architecture-patterns', 'batch-streaming-sharing'): ('ch_batch_stream_share', 'review'),
     ('data-architecture-patterns', 'ddd-for-data'): ('ch_ddd_data', 'review'),
