@@ -111,6 +111,14 @@ LABS = {
     'lambda_kappa': [(['arch_lab.py'], 'arch_lab', False), (['-m', 'unittest', 'test_arch.py'], None, False)],
     'event_driven': [(['events_lab.py'], 'events_lab', False), (['-m', 'unittest', 'test_events.py'], None, False)],
     'data_mesh': [(['mesh_lab.py'], 'mesh_lab', False), (['-m', 'unittest', 'test_mesh.py'], None, False)],
+    'data_contracts': [(['contract_lab.py'], 'contract_lab', False), (['-m', 'unittest', 'test_contracts.py'], None, False)],
+    'fabric_virtual': [(['fabric_lab.py'], 'fabric_lab', False), (['-m', 'unittest', 'test_fabric.py'], None, False)],
+    'warehouse_ods': [(['warehouse_lab.py'], 'warehouse_lab', False), (['-m', 'unittest', 'test_warehouse.py'], None, False)],
+    'serverless': [(['serverless_lab.py'], 'serverless_lab', False), (['-m', 'unittest', 'test_serverless.py'], None, False)],
+    'multitenant': [(['tenant_lab.py'], 'tenant_lab', False), (['-m', 'unittest', 'test_tenant.py'], None, False)],
+    'ddd_data': [(['ddd_lab.py'], 'ddd_lab', False), (['-m', 'unittest', 'test_ddd.py'], None, False)],
+    'batch_stream_share': [(['share_lab.py'], 'share_lab', False), (['-m', 'unittest', 'test_share.py'], None, False)],
+    'pattern_selection': [(['selection_lab.py'], 'selection_lab', False), (['-m', 'unittest', 'test_selection.py'], None, False)],
     'de_agent': [(['run_demo.py'], 'run_demo', False), (['-m', 'unittest', 'test_agent.py'], None, False)],
 }
 

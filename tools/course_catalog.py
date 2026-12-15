@@ -387,6 +387,14 @@ MODULES = [
 
 # chapter (module slug, chapter slug) -> content module in tools/courses/data-architecture/ and its status
 CONTENT = {
+    ('data-architecture-patterns', 'pattern-selection-case-study'): ('ch_pattern_case', 'review'),
+    ('data-architecture-patterns', 'batch-streaming-sharing'): ('ch_batch_stream_share', 'review'),
+    ('data-architecture-patterns', 'ddd-for-data'): ('ch_ddd_data', 'review'),
+    ('data-architecture-patterns', 'centralised-decentralised-multitenant'): ('ch_multitenant', 'review'),
+    ('data-architecture-patterns', 'cloud-native-serverless'): ('ch_cloud_serverless', 'review'),
+    ('data-architecture-patterns', 'warehouse-ods-hub-spoke'): ('ch_warehouse_ods', 'review'),
+    ('data-architecture-patterns', 'data-fabric-virtualisation'): ('ch_data_fabric', 'review'),
+    ('data-architecture-patterns', 'data-contracts'): ('ch_data_contracts', 'review'),
     ('data-architecture-patterns', 'data-mesh-data-products'): ('ch_data_mesh', 'review'),
     ('data-architecture-patterns', 'event-driven-architecture'): ('ch_event_driven', 'review'),
     ('data-architecture-patterns', 'lambda-kappa'): ('ch_lambda_kappa', 'review'),
