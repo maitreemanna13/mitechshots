@@ -1,0 +1,118 @@
+#page sql | Spark SQL: Tables, Views and Writes | 3 | Tables and writes
+#intro The SQL side of Spark: objects, writes, modes and statistics. Items that need an external table format are marked.
+#revise
+- Temporary view = a name for a query, in one session. It stores nothing.
+- Dropping a managed table deletes the data. Dropping an external table does not.
+- `INSERT OVERWRITE` without dynamic mode replaces all partitions.
+- `UPDATE`, `DELETE`, `MERGE` need Delta Lake, Iceberg or Hudi.
+@@ views | Temporary and global temporary views | Beginner
+%what Give a DataFrame a name so that SQL can use it.
+%code
+orders.createOrReplaceTempView("orders")
+spark.sql("SELECT cust, sum(amount) AS total FROM orders GROUP BY cust ORDER BY total DESC NULLS LAST").show()
+print(spark.sql("SELECT count(*) AS n FROM {df} WHERE amount > :low", {"low": 100}, df=orders).first().n)      # parameters, no string building
+%table
+ | Temp view | Global temp view | View in the catalog
+Seen by | This session | All sessions of the application | Everyone with access
+Name | `v` | `global_temp.v` | `db.v`
+Ends with | Session | Application | `DROP VIEW`
+%bad
+- f-strings with user input. Use named parameters (3.4+).
+- Expecting a view to cache data. It runs the query each time.
+%doc
+sql-getting-started.html | Getting started
+@@ sql-vs-dataframe | Is SQL slower than the DataFrame API? | Beginner
+%what No. Both produce the same plan. Choose what your team reads best.
+%code
+orders.createOrReplaceTempView("orders")
+a = spark.sql("SELECT cust FROM orders WHERE amount > 100")
+b = orders.filter("amount > 100").select("cust")
+print("same plan:", a.sameSemantics(b))
+@@ tables | Managed vs external tables, databases and CTAS | Beginner
+%what A managed table owns its files. An external table only points to them.
+%code text sql
+CREATE DATABASE IF NOT EXISTS sales;
+
+CREATE TABLE sales.orders (order_id INT, amount DOUBLE, day DATE)
+USING parquet PARTITIONED BY (day);                                         -- managed
+
+CREATE TABLE sales.orders_ext USING parquet LOCATION 's3a://lake/orders/';   -- external
+
+CREATE TABLE sales.daily USING parquet AS                                    -- CTAS
+SELECT day, sum(amount) AS total FROM sales.orders GROUP BY day;
+
+DESCRIBE EXTENDED sales.orders;  SHOW PARTITIONS sales.orders;
+%table
+ | Managed | External
+Files in | Warehouse folder | Your `LOCATION`
+`DROP TABLE` | Deletes data | Keeps data
+Use it for | Tables owned by Spark jobs | Data shared with other tools
+%bad
+- New folders written directly to a partitioned external table. Run `MSCK REPAIR TABLE` or `ALTER TABLE ... ADD PARTITION`, or the rows are invisible.
+%doc
+sql-ref-syntax-ddl-create-table-datasource.html | CREATE TABLE
+@@ insert | INSERT INTO vs INSERT OVERWRITE | Intermediate
+%what `INTO` adds rows. `OVERWRITE` replaces them: everything, or only the partitions in the new data.
+%code
+spark.sql("CREATE TABLE IF NOT EXISTS t_ins (id INT, v STRING, day STRING) USING parquet PARTITIONED BY (day)")
+spark.sql("INSERT INTO t_ins VALUES (1, 'a', 'd1'), (2, 'b', 'd2')")
+spark.conf.set("spark.sql.sources.partitionOverwriteMode", "dynamic")
+spark.sql("INSERT OVERWRITE t_ins VALUES (9, 'new', 'd2')")           # only d2 is replaced
+spark.table("t_ins").orderBy("id").show()
+spark.sql("DROP TABLE t_ins")
+%table
+Mode | `INSERT OVERWRITE` replaces
+`STATIC` (default) | All partitions that match the PARTITION clause; without one, all
+`DYNAMIC` | Only partitions that appear in the new data
+%tip Dynamic overwrite of one day makes a daily job safe to rerun.
+%bad
+- `INSERT` maps columns by position. List the columns, or use `INSERT INTO t BY NAME`.
+%doc
+sql-ref-syntax-dml-insert-table.html | INSERT TABLE
+@@ merge | UPDATE, DELETE and MERGE | Intermediate
+%what Row-level changes. Plain Parquet tables do not support them.
+%code text sql
+-- needs Delta Lake, Apache Iceberg or Apache Hudi
+MERGE INTO customers t
+USING updates s ON t.cust_id = s.cust_id
+WHEN MATCHED AND s.op = 'D' THEN DELETE
+WHEN MATCHED THEN UPDATE SET *
+WHEN NOT MATCHED AND s.op <> 'D' THEN INSERT *;
+%bad
+- Two source rows for one key: the merge fails. Deduplicate the source first.
+%tip Table formats on this site: [Delta Lake](Delta Lake Reference.html), [Iceberg](Apache Iceberg Reference.html), [Hudi](Apache Hudi Reference.html).
+@@ ansi | ANSI mode | Intermediate
+%what Strict SQL: errors instead of silent nulls. On by default since 4.0.
+%table
+Expression | ANSI on | ANSI off (Spark 3 default) | Safe form
+`CAST('abc' AS INT)` | Error | null | `try_cast`
+`1 / 0` | Error | null | `try_divide`
+`2147483647 + 1` | Error | -2147483648 | `try_add` or BIGINT
+`array(1,2)[5]` | Error | null | `try_element_at`
+`to_date('31-31-2026', ...)` | Error | null | `try_to_timestamp`
+%tip For a migration, run the job with ANSI on against old data, list the errors and fix them one by one. Do not just switch it off.
+%doc
+sql-ref-ansi-compliance.html | ANSI compliance
+@@ statistics | Statistics and execution plans | Intermediate
+%what Statistics help the planner to size tables. `EXPLAIN` shows what it decided.
+%code
+orders.createOrReplaceTempView("orders"); customers.createOrReplaceTempView("customers")
+text = spark.sql("EXPLAIN FORMATTED SELECT /*+ BROADCAST(c) */ c.city, count(*) FROM orders o JOIN customers c USING (cust) GROUP BY c.city").first()[0]
+print("\n".join(l for l in text.split("\n") if l[:1] in "=+: *A" and "(" in l)[:900])
+%tip More: [reading explain()](spark/internals/catalyst-tungsten/#explain) and [statistics](spark/internals/catalyst-tungsten/#cbo).
+%doc
+sql-ref-syntax-aux-analyze-table.html | ANALYZE TABLE
+sql-ref-syntax-qry-explain.html | EXPLAIN
+@@ hints | SQL hints | Intermediate
+%what A hint asks the planner for a strategy. It is a request: Spark ignores it when it is not possible.
+%table
+Hint | Asks for
+`/*+ BROADCAST(t) */` | Broadcast join
+`/*+ MERGE(t) */` | Sort-merge join
+`/*+ SHUFFLE_HASH(t) */` | Shuffled hash join
+`/*+ SHUFFLE_REPLICATE_NL(t) */` | Cartesian product
+`/*+ COALESCE(n) */`, `/*+ REPARTITION(n, col) */` | Number of output partitions
+`/*+ REBALANCE(col) */` | Even output files; AQE splits and merges
+%tip `REBALANCE` before a write is the simplest fix for small and uneven files.
+%doc
+sql-ref-syntax-qry-select-hints.html | Hints

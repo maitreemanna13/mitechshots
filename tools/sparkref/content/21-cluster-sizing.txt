@@ -1,0 +1,129 @@
+#page cluster-sizing | Cluster Sizing | 5 | Sizing method
+#intro A repeatable method to pick executors, memory and partitions. Every number here is a **starting point** to test, not a guarantee.
+#link practice/spark-cluster-sizing/ | Open the cluster sizing calculator
+#revise
+- 4–5 cores per executor; leave 1 core and ~10% memory per node for the OS and daemons.
+- Overhead = max(384 MB, 10% of heap); more for PySpark.
+- Partitions ≈ data per stage ÷ 128–256 MB, and a few times the total cores.
+- Run once, read the Spark UI, then adjust.
+@@ method | The sizing method in 8 steps | Beginner
+%what Work from the data to the cores, then from the cores to the machines.
+%table
+Step | Question | Rule of thumb
+1 | How much data does the biggest stage read or shuffle? | Spark UI or file sizes
+2 | How many partitions? | Data ÷ 128–256 MB
+3 | How fast must it finish? | Waves = partitions ÷ total cores
+4 | How many cores? | Partitions ÷ waves you accept (2–4)
+5 | Cores per executor? | 4–5
+6 | Memory per executor? | 4–8 GB per core for joins; 2–4 GB for simple ETL
+7 | Overhead? | 10% (min 384 MB); 20–40% with Python UDFs or pandas
+8 | Machines? | Fit executors into node cores and memory after the OS share
+%tip Size for the **largest stage**, not the input. A join can shuffle more than it reads.
+@@ executor-math | Fit executors on a node | Intermediate
+%what Each executor needs heap + overhead (+ Python memory) inside one node.
+%code
+import math
+def layout(node_cores, node_gb, cores_per_exec=5, os_cores=1, os_gb=None, overhead=0.10, py_gb=0):
+    os_gb = os_gb if os_gb is not None else max(1, round(node_gb * 0.1))
+    per_node = (node_cores - os_cores) // cores_per_exec
+    if per_node < 1:
+        return "impossible: not enough cores"
+    mem_each = (node_gb - os_gb) / per_node                      # GB per executor, all included
+    heap = math.floor((mem_each - py_gb) / (1 + overhead))
+    over = max(0.384, heap * overhead)
+    if heap < 1:
+        return "impossible: not enough memory"
+    return f"{per_node} executors x {cores_per_exec} cores, heap {heap}g + overhead {over:.1f}g" + (f" + python {py_gb}g" if py_gb else "")
+print("16 cores, 64 GB :", layout(16, 64))
+print("32 cores, 128 GB:", layout(32, 128))
+print("32 cores, 256 GB:", layout(32, 256))
+print("8 cores, 32 GB, PySpark UDFs:", layout(8, 32, cores_per_exec=4, overhead=0.2, py_gb=2))
+print("4 cores, 8 GB, 5 cores each:", layout(4, 8))
+%table
+Per-executor size | Problem
+1 core | No sharing of broadcasts and caches; many JVMs
+5 cores | Good balance
+15+ cores | HDFS/S3 client limits, long GC pauses
+Heap over ~32 GB | Loses compressed pointers; use two executors instead
+%bad
+- Asking for `--executor-memory 60g` on a 64 GB node. With overhead it does not fit, so YARN or Kubernetes never starts it.
+@@ scenarios | Ten sizing scenarios | Intermediate
+%what Starting points with the reasoning. Test each on real data.
+%code
+import math
+def plan(gb, target_mb=128, waves=3, cores_per_exec=5, gb_per_core=4):
+    parts = max(1, math.ceil(gb * 1024 / target_mb))
+    cores = max(cores_per_exec, math.ceil(parts / waves / cores_per_exec) * cores_per_exec)
+    return parts, cores, cores // cores_per_exec, cores_per_exec * gb_per_core
+for name, gb, kw in [("10 GB daily ETL", 10, {}), ("100 GB join", 100, dict(gb_per_core=6)),
+                     ("1 TB batch", 1024, dict(target_mb=256)), ("5 TB with tight SLA", 5120, dict(target_mb=256, waves=2))]:
+    p, c, e, m = plan(gb, **kw)
+    print(f"{name:20}: {p:>6} partitions, {c:>4} cores = {e:>3} executors x 5 cores, {m}g heap each")
+%table
+# | Scenario | Start with | Why
+1 | 10 GB daily CSV → Parquet | 4 executors × 5 cores × 20g | 80 partitions in ~4 waves; mostly I/O
+2 | 100 GB fact joined to 2 GB dimension | 10 × 5 × 30g; broadcast if it fits | Shuffle avoided if the dimension is broadcast
+3 | 1 TB, two large tables joined | 50–80 × 5 × 30g, 2,000–4,000 shuffle partitions | Sort-merge; keep partitions 128–256 MB
+4 | 5 TB with a 1-hour SLA | 140 × 5 × 20g, then measure | 20,480 tasks in 2 waves; check shuffle size
+5 | Many small files (2M × 50 KB) | Fewer cores; compact first | Time goes to listing, not compute
+6 | Heavy Python UDFs | 4 cores, overhead 25–40%, `pyspark.memory` set | Python memory is outside the heap
+7 | Skewed key (70% one customer) | Same cluster; fix skew first | More nodes do not help one task
+8 | Streaming, 5k events/s from Kafka | 3 × 4 × 8g, partitions = Kafka partitions | Steady small batches; state on RocksDB
+9 | ML feature build with caching | Memory-optimised nodes, `MEMORY_AND_DISK` | Cached data must fit or spill to disk
+10 | Ad hoc analyst queries | Autoscaling 2–20 executors | Idle cost matters more than peak speed
+@@ worker-types | Choosing worker types | Intermediate
+%what Match the node family to the bottleneck you see in the Spark UI.
+%table
+Family | Memory per core | Use for | Avoid for
+General purpose | 4 GB | Most ETL | Large caches, big broadcasts
+Memory optimised | 8 GB | Joins, wide aggregations, caching, ML | Simple copies (paying for unused RAM)
+Compute optimised | 2 GB | CPU-heavy parsing, regex, UDFs | Shuffles with spills
+Storage optimised (local NVMe) | 8 GB + fast disk | Big shuffles, spill-heavy jobs | Small jobs
+Spot or preemptible | any | Retryable batch, workers only | The driver; strict SLAs
+%table
+Fewer large nodes | More small nodes
+Fewer shuffle connections, better for broadcast | Smaller blast radius when a node dies
+One node lost = more work lost | More per-node overhead
+Larger GC pauses if executors are huge | Better spread for spot capacity
+@@ driver-sizing | Driver sizing | Intermediate
+%what The driver plans, schedules and collects. Most jobs need 4–8 GB.
+%table
+Raise driver memory when | Typical value
+Many tasks (100k+) or many files | 8–16g
+Large broadcasts | 2× the broadcast in memory
+`collect`/`toPandas` of real size | Avoid; or 2× the result
+Very many partitions in one table | 8–16g
+%tip `spark.driver.maxResultSize` (1g) stops runaway collects. Raise it only on purpose.
+@@ validate | Check the size after a run | Beginner
+%what A good size shows in the Spark UI.
+%table
+Metric | Healthy | Action if not
+Task time median | 30 s – a few minutes | Too short: fewer partitions; too long: more
+GC time | Under 10% of task time | Smaller partitions or more memory per core
+Spill (disk) | 0 or small | More partitions or memory
+Executor CPU use | High during stages | Low: too few partitions or I/O bound
+Idle executors | Few | Dynamic allocation or fewer executors
+Peak execution memory | Below the limit with room | Raise memory or split work
+%tip Record input size, runtime and cost per run. That history is the best sizing tool.
+@@ impossible | Configurations that can never start | Intermediate
+%what These are rejected or stay pending forever.
+%table
+Configuration | Why it fails
+Executor memory + overhead > node memory | No node can host it
+Executor cores > node cores | Same
+`spark.task.cpus` > `spark.executor.cores` | Not one task fits
+`minExecutors` > `maxExecutors` | Invalid
+Driver in a container smaller than `driver.memory` + overhead | Killed at start
+Python memory not counted in the container limit | Killed with exit 137 later
+@@ dynamic | Dynamic allocation and autoscaling | Intermediate
+%what Spark adds executors while tasks wait and removes idle ones after 60 s.
+%table
+Setting | Default | Note
+`spark.dynamicAllocation.enabled` | false | On by default on many platforms
+`minExecutors` / `maxExecutors` | 0 / infinity | Always set a max to control cost
+`executorIdleTimeout` | 60s | Cached executors stay (`cachedExecutorIdleTimeout`)
+`shuffleTracking.enabled` | true (3.0+) | Lets it work without an external shuffle service
+%bad
+- No `maxExecutors`: one bad query can take the whole cluster.
+%doc
+job-scheduling.html#dynamic-resource-allocation | Dynamic allocation

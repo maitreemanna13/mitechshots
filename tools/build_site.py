@@ -84,6 +84,7 @@ GUIDE_PAL = dict(page='#fcf8f1', card='#efe3d2', border='#e3d3bd', accent='#a947
 # ---------------------------------------------------------------- guides (tracks: first one sets the page theme)
 GUIDES = [
  ('Hadoop HDFS Reference.html', 'Hadoop &amp; HDFS', 'Big data fundamentals, HDFS architecture, replication and fault tolerance, Hive and its evolution.', ['HDFS', 'YARN', 'Hive'], ['data-engineering']),
+ ('Apache Spark Reference.html', 'Apache Spark &amp; PySpark', 'Spark internals, the PySpark API, Spark SQL, performance tuning, cluster sizing, Structured Streaming, production troubleshooting, coding practice, interview questions, projects and cheat sheets.', ['PySpark', 'Tuning', 'Interview'], ['data-engineering']),
  ('Spark Databricks Reference.html', 'Spark &amp; Databricks', 'DataFrames, joins, tuning and salting, cluster sizing, Delta, Auto Loader, Lakeflow and production Databricks.', ['PySpark', 'Databricks', 'Tuning'], ['data-engineering']),
  ('Databricks Advanced Reference.html', 'Databricks Advanced', 'Unity Catalog grants, row filters and masks, SCD Type 2 with Delta MERGE and Lakeflow AUTO CDC, declarative pipelines, streaming, performance, Asset Bundles and a quick-reference table.', ['Unity Catalog', 'SCD2', 'Lakeflow'], ['data-engineering']),
  ('Streaming Kafka Kinesis Reference.html', 'Apache Kafka &amp; Stream Processing', 'Kafka internals, producers and consumers with verified defaults, delivery guarantees, security, Connect, Debezium CDC and Spark Structured Streaming.', ['Kafka', 'Spark', 'CDC'], ['data-engineering']),
@@ -816,6 +817,8 @@ SITE_CSS += TECHSHOT_CSS + HOME_CSS
 SITE_JS += TECHSHOT_JS
 import build_courses
 import build_pyref
+import build_sparkref
+STATIC_HUBS = {build_pyref.HUB: build_pyref, build_sparkref.HUB: build_sparkref}   # guides built from tools/, not from a template
 SITE_CSS += build_courses.COURSE_CSS
 SITE_JS += build_courses.COURSE_JS
 import interview_hub as _ih
@@ -1273,8 +1276,8 @@ def section_index():
     """[guide index, heading text, anchor] for every h2/h3 with an id in every guide (ids added by add_h3_ids)."""
     rows = []
     for gi, g in enumerate(GUIDES):
-        if g[0] == build_pyref.HUB:         # static page, no template to read
-            rows += [[gi, txt, hid] for txt, hid in build_pyref.hub_headings()]
+        if g[0] in STATIC_HUBS:             # static page, no template to read
+            rows += [[gi, txt, hid] for txt, hid in STATIC_HUBS[g[0]].hub_headings()]
             continue
         _, _, tpl = load(os.path.join(ROOT, g[0]))
         body = add_h3_ids(tpl[tpl.index('<doc-page'):])
@@ -1409,8 +1412,8 @@ def write(name, text):
 import build_guides
 LEARN_INDEX = []       # rows of the search box on learning pages: {t: title, k: where, u: address, w: more words}
 for g in GUIDES:
-    if g[0] == build_pyref.HUB:
-        GUIDE_MIN[g[0]] = build_pyref.hub_minutes()
+    if g[0] in STATIC_HUBS:
+        GUIDE_MIN[g[0]] = STATIC_HUBS[g[0]].hub_minutes()
         continue
     GUIDE_MIN[g[0]], _rows = build_guides.build(globals(), g, design_system.INDEX)
     LEARN_INDEX += _rows
@@ -1507,6 +1510,11 @@ PYPAGES, _pysearch = build_pyref.build(globals())
 QPAGES = QPAGES + PYPAGES
 QSEARCH += _pysearch
 build_guides.STATS[build_pyref.HUB] = dict(build_pyref.STATS, minutes=build_pyref.hub_minutes())
+# Apache Spark guide (tools/sparkref/, tools/build_sparkref.py)
+SPPAGES, _spsearch = build_sparkref.build(globals())
+QPAGES = QPAGES + SPPAGES
+QSEARCH += _spsearch
+build_guides.STATS[build_sparkref.HUB] = dict(build_sparkref.STATS, minutes=build_sparkref.hub_minutes())
 _seen = set()
 for _r in search_index():                       # guides, questions, practice, courses: one row each, before the sections
     _u = _r['url']

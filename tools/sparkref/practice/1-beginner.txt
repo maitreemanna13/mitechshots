@@ -1,0 +1,331 @@
+@@ select-rename | Select and rename columns | Beginner | select, columns | pyspark-api/transformations#select-columns
+%ask Return `order_id` and `amount` renamed to `id` and `total`.
+%data orders | order_id INT, cust STRING, amount DOUBLE
+1, "C1", 120.0
+2, "C2", 80.0
+%hint Use `select` with `alias`.
+%solution
+out = orders.select(F.col("order_id").alias("id"), F.col("amount").alias("total"))
+%sql SELECT order_id AS id, amount AS total FROM orders
+%explain `alias` renames inside `select`. `withColumnRenamed` works too but adds one step per column.
+@@ filter-amount | Filter rows | Beginner | filter | pyspark-api/transformations#filter-dedup
+%ask Keep orders with amount above 100.
+%data orders | order_id INT, amount DOUBLE
+1, 120.0
+2, 80.0
+3, 300.0
+%hint `filter(F.col("amount") > 100)`.
+%solution
+out = orders.filter(F.col("amount") > 100)
+%sql SELECT * FROM orders WHERE amount > 100
+%explain `filter` and `where` are the same. Filters are pushed to the file scan when possible.
+@@ filter-two | Filter on two conditions | Beginner | filter | pyspark-api/transformations#filter-dedup
+%ask Keep UPI orders with amount at least 50.
+%data orders | order_id INT, channel STRING, amount DOUBLE
+1, "UPI", 120.0
+2, "CARD", 300.0
+3, "UPI", 20.0
+4, "UPI", 50.0
+%hint Combine with `&` and wrap each condition in brackets.
+%solution
+out = orders.filter((F.col("channel") == "UPI") & (F.col("amount") >= 50))
+%sql SELECT * FROM orders WHERE channel = 'UPI' AND amount >= 50
+%explain Python's `and` does not work on columns; use `&`, `|`, `~` with brackets.
+@@ add-column | Add a computed column | Beginner | withColumn | pyspark-api/transformations#select-columns
+%ask Add `tax` = 18% of amount, rounded to 2 decimals.
+%data orders | order_id INT, amount DOUBLE
+1, 120.0
+2, 80.5
+%hint `F.round(col * 0.18, 2)`.
+%solution
+out = orders.withColumn("tax", F.round(F.col("amount") * 0.18, 2))
+%sql SELECT *, ROUND(amount * 0.18, 2) AS tax FROM orders
+%explain Built-in arithmetic stays in the JVM and is optimised.
+@@ count-per-group | Count per group | Beginner | groupBy | pyspark-api/functions#aggregates
+%ask Count orders per channel.
+%data orders | order_id INT, channel STRING
+1, "UPI"
+2, "CARD"
+3, "UPI"
+%hint `groupBy("channel").count()`.
+%solution
+out = orders.groupBy("channel").count()
+%sql SELECT channel, COUNT(*) AS count FROM orders GROUP BY channel
+%explain `count()` after `groupBy` counts rows; `F.count(col)` would skip nulls.
+@@ sum-avg | Sum and average per customer | Beginner | groupBy, agg | pyspark-api/functions#aggregates
+%ask Per customer: total and average amount (2 decimals).
+%data orders | cust STRING, amount DOUBLE
+"C1", 120.0
+"C1", 300.0
+"C2", 80.0
+%hint Use `agg` with several functions.
+%solution
+out = orders.groupBy("cust").agg(F.sum("amount").alias("total"), F.round(F.avg("amount"), 2).alias("avg"))
+%sql SELECT cust, SUM(amount) AS total, ROUND(AVG(amount), 2) AS avg FROM orders GROUP BY cust
+%explain `agg` computes all aggregates in one pass.
+@@ sort-desc | Sort descending | Beginner | orderBy | pyspark-api/transformations#sorting
+%ask Sort by amount, highest first; ties by order_id.
+%data orders | order_id INT, amount DOUBLE
+1, 80.0
+2, 300.0
+3, 80.0
+%hint `orderBy(F.desc("amount"), "order_id")`.
+%solution
+out = orders.orderBy(F.desc("amount"), "order_id")
+%sql SELECT * FROM orders ORDER BY amount DESC, order_id
+%explain A global sort shuffles all data; add a tie-breaker for stable results.
+@@ distinct-values | Distinct values | Beginner | distinct | pyspark-api/transformations#filter-dedup
+%ask List the distinct cities.
+%data customers | name STRING, city STRING
+"Asha", "Pune"
+"Ravi", "Delhi"
+"Meera", "Pune"
+%hint `select("city").distinct()`.
+%solution
+out = customers.select("city").distinct()
+%sql SELECT DISTINCT city FROM customers
+%explain `distinct` is a shuffle on all selected columns.
+@@ drop-dupes | Remove duplicate rows by key | Beginner | dropDuplicates | pyspark-api/transformations#filter-dedup
+%ask Keep one row per `order_id` (rows with the same id are identical).
+%data orders | order_id INT, amount DOUBLE
+1, 120.0
+1, 120.0
+2, 80.0
+%hint `dropDuplicates(["order_id"])`.
+%solution
+out = orders.dropDuplicates(["order_id"])
+%explain When duplicates differ, `dropDuplicates` keeps any one. Use a window to choose.
+@@ fill-nulls | Replace nulls | Beginner | fillna | pyspark-api/functions#null-handling
+%ask Replace null channel with "UNKNOWN" and null amount with 0.
+%data orders | order_id INT, channel STRING, amount DOUBLE
+1, "UPI", 120.0
+2, None, 50.0
+3, "CARD", None
+%hint `fillna` with a dict.
+%solution
+out = orders.fillna({"channel": "UNKNOWN", "amount": 0.0})
+%sql SELECT order_id, COALESCE(channel, 'UNKNOWN') AS channel, COALESCE(amount, 0.0) AS amount FROM orders
+%explain `fillna` only replaces values whose type matches the replacement.
+@@ when-band | Categorise with when | Beginner | when | pyspark-api/transformations#when-otherwise
+%ask Add `band`: "high" if amount ≥ 200, "mid" if ≥ 100, else "low".
+%data orders | order_id INT, amount DOUBLE
+1, 250.0
+2, 120.0
+3, 40.0
+%hint Chain `F.when(...).when(...).otherwise(...)`.
+%solution
+out = orders.withColumn("band", F.when(F.col("amount") >= 200, "high").when(F.col("amount") >= 100, "mid").otherwise("low"))
+%sql SELECT *, CASE WHEN amount >= 200 THEN 'high' WHEN amount >= 100 THEN 'mid' ELSE 'low' END AS band FROM orders
+%explain Conditions are checked in order; the first match wins.
+@@ inner-join | Inner join | Beginner | join | pyspark-api/joins#types
+%ask Join orders to customers on `cust`, returning order_id and name.
+%data orders | order_id INT, cust STRING
+1, "C1"
+2, "C2"
+3, "C9"
+%data customers | cust STRING, name STRING
+"C1", "Asha"
+"C2", "Ravi"
+%hint `join(customers, "cust")`.
+%solution
+out = orders.join(customers, "cust").select("order_id", "name")
+%sql SELECT o.order_id, c.name FROM orders o JOIN customers c ON o.cust = c.cust
+%explain Joining on a column name keeps one `cust` column. C9 has no match and is dropped.
+@@ left-join | Left join with a default | Beginner | join | pyspark-api/joins#types
+%ask Every order with the customer name, "unknown" if missing.
+%data orders | order_id INT, cust STRING
+1, "C1"
+2, "C9"
+%data customers | cust STRING, name STRING
+"C1", "Asha"
+%hint Left join, then `coalesce`.
+%solution
+out = orders.join(customers, "cust", "left").select("order_id", F.coalesce("name", F.lit("unknown")).alias("name"))
+%sql SELECT o.order_id, COALESCE(c.name, 'unknown') AS name FROM orders o LEFT JOIN customers c ON o.cust = c.cust
+%explain Left join keeps all left rows; missing right values are null.
+@@ upper-trim | Clean text | Beginner | strings | pyspark-api/functions#strings
+%ask Trim spaces and upper-case `name`.
+%data people | name STRING
+"  asha "
+"Ravi"
+%hint `F.upper(F.trim(...))`.
+%solution
+out = people.select(F.upper(F.trim("name")).alias("name"))
+%sql SELECT UPPER(TRIM(name)) AS name FROM people
+%explain Nest functions; each returns a new column.
+@@ concat-cols | Combine columns | Beginner | strings | pyspark-api/functions#strings
+%ask Build `label` as "name (city)".
+%data customers | name STRING, city STRING
+"Asha", "Pune"
+"Ravi", "Delhi"
+%hint `F.concat` or `F.format_string`.
+%solution
+out = customers.select(F.format_string("%s (%s)", "name", "city").alias("label"))
+%sql SELECT format_string('%s (%s)', name, city) AS label FROM customers
+%explain `concat` returns null if any part is null; `concat_ws` skips nulls.
+@@ parse-date | Parse a date | Beginner | dates | pyspark-api/functions#dates
+%ask Convert `d` from "dd/MM/yyyy" text to a date column `day`.
+%data raw | d STRING
+"01/12/2026"
+"15/12/2026"
+%hint `F.to_date("d", "dd/MM/yyyy")`.
+%solution
+out = raw.select(F.to_date("d", "dd/MM/yyyy").alias("day"))
+%sql SELECT to_date(d, 'dd/MM/yyyy') AS day FROM raw
+%explain Patterns are case-sensitive: MM is month, mm is minutes.
+@@ date-parts | Year, month and weekday | Beginner | dates | pyspark-api/functions#dates
+%ask From `day`, add `year`, `month` and `weekday` (short name, e.g. Tue).
+%data sales | day DATE
+"2026-12-01"
+"2026-12-25"
+%hint `F.year`, `F.month`, `F.date_format(day, "E")`.
+%solution
+out = sales.select("day", F.year("day").alias("year"), F.month("day").alias("month"), F.date_format("day", "E").alias("weekday"))
+%sql SELECT day, year(day) AS year, month(day) AS month, date_format(day, 'E') AS weekday FROM sales
+%explain `date_format` returns text; use `dayofweek` for a number.
+@@ date-diff | Days between dates | Beginner | dates | pyspark-api/functions#dates
+%ask Days from `ordered` to `shipped`.
+%data o | id INT, ordered DATE, shipped DATE
+1, "2026-12-01", "2026-12-04"
+2, "2026-12-03", "2026-12-03"
+%hint `F.datediff(end, start)`.
+%solution
+out = o.select("id", F.datediff("shipped", "ordered").alias("days"))
+%sql SELECT id, datediff(shipped, ordered) AS days FROM o
+%explain `datediff(end, start)`: the order matters.
+@@ cast-type | Cast types | Beginner | cast | pyspark-api/create#casting
+%ask Cast `qty` text to INT; bad values become null.
+%data raw | id INT, qty STRING
+1, "5"
+2, "x"
+%hint In ANSI mode `cast` fails on "x"; use `try_cast`.
+%solution
+out = raw.select("id", F.expr("try_cast(qty AS INT)").alias("qty"))
+%sql SELECT id, try_cast(qty AS INT) AS qty FROM raw
+%explain Spark 4 runs in ANSI mode by default, so a plain cast of "x" fails.
+@@ limit-top | Top 2 by amount | Beginner | orderBy, limit | pyspark-api/transformations#sorting
+%ask The 2 largest orders.
+%data orders | order_id INT, amount DOUBLE
+1, 80.0
+2, 300.0
+3, 120.0
+%hint `orderBy(desc).limit(2)`.
+%solution
+out = orders.orderBy(F.desc("amount")).limit(2)
+%sql SELECT * FROM orders ORDER BY amount DESC LIMIT 2
+%explain Spark turns sort + limit into a top-N per partition (TakeOrderedAndProject), so it does not sort everything.
+@@ union-two | Stack two DataFrames | Beginner | union | pyspark-api/transformations#set-operations
+%ask Combine January and February orders; columns are in different order.
+%data jan | id INT, amount DOUBLE
+1, 10.0
+%data feb | amount DOUBLE, id INT
+20.0, 2
+%hint `unionByName`.
+%solution
+out = jan.unionByName(feb)
+%sql SELECT id, amount FROM jan UNION ALL SELECT id, amount FROM feb
+%explain `union` matches by position and would mix columns. `unionByName` matches by name.
+@@ null-filter | Find nulls | Beginner | null | pyspark-api/functions#null-handling
+%ask Rows where `email` is null.
+%data users | id INT, email STRING
+1, "a@x.com"
+2, None
+%hint `isNull()`, not `== None`.
+%solution
+out = users.filter(F.col("email").isNull())
+%sql SELECT * FROM users WHERE email IS NULL
+%explain `col == None` is null for every row, so nothing matches.
+@@ count-distinct | Distinct count | Beginner | aggregates | pyspark-api/functions#aggregates
+%ask Number of distinct customers per day.
+%data orders | day STRING, cust STRING
+"d1", "C1"
+"d1", "C1"
+"d1", "C2"
+"d2", "C1"
+%hint `F.countDistinct("cust")`.
+%solution
+out = orders.groupBy("day").agg(F.countDistinct("cust").alias("customers"))
+%sql SELECT day, COUNT(DISTINCT cust) AS customers FROM orders GROUP BY day
+%explain For very large data `approx_count_distinct` is much cheaper.
+@@ split-string | Split a string | Beginner | strings | pyspark-api/functions#strings
+%ask Split `full` into `first` and `last` on the space.
+%data people | full STRING
+"Asha Rao"
+"Ravi Kumar"
+%hint `F.split(col, " ")` then index with `[0]`.
+%solution
+parts = F.split("full", " ")
+out = people.select(parts[0].alias("first"), parts[1].alias("last"))
+%sql SELECT split(full, ' ')[0] AS first, split(full, ' ')[1] AS last FROM people
+%explain `split` takes a regex; escape special characters like `.` or `|`.
+@@ explode-tags | Explode an array | Beginner | explode | pyspark-api/transformations#explode
+%ask One row per tag.
+%data posts | id INT, tags ARRAY<STRING>
+1, ["spark", "sql"]
+2, ["python"]
+%hint `F.explode`.
+%solution
+out = posts.select("id", F.explode("tags").alias("tag"))
+%sql SELECT id, tag FROM posts LATERAL VIEW explode(tags) t AS tag
+%explain `explode` drops rows with empty or null arrays; `explode_outer` keeps them.
+@@ substring-code | Extract part of a string | Beginner | strings | pyspark-api/functions#strings
+%ask From `sku` like "IN-123-A" get the middle number as INT.
+%data items | sku STRING
+"IN-123-A"
+"US-7-B"
+%hint `regexp_extract(sku, "-(\\d+)-", 1)`.
+%solution
+out = items.select("sku", F.regexp_extract("sku", r"-(\d+)-", 1).cast("int").alias("num"))
+%sql SELECT sku, CAST(regexp_extract(sku, '-(\\d+)-', 1) AS INT) AS num FROM items
+%explain Group 1 is the part in brackets.
+@@ rows-per-partition | Rows in each partition | Beginner | partitions | performance#three-counts
+%ask Repartition 8 rows into 2 partitions by `k` and count rows per partition id.
+%data d | k INT
+1
+1
+1
+2
+2
+3
+4
+5
+%hint `F.spark_partition_id()`.
+%solution
+out = d.repartition(2, "k").groupBy(F.spark_partition_id().alias("p")).count()
+%explain Rows with the same key always land in the same partition.
+@@ sum-when | Conditional sum | Beginner | aggregates, when | pyspark-api/functions#aggregates
+%ask Per customer: total of UPI orders and total of CARD orders.
+%data orders | cust STRING, channel STRING, amount DOUBLE
+"C1", "UPI", 10.0
+"C1", "CARD", 30.0
+"C2", "UPI", 5.0
+%hint `F.sum(F.when(channel == "UPI", amount))`.
+%solution
+out = orders.groupBy("cust").agg(F.sum(F.when(F.col("channel") == "UPI", F.col("amount")).otherwise(0.0)).alias("upi"), F.sum(F.when(F.col("channel") == "CARD", F.col("amount")).otherwise(0.0)).alias("card"))
+%sql SELECT cust, SUM(CASE WHEN channel='UPI' THEN amount ELSE 0.0 END) AS upi, SUM(CASE WHEN channel='CARD' THEN amount ELSE 0.0 END) AS card FROM orders GROUP BY cust
+%explain One pass, any number of conditional totals.
+@@ having-filter | Filter after grouping | Beginner | groupBy, filter | pyspark-api/functions#aggregates
+%ask Customers with more than one order.
+%data orders | order_id INT, cust STRING
+1, "C1"
+2, "C1"
+3, "C2"
+%hint Group, count, then filter.
+%solution
+out = orders.groupBy("cust").count().filter("count > 1")
+%sql SELECT cust, COUNT(*) AS count FROM orders GROUP BY cust HAVING COUNT(*) > 1
+%explain A filter after `groupBy` is SQL's HAVING.
+@@ anti-join | Rows without a match | Beginner | join | pyspark-api/joins#types
+%ask Customers who never ordered.
+%data customers | cust STRING, name STRING
+"C1", "Asha"
+"C2", "Ravi"
+"C3", "Meera"
+%data orders | order_id INT, cust STRING
+1, "C1"
+2, "C1"
+%hint `left_anti` join.
+%solution
+out = customers.join(orders, "cust", "left_anti")
+%sql SELECT * FROM customers c WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.cust = c.cust)
+%explain Anti-join returns left rows with no match and never duplicates them.

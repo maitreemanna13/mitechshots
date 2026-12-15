@@ -1,0 +1,70 @@
+#page pyspark-api | Create DataFrames and Schemas | 2 | Create and schema
+#intro Build DataFrames, define schemas and cast types safely.
+#revise
+- Always give a schema in production.
+- `cast` fails on bad values in ANSI mode (Spark 4 default). `try_cast` returns null.
+- `nullable=False` is a promise, not a check, for data read from files.
+@@ create-dataframe | createDataFrame and Row | Beginner
+%what Makes a DataFrame from Python data. Good for tests and small lookups.
+%code
+from pyspark.sql import Row
+
+a = spark.createDataFrame([(1, "Asha"), (2, None)], "id INT, name STRING")     # list + DDL schema
+b = spark.createDataFrame([Row(id=3, name="Ravi")])                            # Row objects
+a.unionByName(b).show()
+print(b.dtypes)            # Python int becomes bigint when Spark infers
+%bad
+- Building large DataFrames from a Python list. All rows pass through the driver. Write a file and read it.
+%doc
+api/python/reference/pyspark.sql/api/pyspark.sql.SparkSession.createDataFrame.html | createDataFrame
+@@ schema | StructType, StructField and DDL schemas | Beginner
+%what Two ways to write the same schema. DDL strings are shorter; `StructType` is easier to build in code.
+%code
+from pyspark.sql.types import StructType, StructField, StringType, DecimalType, ArrayType
+
+ddl = "txn_id STRING, amount DECIMAL(18,2), tags ARRAY<STRING>"
+typed = StructType([
+    StructField("txn_id", StringType(), False),
+    StructField("amount", DecimalType(18, 2)),
+    StructField("tags", ArrayType(StringType()))])
+df = spark.createDataFrame([], ddl)
+df.printSchema()
+print([f.name for f in typed if not f.nullable])
+%table
+ | Explicit schema | Inferred schema
+Extra read of the data | No | Yes
+Types stable between runs | Yes | No: one bad value changes a column to string
+Use in | Production | Exploration
+%tip Keep schemas in version control and compare them with the file header before a load.
+%doc
+sql-ref-datatypes.html | Data types
+@@ types | Data types that cause trouble | Intermediate
+%what Pick the type by meaning, not by what looks right in one sample.
+%table
+Data | Use | Avoid | Reason
+Money | `DECIMAL(18,2)` | `DOUBLE` | Binary rounding errors
+Codes, phone numbers, PIN | `STRING` | `INT` | Leading zeros are lost
+IDs over 2.1 billion | `BIGINT` | `INT` | Overflow
+Event time | `TIMESTAMP` | `STRING` | Comparing and time zones
+Local time without zone | `TIMESTAMP_NTZ` | `TIMESTAMP` | No shift by session time zone
+Changing JSON | `VARIANT` (4.0+) | `STRING` | Faster path access
+%code
+d = spark.sql("SELECT 0.1D + 0.2D AS as_double, CAST(0.1 AS DECIMAL(5,2)) + CAST(0.2 AS DECIMAL(5,2)) AS as_decimal")
+d.show(truncate=False)
+%doc
+sql-ref-datatypes.html | Data types
+@@ casting | Casting with and without errors | Intermediate
+%what `cast` changes the type. In ANSI mode a bad value stops the job; `try_cast` gives null.
+%code
+raw = spark.createDataFrame([("12.50",), ("abc",), ("",)], "amount STRING")
+raw.selectExpr("amount", "try_cast(amount AS DECIMAL(10,2)) AS ok").withColumn(
+    "rejected", F.expr("ok IS NULL AND amount IS NOT NULL")).show()
+try:
+    raw.select(F.col("amount").cast("decimal(10,2)")).collect()
+except Exception as e:
+    print("cast fails in ANSI mode:", "CAST_INVALID_INPUT" in str(e))
+%tip Keep the rejected raw value. A null alone does not tell you whether the source was empty or wrong.
+%q
+- The same job returned nulls on Spark 3 and fails on Spark 4. Why? || ANSI mode is on by default in 4.0. Use `try_cast` where bad values are expected.
+%doc
+sql-ref-ansi-compliance.html | ANSI compliance

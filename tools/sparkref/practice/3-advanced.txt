@@ -1,0 +1,405 @@
+@@ salted-join | Salted join for a hot key | Advanced | skew, join | performance/skew-aqe#salting
+%ask Join `facts` to `dim` on `k`, salting only key "HOT" into 4 buckets. Return k and the total of v per k.
+%data facts | k STRING, v INT
+"HOT", 1
+"HOT", 2
+"HOT", 3
+"HOT", 4
+"A", 10
+%data dim | k STRING, region STRING
+"HOT", "W"
+"A", "N"
+%hint Salt from a deterministic column (here `v % 4`), explode 0..3 on the dim side for HOT only.
+%solution
+n = 4
+f = facts.withColumn("salt", F.when(F.col("k") == "HOT", F.col("v") % n).otherwise(0))
+d = dim.withColumn("salt", F.explode(F.when(F.col("k") == "HOT", F.sequence(F.lit(0), F.lit(n - 1))).otherwise(F.array(F.lit(0)))))
+out = f.join(d, ["k", "salt"]).groupBy("k").agg(F.sum("v").alias("total"))
+%optimized
+out = facts.join(dim, "k").groupBy("k").agg(F.sum("v").alias("total"))
+%explain The answer must match the plain join; salting only changes how work is spread. A deterministic salt keeps retries consistent.
+@@ two-step-agg | Two-step aggregation for skew | Advanced | skew, aggregates | performance/skew-aqe#salting-agg
+%ask Sum `v` per key in two steps using a salt of `id % 3`.
+%data d | id INT, k STRING, v INT
+1, "HOT", 5
+2, "HOT", 5
+3, "HOT", 5
+4, "A", 1
+%hint Group by (k, salt) first, then by k.
+%solution
+out = d.groupBy("k", (F.col("id") % 3).alias("s")).agg(F.sum("v").alias("p")).groupBy("k").agg(F.sum("p").alias("total"))
+%optimized
+out = d.groupBy("k").agg(F.sum("v").alias("total"))
+%explain Works for sum, count, min, max. Not for exact distinct counts or medians.
+@@ scd2 | Slowly changing dimension type 2 | Advanced | scd, merge | sql#merge
+%ask Apply today's changes to a type 2 dimension: close changed rows (end = change day − 1, current = false), add new versions and new keys.
+%data dim | id INT, city STRING, start DATE, end DATE, current BOOLEAN
+1, "Pune", "2026-01-01", None, True
+2, "Goa", "2026-01-01", None, True
+%data upd | id INT, city STRING, day DATE
+1, "Delhi", "2026-12-10"
+3, "Agra", "2026-12-10"
+%hint Join current rows to updates; split into unchanged, closed, new.
+%solution
+cur = dim.filter("current")
+j = cur.alias("c").join(upd.alias("u"), "id", "full")
+changed = j.filter("c.city IS NOT NULL AND u.city IS NOT NULL AND c.city <> u.city")
+closed = changed.select("id", F.col("c.city").alias("city"), F.col("c.start").alias("start"), F.date_sub("u.day", 1).alias("end"), F.lit(False).alias("current"))
+new_rows = j.filter("u.city IS NOT NULL AND (c.city IS NULL OR c.city <> u.city)").select("id", F.col("u.city").alias("city"), F.col("u.day").alias("start"), F.lit(None).cast("date").alias("end"), F.lit(True).alias("current"))
+keep = dim.join(changed.select("id"), "id", "left_anti")
+out = keep.unionByName(closed).unionByName(new_rows)
+%explain With Delta Lake this is one MERGE with a staged union; Spark 4.3 Declarative Pipelines also has SCD2 in Auto CDC.
+@@ explode-nested | Flatten nested JSON | Advanced | json, explode | pyspark-api/functions#json
+%ask From order JSON with an `items` array, return one row per item: order id, sku, qty × price as `line`.
+%data raw | j STRING
+'{"id":1,"items":[{"sku":"A","qty":2,"price":5.0},{"sku":"B","qty":1,"price":3.0}]}'
+'{"id":2,"items":[]}'
+%hint `from_json` with an array schema, then `explode`.
+%solution
+o = raw.select(F.from_json("j", "id INT, items ARRAY<STRUCT<sku: STRING, qty: INT, price: DOUBLE>>").alias("o"))
+out = o.select("o.id", F.explode("o.items").alias("i")).select("id", "i.sku", (F.col("i.qty") * F.col("i.price")).alias("line"))
+%sql SELECT o.id, i.sku, i.qty * i.price AS line FROM (SELECT from_json(j, 'id INT, items ARRAY<STRUCT<sku: STRING, qty: INT, price: DOUBLE>>') o FROM raw) LATERAL VIEW explode(o.items) t AS i
+%explain Order 2 has no items and disappears; use `explode_outer` to keep it.
+@@ pandas-udf-zscore | Vectorised z-score | Advanced | pandas udf | pyspark-api/advanced#pandas-udf
+%ask Z-score of `v` per group with `applyInPandas` (population std, rounded to 3).
+%data d | g STRING, v DOUBLE
+"a", 1.0
+"a", 3.0
+"b", 5.0
+"b", 9.0
+%hint Function takes and returns a pandas DataFrame.
+%solution
+def z(pdf):
+    pdf["z"] = ((pdf.v - pdf.v.mean()) / pdf.v.std(ddof=0)).round(3)
+    return pdf
+out = d.groupBy("g").applyInPandas(z, "g STRING, v DOUBLE, z DOUBLE")
+%optimized
+w = Window.partitionBy("g")
+out = d.withColumn("z", F.round((F.col("v") - F.avg("v").over(w)) / F.stddev_pop("v").over(w), 3))
+%explain The built-in version avoids Python entirely; keep `applyInPandas` for logic Spark lacks.
+@@ hierarchy | Walk a hierarchy | Advanced | iteration, join | pyspark-api/joins#self-join
+%ask For each employee, the top-level boss (follow `mgr` until null).
+%data e | id INT, mgr INT
+1, None
+2, 1
+3, 2
+4, None
+5, 4
+%hint Iterate a self-join until nothing changes (depth is small).
+%solution
+cur = e.select("id", F.coalesce("mgr", "id").alias("top"))
+for _ in range(10):
+    nxt = cur.alias("a").join(e.alias("b"), F.col("a.top") == F.col("b.id")).select("a.id", F.coalesce("b.mgr", "a.top").alias("top"))
+    if nxt.exceptAll(cur).isEmpty():
+        break
+    cur = nxt.localCheckpoint()
+out = cur
+%explain Spark has no recursive CTE before 4.1. Cut the plan each round with `localCheckpoint`.
+@@ overlap-intervals | Merge overlapping intervals | Advanced | window | pyspark-api/windows#sessions
+%ask Merge overlapping [start, end] ranges per room.
+%data b | room STRING, s INT, e INT
+"R1", 1, 3
+"R1", 2, 5
+"R1", 7, 8
+"R2", 1, 2
+%hint New group when start > max end so far.
+%solution
+w = Window.partitionBy("room").orderBy("s")
+prev_max = F.max("e").over(w.rowsBetween(Window.unboundedPreceding, -1))
+g = b.withColumn("new", F.when(prev_max.isNull() | (F.col("s") > prev_max), 1).otherwise(0)).withColumn("grp", F.sum("new").over(w))
+out = g.groupBy("room", "grp").agg(F.min("s").alias("s"), F.max("e").alias("e")).drop("grp")
+%explain Same idea as sessionisation: flag starts of groups, running sum for the id.
+@@ funnel | Conversion funnel | Advanced | aggregates | sql/queries#complex
+%ask Users reaching view → cart → buy in that order (by time); count per step.
+%data ev | user STRING, step STRING, ts INT
+"u1", "view", 1
+"u1", "cart", 2
+"u1", "buy", 3
+"u2", "view", 1
+"u2", "buy", 2
+"u3", "cart", 1
+%hint First time of each step per user, then check ordering.
+%solution
+t = ev.groupBy("user").pivot("step", ["view", "cart", "buy"]).agg(F.min("ts"))
+out = t.agg(F.count("view").alias("view"),
+            F.count(F.when(F.col("cart") > F.col("view"), 1)).alias("cart"),
+            F.count(F.when((F.col("cart") > F.col("view")) & (F.col("buy") > F.col("cart")), 1)).alias("buy"))
+%explain u2 bought without a cart, so it counts only as a view.
+@@ top-n-per-group-big | Top 2 products per category | Advanced | window | pyspark-api/windows#ranking
+%ask Top 2 products by sales per category, ties by name.
+%data s | cat STRING, prod STRING, sales INT
+"A", "p1", 10
+"A", "p2", 30
+"A", "p3", 20
+"B", "p4", 5
+%hint `row_number` ≤ 2.
+%solution
+w = Window.partitionBy("cat").orderBy(F.desc("sales"), "prod")
+out = s.withColumn("r", F.row_number().over(w)).filter("r <= 2").drop("r")
+%sql SELECT cat, prod, sales FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY cat ORDER BY sales DESC, prod) r FROM s) WHERE r <= 2
+%explain On Spark 4.2+ you can write `QUALIFY ROW_NUMBER() OVER (...) <= 2` instead of the subquery (not run here: the local check uses Spark 3.5).
+@@ dedup-ties | Dedup with ties and a tie-breaker | Advanced | dedup | pyspark-api/windows#dedup
+%ask Latest record per id; when timestamps tie, prefer source "api" over "batch".
+%data r | id INT, ts INT, src STRING, v STRING
+1, 5, "batch", "x"
+1, 5, "api", "y"
+2, 3, "batch", "z"
+%hint Order by ts desc, then a rank for source.
+%solution
+pri = F.when(F.col("src") == "api", 1).otherwise(2)
+w = Window.partitionBy("id").orderBy(F.desc("ts"), pri)
+out = r.withColumn("rn", F.row_number().over(w)).filter("rn = 1").drop("rn")
+%explain Without a full ordering the winner can change between runs.
+@@ cohort | Monthly retention cohort | Advanced | dates, aggregates | sql/queries#complex
+%ask For each first-order month, count customers active 0 and 1 months later.
+%data o | cust STRING, day DATE
+"C1", "2026-10-03"
+"C1", "2026-11-05"
+"C2", "2026-10-10"
+"C3", "2026-11-01"
+"C3", "2026-12-02"
+%hint months_between of trunc'd months.
+%solution
+m = o.select("cust", F.trunc("day", "month").alias("m"))
+first = m.groupBy("cust").agg(F.min("m").alias("cohort"))
+a = m.join(first, "cust").withColumn("age", F.months_between("m", "cohort").cast("int"))
+out = a.filter("age <= 1").groupBy("cohort").pivot("age", [0, 1]).agg(F.countDistinct("cust")).na.fill(0)
+%explain Pivot on a known list of ages keeps the output shape fixed.
+@@ market-basket | Products bought together | Advanced | self join | pyspark-api/joins#self-join
+%ask Pairs of products in the same order, with how many orders contain both (pairs once, a < b).
+%data li | order_id INT, prod STRING
+1, "A"
+1, "B"
+1, "C"
+2, "A"
+2, "B"
+%hint Self-join on order with `a.prod < b.prod`.
+%solution
+a, b = li.alias("a"), li.alias("b")
+out = a.join(b, (F.col("a.order_id") == F.col("b.order_id")) & (F.col("a.prod") < F.col("b.prod"))).groupBy(F.col("a.prod").alias("p1"), F.col("b.prod").alias("p2")).count()
+%sql SELECT a.prod AS p1, b.prod AS p2, COUNT(*) AS count FROM li a JOIN li b ON a.order_id = b.order_id AND a.prod < b.prod GROUP BY a.prod, b.prod
+%explain Orders with many items explode quadratically; cap items per order on real data.
+@@ incremental-max | Incremental load by high-water mark | Advanced | incremental | sql/queries#reconcile
+%ask Return only source rows newer than the target's max `updated`.
+%data src | id INT, updated INT
+1, 5
+2, 9
+3, 12
+%data tgt | id INT, updated INT
+1, 5
+2, 9
+%hint Read the max once, then filter.
+%solution
+hwm = tgt.agg(F.max("updated")).first()[0]
+out = src.filter(F.col("updated") > hwm)
+%sql SELECT * FROM src WHERE updated > (SELECT MAX(updated) FROM tgt)
+%explain Store the watermark with the run to make reruns exact; late rows with old timestamps need a lookback.
+@@ array-zip | Zip parallel arrays | Advanced | arrays | pyspark-api/functions#arrays
+%ask Turn parallel arrays `names` and `scores` into rows of (name, score).
+%data t | id INT, names ARRAY<STRING>, scores ARRAY<INT>
+1, ["a", "b"], [5, 7]
+%hint `arrays_zip` then `explode`.
+%solution
+out = t.select("id", F.explode(F.arrays_zip("names", "scores")).alias("z")).select("id", F.col("z.names").alias("name"), F.col("z.scores").alias("score"))
+%sql SELECT id, z.names AS name, z.scores AS score FROM t LATERAL VIEW explode(arrays_zip(names, scores)) x AS z
+%explain Struct fields take the array names.
+@@ map-agg | Build a map per row group | Advanced | maps | pyspark-api/functions#maps-structs
+%ask Per user, a map of setting → value, then read the "theme" key.
+%data s | user STRING, k STRING, v STRING
+"u1", "theme", "dark"
+"u1", "lang", "en"
+"u2", "lang", "hi"
+%hint `map_from_entries(collect_list(struct(k, v)))`.
+%solution
+m = s.groupBy("user").agg(F.map_from_entries(F.collect_list(F.struct("k", "v"))).alias("m"))
+out = m.select("user", F.col("m")["theme"].alias("theme"))
+%sql SELECT user, map_from_entries(collect_list(struct(k, v)))['theme'] AS theme FROM s GROUP BY user
+%explain Missing keys return null.
+@@ quantile-buckets | Equal-size buckets | Advanced | window | pyspark-api/windows#ranking
+%ask Split customers into 2 spend buckets with `ntile`.
+%data c | cust STRING, spend INT
+"a", 10
+"b", 40
+"c", 20
+"d", 30
+%hint `ntile(2)` over an ordered window.
+%solution
+out = c.withColumn("bucket", F.ntile(2).over(Window.orderBy("spend")))
+%sql SELECT *, NTILE(2) OVER (ORDER BY spend) AS bucket FROM c
+%explain A global window uses one partition; on big data use `percentile_approx` thresholds instead.
+@@ latest-per-key-join | As-of join | Advanced | join, window | pyspark-api/joins#conditions
+%ask For each trade, the latest quote at or before the trade time.
+%data trades | id INT, sym STRING, t INT
+1, "X", 5
+2, "X", 9
+%data quotes | sym STRING, t INT, px DOUBLE
+"X", 1, 10.0
+"X", 6, 11.0
+"X", 10, 12.0
+%hint Join on sym and quote.t ≤ trade.t, then keep the latest per trade.
+%solution
+j = trades.alias("a").join(quotes.alias("q"), (F.col("a.sym") == F.col("q.sym")) & (F.col("q.t") <= F.col("a.t")))
+w = Window.partitionBy("a.id").orderBy(F.desc("q.t"))
+out = j.withColumn("rn", F.row_number().over(w)).filter("rn = 1").select("a.id", "q.px")
+%explain Spark 4.3 adds an ASOF JOIN (off by default); this pattern works everywhere.
+@@ json-schema-infer | Parse JSON with an inferred schema | Advanced | json | pyspark-api/functions#json
+%ask Infer the schema from one sample with `schema_of_json`, then parse and return field `a`.
+%data raw | j STRING
+'{"a": 1, "b": [1, 2]}'
+'{"a": 2, "b": []}'
+%hint `schema_of_json(lit(sample))`.
+%solution
+sample = raw.first()["j"]
+out = raw.select(F.from_json("j", F.schema_of_json(F.lit(sample))).alias("p")).select("p.a")
+%explain Infer once, then fix the schema in code for production.
+@@ map-partitions-batch | Process a partition at a time | Advanced | mapInPandas | pyspark-api/advanced#partitions-api
+%ask With `mapInPandas`, add `len` = length of `s` for each row.
+%data d | s STRING
+"spark"
+"py"
+%hint The function receives an iterator of pandas DataFrames.
+%solution
+def f(batches):
+    for pdf in batches:
+        pdf["len"] = pdf.s.str.len()
+        yield pdf
+out = d.mapInPandas(f, "s STRING, len LONG")
+%optimized
+out = d.withColumn("len", F.length("s").cast("long"))
+%explain Use `mapInPandas` for per-partition setup (a model, a client). Built-ins are faster when they exist.
+@@ deterministic-sample | Repeatable sample by hash | Advanced | hashing | pyspark-api/functions#hashing
+%ask Keep users whose `xxhash64(user) % 10` is 0 or 1 (about 20% on large data; with 5 rows the share varies, but the same users are picked every run).
+%data u | user STRING
+"a"
+"b"
+"c"
+"d"
+"e"
+%hint `F.abs(F.xxhash64("user")) % 10 < 2`.
+%solution
+out = u.filter(F.pmod(F.xxhash64("user"), F.lit(10)) < 2)
+%sql SELECT * FROM u WHERE pmod(xxhash64(user), 10) < 2
+%explain Unlike `sample`, the same users are chosen every run and in every table.
+@@ gap-fill-dates | Fill missing dates | Advanced | dates, explode | pyspark-api/functions#dates
+%ask Daily series from the min to the max day, with 0 where no sales.
+%data s | day DATE, amt INT
+"2026-12-01", 5
+"2026-12-04", 7
+%hint `sequence(min, max, interval 1 day)` then left join.
+%solution
+r = s.agg(F.min("day").alias("a"), F.max("day").alias("b"))
+days = r.select(F.explode(F.sequence("a", "b", F.expr("interval 1 day"))).alias("day"))
+out = days.join(s, "day", "left").fillna({"amt": 0}).orderBy("day")
+%explain Build the calendar from the data range, then left join the facts.
+@@ conditional-join-agg | Aggregate before join | Advanced | performance, join | performance/caching-and-checklist#habits
+%ask Customer name and total spend; aggregate orders before joining.
+%data orders | cust STRING, amt INT
+"C1", 5
+"C1", 7
+"C2", 1
+%data customers | cust STRING, name STRING
+"C1", "Asha"
+"C2", "Ravi"
+%hint Group first, then join the smaller result.
+%solution
+out = orders.groupBy("cust").agg(F.sum("amt").alias("total")).join(customers, "cust").select("name", "total")
+%optimized
+out = orders.join(customers, "cust").groupBy("name").agg(F.sum("amt").alias("total"))
+%explain Aggregating first shuffles one row per customer into the join instead of every order.
+@@ string-similarity | Fuzzy match names | Advanced | strings | pyspark-api/functions#strings
+%ask Pairs of names with Levenshtein distance ≤ 1 (each pair once).
+%data n | name STRING
+"asha"
+"aasha"
+"ravi"
+%hint Cross join small lists, filter with `levenshtein`.
+%solution
+a, b = n.alias("a"), n.alias("b")
+out = a.crossJoin(b).filter((F.col("a.name") < F.col("b.name")) & (F.levenshtein("a.name", "b.name") <= 1)).select(F.col("a.name").alias("n1"), F.col("b.name").alias("n2"))
+%explain Cross joins are only safe on small sets; block by a key (first letter, soundex) on big data.
+@@ explode-map | Explode a map | Advanced | maps | pyspark-api/functions#maps-structs
+%ask One row per key/value of the `attrs` map.
+%data p | id INT, attrs MAP<STRING, STRING>
+1, {"color": "red", "size": "M"}
+%hint `explode` on a map gives key and value.
+%solution
+out = p.select("id", F.explode("attrs").alias("k", "v"))
+%sql SELECT id, k, v FROM p LATERAL VIEW explode(attrs) t AS k, v
+%explain Map order is not guaranteed; sort if you need it.
+@@ window-range-time | Rolling 7-day sum by date | Advanced | window | pyspark-api/windows#rows-range
+%ask Sum of the last 7 days (including today) per store, using the date, not row count.
+%data s | store STRING, day DATE, amt INT
+"S", "2026-12-01", 1
+"S", "2026-12-05", 2
+"S", "2026-12-08", 4
+"S", "2026-12-09", 8
+%hint RANGE frame on days as numbers.
+%solution
+d = F.datediff("day", F.lit("2000-01-01"))
+w = Window.partitionBy("store").orderBy(d).rangeBetween(-6, 0)
+out = s.withColumn("sum7", F.sum("amt").over(w))
+%sql SELECT *, SUM(amt) OVER (PARTITION BY store ORDER BY datediff(day, '2000-01-01') RANGE BETWEEN 6 PRECEDING AND CURRENT ROW) AS sum7 FROM s
+%explain ROWS counts rows; RANGE uses the values, so missing days are handled.
+@@ pivot-dynamic | Pivot with values from data | Advanced | pivot | pyspark-api/transformations#pivot-unpivot
+%ask Pivot channels without listing them, but in sorted order.
+%data o | cust STRING, ch STRING, amt INT
+"C1", "UPI", 5
+"C1", "CARD", 7
+"C2", "CASH", 1
+%hint Collect distinct values first (small), sorted.
+%solution
+vals = sorted(r[0] for r in o.select("ch").distinct().collect())
+out = o.groupBy("cust").pivot("ch", vals).sum("amt")
+%explain Passing the list keeps column order stable and avoids a hidden job.
+@@ reconcile-diff | Column-level diff between two tables | Advanced | reconcile | sql/queries#reconcile
+%ask For ids in both tables, list (id, column, old, new) where values differ.
+%data a | id INT, city STRING, tier STRING
+1, "Pune", "gold"
+2, "Goa", "silver"
+%data b | id INT, city STRING, tier STRING
+1, "Pune", "silver"
+2, "Agra", "silver"
+%hint Join on id, then stack a struct per column and filter.
+%solution
+j = a.alias("a").join(b.alias("b"), "id")
+cols = ["city", "tier"]
+pairs = F.array(*[F.struct(F.lit(c).alias("col"), F.col(f"a.{c}").alias("old"), F.col(f"b.{c}").alias("new")) for c in cols])
+out = j.select("id", F.explode(pairs).alias("d")).select("id", "d.*").filter(~F.col("old").eqNullSafe(F.col("new")))
+%explain `eqNullSafe` treats null = null as equal so unchanged nulls are not reported.
+@@ sequence-numbers | Missing sequence numbers | Advanced | window | sql/queries#reconcile
+%ask Find gaps in `seq` per source (list missing numbers).
+%data s | src STRING, seq INT
+"A", 1
+"A", 2
+"A", 5
+"B", 1
+%hint `lead` to get the next value, then `sequence` for the gap.
+%solution
+w = Window.partitionBy("src").orderBy("seq")
+g = s.withColumn("nxt", F.lead("seq").over(w)).filter(F.col("nxt") - F.col("seq") > 1)
+out = g.select("src", F.explode(F.sequence(F.col("seq") + 1, F.col("nxt") - 1)).alias("missing"))
+%explain Useful to detect lost messages in a feed.
+@@ percent-rank | Percentile rank | Advanced | window | pyspark-api/windows#ranking
+%ask Percent rank of each score (2 decimals).
+%data s | name STRING, score INT
+"a", 10
+"b", 20
+"c", 30
+%hint `percent_rank()`.
+%solution
+out = s.withColumn("pr", F.round(F.percent_rank().over(Window.orderBy("score")), 2))
+%sql SELECT *, ROUND(PERCENT_RANK() OVER (ORDER BY score), 2) AS pr FROM s
+%explain (rank − 1) / (rows − 1).
+@@ explain-plan | Read a plan: pushdown | Advanced | explain | internals/catalyst-tungsten#explain
+%ask Write `d` as Parquet partitioned by `day`, read it back filtered on day = 2 and amount > 5, and print whether the plan has a partition filter and a pushed filter.
+%setup
+d = spark.createDataFrame([(1, 1, 10), (2, 2, 3), (3, 2, 8)], "id INT, day INT, amount INT")
+d.write.mode("overwrite").partitionBy("day").parquet("p")
+%hint Look for "PartitionFilters" and "PushedFilters" in the plan text.
+%solution
+q = spark.read.parquet("p").filter("day = 2 AND amount > 5")
+plan = q._jdf.queryExecution().executedPlan().toString()
+print("partition filter:", "PartitionFilters: [isnotnull(day" in plan)
+print("pushed filter:", "GreaterThan(amount,5)" in plan)
+print(q.count(), "row")
+%explain Partition filters skip folders; pushed filters skip row groups inside files.

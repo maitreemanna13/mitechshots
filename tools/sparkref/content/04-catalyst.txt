@@ -1,0 +1,84 @@
+#page internals/catalyst-tungsten | Catalyst, Tungsten and Query Plans | 1 | Catalyst and Tungsten
+#intro How Spark rewrites your query and runs it fast, and how to read the plan.
+#revise
+- Catalyst decides **what** to run. Tungsten makes it run close to the hardware.
+- Good signs in a plan: `PushedFilters`, small `ReadSchema`, `PartitionFilters`, `BroadcastHashJoin`.
+- Warning signs: `CartesianProduct`, many `Exchange`, `BatchEvalPython`.
+- Read plans from the bottom up.
+@@ catalyst | The Catalyst optimiser | Intermediate
+%what Catalyst applies rules to your query and picks a physical plan.
+%table
+Rule | Effect | Seen in the plan as
+Predicate pushdown | Filter runs in the source | `PushedFilters`
+Projection (column) pruning | Only used columns are read | `ReadSchema`
+Partition pruning | Skips folders | `PartitionFilters`
+Constant folding | `1 + 1` becomes `2` once | Value in the plan
+Filter reordering, join reordering | Less data early | Changed order
+%code
+orders.write.mode("overwrite").partitionBy("day").parquet("orders_pq")
+df = spark.read.parquet("orders_pq")
+q = df.filter((F.col("day") == "2026-12-02") & (F.col("amount") > 100 + 50)).select("cust", "amount")
+plan = q._jdf.queryExecution().executedPlan().toString()
+for name in ("PartitionFilters", "PushedFilters", "ReadSchema"):
+    print(next(p.strip() for p in plan.replace("], ", "]\n").split("\n") if name in p)[-95:])
+%bad
+- A filter on a Python UDF. It cannot be pushed down.
+- A filter on `cast(col)` or `date(col)`. Compare the raw column with a converted literal instead.
+%doc
+sql-performance-tuning.html | SQL performance tuning
+@@ dynamic-partition-pruning | Dynamic partition pruning | Advanced
+%what Spark filters the dimension first and uses the surviving keys to skip fact partitions at run time.
+%flow
+Dimension: filter country = IN -> Keys found: 3 stores -> Fact table: read 3 partitions out of 500
+%when A star join where the fact table is **partitioned by the join key** and the filter is on the dimension.
+%bad
+- Expecting it without partitioning on the join key. Then only Bloom or min/max runtime filters can help.
+%doc
+sql-performance-tuning.html | SQL performance tuning
+@@ cbo | Cost-based optimisation and statistics | Advanced
+%what With table statistics Spark can estimate rows and choose join order. It is off by default (`spark.sql.cbo.enabled=false`).
+%code text sql
+ANALYZE TABLE sales COMPUTE STATISTICS;                              -- size and row count
+ANALYZE TABLE sales COMPUTE STATISTICS FOR COLUMNS store_id, day;    -- distinct values, min, max
+DESCRIBE EXTENDED sales;                                             -- shows the statistics
+%tip AQE often helps more, because it uses real sizes at run time. Statistics still matter for the first broadcast decision.
+%bad
+- Old statistics after a large load. They are worse than none.
+%doc
+sql-performance-tuning.html#leveraging-statistics | Statistics
+@@ tungsten | Tungsten, UnsafeRow and code generation | Advanced
+%what The execution layer: compact binary rows, less garbage and generated Java code for whole stages.
+%table
+Feature | Benefit
+UnsafeRow | Binary row format; compare and hash without creating objects
+Whole-stage code generation | Many operators become one loop; marked `*(1)` in the plan
+Vectorized reader | Reads Parquet and ORC in column batches, not row by row
+Off-heap option | Memory outside the GC (`spark.memory.offHeap.enabled`)
+%q
+- Why do Python UDFs break this? || Generated code must stop, rows go to Python and back, and then a new code block starts.
+%doc
+tuning.html | Tuning guide
+@@ explain | Reading explain() | Intermediate
+%what `explain()` prints the physical plan. Use `"formatted"` for a readable list and `"cost"` for size estimates.
+%table
+Call | Shows
+`df.explain()` | Physical plan
+`df.explain(True)` | All four plans
+`df.explain("formatted")` | Outline plus details per operator
+`df.explain("cost")` | Logical plan with statistics
+%code
+small = customers.filter("city = 'Pune'")
+q = orders.join(F.broadcast(small), "cust").groupBy("city").agg(F.sum("amount").alias("total"))
+import re
+plan = q._jdf.queryExecution().executedPlan().toString()
+print(re.findall(r"\b(AdaptiveSparkPlan|HashAggregate|Exchange hashpartitioning|BroadcastHashJoin|BroadcastExchange|Filter)\b", plan))
+%table
+Operator | Meaning
+`FileScan` | Reads files; check filters and columns here
+`Exchange` | Shuffle
+`BroadcastExchange` | Small table sent to all executors
+`SortMergeJoin`, `BroadcastHashJoin` | Join strategy
+`HashAggregate` twice | Partial aggregate before, final one after the shuffle
+`AdaptiveSparkPlan isFinalPlan=false` | The plan may still change; see the SQL tab after the run
+%doc
+sql-ref-syntax-qry-explain.html | EXPLAIN

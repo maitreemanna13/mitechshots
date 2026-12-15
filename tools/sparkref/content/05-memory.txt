@@ -1,0 +1,95 @@
+#page internals/memory | Spark Memory Management | 1 | Memory
+#intro Where every gigabyte of an executor goes, with worked numbers for 16 to 128 GB workers.
+#revise
+- Container = heap + overhead + off-heap + PySpark memory.
+- Usable Spark memory = (heap − 300 MB) × 0.6, shared by execution and storage.
+- Execution can evict cached blocks down to a protected half. Storage cannot evict execution.
+- "Container killed" is about memory **outside** the heap. "Java heap space" is about the heap.
+@@ layout | Memory layout of an executor | Intermediate
+%what The container is everything the executor may use. The heap is only one part of it.
+%table
+Region | Size | Holds
+Reserved | 300 MB of the heap | Spark internals
+User memory | (heap − 300 MB) × 0.4 | Your objects, UDF data, metadata
+Unified memory | (heap − 300 MB) × 0.6 | Execution and storage
+→ Execution | Grows and shrinks | Shuffles, joins, sorts, aggregations
+→ Storage | 50% of unified is protected | Cache, broadcast blocks
+Overhead | max(10% of heap, 384 MB) | JVM native memory, threads, Python workers if no limit is set
+Off-heap | `spark.memory.offHeap.size` | Tungsten data outside the GC
+PySpark memory | `spark.executor.pyspark.memory` | Python workers
+%code
+def executor_memory(heap_gb, overhead_factor=0.10):
+    heap = heap_gb * 1024
+    unified = (heap - 300) * 0.6
+    overhead = max(heap * overhead_factor, 384)
+    return {"unified_MB": round(unified), "protected_storage_MB": round(unified * 0.5),
+            "user_MB": round((heap - 300) * 0.4), "container_MB": round(heap + overhead)}
+
+for gb in (4, 8, 16):
+    print(gb, executor_memory(gb))
+%q
+- 8 GB heap, 4 cores: how much execution memory per task? || Unified is about 4.6 GB. With four tasks each gets between 1/8 and 1/4 of it, so roughly 0.6 to 1.2 GB, if nothing is cached.
+%doc
+tuning.html#memory-management-overview | Memory management overview
+configuration.html#memory-management | Memory settings
+@@ unified | Execution vs storage: who can evict whom? | Intermediate
+%what Both share one pool and borrow free space from each other.
+%table
+Situation | What happens
+Execution needs space, cache uses more than its protected half | Cached blocks are evicted (to disk or dropped)
+Cache needs space, execution is using it | Cache waits or goes to disk; execution keeps its memory
+Neither has room | Execution spills to disk
+%bad
+- Raising `spark.memory.fraction` to 0.9. User memory and the GC then have no room.
+%doc
+tuning.html#memory-management-overview | Memory management overview
+@@ workers | Worked examples: 16, 32, 64 and 128 GB workers | Intermediate
+%what Start from the worker, take away the system, then divide. Heap is the **last** number, not the first.
+%flow
+Worker RAM -> minus OS and node agents -> divided by executors per worker -> minus overhead -> Heap: --executor-memory
+%how Assumptions: 1 core and about 10% of RAM (at least 1 GB) reserved; overhead 10%. On YARN and cloud platforms the manager may reserve more: check its allocatable memory.
+%table
+Worker | Left for Spark | Executors | Container each | Heap | Overhead | Heap per core
+4 vCPU / 16 GB | 3 cores, 14 GB | 1 × 3 cores | 14 GB | 12g | 2g | 4.0 GB
+8 vCPU / 32 GB | 7 cores, 28 GB | 1 × 7 cores | 28 GB | 25g | 3g | 3.6 GB
+16 vCPU / 64 GB | 15 cores, 57 GB | 3 × 5 cores | 19 GB | 17g | 2g | 3.4 GB
+16 vCPU / 128 GB | 15 cores, 115 GB | 3 × 5 cores | 38 GB | 31g | 7g | 6.2 GB
+32 vCPU / 128 GB | 30 cores, 115 GB | 6 × 5 cores | 19 GB | 17g | 2g | 3.4 GB
+%tip The 16 vCPU / 128 GB row stops at 31g on purpose. A heap just above 32 GB loses compressed pointers, so 34g can hold less than 31g. The rest goes to overhead.
+%bad
+- `--executor-memory 32g` on a 32 GB worker. The container needs more than 32 GB and never starts.
+%q
+- Why not one executor with 30 cores? || Long GC pauses on a big heap and many threads on the same disks and network. Three to five cores per executor is a good start, not a law.
+%doc
+hardware-provisioning.html | Hardware provisioning
+@@ gc | Garbage collection | Intermediate
+%what The JVM pauses to free unused objects. Too many or too large objects mean long pauses.
+%table
+Sign in the Spark UI | Meaning
+GC time under 5% of task time | Fine
+Over 10% | Look at memory per task
+Over 30%, heartbeats lost | Memory pressure: fix it before anything else
+%how Order of fixes: smaller partitions → fewer cached tables → fewer cores per executor → more heap → GC flags last. Java 17 uses G1 by default.
+%tip More explanation with measurements: [Garbage collection in the Spark & Databricks guide](Spark Databricks Reference.html#gc).
+%doc
+tuning.html#garbage-collection-tuning | GC tuning
+@@ spill | Disk spilling | Intermediate
+%what When execution memory is full, Spark writes sorted data to local disk and merges it later. The job survives but slows down.
+%table
+Spark UI column | Meaning
+Spill (memory) | Size of the spilled data while it was in memory
+Spill (disk) | Size of the same data on disk: compressed, so smaller
+%why Both numbers describe the **same** data. They are not two kinds of spill, and you must not add them.
+%tip Fix: more, smaller partitions first. 200 GB of shuffle over 200 partitions is 1 GB per task; use about 1,600 partitions of 128 MB.
+%q
+- If Spark can spill, why do jobs still run out of memory? || Not everything can spill: one huge record, a broadcast table, a large `collect_list` result, user objects and Python memory.
+%doc
+web-ui.html | Web UI
+@@ python-memory | Python worker memory | Advanced
+%what Each running Python UDF task has a Python process. Its memory is outside the JVM heap and counts against the container.
+%how If `spark.executor.pyspark.memory` is not set, Python has no limit of its own and shares the overhead. If it is set, it is added to the container size and divided among the concurrent tasks.
+%when Set it for pandas UDFs, `applyInPandas` and models in UDFs. `applyInPandas` loads a whole group into memory.
+%bad
+- Raising `spark.executor.memory` when Python is killed. The heap grows, but Python gets nothing.
+%doc
+configuration.html#application-properties | Application properties

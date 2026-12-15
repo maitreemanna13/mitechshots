@@ -1,0 +1,138 @@
+#page pyspark-api/functions | Built-in Functions | 2 | Functions
+#intro String, number, date, array, map, JSON and hash functions with real output. All come from `pyspark.sql.functions as F`.
+#revise
+- Look for a built-in function before you write a UDF.
+- Array positions: `col[0]` starts at 0, `element_at(col, 1)` starts at 1.
+- Aggregates ignore nulls; `count("*")` does not.
+- `TIMESTAMP` is a point in time, shown in the session time zone.
+@@ strings | String functions and regular expressions | Beginner
+%what Clean, split and search text.
+%code
+d = spark.createDataFrame([("  Asha Rao ", "ORD-00123-IN", "asha@mail.com")], "name STRING, ref STRING, email STRING")
+d.select(F.initcap(F.trim("name")).alias("name"), F.regexp_extract("ref", r"ORD-(\d+)-(\w+)", 1).alias("num"),
+         F.split("ref", "-")[2].alias("country"), F.lpad(F.lit("7"), 3, "0").alias("lpad"),
+         F.concat_ws("|", "ref", "email").alias("joined"), F.regexp_replace("email", "^[^@]+", "***").alias("masked")).show(truncate=False)
+%table
+Need | Function
+Join text, ignoring nulls | `concat_ws(sep, ...)`; `concat` returns null if any part is null
+Position, part | `instr`, `substring(col, pos, len)` (starts at 1), `substring_index`
+Test | `startswith`, `contains`, `like`, `rlike`
+All matches | `regexp_extract_all` with `F.lit(pattern)`
+%bad
+- `regexp_extract` returns an empty string, not null, when nothing matches.
+%doc
+api/python/reference/pyspark.sql/functions.html | Functions
+@@ numbers | Numeric and mathematical functions | Beginner
+%what Round, bucket and compare numbers.
+%code
+spark.sql("""SELECT round(2.5) AS half_up, bround(2.5) AS bankers, floor(-1.5) AS floor, pmod(-7, 3) AS pmod, -7 % 3 AS mod,
+  greatest(3, NULL, 9) AS greatest, width_bucket(37, 0, 100, 10) AS bucket, try_divide(1, 0) AS safe_div""").show()
+%bad
+- `1 / 0` fails in ANSI mode. Use `try_divide`, or `nullif` on the divisor.
+- `round` on doubles for money. Use decimals.
+@@ dates | Date and timestamp functions | Beginner
+%what Parse, format, shift and truncate.
+%code
+d = spark.createDataFrame([("2026-12-05 23:40:00", "31/01/2026")], "ts STRING, d STRING").select(F.to_timestamp("ts").alias("ts"), F.to_date("d", "dd/MM/yyyy").alias("d"))
+d.select("d", F.add_months("d", 1).alias("plus_month"), F.last_day("d").alias("last_day"), F.date_trunc("month", "ts").alias("month_start"),
+         F.dayofweek("ts").alias("dow"), F.date_format("ts", "EEE yyyy-MM").alias("fmt")).show(truncate=False)
+d.select(F.datediff(F.to_date("ts"), "d").alias("days"), F.unix_timestamp("ts").alias("epoch"), F.expr("ts + INTERVAL 30 MINUTES").alias("plus_30m"),
+         F.timestamp_seconds(F.lit(1764547200)).alias("from_epoch")).show(truncate=False)
+%table
+Pattern | Meaning | Typical mistake
+`yyyy` | Year | `YYYY` is week-year; Spark 3+ rejects it
+`MM` / `mm` | Month / minute | Swapped
+`HH` / `hh` | 0–23 / 1–12 | `hh` without AM/PM
+`SSS` | Milliseconds | -
+%bad
+- `dayofweek` starts with Sunday = 1. `weekday` starts with Monday = 0.
+%doc
+sql-ref-datetime-pattern.html | Datetime patterns
+@@ timezones | Time zones | Intermediate
+%what A `TIMESTAMP` is stored as UTC. The session time zone decides how text is parsed and shown.
+%code
+spark.conf.set("spark.sql.session.timeZone", "UTC")
+d = spark.sql("SELECT TIMESTAMP '2026-12-05 20:30:00' AS utc")
+d.select("utc", F.from_utc_timestamp("utc", "Asia/Kolkata").alias("ist"),
+         F.to_date(F.from_utc_timestamp("utc", "Asia/Kolkata")).alias("business_day")).show(truncate=False)
+%tip Set `spark.sql.session.timeZone` to `UTC` in every job. Compute the business day with one explicit conversion.
+%bad
+- Depending on the cluster's local time zone. The same job gives other dates on your laptop.
+- Converting twice. `from_utc_timestamp` shifts the value; do it once, at the edge.
+%doc
+sql-ref-datetime-pattern.html | Datetime patterns
+@@ aggregates | Aggregate functions | Beginner
+%what One result per group.
+%code
+orders.groupBy("cust").agg(F.count("*").alias("rows"), F.count("amount").alias("with_amount"), F.sum("amount").alias("total"),
+    F.countDistinct("channel").alias("channels"), F.max_by("order_id", "amount").alias("top_order"),
+    F.sum(F.when(F.col("channel") == "UPI", 1).otherwise(0)).alias("upi")).orderBy("cust").show()
+%table
+Function | Note
+`count("*")` vs `count("x")` | All rows vs rows where x is not null
+`approx_count_distinct` | Fast, about 5% error by default
+`collect_list`, `collect_set` | No fixed order; all values of a group must fit in memory
+`percentile_approx` | Median and quantiles on large data
+`max_by(x, y)` | x of the row with the largest y
+`first(x, ignorenulls=True)` | Not deterministic without an order
+%doc
+api/python/reference/pyspark.sql/functions.html | Functions
+@@ arrays | Array functions and higher-order functions | Intermediate
+%what Work inside an array without `explode`.
+%code
+d = spark.createDataFrame([(1, [3, 1, 3, 8])], "id INT, a ARRAY<INT>")
+d.select(F.size("a").alias("n"), F.array_distinct("a").alias("distinct"), F.sort_array("a", False).alias("desc"), F.array_contains("a", 8).alias("has8"),
+         F.slice("a", 1, 2).alias("first2")).show()
+d.select(F.transform("a", lambda x: x * 10).alias("x10"), F.filter("a", lambda x: x > 2).alias("gt2"), F.exists("a", lambda x: x > 5).alias("any"),
+         F.aggregate("a", F.lit(0), lambda s, x: s + x).alias("sum")).show()
+%tip Higher-order functions avoid explode + groupBy, so they avoid a shuffle.
+%bad
+- `size(null)` returns null in ANSI mode, but -1 with ANSI off. Use `array_size` or `coalesce`.
+- `a[10]` out of range fails in ANSI mode. Use `F.get("a", 10)` or `try_element_at`.
+@@ maps-structs | Map and struct functions | Intermediate
+%what Maps hold changing keys. Structs hold fixed fields.
+%code
+d = spark.createDataFrame([(1, {"os": "android", "v": "14"}, ("Pune", "IN"))], "id INT, attrs MAP<STRING,STRING>, addr STRUCT<city: STRING, country: STRING>")
+d.select(F.col("attrs")["os"].alias("os"), F.map_keys("attrs").alias("keys"), "addr.city", F.col("addr").withField("pin", F.lit("411001")).alias("addr2")).show(truncate=False)
+d.select("id", "addr.*", F.explode("attrs")).show()
+@@ json | JSON functions | Intermediate
+%what Turn JSON text into columns and back.
+%code
+d = spark.createDataFrame([('{"id": 7, "items": [{"sku": "A", "qty": 2}, {"sku": "B", "qty": 1}]}',), ("oops",)], "raw STRING")
+p = d.withColumn("j", F.from_json("raw", "id INT, items ARRAY<STRUCT<sku: STRING, qty: INT>>"))
+p.select("j.id", F.explode_outer("j.items").alias("i")).select("id", "i.sku", "i.qty").show()
+p.select(F.get_json_object("raw", "$.items[0].sku").alias("path"), F.to_json("j").alias("back")).show(truncate=False)
+%table
+Function | Use
+`from_json(col, schema)` | Known structure; best choice
+`get_json_object(col, path)` | One value
+`schema_of_json(lit)` | Find a schema from one sample
+`parse_json` → `VARIANT` (4.0+) | Structure that changes
+%bad
+- `from_json` returns null fields for bad JSON, without an error. Add `_corrupt_record STRING` to the schema and check it.
+%doc
+sql-data-sources-json.html | JSON
+@@ hashing | Hash functions | Intermediate
+%what For change detection, keys and masking.
+%code
+orders.select("order_id", F.xxhash64("cust", "amount").alias("xx"), F.substring(F.sha2(F.concat_ws("||", "cust", F.coalesce(F.col("amount").cast("string"), F.lit("~"))), 256), 1, 12).alias("sha")).orderBy("order_id").show(2)
+%table
+Function | Bits | Use
+`hash` | 32 | Partitioning; many collisions
+`xxhash64` | 64 | Fast change detection
+`sha2(col, 256)` | 256 | Keys, masking with a secret salt
+%bad
+- `concat_ws` skips nulls: ("a", null, "b") and ("a", "b", null) give the same text. Replace null with a marker first, as above.
+@@ null-handling | Nulls in functions | Beginner
+%what Null means unknown. Most functions return null if one input is null.
+%table
+Expression | Result
+`null = null` | null, so the filter removes the row
+`null <=> null` | true
+`null + 1`, `concat('a', null)` | null
+`sum`, `avg`, `max` | Ignore nulls; null only if all are null
+`x NOT IN (1, null)` | Never true
+`groupBy` on null | Nulls form one group
+%tip Use `left_anti` join or `NOT EXISTS`, not `NOT IN`, when the list may contain null.
+%doc
+sql-ref-null-semantics.html | NULL semantics

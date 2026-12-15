@@ -1,0 +1,88 @@
+#page performance/skew-aqe | Data Skew and Adaptive Query Execution | 4 | Skew and AQE
+#intro Find the hot key, then choose the cheapest fix.
+#revise
+- Skew: max task time far above the median in one stage.
+- Try in this order: filter nulls → broadcast → AQE skew join → salting.
+- AQE uses real sizes at run time. It cannot fix one huge key in an aggregation.
+@@ find-skew | Find skew | Intermediate
+%what Look at task times in the Stages tab, then count rows per key.
+%table
+Spark UI (summary metrics) | Healthy | Skewed
+Duration min / median / max | 20 s / 25 s / 40 s | 3 s / 5 s / 48 min
+Shuffle read size median / max | 120 MB / 180 MB | 90 MB / 60 GB
+Tasks finished | All finish together | 199 of 200 done, one runs
+%code
+d = spark.range(100_000).withColumn("cust", F.when(F.col("id") % 10 < 7, F.lit("BIG")).otherwise((F.col("id") % 500).cast("string")))
+stats = d.groupBy("cust").count()
+total = d.count()
+for r in stats.orderBy(F.desc("count")).limit(3).collect():
+    print(r["cust"], r["count"], f"{r['count'] / total:.0%}")
+%tip Uneven input files cause skew in the read stage. Hot keys cause it after a shuffle.
+@@ salting | Salting a join, with before and after | Advanced
+%what Split the hot key into N sub-keys on the big side, copy the matching small-side rows N times.
+%code
+spark.conf.set("spark.sql.adaptive.enabled", "false"); spark.conf.set("spark.sql.autoBroadcastJoinThreshold", "-1")
+spark.conf.set("spark.sql.shuffle.partitions", "16")
+facts = spark.range(100_000).withColumn("cust", F.when(F.col("id") % 10 < 7, F.lit("BIG")).otherwise((F.col("id") % 500).cast("string")))
+dim = spark.range(500).select(F.col("id").cast("string").alias("cust")).union(spark.createDataFrame([("BIG",)], "cust STRING")).withColumn("segment", F.lit("x"))
+
+def biggest_task(df):
+    return max(r["count"] for r in df.groupBy(F.spark_partition_id()).count().collect())
+
+before = facts.join(dim, "cust")
+N = 8
+salted_facts = facts.withColumn("salt", F.when(F.col("cust") == "BIG", (F.rand(1) * N).cast("int")).otherwise(F.lit(0)))
+salted_dim = dim.withColumn("salt", F.explode(F.when(F.col("cust") == "BIG", F.sequence(F.lit(0), F.lit(N - 1))).otherwise(F.array(F.lit(0)))))
+after = salted_facts.join(salted_dim, ["cust", "salt"]).drop("salt")
+print("rows", before.count(), after.count())
+print("largest partition before:", biggest_task(before), " after:", biggest_task(after))
+%how Only the hot key is salted, so the small table grows by N − 1 rows, not N times. That is **selective salting**.
+%bad
+- Salting every key. The dimension grows N times for no gain.
+- Random salt that changes on retry: use a seeded or deterministic salt (e.g. a hash of another column).
+@@ salting-agg | Salting an aggregation in two steps | Advanced
+%what Aggregate per key and salt first, then per key. Works for sum, count, min, max; not for exact distinct counts.
+%code
+d = spark.range(100_000).withColumn("cust", F.when(F.col("id") % 10 < 7, F.lit("BIG")).otherwise((F.col("id") % 500).cast("string"))).withColumn("amt", F.lit(1))
+step1 = d.groupBy("cust", (F.col("id") % 16).alias("salt")).agg(F.sum("amt").alias("part"))
+step2 = step1.groupBy("cust").agg(F.sum("part").alias("total"))
+print(step2.filter("cust = 'BIG'").first()["total"], d.filter("cust = 'BIG'").count())
+%tip DataFrame aggregations already combine on the map side, so skew hurts them less than joins. Salt aggregations only for `collect_list` or very heavy functions.
+@@ aqe | Adaptive Query Execution | Intermediate
+%what AQE re-plans the query after each shuffle stage using the real sizes. On by default since 3.2.
+%table
+Feature | Does | Setting
+Coalesce partitions | Merges small shuffle partitions | `coalescePartitions.enabled`
+Skew join | Splits a big partition and copies the other side's matching part | `skewJoin.enabled`
+Join conversion | Sort-merge → broadcast when a side turns out small | `adaptive.autoBroadcastJoinThreshold`
+Local shuffle reader | Reads shuffle files locally after conversion | `localShuffleReader.enabled`
+%how A partition counts as skewed when it is over 5× the median **and** over 256 MB. Target size for splitting and merging: 64 MB (`advisoryPartitionSizeInBytes`).
+%code
+spark.conf.set("spark.sql.adaptive.enabled", "true")
+spark.conf.set("spark.sql.shuffle.partitions", "200")
+q = spark.range(10_000).groupBy((F.col("id") % 10).alias("k")).count()
+q.collect()
+plan = q._jdf.queryExecution().executedPlan().toString()
+print("final plan:", "isFinalPlan=true" in plan, "| coalesced:", "AQEShuffleRead coalesced" in plan)
+print("partitions after AQE:", q.rdd.getNumPartitions())
+%doc
+sql-performance-tuning.html#adaptive-query-execution | Adaptive query execution
+@@ aqe-limits | What AQE cannot fix | Intermediate
+%what AQE reacts to sizes. It does not change your logic.
+%table
+Problem | Why AQE does not help | Fix
+Hot key in `groupBy` | Skew join handles joins only | Two-step salting
+Skew in the first (read) stage | No shuffle yet | Split large files, more partitions
+Many-to-many fan-out | The output really is that big | Fix the keys
+Python UDF bottleneck | Not a size problem | Built-in functions
+Too few input partitions | AQE merges, it does not split normal partitions | `repartition`
+Broadcast that runs out of memory | Wrong estimate before run time | Remove the hint, lower the threshold
+@@ alternatives | Other ways out of skew | Intermediate
+%what Salting is the last resort. These are cheaper when they fit.
+%table
+Method | When
+Filter nulls before the join | Null keys never match anyway
+Broadcast the other side | It is small enough
+Split: hot keys one way, others the normal way, then `union` | A few known hot keys
+Pre-aggregate before the join | Many rows per key, only totals needed
+Change the key | Join on (customer, day) instead of customer

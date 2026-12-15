@@ -1,0 +1,485 @@
+@@ rank-salary | Rank within a group | Intermediate | window, rank | pyspark-api/windows#ranking
+%ask Rank employees by salary within each department (ties share a rank, no gaps).
+%data emp | name STRING, dept STRING, salary INT
+"Asha", "IT", 90
+"Ravi", "IT", 90
+"Meera", "IT", 70
+"John", "HR", 60
+%hint `dense_rank` over `partitionBy(dept).orderBy(desc(salary))`.
+%solution
+w = Window.partitionBy("dept").orderBy(F.desc("salary"))
+out = emp.withColumn("rnk", F.dense_rank().over(w))
+%sql SELECT *, DENSE_RANK() OVER (PARTITION BY dept ORDER BY salary DESC) AS rnk FROM emp
+%explain `rank` leaves gaps after ties (1,1,3); `dense_rank` does not (1,1,2); `row_number` never ties.
+@@ top-per-group | Top earner per department | Intermediate | window | pyspark-api/windows#ranking
+%ask One highest-paid employee per department; ties broken by name.
+%data emp | name STRING, dept STRING, salary INT
+"Asha", "IT", 90
+"Ravi", "IT", 90
+"John", "HR", 60
+"Sara", "HR", 50
+%hint `row_number` with a tie-breaker, keep 1.
+%solution
+w = Window.partitionBy("dept").orderBy(F.desc("salary"), "name")
+out = emp.withColumn("rn", F.row_number().over(w)).filter("rn = 1").drop("rn")
+%optimized
+best = emp.groupBy("dept").agg(F.min_by(F.struct("name", "salary"), F.struct(-F.col("salary"), F.col("name"))).alias("b"))
+out = best.select(F.col("b.name").alias("name"), "dept", F.col("b.salary").alias("salary"))
+%sql SELECT name, dept, salary FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY dept ORDER BY salary DESC, name) rn FROM emp) WHERE rn = 1
+%explain The window sorts each department. `min_by`/`max_by` (3.3+) does it as an aggregation without a sort.
+@@ running-total | Running total | Intermediate | window | pyspark-api/windows#running
+%ask Running total of amount per customer by day.
+%data orders | cust STRING, day DATE, amount DOUBLE
+"C1", "2026-12-01", 10.0
+"C1", "2026-12-02", 20.0
+"C1", "2026-12-03", 5.0
+"C2", "2026-12-01", 7.0
+%hint Frame `rowsBetween(unboundedPreceding, currentRow)`.
+%solution
+w = Window.partitionBy("cust").orderBy("day").rowsBetween(Window.unboundedPreceding, Window.currentRow)
+out = orders.withColumn("running", F.sum("amount").over(w))
+%sql SELECT *, SUM(amount) OVER (PARTITION BY cust ORDER BY day ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running FROM orders
+%explain Without an explicit ROWS frame the default is RANGE, which adds tied days together.
+@@ prev-value | Change from previous row | Intermediate | window, lag | pyspark-api/windows#lead-lag
+%ask Daily change in price per stock.
+%data px | stock STRING, day DATE, price DOUBLE
+"A", "2026-12-01", 100.0
+"A", "2026-12-02", 104.0
+"A", "2026-12-03", 101.0
+%hint `price - lag(price)`.
+%solution
+w = Window.partitionBy("stock").orderBy("day")
+out = px.withColumn("change", F.col("price") - F.lag("price").over(w))
+%sql SELECT *, price - LAG(price) OVER (PARTITION BY stock ORDER BY day) AS change FROM px
+%explain The first row has no previous value, so change is null.
+@@ moving-avg | 3-day moving average | Intermediate | window | pyspark-api/windows#rows-range
+%ask Average of the current and previous 2 rows, rounded to 2.
+%data s | day DATE, v DOUBLE
+"2026-12-01", 3.0
+"2026-12-02", 6.0
+"2026-12-03", 9.0
+"2026-12-04", 12.0
+%hint `rowsBetween(-2, 0)`.
+%solution
+w = Window.orderBy("day").rowsBetween(-2, 0)
+out = s.withColumn("ma3", F.round(F.avg("v").over(w), 2))
+%sql SELECT *, ROUND(AVG(v) OVER (ORDER BY day ROWS BETWEEN 2 PRECEDING AND CURRENT ROW), 2) AS ma3 FROM s
+%explain A window without `partitionBy` moves all rows to one partition: fine here, a warning sign on big data.
+@@ pct-of-total | Share of group total | Intermediate | window | pyspark-api/windows#running
+%ask Each salary as a percent of its department total (1 decimal).
+%data emp | name STRING, dept STRING, salary INT
+"Asha", "IT", 90
+"Meera", "IT", 70
+"John", "HR", 60
+%hint `sum(salary).over(Window.partitionBy("dept"))`.
+%solution
+out = emp.withColumn("pct", F.round(F.col("salary") * 100 / F.sum("salary").over(Window.partitionBy("dept")), 1))
+%sql SELECT *, ROUND(salary * 100 / SUM(salary) OVER (PARTITION BY dept), 1) AS pct FROM emp
+%explain A window with only `partitionBy` covers the whole group.
+@@ pivot-month | Pivot months to columns | Intermediate | pivot | pyspark-api/transformations#pivot-unpivot
+%ask Total per customer with one column per month (Jan, Feb).
+%data s | cust STRING, mon STRING, amount DOUBLE
+"C1", "Jan", 10.0
+"C1", "Feb", 5.0
+"C2", "Jan", 7.0
+%hint Pass the values list to `pivot` to avoid an extra job.
+%solution
+out = s.groupBy("cust").pivot("mon", ["Jan", "Feb"]).sum("amount")
+%sql SELECT * FROM s PIVOT (SUM(amount) FOR mon IN ('Jan' AS Jan, 'Feb' AS Feb))
+%explain Without the values list Spark first runs a job to find distinct values.
+@@ unpivot-cols | Unpivot columns to rows | Intermediate | unpivot | pyspark-api/transformations#pivot-unpivot
+%ask Turn columns q1, q2 into rows (`quarter`, `value`).
+%data s | id INT, q1 INT, q2 INT
+1, 10, 20
+2, 5, 7
+%hint `unpivot` (3.4+) or `stack`.
+%solution
+out = s.unpivot("id", ["q1", "q2"], "quarter", "value")
+%sql SELECT id, stack(2, 'q1', q1, 'q2', q2) AS (quarter, value) FROM s
+%explain `unpivot` is also called `melt`.
+@@ json-parse | Parse a JSON column | Intermediate | json | pyspark-api/functions#json
+%ask Extract `city` and `zip` from the JSON text column.
+%data raw | id INT, payload STRING
+1, '{"city":"Pune","zip":"411001"}'
+2, '{"city":"Delhi"}'
+%hint `from_json` with a DDL schema.
+%solution
+p = F.from_json("payload", "city STRING, zip STRING")
+out = raw.select("id", p["city"].alias("city"), p["zip"].alias("zip"))
+%sql SELECT id, from_json(payload, 'city STRING, zip STRING').city AS city, from_json(payload, 'city STRING, zip STRING').zip AS zip FROM raw
+%explain Missing fields become null; malformed JSON gives a null struct.
+@@ struct-flatten | Flatten a struct | Intermediate | structs | pyspark-api/functions#maps-structs
+%ask Flatten `addr` into top-level columns.
+%data c | id INT, addr STRUCT<city: STRING, pin: STRING>
+1, ("Pune", "411001")
+2, ("Goa", "403001")
+%hint `select("id", "addr.*")`.
+%solution
+out = c.select("id", "addr.*")
+%sql SELECT id, addr.city, addr.pin FROM c
+%explain `struct.*` expands all fields.
+@@ array-agg | Collect values into a list | Intermediate | collect_list | pyspark-api/functions#arrays
+%ask Per customer, sorted list of channels used (no repeats).
+%data o | cust STRING, channel STRING
+"C1", "UPI"
+"C1", "CARD"
+"C1", "UPI"
+"C2", "UPI"
+%hint `array_sort(collect_set(...))`.
+%solution
+out = o.groupBy("cust").agg(F.array_sort(F.collect_set("channel")).alias("channels"))
+%sql SELECT cust, array_sort(collect_set(channel)) AS channels FROM o GROUP BY cust
+%explain `collect_set` order is not guaranteed; sort it for stable output.
+@@ array-contains | Filter on array content | Intermediate | arrays | pyspark-api/functions#arrays
+%ask Posts tagged "spark".
+%data p | id INT, tags ARRAY<STRING>
+1, ["spark", "sql"]
+2, ["python"]
+%hint `array_contains`.
+%solution
+out = p.filter(F.array_contains("tags", "spark"))
+%sql SELECT * FROM p WHERE array_contains(tags, 'spark')
+%explain No explode needed.
+@@ higher-order | Transform array elements | Intermediate | arrays | pyspark-api/functions#arrays
+%ask Double every price in the array, keep only results over 10.
+%data p | id INT, prices ARRAY<INT>
+1, [3, 6, 9]
+2, [1, 2]
+%hint `F.filter(F.transform(...), ...)`.
+%solution
+out = p.select("id", F.filter(F.transform("prices", lambda x: x * 2), lambda x: x > 10).alias("big"))
+%sql SELECT id, filter(transform(prices, x -> x * 2), x -> x > 10) AS big FROM p
+%explain Higher-order functions run inside Spark, no UDF or explode needed.
+@@ semi-join | Keep rows that have a match | Intermediate | join | pyspark-api/joins#types
+%ask Customers with at least one order, each once.
+%data customers | cust STRING, name STRING
+"C1", "Asha"
+"C2", "Ravi"
+%data orders | order_id INT, cust STRING
+1, "C1"
+2, "C1"
+%hint `left_semi`.
+%solution
+out = customers.join(orders, "cust", "left_semi")
+%sql SELECT * FROM customers c WHERE EXISTS (SELECT 1 FROM orders o WHERE o.cust = c.cust)
+%explain An inner join would return C1 twice.
+@@ null-safe-join | Join on a nullable key | Intermediate | join, null | pyspark-api/joins#null-safe
+%ask Match rows where `code` is equal, treating null = null as a match.
+%data a | code STRING, x INT
+"A", 1
+None, 2
+%data b | code STRING, y INT
+"A", 10
+None, 20
+%hint `eqNullSafe`.
+%solution
+out = a.join(b, a.code.eqNullSafe(b.code)).select(a.code, "x", "y")
+%sql SELECT a.code, x, y FROM a JOIN b ON a.code <=> b.code
+%explain `=` never matches nulls; `<=>` does.
+@@ self-join-manager | Self join | Intermediate | join | pyspark-api/joins#self-join
+%ask Each employee with their manager's name.
+%data e | id INT, name STRING, mgr INT
+1, "Asha", None
+2, "Ravi", 1
+3, "Meera", 1
+%hint Alias both sides.
+%solution
+m = e.alias("m"); w = e.alias("w")
+out = w.join(m, F.col("w.mgr") == F.col("m.id"), "left").select(F.col("w.name").alias("name"), F.col("m.name").alias("manager"))
+%sql SELECT w.name, m.name AS manager FROM e w LEFT JOIN e m ON w.mgr = m.id
+%explain Aliases avoid ambiguous column errors.
+@@ range-join | Join on a date range | Intermediate | join | pyspark-api/joins#conditions
+%ask Attach the price valid on each order day (price rows have from/to dates).
+%data o | id INT, sku STRING, day DATE
+1, "A", "2026-12-05"
+2, "A", "2026-12-20"
+%data p | sku STRING, valid_from DATE, valid_to DATE, price DOUBLE
+"A", "2026-12-01", "2026-12-14", 10.0
+"A", "2026-12-15", "2026-12-31", 12.0
+%hint Equality on sku plus a BETWEEN.
+%solution
+out = o.join(p, (o.sku == p.sku) & o.day.between(p.valid_from, p.valid_to)).select("id", "price")
+%sql SELECT o.id, p.price FROM o JOIN p ON o.sku = p.sku AND o.day BETWEEN p.valid_from AND p.valid_to
+%explain Keep an equality in the condition so Spark can use a hash or sort-merge join.
+@@ dedup-latest | Keep the latest version | Intermediate | window, dedup | pyspark-api/windows#dedup
+%ask Latest row per id by `updated`.
+%data c | id INT, city STRING, updated TIMESTAMP
+1, "Pune", "2026-12-01 10:00:00"
+1, "Delhi", "2026-12-02 09:00:00"
+2, "Goa", "2026-12-01 08:00:00"
+%hint `row_number` ordered by `updated` desc.
+%solution
+w = Window.partitionBy("id").orderBy(F.desc("updated"))
+out = c.withColumn("rn", F.row_number().over(w)).filter("rn = 1").drop("rn")
+%sql SELECT id, city, updated FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY id ORDER BY updated DESC) rn FROM c) WHERE rn = 1
+%explain `dropDuplicates` would keep an arbitrary version.
+@@ gaps-islands | Consecutive day streaks | Intermediate | window | pyspark-api/windows#sessions
+%ask Longest streak of consecutive login days per user.
+%data l | user STRING, day DATE
+"u1", "2026-12-01"
+"u1", "2026-12-02"
+"u1", "2026-12-03"
+"u1", "2026-12-05"
+"u2", "2026-12-01"
+%hint day minus row_number is constant inside a streak.
+%solution
+w = Window.partitionBy("user").orderBy("day")
+g = l.withColumn("grp", F.date_sub("day", F.row_number().over(w)))
+out = g.groupBy("user", "grp").count().groupBy("user").agg(F.max("count").alias("streak"))
+%sql SELECT user, MAX(c) AS streak FROM (SELECT user, COUNT(*) c FROM (SELECT user, date_sub(day, ROW_NUMBER() OVER (PARTITION BY user ORDER BY day)) grp FROM l) GROUP BY user, grp) GROUP BY user
+%explain The classic gaps-and-islands trick.
+@@ sessionize | Sessions from clicks | Intermediate | window | pyspark-api/windows#sessions
+%ask New session when a user is idle more than 30 minutes; count sessions per user.
+%data c | user STRING, ts TIMESTAMP
+"u1", "2026-12-01 10:00:00"
+"u1", "2026-12-01 10:10:00"
+"u1", "2026-12-01 11:00:00"
+"u2", "2026-12-01 09:00:00"
+%hint Flag gaps > 1800 s with `lag`, then running sum of flags.
+%solution
+w = Window.partitionBy("user").orderBy("ts")
+gap = F.col("ts").cast("long") - F.lag(F.col("ts").cast("long")).over(w)
+flagged = c.withColumn("new", F.when(gap.isNull() | (gap > 1800), 1).otherwise(0))
+out = flagged.withColumn("session", F.sum("new").over(w)).groupBy("user").agg(F.max("session").alias("sessions"))
+%optimized
+out = c.groupBy("user", F.session_window("ts", "30 minutes")).count().groupBy("user").agg(F.count("*").alias("sessions"))
+%explain `session_window` (3.2+) does the same in one step for batch and streaming.
+@@ fill-forward | Fill nulls with the last value | Intermediate | window | pyspark-api/windows#lead-lag
+%ask Carry the last non-null reading forward.
+%data r | t INT, v DOUBLE
+1, 5.0
+2, None
+3, None
+4, 8.0
+%hint `last(v, ignorenulls=True)` over a running frame.
+%solution
+w = Window.orderBy("t").rowsBetween(Window.unboundedPreceding, 0)
+out = r.withColumn("v", F.last("v", ignorenulls=True).over(w))
+%sql SELECT t, last(v, true) OVER (ORDER BY t ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS v FROM r
+%explain `ignorenulls=True` skips nulls inside the frame.
+@@ second-highest | Second highest salary | Intermediate | window | pyspark-api/windows#ranking
+%ask Second highest distinct salary per department (none if only one).
+%data emp | dept STRING, salary INT
+"IT", 90
+"IT", 90
+"IT", 70
+"HR", 60
+%hint `dense_rank` = 2.
+%solution
+w = Window.partitionBy("dept").orderBy(F.desc("salary"))
+out = emp.withColumn("r", F.dense_rank().over(w)).filter("r = 2").select("dept", "salary").distinct()
+%sql SELECT DISTINCT dept, salary FROM (SELECT *, DENSE_RANK() OVER (PARTITION BY dept ORDER BY salary DESC) r FROM emp) WHERE r = 2
+%explain `dense_rank` handles ties at the top.
+@@ month-over-month | Month-over-month growth | Intermediate | window, dates | pyspark-api/windows#lead-lag
+%ask Monthly revenue and % growth vs the previous month (1 decimal).
+%data s | day DATE, amount DOUBLE
+"2026-10-05", 100.0
+"2026-10-20", 100.0
+"2026-11-03", 250.0
+"2026-12-01", 200.0
+%hint Aggregate by `trunc(day, "month")` first.
+%solution
+m = s.groupBy(F.trunc("day", "month").alias("month")).agg(F.sum("amount").alias("rev"))
+prev = F.lag("rev").over(Window.orderBy("month"))
+out = m.withColumn("growth_pct", F.round((F.col("rev") - prev) * 100 / prev, 1))
+%sql SELECT month, rev, ROUND((rev - LAG(rev) OVER (ORDER BY month)) * 100 / LAG(rev) OVER (ORDER BY month), 1) AS growth_pct FROM (SELECT trunc(day, 'month') AS month, SUM(amount) AS rev FROM s GROUP BY 1)
+%explain Aggregate before the window, so the window sorts 3 rows, not every sale.
+@@ rollup-totals | Subtotals and grand total | Intermediate | rollup | sql/queries#grouping
+%ask Totals by (region, city), per region and overall.
+%data s | region STRING, city STRING, amount INT
+"W", "Pune", 10
+"W", "Mumbai", 20
+"N", "Delhi", 5
+%hint `rollup`.
+%solution
+out = s.rollup("region", "city").agg(F.sum("amount").alias("total"))
+%sql SELECT region, city, SUM(amount) AS total FROM s GROUP BY ROLLUP(region, city)
+%explain Null in a grouping column marks a subtotal row; `grouping()` tells real nulls apart.
+@@ map-lookup | Map codes with a dictionary | Intermediate | maps | pyspark-api/functions#maps-structs
+%ask Replace country codes with names using a small dictionary.
+%data u | id INT, cc STRING
+1, "IN"
+2, "US"
+3, "FR"
+%hint Build a map column with `create_map`.
+%solution
+names = {"IN": "India", "US": "United States"}
+m = F.create_map(*[F.lit(x) for kv in names.items() for x in kv])
+out = u.withColumn("country", F.coalesce(m[F.col("cc")], F.lit("Other")))
+%explain For larger lookups use a broadcast join instead.
+@@ approx-percentile | Median per group | Intermediate | aggregates | pyspark-api/functions#aggregates
+%ask Median salary per department.
+%data emp | dept STRING, salary INT
+"IT", 90
+"IT", 70
+"IT", 80
+"HR", 60
+%hint `percentile_approx` or `median` (3.4+).
+%solution
+out = emp.groupBy("dept").agg(F.median("salary").alias("median"))
+%sql SELECT dept, median(salary) AS median FROM emp GROUP BY dept
+%explain `median` is exact; `percentile_approx` is cheaper on large data.
+@@ hash-key | Build a surrogate hash key | Intermediate | hashing | pyspark-api/functions#hashing
+%ask Add `row_key` = sha2 of cust and day joined with "|".
+%data o | cust STRING, day STRING
+"C1", "2026-12-01"
+"C2", "2026-12-01"
+%hint `sha2(concat_ws("|", ...), 256)`.
+%solution
+out = o.withColumn("row_key", F.sha2(F.concat_ws("|", "cust", "day"), 256))
+%sql SELECT *, sha2(concat_ws('|', cust, day), 256) AS row_key FROM o
+%explain A separator avoids collisions like ("a","bc") vs ("ab","c"). Note `concat_ws` skips nulls; coalesce them first if nulls matter.
+@@ regex-clean | Keep digits only | Intermediate | strings | pyspark-api/functions#strings
+%ask Normalise phone numbers to digits only, keep the last 10.
+%data p | phone STRING
+"+91 98765-43210"
+"(022) 1234 5678"
+%hint `regexp_replace(phone, "[^0-9]", "")`.
+%solution
+d = F.regexp_replace("phone", "[^0-9]", "")
+out = p.select(F.substring(d, -10, 10).alias("phone"))
+%sql SELECT substring(regexp_replace(phone, '[^0-9]', ''), -10, 10) AS phone FROM p
+%explain A negative start counts from the end.
+@@ timestamp-tz | Convert time zones | Intermediate | timezones | pyspark-api/functions#timezones
+%ask Convert UTC timestamps to India time (Asia/Kolkata).
+%data e | ts TIMESTAMP
+"2026-12-01 20:00:00"
+%hint `from_utc_timestamp`.
+%solution
+out = e.select(F.from_utc_timestamp("ts", "Asia/Kolkata").alias("ist"))
+%sql SELECT from_utc_timestamp(ts, 'Asia/Kolkata') AS ist FROM e
+%explain The session zone here is UTC; 20:00 UTC = 01:30 next day IST.
+@@ week-start | Group by week | Intermediate | dates | pyspark-api/functions#dates
+%ask Weekly totals, weeks starting Monday.
+%data s | day DATE, amount INT
+"2026-12-01", 10
+"2026-12-06", 5
+"2026-12-08", 7
+%hint `date_trunc("week", day)`.
+%solution
+out = s.groupBy(F.to_date(F.date_trunc("week", "day")).alias("week")).agg(F.sum("amount").alias("total"))
+%sql SELECT to_date(date_trunc('week', day)) AS week, SUM(amount) AS total FROM s GROUP BY 1
+%explain `date_trunc('week')` gives the Monday.
+@@ explode-pos | Explode with position | Intermediate | explode | pyspark-api/transformations#explode
+%ask One row per item with its position (starting at 1).
+%data o | id INT, items ARRAY<STRING>
+1, ["pen", "ink"]
+%hint `posexplode`.
+%solution
+out = o.select("id", F.posexplode("items").alias("pos", "item")).withColumn("pos", F.col("pos") + 1)
+%sql SELECT id, pos + 1 AS pos, item FROM o LATERAL VIEW posexplode(items) t AS pos, item
+%explain `posexplode` starts at 0.
+@@ coalesce-cols | First non-null value | Intermediate | null | pyspark-api/functions#null-handling
+%ask Contact = mobile, else work, else email.
+%data c | id INT, mobile STRING, work STRING, email STRING
+1, "98", None, "a@x"
+2, None, "22", None
+3, None, None, "c@x"
+%hint `coalesce`.
+%solution
+out = c.select("id", F.coalesce("mobile", "work", "email").alias("contact"))
+%sql SELECT id, COALESCE(mobile, work, email) AS contact FROM c
+%explain Returns the first non-null argument.
+@@ except-diff | Rows in A not in B | Intermediate | set operations | pyspark-api/transformations#set-operations
+%ask Rows of today's snapshot that are new or changed vs yesterday.
+%data today | id INT, city STRING
+1, "Pune"
+2, "Goa"
+3, "Delhi"
+%data yday | id INT, city STRING
+1, "Pune"
+2, "Delhi"
+%hint `exceptAll` or `subtract`.
+%solution
+out = today.exceptAll(yday)
+%sql SELECT * FROM today EXCEPT ALL SELECT * FROM yday
+%explain `subtract` removes duplicates too; `exceptAll` keeps them.
+@@ count-nulls | Null count per column | Intermediate | null | sql/queries#reconcile
+%ask One row with the null count of every column.
+%data d | a INT, b STRING, c DOUBLE
+1, None, 2.0
+None, None, 3.0
+%hint A list comprehension over `columns`.
+%solution
+out = d.select([F.sum(F.col(c).isNull().cast("int")).alias(c) for c in d.columns])
+%sql SELECT SUM(CAST(a IS NULL AS INT)) AS a, SUM(CAST(b IS NULL AS INT)) AS b, SUM(CAST(c IS NULL AS INT)) AS c FROM d
+%explain One pass for all columns.
+@@ word-count | Word count | Intermediate | explode, strings | pyspark-api/functions#strings
+%ask Count words (lower-case) across all lines, most frequent first then alphabetical.
+%data t | line STRING
+"Spark is fast"
+"spark is fun"
+%hint `explode(split(lower(line), "\\s+"))`.
+%solution
+w = t.select(F.explode(F.split(F.lower("line"), r"\s+")).alias("word"))
+out = w.groupBy("word").count().orderBy(F.desc("count"), "word")
+%sql SELECT word, COUNT(*) AS count FROM (SELECT explode(split(lower(line), '\\s+')) AS word FROM t) GROUP BY word ORDER BY count DESC, word
+%explain The DataFrame version beats the classic RDD word count: optimised and no Python per row.
+@@ first-last | First and last event per user | Intermediate | aggregates | pyspark-api/functions#aggregates
+%ask First and last page per user by time.
+%data e | user STRING, ts INT, page STRING
+"u1", 1, "home"
+"u1", 3, "cart"
+"u1", 2, "item"
+%hint `min_by` / `max_by`.
+%solution
+out = e.groupBy("user").agg(F.min_by("page", "ts").alias("first"), F.max_by("page", "ts").alias("last"))
+%sql SELECT user, min_by(page, ts) AS first, max_by(page, ts) AS last FROM e GROUP BY user
+%explain `first()`/`last()` in an aggregation are not ordered; `min_by` is.
+@@ cumulative-distinct | New customers per day | Intermediate | window | pyspark-api/windows#ranking
+%ask Count customers whose first order was on each day.
+%data o | cust STRING, day DATE
+"C1", "2026-12-01"
+"C2", "2026-12-01"
+"C1", "2026-12-02"
+"C3", "2026-12-02"
+%hint First day per customer, then count per day.
+%solution
+out = o.groupBy("cust").agg(F.min("day").alias("day")).groupBy("day").agg(F.count("*").alias("new_customers"))
+%sql SELECT day, COUNT(*) AS new_customers FROM (SELECT cust, MIN(day) AS day FROM o GROUP BY cust) GROUP BY day
+%explain Two aggregations, no window needed.
+@@ broadcast-hint | Broadcast a small table | Intermediate | join, performance | performance/joins#strategies
+%ask Join sales to the small `stores` table using a broadcast join; return store name and amount.
+%data sales | store INT, amount INT
+1, 10
+2, 20
+1, 5
+%data stores | store INT, name STRING
+1, "Pune"
+2, "Goa"
+%hint `F.broadcast(stores)`.
+%solution
+out = sales.join(F.broadcast(stores), "store").select("name", "amount")
+%sql SELECT /*+ BROADCAST(stores) */ name, amount FROM sales JOIN stores USING (store)
+%explain Check the plan for BroadcastHashJoin with `explain()`.
+@@ split-array-agg | Comma list per group | Intermediate | strings | pyspark-api/functions#arrays
+%ask Department → comma-separated sorted names.
+%data emp | name STRING, dept STRING
+"Ravi", "IT"
+"Asha", "IT"
+"John", "HR"
+%hint `concat_ws(",", array_sort(collect_list(name)))`.
+%solution
+out = emp.groupBy("dept").agg(F.concat_ws(",", F.array_sort(F.collect_list("name"))).alias("names"))
+%sql SELECT dept, concat_ws(',', array_sort(collect_list(name))) AS names FROM emp GROUP BY dept
+%explain Fine for small groups; huge lists per key can exhaust memory.
+@@ udf-to-builtin | Replace a UDF with built-ins | Intermediate | udf, performance | pyspark-api/advanced#udf
+%ask Mask emails: keep the first letter and the domain (`a***@x.com`), without a Python UDF.
+%data u | email STRING
+"asha@x.com"
+"ravi.k@y.org"
+%hint `regexp_replace` with a capture group.
+%solution
+out = u.select(F.regexp_replace("email", r"^(.)[^@]*", "$1***").alias("masked"))
+%sql SELECT regexp_replace(email, '^(.)[^@]*', '$1***') AS masked FROM u
+%explain Built-ins avoid moving rows to Python.
+@@ sample-check | Stratified sample | Intermediate | sampling | pyspark-api/transformations#filter-dedup
+%ask Take all of group A and none of B with `sampleBy` (seed 1), then count per group.
+%data d | g STRING, v INT
+"A", 1
+"A", 2
+"B", 3
+%hint `sampleBy("g", {"A": 1.0, "B": 0.0}, seed=1)`.
+%solution
+out = d.sampleBy("g", {"A": 1.0, "B": 0.0}, seed=1).groupBy("g").count()
+%explain Fractions are per group; with 1.0 and 0.0 the result is exact, other fractions are approximate.

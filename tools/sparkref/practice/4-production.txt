@@ -1,0 +1,249 @@
+@@ quarantine-split | Split valid and invalid rows | Production | data quality | pyspark-api/read-write#bad-records
+%ask Rows with a non-null id and amount ≥ 0 are valid; others go to quarantine with a `reason`. Return the quarantine rows.
+%data raw | id INT, amount DOUBLE
+1, 10.0
+None, 5.0
+3, -2.0
+%hint Build the reason with `when`, then filter on null/non-null reason.
+%solution
+reason = F.when(F.col("id").isNull(), "missing id").when(F.col("amount") < 0, "negative amount")
+tagged = raw.withColumn("reason", reason)
+valid = tagged.filter("reason IS NULL").drop("reason")
+out = tagged.filter("reason IS NOT NULL")
+%explain One expression defines the rules, so valid + quarantine always equals the input.
+@@ idempotent-overwrite | Idempotent daily load | Production | idempotent, partitions | streaming#exactly-once
+%ask Write day 2 twice with dynamic partition overwrite; day 1 must survive. Return row counts per day.
+%setup
+spark.conf.set("spark.sql.sources.partitionOverwriteMode", "dynamic")
+d1 = spark.createDataFrame([(1, "2026-12-01")], "id INT, day STRING")
+d2 = spark.createDataFrame([(2, "2026-12-02"), (3, "2026-12-02")], "id INT, day STRING")
+d1.write.mode("overwrite").partitionBy("day").parquet("t")
+%hint Run the same write twice; overwrite replaces only the partitions present.
+%solution
+for _ in range(2):
+    d2.write.mode("overwrite").partitionBy("day").parquet("t")
+out = spark.read.parquet("t").groupBy("day").count()
+%explain With STATIC mode the second write would delete day 1. Dynamic mode makes reruns safe.
+@@ audit-columns | Add audit columns | Production | lineage | pyspark-api/advanced#reusable
+%ask Add `load_id` = "run-42", `source` = "crm" and a row hash over all business columns.
+%data d | id INT, name STRING
+1, "Asha"
+2, None
+%hint `sha2(concat_ws("|", coalesce(...)))` so nulls change the hash.
+%solution
+biz = [F.coalesce(F.col(c).cast("string"), F.lit("<null>")) for c in d.columns]
+out = d.withColumns({"load_id": F.lit("run-42"), "source": F.lit("crm"), "row_hash": F.sha2(F.concat_ws("|", *biz), 256)})
+%explain Hashes detect changed rows cheaply in later loads.
+@@ dq-checks | Data quality report | Production | data quality | sql/queries#reconcile
+%ask One row per check: name, failed rows, passed (true/false). Checks: id not null, id unique, amount ≥ 0.
+%data d | id INT, amount DOUBLE
+1, 10.0
+1, 5.0
+None, -1.0
+%hint Compute all counts in one `agg`.
+%solution
+c = d.agg(F.sum(F.col("id").isNull().cast("int")).alias("null_id"),
+          (F.count("id") - F.countDistinct("id")).alias("dup_id"),
+          F.sum((F.col("amount") < 0).cast("int")).alias("neg_amount")).first()
+out = spark.createDataFrame([(k, int(v), int(v) == 0) for k, v in c.asDict().items()], "check STRING, failed INT, passed BOOLEAN")
+%explain One pass for all checks; fail the job if a critical check fails.
+@@ schema-enforce | Enforce an expected schema | Production | schema | pyspark-api/read-write#schema-evolution
+%ask Cast the input to the expected schema (id INT, amount DOUBLE, extra columns dropped, missing columns null).
+%data raw | id STRING, amount STRING, junk STRING
+"1", "10.5", "x"
+%hint Loop over the expected fields, `try_cast` if present, null if not.
+%solution
+expected = [("id", "int"), ("amount", "double"), ("currency", "string")]
+out = raw.select([(F.expr(f"try_cast({n} AS {t})") if n in raw.columns else F.lit(None).cast(t)).alias(n) for n, t in expected])
+%explain The output shape never depends on what the source sent.
+@@ late-lookback | Reprocess a lookback window | Production | incremental, late data | streaming#watermark
+%ask Select rows whose `event_day` is within 2 days before the run day 2026-12-10 (inclusive) for reprocessing.
+%data e | id INT, event_day DATE
+1, "2026-12-10"
+2, "2026-12-08"
+3, "2026-12-07"
+%hint `event_day >= date_sub(run_day, 2)`.
+%solution
+run_day = F.to_date(F.lit("2026-12-10"))
+out = e.filter((F.col("event_day") >= F.date_sub(run_day, 2)) & (F.col("event_day") <= run_day))
+%explain Recomputing a fixed window each run absorbs late data with idempotent writes.
+@@ cdc-latest | Apply CDC: latest state | Production | cdc | streaming/recipes#cdc
+%ask From change events (I/U/D with lsn), return the current table: latest event per id, without deletes.
+%data cdc | id INT, op STRING, lsn INT, city STRING
+1, "I", 1, "Pune"
+1, "U", 3, "Delhi"
+2, "I", 2, "Goa"
+2, "D", 4, None
+3, "I", 5, "Agra"
+%hint Keep the max lsn per id, then drop op = D.
+%solution
+w = Window.partitionBy("id").orderBy(F.desc("lsn"))
+out = cdc.withColumn("rn", F.row_number().over(w)).filter("rn = 1 AND op != 'D'").select("id", "city")
+%optimized
+out = cdc.groupBy("id").agg(F.max_by(F.struct("op", "city"), "lsn").alias("l")).filter("l.op != 'D'").select("id", F.col("l.city").alias("city"))
+%explain `max_by` avoids a sort per key.
+@@ merge-upsert | Upsert without a table format | Production | merge | sql#merge
+%ask Upsert `upd` into `tgt` on id (updates win) and return the new table.
+%data tgt | id INT, v STRING
+1, "a"
+2, "b"
+%data upd | id INT, v STRING
+2, "B"
+3, "c"
+%hint Target rows not in updates, union updates.
+%solution
+out = tgt.join(upd, "id", "left_anti").unionByName(upd)
+%sql SELECT * FROM tgt t WHERE NOT EXISTS (SELECT 1 FROM upd u WHERE u.id = t.id) UNION ALL SELECT * FROM upd
+%explain On plain files this rewrites the table; Delta/Iceberg MERGE rewrites only touched files.
+@@ file-compaction | Choose output file count | Production | files | performance/caching-and-checklist#output-size
+%ask Given an output of 30 GB and a 256 MB target, print the partition count to use and write `d` with it.
+%setup
+d = spark.range(1000)
+%hint ceil(GB × 1024 / 256).
+%solution
+import math
+n = math.ceil(30 * 1024 / 256)
+print("repartition to", n)
+d.repartition(4).write.mode("overwrite").parquet("o")     # small demo: 4 files
+print(len([f for f in __import__("os").listdir("o") if f.endswith(".parquet")]), "files written")
+%explain Measure output size once; compressed Parquet is often much smaller than the input.
+@@ reconcile-counts | Source vs target reconciliation | Production | reconcile | sql/queries#reconcile
+%ask Per day: source count, target count, difference; only days that differ.
+%data src | id INT, day STRING
+1, "d1"
+2, "d1"
+3, "d2"
+%data tgt | id INT, day STRING
+1, "d1"
+3, "d2"
+%hint Count both, full outer join on day.
+%solution
+s = src.groupBy("day").agg(F.count("*").alias("src"))
+t = tgt.groupBy("day").agg(F.count("*").alias("tgt"))
+out = s.join(t, "day", "full").fillna(0).withColumn("diff", F.col("src") - F.col("tgt")).filter("diff != 0")
+%explain Then an anti-join on the key shows the missing rows.
+@@ config-driven | Config-driven column mapping | Production | reusable | pyspark-api/advanced#reusable
+%ask Rename and cast columns from a mapping list of (source, target, type).
+%data raw | CUST_ID STRING, AMT STRING
+"C1", "10"
+%hint Build the select list from the config.
+%solution
+mapping = [("CUST_ID", "cust", "string"), ("AMT", "amount", "double")]
+out = raw.select([F.col(s).cast(t).alias(n) for s, n, t in mapping])
+%explain Keep mappings in a config file per source; the code stays the same.
+@@ null-key-join | Join with many null keys | Production | skew, null | performance#nulls-skew
+%ask Left join facts to dim, sending null keys around the join; return all fact rows with `region`.
+%data facts | id INT, k STRING
+1, "A"
+2, None
+3, None
+%data dim | k STRING, region STRING
+"A", "W"
+%hint Split on null, join the rest, union back with a null region.
+%solution
+nn = facts.filter("k IS NOT NULL").join(dim, "k", "left")
+nulls = facts.filter("k IS NULL").withColumn("region", F.lit(None).cast("string"))
+out = nn.unionByName(nulls)
+%optimized
+out = facts.join(dim, "k", "left")
+%explain Same result as a plain left join, without pushing all nulls into one task.
+@@ partition-prune-write | Partition by a low-cardinality column | Production | partitions | performance#write-layout
+%ask Write events partitioned by `day` (one file per day) and count files written.
+%data e | id INT, day STRING
+1, "d1"
+2, "d1"
+3, "d2"
+%hint `repartition("day")` before `partitionBy("day")`.
+%solution
+e.repartition("day").write.mode("overwrite").partitionBy("day").parquet("e")
+import glob
+print(len(glob.glob("e/*/*.parquet")), "files")
+%explain Never partition by a high-cardinality column like id: millions of folders.
+@@ safe-divide | Safe arithmetic in ANSI mode | Production | ansi | sql#ansi
+%ask Revenue per unit; units can be 0 (result null, no failure).
+%data s | rev DOUBLE, units INT
+10.0, 2
+5.0, 0
+%hint `try_divide`.
+%solution
+out = s.select("rev", "units", F.expr("try_divide(rev, units)").alias("per_unit"))
+%sql SELECT rev, units, try_divide(rev, units) AS per_unit FROM s
+%explain With ANSI on (Spark 4 default) a plain `/` by zero fails the job.
+@@ watermark-batch | Highest processed timestamp | Production | incremental | streaming#checkpoint
+%ask Load rows after the stored watermark and print the new watermark to store.
+%data src | id INT, ts TIMESTAMP
+1, "2026-12-01 10:00:00"
+2, "2026-12-01 12:00:00"
+%hint Filter on the old value, take max of the new batch.
+%solution
+old = "2026-12-01 11:00:00"
+batch = src.filter(F.col("ts") > F.to_timestamp(F.lit(old)))
+new = batch.agg(F.date_format(F.max("ts"), "yyyy-MM-dd HH:mm:ss")).first()[0] or old
+print("rows:", batch.count(), "new watermark:", new)
+%explain Store the watermark only after the write succeeds.
+@@ test-transform | Unit test a transformation | Production | testing | pyspark-api/advanced#testing
+%ask Write a function `clean(df)` that trims and lower-cases `email`, and assert it on two rows.
+%data d | email STRING
+" A@X.com"
+"b@y.COM "
+%hint Compare collected rows with expected tuples.
+%solution
+def clean(df):
+    return df.withColumn("email", F.lower(F.trim("email")))
+got = [r.email for r in clean(d).collect()]
+assert got == ["a@x.com", "b@y.com"], got
+print("test passed")
+%explain Small, explicit inputs make tests fast and readable.
+@@ pii-mask | Mask personal data | Production | security | pyspark-api/functions#hashing
+%ask Replace `phone` with the last 4 digits only and `email` with a salted sha2 hash (salt "s1").
+%data u | email STRING, phone STRING
+"a@x.com", "9876543210"
+%hint `concat(lit("******"), substring(...))`.
+%solution
+out = u.select(F.sha2(F.concat(F.lit("s1"), "email"), 256).alias("email_hash"), F.concat(F.lit("******"), F.substring("phone", -4, 4)).alias("phone"))
+%explain Keep the salt in a secret store, not in code.
+@@ explode-limit | Guard against row explosion | Production | join, data quality | performance/joins#fanout
+%ask Fail fast: print the max matches per key before joining and stop if above 2.
+%data a | k INT
+1
+1
+2
+%data b | k INT
+1
+1
+1
+%hint Count per key on the right side.
+%solution
+m = b.groupBy("k").count().agg(F.max("count")).first()[0]
+print("max matches per key:", m)
+if m > 2:
+    print("stop: join would multiply rows")
+%explain Cheap check, saves hours of wasted compute.
+@@ small-dim-cache | Reuse a dimension in several joins | Production | caching | performance/caching-and-checklist#cache-when
+%ask Cache `dim`, use it in two joins, print the storage level and unpersist.
+%data dim | k INT, v STRING
+1, "a"
+%data f1 | k INT
+1
+%data f2 | k INT
+1
+%hint `cache()`, action, use, `unpersist()`.
+%solution
+dim.cache().count()
+print(f1.join(dim, "k").count(), f2.join(dim, "k").count())
+print(dim.storageLevel)
+dim.unpersist()
+%explain For small dimensions, a broadcast join is usually better than caching.
+@@ run-summary | Job run summary | Production | monitoring | troubleshooting/spark-ui#history
+%ask Build a one-row run summary: input rows, output rows, rejected rows, status "OK" if rejected < 10% else "CHECK".
+%data raw | id INT
+1
+2
+3
+None
+%hint Count with one aggregation.
+%solution
+c = raw.agg(F.count("*").alias("input"), F.count("id").alias("output")).first()
+rej = c["input"] - c["output"]
+out = spark.createDataFrame([(c["input"], c["output"], rej, "OK" if rej / c["input"] < 0.1 else "CHECK")], "input LONG, output LONG, rejected LONG, status STRING")
+%explain Write this row to a runs table every time; it is your history for sizing and alerts.
