@@ -58,7 +58,14 @@ def read(name):
     return open(p, encoding='utf-8').read().replace('\r\n', '\n') if os.path.exists(p) else ''
 
 
+def strict(body, tags, where):
+    """Reject %tag lines the format does not know (they would otherwise be merged silently into the previous block)."""
+    bad = sorted({m for m in re.findall(r'^%([a-z]+)\b', body, re.M) if m not in tags})
+    assert not bad, (where, 'unknown tags', bad)
+
+
 def parts_of(body, tags, where):
+    strict(body, tags, where)
     out = []
     for tag, arg, b in blocks(body, tags):
         if tag in INLINE_TAGS:
@@ -169,6 +176,7 @@ def questions(path_glob, kind):
             assert exam in EXAMS and diff in DIFF and typ in ('single', 'multi'), (p, qid)
             d = {'id': qid, 'exam': exam, 'task': task, 'svcs': split_list(svcs), 'diff': diff, 'type': typ, 'tags': split_list(tags),
                  'file': os.path.relpath(p, os.path.dirname(HERE)).replace('\\', '/'), 'kind': kind}
+            strict(body, Q_TAGS, (p, qid))
             for tag, arg, b in blocks(body, Q_TAGS):
                 d[tag] = (arg + '\n' + b).strip() if tag not in ('o', 'wrong', 'req', 'constraints') else b.strip('\n')
                 if tag in ('o', 'wrong', 'req', 'constraints'):

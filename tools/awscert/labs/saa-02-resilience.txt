@@ -1,0 +1,214 @@
+@@ sqs-lambda-dlq | Queue processing with Lambda and a dead-letter queue | saa | 30 | free | 2.1
+%objective Connect SQS to Lambda, make some messages fail, and watch them move to a DLQ after retries.
+%flow
+Producer -> SQS queue: maxReceiveCount 3 -> Lambda -> failures -> Dead-letter queue
+%prereq
+- Sandbox account.
+%cost
+- SQS and Lambda requests in this lab fit within the free tier for most accounts.
+%steps
+- Create a DLQ and a main queue with a redrive policy (maxReceiveCount 3).
+- Create a Lambda that raises an error when the body contains "fail".
+- Add the queue as an event source.
+- Send five normal messages and two "fail" messages.
+%cli bash Send a test message
+aws sqs send-message --queue-url <queue-url> --message-body fail-1
+%expect
+- Normal messages are processed; failing ones appear in the DLQ after three attempts.
+%validate
+- DLQ ApproximateNumberOfMessagesVisible = 2.
+%trouble
+Symptom | Cause | Fix
+Messages processed twice | Visibility timeout below function timeout | Set queue visibility timeout to at least 6x the function timeout
+%cleanup
+- Delete the event source mapping, function and both queues.
+%check What moves a message to the DLQ? || Its size ;; *Exceeding maxReceiveCount ;; Visibility timeout ;; Long polling || After the set number of receives without deletion, SQS moves it.
+
+@@ sns-fanout | SNS fan-out to multiple queues with filtering | saa | 25 | free | 2.1
+%objective Publish one message to a topic and deliver copies to several queues, one with a filter policy.
+%flow
+Publisher -> SNS topic -> SQS: all orders -> SQS: large orders only (filter)
+%prereq
+- Sandbox account.
+%cost
+- Free tier covers the requests.
+%steps
+- Create a topic and two queues; subscribe both queues.
+- Allow the topic in each queue's access policy.
+- Add a filter policy {"amount": [{"numeric": [">=", 1000]}]} on the second subscription.
+- Publish messages with amount attributes 50 and 5000.
+%expect
+- Queue 1 receives both; queue 2 receives only the 5000 message.
+%validate
+- Message counts match.
+%trouble
+Symptom | Cause | Fix
+Nothing arrives | Queue policy missing | Allow sns.amazonaws.com with aws:SourceArn of the topic
+%cleanup
+- Delete subscriptions, topic and queues.
+%check Where is a filter policy set? || On the topic ;; *On the subscription ;; On the queue ;; On the publisher || Each subscription can filter independently.
+
+@@ alb-asg | Load-balanced Auto Scaling group across AZs | saa | 50 | paid | 2.2
+%objective Run a web fleet across two AZs behind an ALB, use ELB health checks and watch automatic replacement.
+%flow
+Users -> ALB -> Target group -> Auto Scaling group: 2 AZs -> instances
+%prereq
+- Sandbox account and a VPC with two public subnets. Chargeable: ALB hours. Simulation alternative: design capacity for an AZ loss on paper (see the multi-AZ lesson check).
+%cost
+- ALB hourly charge plus small instances (free tier may cover instances).
+%steps
+- Create a launch template with a user-data web page showing the instance ID.
+- Create a target group and ALB.
+- Create an Auto Scaling group (min 2, desired 2) in two AZs with ELB health checks.
+- Stop the web server on one instance.
+%expect
+- The ALB marks it unhealthy; Auto Scaling terminates and replaces it.
+%validate
+- Activity history shows the replacement; the page keeps loading.
+%trouble
+Symptom | Cause | Fix
+Unhealthy instance not replaced | Group uses EC2 health checks only | Enable ELB health checks
+%cleanup
+- Delete the Auto Scaling group, ALB, target group and launch template.
+%check Why use ELB health checks in the group? || Cheaper ;; *To replace instances failing the application check, not just the EC2 status check ;; Required for ALB ;; Faster scale-out || EC2 checks miss application failures.
+
+@@ rds-multiaz-failover | RDS Multi-AZ failover test | saa | 40 | paid | 2.2
+%objective Trigger a Multi-AZ failover and measure how long the endpoint is unavailable.
+%flow
+Client loop -> RDS endpoint (DNS) -> Primary AZ a -> failover -> Standby AZ b promoted
+%prereq
+- Sandbox account. Chargeable: Multi-AZ doubles instance hours. Simulation alternative: read the failover sequence in the RDS lesson and estimate RTO.
+%cost
+- Multi-AZ RDS instance hours; delete the same day.
+%steps
+- Create a small Multi-AZ RDS MySQL instance.
+- Run a loop connecting every second and logging success.
+- Reboot with failover.
+%cli bash Reboot with failover
+aws rds reboot-db-instance --db-instance-identifier lab-db --force-failover
+%expect
+- Connections fail briefly, then succeed; the endpoint name is unchanged.
+%validate
+- Events show "Multi-AZ instance failover completed".
+%trouble
+Symptom | Cause | Fix
+Client keeps failing | Cached DNS | Lower JVM/driver DNS cache TTL
+%cleanup
+- Delete the instance without a final snapshot.
+%check What changes during failover? || The endpoint name ;; *The DNS record behind the endpoint points to the new primary ;; The database engine ;; The VPC || The same endpoint resolves to the promoted standby.
+
+@@ route53-failover | Route 53 failover routing with health checks | saa | 35 | low | 2.2
+%objective Configure active-passive DNS failover between two endpoints.
+%flow
+Users -> Route 53: failover records -> Primary: health check -> Secondary: static S3 site
+%prereq
+- A registered domain or hosted zone in the sandbox (hosted zones have a monthly charge).
+%cost
+- Hosted zone monthly fee, health check fee.
+%steps
+- Create a health check for the primary endpoint.
+- Create a primary failover record with the health check and a secondary pointing to an S3 website.
+- Make the primary fail (stop the server).
+- Resolve the name with dig.
+%expect
+- After the health check fails, answers point to the secondary.
+%validate
+- Health check status shows Unhealthy; dig shows the secondary target.
+%trouble
+Symptom | Cause | Fix
+Slow switch | High TTL and health check thresholds | Lower TTL and failure threshold
+%cleanup
+- Delete records, health checks and the hosted zone if created for the lab.
+%check Which record type points a zone apex to an S3 website or ALB? || CNAME ;; *Alias record ;; MX ;; TXT || Alias records work at the apex for AWS targets.
+
+@@ step-functions-order | Order workflow with Step Functions | saa | 35 | free | 2.1
+%objective Build a state machine with retries, a choice and a catch branch.
+%flow
+Start -> Validate (Lambda) -> Choice: amount -> Charge (retry) -> Catch -> Refund -> End
+%prereq
+- Sandbox account.
+%cost
+- Free tier covers a few thousand state transitions.
+%steps
+- Create two Lambda functions: validate and charge (fails randomly).
+- Build a Standard workflow with Retry (3 attempts, backoff) on charge and Catch to a refund step.
+- Run executions with amounts above and below the choice threshold.
+%expect
+- Some executions retry and succeed; others reach the refund branch.
+%validate
+- Execution history shows retries and the catch path.
+%trouble
+Symptom | Cause | Fix
+States.TaskFailed not caught | Catch ErrorEquals too narrow | Use States.ALL for the lab
+%cleanup
+- Delete the state machine and functions.
+%check Why Standard rather than Express here? || Cheaper ;; *Full execution history for an auditable business process ;; Faster ;; Only Standard has retries || Standard keeps history and runs exactly once per step.
+
+@@ eventbridge-scheduler | Replace cron servers with EventBridge Scheduler | saa | 20 | free | 2.1
+%objective Run a Lambda on a schedule without servers, with retries and a DLQ.
+%flow
+EventBridge Scheduler: cron expression -> Lambda -> DLQ on failure
+%prereq
+- Sandbox account.
+%cost
+- Free tier covers the invocations.
+%steps
+- Create a Lambda that logs the time.
+- Create a schedule with a cron expression and a time zone.
+- Set retry policy and an SQS DLQ.
+%expect
+- Logs show runs at the scheduled times.
+%validate
+- CloudWatch Logs entries match the schedule.
+%trouble
+Symptom | Cause | Fix
+Not invoked | Scheduler role lacks lambda:InvokeFunction | Fix the execution role
+%cleanup
+- Delete the schedule and function.
+%check What replaces a single EC2 cron server with least overhead? || Auto Scaling group of cron servers ;; *EventBridge Scheduler targeting Lambda ;; SQS delay queues ;; CloudWatch dashboard || Managed scheduling without servers.
+
+@@ backup-plan | Central backups with AWS Backup | saa | 30 | low | 2.2
+%objective Create a backup plan selecting resources by tag, with cross-Region copy and a restore test.
+%flow
+Tagged resources -> Backup plan: daily -> Vault -> copy to another Region -> restore job
+%prereq
+- Sandbox account with a small EBS volume or DynamoDB table tagged backup=daily.
+%cost
+- Backup storage for small resources costs cents.
+%steps
+- Create a vault and a plan with a daily rule and a cross-Region copy.
+- Assign resources by tag.
+- Run an on-demand backup and then restore it.
+%expect
+- A recovery point appears in both Regions; restore creates a new resource.
+%validate
+- Restore job status Completed.
+%trouble
+Symptom | Cause | Fix
+Resource not backed up | Tag mismatch or role | Check selection and service role
+%cleanup
+- Delete restored resource, recovery points, plan and vaults.
+%check What protects backups from deletion before retention ends? || Tags ;; *Vault Lock ;; Versioning ;; MFA on root || Vault Lock enforces retention.
+
+@@ dr-strategy-sim | Choose DR strategies for a portfolio | saa | 30 | sim | 2.2
+%objective Assign the cheapest DR strategy that meets RTO and RPO for five applications.
+%flow
+Requirements: RTO, RPO, budget -> DR selector tool -> Strategy per app
+%prereq
+- None. Use the DR selector tool on this site.
+%cost
+- No AWS account needed.
+%steps
+- App A: RTO 24 h, RPO 12 h. App B: RTO 1 h, RPO 15 min. App C: RTO 10 min, RPO 1 min. App D: RTO near zero, global. App E: internal wiki, RTO 3 days.
+- Pick a strategy for each and list the main AWS services.
+- Check with the DR selector.
+%expect
+- A: backup and restore. B: pilot light. C: warm standby. D: active-active. E: backup and restore.
+%validate
+- Each choice is the cheapest that meets both numbers.
+%trouble
+Symptom | Cause | Fix
+Everything active-active | Ignoring cost | Start from the cheapest strategy
+%cleanup
+- Nothing to clean up.
+%check RTO 1 hour, RPO 15 minutes, low budget. Which strategy? || Backup and restore ;; *Pilot light ;; Active-active ;; Multi-AZ only || Live data replication with compute started on demand fits.

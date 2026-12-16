@@ -1,0 +1,186 @@
+@@ tgw-segmentation-sim | Design Transit Gateway segmentation | sap | 40 | sim | 1.4.1
+%objective Produce route tables that keep production and development isolated while both reach shared services and on-premises.
+%flow
+Prod VPCs, Dev VPCs, Shared VPC, VPN -> Transit Gateway route tables: prod, dev, shared -> associations and propagations
+%prereq
+- None. Chargeable alternative: building it costs attachment hours; this is the no-cost design version.
+%cost
+- No AWS account needed.
+%steps
+- List attachments: prod-1, prod-2, dev-1, dev-2, shared, vpn.
+- Create three route tables and decide associations.
+- Decide propagations so prod sees shared and vpn, dev sees shared only, shared sees all.
+- Write the table.
+%expect
+- Prod RT: propagations from shared, vpn, prod. Dev RT: shared, dev. Shared RT: all.
+%validate
+- No route exists between prod and dev attachments.
+%trouble
+Symptom | Cause | Fix
+Dev reaches prod | Prod propagated into dev RT | Remove the propagation
+%cleanup
+- Nothing to clean up.
+%check What does an attachment's association decide? || Which routes it advertises ;; *Which route table is used for traffic coming from that attachment ;; Its bandwidth ;; Its security group || Propagation advertises routes; association picks the table for lookups.
+
+@@ resolver-hybrid-sim | Hybrid DNS design with Resolver endpoints | sap | 30 | sim | 1.3.4
+%objective Design DNS resolution in both directions for 40 accounts and two data centres.
+%flow
+On-prem DNS <-> inbound and outbound endpoints in network account -> rules shared with RAM -> VPCs
+%prereq
+- None. Chargeable alternative: endpoints are billed per ENI hour; this is the design version.
+%cost
+- No AWS account needed.
+%steps
+- Decide where endpoints live and how many ENIs.
+- Write forwarding rules for corp.example.com and conditional forwarders on-premises for aws.example.internal.
+- Decide how private hosted zones associate with VPCs in other accounts.
+%expect
+- Central endpoints in two AZs, rules shared with RAM, PHZs associated cross-account by authorisation.
+%validate
+- Every query path is listed with the endpoint it uses.
+%trouble
+Symptom | Cause | Fix
+VPC cannot resolve on-prem names | Rule not associated | Associate shared rule with the VPC
+%cleanup
+- Nothing to clean up.
+%check On-premises servers must resolve names in a private hosted zone. Which endpoint? || Outbound ;; *Inbound ;; Gateway ;; Interface for S3 || Inbound endpoints accept queries from on-premises.
+
+@@ network-firewall-egress | Egress filtering with Network Firewall | sap | 60 | paid | 1.4.3
+%objective Allow egress only to approved domains from a private subnet.
+%flow
+Private subnet -> Firewall subnet: Network Firewall endpoint -> NAT gateway -> Internet gateway
+%prereq
+- Sandbox account. Chargeable: firewall endpoint and NAT hours. Simulation alternative: the TGW segmentation design lab plus writing the rule group.
+%cost
+- Network Firewall endpoint hourly and per GB; NAT gateway; delete the same day.
+%steps
+- Create a VPC with private, firewall and public subnets and correct routes.
+- Create a stateful domain list rule group allowing .amazonaws.com and one test site.
+- Test curl to allowed and blocked domains from a private instance.
+%expect
+- Allowed domains succeed; others time out or are reset.
+%validate
+- Firewall alert logs show dropped flows.
+%trouble
+Symptom | Cause | Fix
+Everything blocked | Return route missing | Route the IGW edge return traffic through the firewall
+%cleanup
+- Delete firewall, NAT gateway, Elastic IP and VPC.
+%check What allows filtering by domain for HTTPS? || Security groups ;; *Network Firewall stateful domain lists using SNI ;; NACLs ;; WAF on NAT || Domain lists inspect TLS SNI.
+
+@@ aurora-global-failover | Aurora Global Database switchover | sap | 60 | paid | 4.2.4
+%objective Create a two-Region Aurora Global Database, measure replication lag and run a planned switchover.
+%flow
+Primary Region cluster -> storage replication -> Secondary Region cluster -> switchover -> roles reversed
+%prereq
+- Sandbox account. Chargeable: two Aurora clusters. Simulation alternative: the bank DR case study design exercise.
+%cost
+- Two clusters' instance hours and replicated I/O; delete the same day.
+%steps
+- Create an Aurora PostgreSQL cluster with the smallest supported instance class for global databases.
+- Add a secondary Region.
+- Watch AuroraGlobalDBReplicationLag.
+- Perform a switchover to the secondary Region.
+%expect
+- Lag typically under a second; after switchover the secondary becomes writer with no data loss.
+%validate
+- Global database console shows new primary Region.
+%trouble
+Symptom | Cause | Fix
+Switchover blocked | Version or instance class not supported | Use supported engine version and class
+%cleanup
+- Remove secondary, delete clusters without final snapshots.
+%check Which operation is used for planned Region rotation without data loss? || Failover ;; *Switchover ;; Snapshot restore ;; Promote read replica || Switchover waits for synchronisation.
+
+@@ dms-cdc-sim | Plan a DMS migration with CDC | sap | 40 | sim | 4.1.3
+%objective Write the migration plan and task settings for Oracle to Aurora PostgreSQL with minimal downtime.
+%flow
+Oracle source -> DMS Schema Conversion -> DMS full load + CDC -> Aurora PostgreSQL -> validation -> cutover
+%prereq
+- None. Chargeable alternative: a real DMS replication instance and two databases cost hourly.
+%cost
+- No AWS account needed.
+%steps
+- List source prerequisites (supplemental logging, archive logs retention).
+- Choose task type: full load and ongoing replication; LOB mode; validation enabled.
+- Define cutover steps and rollback plan.
+%expect
+- A plan with prerequisites, task settings, monitoring (CDCLatencySource, CDCLatencyTarget) and cutover runbook.
+%validate
+- Plan covers sequences, constraints during load, and application switch.
+%trouble
+Symptom | Cause | Fix
+CDC lag grows | Source logs or target write capacity | Scale target, tune commit rate
+%cleanup
+- Nothing to clean up.
+%check Why disable foreign keys on the target during full load? || Faster CDC ;; *Tables load in parallel and out of order, which can violate constraints ;; Required by Aurora ;; For encryption || Re-enable constraints before cutover.
+
+@@ drs-drill-sim | Elastic Disaster Recovery drill runbook | sap | 30 | sim | 4.2.2
+%objective Prepare a non-disruptive recovery drill plan with measurements.
+%flow
+Source servers -> DRS replication -> staging subnet -> drill launch -> tests -> terminate drill
+%prereq
+- None. Chargeable alternative: DRS per-server hourly fee plus recovery instances.
+%cost
+- No AWS account needed.
+%steps
+- Define launch settings (instance type, subnet, security groups).
+- Write drill steps: launch from latest point, run smoke tests, record time to ready.
+- Define success criteria against RTO and RPO.
+%expect
+- A runbook with timings and owners, and a results template.
+%validate
+- Measured RTO and RPO compared with targets.
+%trouble
+Symptom | Cause | Fix
+Recovery instances fail checks | Launch template drift | Keep launch settings in IaC
+%cleanup
+- Nothing to clean up.
+%check Why do drills not disrupt production? || They stop replication ;; *Recovery instances launch in the DR subnet while source replication continues ;; They run at night ;; They use snapshots only || Drills are isolated from the source.
+
+@@ fis-az-experiment | Fault injection with stop conditions | sap | 45 | paid | 4.3.5
+%objective Run an FIS experiment that stops instances in one AZ while an alarm acts as a stop condition.
+%flow
+Steady-state alarm -> FIS experiment: stop instances in AZ a -> observe -> stop condition
+%prereq
+- Sandbox Auto Scaling group from the ALB lab. Chargeable: FIS per action-minute and the fleet. Simulation alternative: write the experiment template and hypothesis only.
+%cost
+- FIS action minutes and the instances; minutes of usage.
+%steps
+- Create a CloudWatch alarm on ALB 5xx count.
+- Create an experiment template targeting instances by tag in one AZ with aws:ec2:stop-instances.
+- Add the alarm as a stop condition and run.
+%expect
+- Instances in one AZ stop; Auto Scaling replaces them; the app keeps serving.
+%validate
+- Experiment completes; recovery time recorded.
+%trouble
+Symptom | Cause | Fix
+Experiment stops immediately | Alarm already in ALARM state | Start from a healthy steady state
+%cleanup
+- Delete the template and the fleet.
+%check What is a stop condition? || A schedule ;; *A CloudWatch alarm that halts the experiment when breached ;; A tag ;; An IAM deny || It limits impact automatically.
+
+@@ backup-cross-account | Cross-account backups with Vault Lock | sap | 45 | low | 4.3.1
+%objective Copy backups from a workload account to a locked vault in a backup account through an organization backup policy.
+%flow
+Workload account -> Backup policy -> local vault -> copy -> Backup account vault: Vault Lock governance for lab
+%prereq
+- Sandbox organization with cross-account backup enabled and two accounts.
+%cost
+- Small backup storage.
+%steps
+- Enable cross-account backup in AWS Backup settings (management account).
+- Create a vault in the backup account with an access policy allowing the organization.
+- Create a backup policy with a copy action to that vault; attach to the test OU.
+- Run a backup and check the copy.
+%expect
+- Recovery point appears in the backup account vault.
+%validate
+- Copy job completed.
+%trouble
+Symptom | Cause | Fix
+Copy fails with KMS error | Destination cannot use source key | Use a key the destination can access or AWS Backup managed encryption where supported
+%cleanup
+- Delete recovery points, policies and vaults.
+%check Why copy to a separate account? || Cheaper ;; *A compromised workload account cannot delete the copies ;; Faster restore ;; Required for EBS || Isolation protects against account compromise.
