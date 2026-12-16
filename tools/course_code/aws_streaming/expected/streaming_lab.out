@@ -1,0 +1,46 @@
+1. Shard sizing (limits per shard: write 1 MB/s or 1,000 records/s; read 2 MB/s)
+    3000 events/s x 1 KB, 1 consumer(s), shared reads    : 5 shards
+    3000 events/s x 1 KB, 3 consumer(s), shared reads    : 7 shards
+    3000 events/s x 1 KB, 3 consumer(s), enhanced fan-out: 5 shards
+     800 events/s x 4 KB, 2 consumer(s), shared reads    : 5 shards
+
+2. Partition keys on a 4-shard stream (1,600 events)
+   claim_id keys        per shard [404, 392, 396, 408]  hottest 26% (even = 25%), failed 0
+                        at 3,000 events/s that shard takes 765 records/s (limit 1,000)
+   30% on one bulk key  per shard [272, 284, 744, 300]  hottest 46% (even = 25%), failed 0
+                        at 3,000 events/s that shard takes 1,395 records/s (limit 1,000)
+
+3. Consumer crash and restart (checkpoint after each batch of 100)
+   first run: crashed after 250 records, before the checkpoint
+   restart read 1400 records from the checkpoints
+   append sink: 1650 rows for 1600 events, 50 duplicates
+   state sink:  400 claims, 400 at "paid", 50 stale or repeated events ignored
+   third run with nothing new: 0 records read
+
+4. Orchestration: Retry with backoff, Catch and Choice (Amazon States Language subset)
+   Ingest Retry: {"ErrorEquals": ["Throttled"], "IntervalSeconds": 10, "BackoffRate": 2.0, "MaxAttempts": 3}
+   2 throttles, clean data: SUCCEEDED at 260 s, ingest called 3 times
+        60 s  Ingest   error Throttled
+        70 s  Ingest   retry 1 after 10 s
+       130 s  Ingest   error Throttled
+       150 s  Ingest   retry 2 after 20 s
+       210 s  Ingest   ok
+       240 s  Quality  ok
+       240 s  Gate     -> Publish
+       260 s  Publish  ok
+   4 throttles: FAILED at 311 s, ingest called 4 times
+        60 s  Ingest   error Throttled
+        70 s  Ingest   retry 1 after 10 s
+       130 s  Ingest   error Throttled
+       150 s  Ingest   retry 2 after 20 s
+       210 s  Ingest   error Throttled
+       250 s  Ingest   retry 3 after 40 s
+       310 s  Ingest   error Throttled
+       311 s  Notify   ok
+       311 s  Failed   PipelineFailed
+   clean ingest, 7 bad rows: FAILED at 91 s, ingest called 1 time
+        60 s  Ingest   ok
+        90 s  Quality  ok
+        90 s  Gate     -> Notify
+        91 s  Notify   ok
+        91 s  Failed   PipelineFailed

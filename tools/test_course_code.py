@@ -156,20 +156,28 @@ LABS = {
     'pb_stream': [(['pb_lab.py'], 'pb_lab', False), (['-m', 'unittest', 'test_pb.py'], None, False)],
     'support': [(['support_lab.py'], 'support_lab', False), (['-m', 'unittest', 'test_support.py'], None, False)],
     'tentb_case': [(['case_lab.py'], 'case_lab', False), (['-m', 'unittest', 'test_case10.py'], None, False)],
+    'aws_storage': [(['storage_lab.py'], 'storage_lab', 'moto'), (['-m', 'unittest', 'test_ingest.py'], None, 'moto')],
+    'aws_analytics': [(['analytics_lab.py'], 'analytics_lab', 'moto'), (['-m', 'unittest', 'test_analytics.py'], None, 'moto')],
+    'aws_streaming': [(['streaming_lab.py'], 'streaming_lab', 'moto'), (['-m', 'unittest', 'test_streaming.py'], None, 'moto')],
+    'aws_governance': [(['governance_lab.py'], 'governance_lab', 'moto'), (['-m', 'unittest', 'test_governance.py'], None, 'moto')],
+    'aws_security': [(['security_lab.py'], 'security_lab', 'moto'), (['-m', 'unittest', 'test_security.py'], None, 'moto')],
+    'aws_network': [(['network_lab.py'], 'network_lab', 'moto'), (['-m', 'unittest', 'test_network.py'], None, 'moto')],
     'de_agent': [(['run_demo.py'], 'run_demo', False), (['-m', 'unittest', 'test_agent.py'], None, False)],
 }
 
 
 def main(update: bool) -> int:
-    has_spark = importlib.util.find_spec('pyspark') is not None
+    def missing(need):                             # need: False, True (PySpark) or a module name such as 'moto'
+        mod = 'pyspark' if need is True else need
+        return bool(mod) and importlib.util.find_spec(mod) is None
     failures, skipped = 0, 0
     for lab, runs in LABS.items():
         folder = os.path.join(CODE, lab)
         os.makedirs(os.path.join(folder, 'expected'), exist_ok=True)
         for args, name, spark in runs:
             label = f'{lab}/{" ".join(args)}'
-            if spark and not has_spark:
-                print(f'SKIP  {label} (PySpark is not installed)')
+            if missing(spark):
+                print(f'SKIP  {label} ({"PySpark" if spark is True else spark} is not installed)')
                 skipped += 1
                 continue
             env = dict(os.environ, PYSPARK_PYTHON=sys.executable, PYTHONIOENCODING='utf-8', PYTHONUNBUFFERED='1')

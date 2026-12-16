@@ -1,0 +1,35 @@
+1. Policies checked by the IAM API (moto validates syntax, not authorization)
+   ingest-role-policy accepted
+   analyst-role-policy accepted
+   statement without Resource rejected: MalformedPolicyDocument
+
+2. Decisions (explicit deny > allow > implicit deny)
+   ALLOW ingest-role  s3:PutObject    calder-raw/claims/2026-12-15.jsonl
+         WriteClaims in identity policy
+   DENY  ingest-role  s3:PutObject    calder-raw/claims/2026-12-15.jsonl s3:x-amz-server-side-encryption=AES256
+         explicit deny DenyUnencryptedPuts in bucket policy
+   DENY  ingest-role  s3:PutObject    calder-raw/claims/2026-12-15.jsonl aws:SecureTransport=false
+         explicit deny DenyInsecureTransport in bucket policy
+   DENY  ingest-role  s3:PutObject    calder-raw/policies/p.jsonl
+         implicit deny (nothing allows it)
+   DENY  ingest-role  s3:GetObject    calder-raw/claims/2026-12-15.jsonl aws:RequestedRegion=us-east-1
+         explicit deny DenyOutsideLondon in SCP
+   DENY  ingest-role  s3:DeleteObject calder-raw/claims/2026-12-15.jsonl
+         implicit deny (nothing allows it)
+   DENY  analyst-role s3:GetObject    calder-raw/claims/2026-12-15.jsonl
+         implicit deny (nothing allows it)
+   ALLOW analyst-role s3:GetObject    calder-curated/claims/part-0.parquet
+         ReadCurated in identity policy
+
+3. Envelope encryption with KMS
+   one file, 1000 records: 1 KMS call, 65,016 encrypted bytes, wrapped data key stored with the file
+   per-record encryption: 1,000 KMS calls for the same data
+   at 50 million records a day that is about 579 KMS requests a second, against about 0.02 for 2,000 files a day
+   decrypt with the right context: 1000 records, first C00001
+   decrypt with the wrong context: InvalidCiphertextException
+   decrypt after flipping one bit: InvalidTag
+   key rotation enabled: True; KMS keeps earlier key material, so older files still decrypt (AWS documentation; moto does not rotate material)
+
+4. Least privilege: granted but unused in 30 days of access logs
+   ingest-role  granted ['kms:Decrypt', 'kms:GenerateDataKey', 's3:GetObject', 's3:ListBucket', 's3:PutObject']; unused ['s3:ListBucket']
+   analyst-role granted ['s3:GetObject']; unused []
