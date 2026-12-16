@@ -15,7 +15,7 @@ Branch `feature/aws-sa-courses` in worktree `mitechshots-python`. Push / PR / me
   the brief) + `AWS Revision Sheet Reference.html`, `Streaming Kafka Kinesis Reference.html`, `Kubernetes Reference.html`.
 - No existing dedicated guides for EC2, IAM, VPC, Route 53, CloudFront, ELB, Auto Scaling, EBS, EFS, KMS, Organizations,
   Control Tower, CloudWatch (only sections of `AWS Reference.html` / revision sheet).
-- Official guides read 16 Dec 2026 → `tools/awscert/syllabus.txt` (SAA 4 domains / 14 tasks; SAP 5 domains / 20 tasks / 91 skills).
+- Official guides read 16 Dec 2026 → `tools/awscert/syllabus.txt` (SAA 4 domains / 14 tasks; SAP 5 domains / 20 tasks / 115 skills).
   SAA: 65 q (50 scored), 130 min, 720/1000, USD 150. SAP: 75 q (65 scored), 180 min, 750/1000, USD 300; SAP-C03 from 17 Nov 2026.
 
 ## Design
@@ -32,8 +32,8 @@ Branch `feature/aws-sa-courses` in worktree `mitechshots-python`. Push / PR / me
 - [x] 1b Framework: parser, builder, tab bar, shared pages, registry, coverage matrix, cert page integration
       (Overview / Study Plan / Quizzes rendered in the Python-page frame; old #plan/#practice hashes redirect; quiz modes,
       Choose-N, flag for review; scenario practice; mock engine; planner; My Progress; 7 tools; UI test aws_ui.mjs 61/61)
-- [ ] 2 Associate lessons (all 14 tasks)
-- [ ] 3 Professional lessons (all 20 tasks / 91 skills)
+- [x] 2 Associate lessons (all 14 tasks): 14 pages, 68 topics, every doc link checked (soft-404 aware)
+- [x] 3 Professional lessons (all 20 tasks / 115 skills): 21 pages, 84 topics incl. 6 case studies; 0 uncovered skills
 - [ ] 4 Service registry + new service guides + cross-links
 - [ ] 5 Practice/scenario questions (SAA ≥100 scenarios, SAP ≥120; totals with mocks SAA 350, SAP 400)
 - [ ] 6 Mock exams: 3 × 65 (130 min) SAA, 3 × 75 (180 min) SAP, no overlap
@@ -43,8 +43,8 @@ Branch `feature/aws-sa-courses` in worktree `mitechshots-python`. Push / PR / me
 ## Counts (update as built)
 | Item | Target | Done |
 |---|---|---|
-| SAA lessons (topics) | all tasks | 0 |
-| SAP lessons (topics) | all skills | 0 |
+| SAA lessons (topics) | all tasks | 14 (68), 14/14 tasks |
+| SAP lessons (topics) | all skills | 21 (84), 115/115 skills |
 | SAA practice questions | ≥155 (incl. ≥100 scenarios) | 0 new (+20 existing) |
 | SAP practice questions | ≥175 (incl. ≥120 scenarios) | 0 new (+20 existing) |
 | SAA mock questions | 195 | 0 |

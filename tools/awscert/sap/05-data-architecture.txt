@@ -1,0 +1,63 @@
+#page data-architecture | Data, storage and database architectures | 1 | Data architecture
+#intro Lakehouses with open table formats, real-time and batch analytics, database selection and global scaling, storage design, caching and cross-account data sharing.
+#link saa:data-analytics | Associate: data ingestion and analytics
+#link saa:database-performance | Associate: database performance
+
+@@ lakehouse | Data lakes and lakehouses | 1.5, 1.5.1, 1.5.2 | s3, lake-formation, glue, redshift, emr, msk, athena
+%what A lakehouse keeps data in open formats on S3 (Apache Iceberg tables) and lets several engines (Athena, Redshift, EMR, Glue) read and write the same tables with transactions, schema evolution and time travel.
+%how Ingest streams with MSK or Kinesis and batch with Glue or EMR. Store curated data as Iceberg tables (S3 Tables provide managed Iceberg with automatic compaction). Catalogue in Glue Data Catalog, govern with Lake Formation, query with Athena, Redshift (including Spectrum for external tables) and EMR.
+%flow
+Streams: MSK, Kinesis -> Flink or Glue streaming -> Iceberg tables on S3
+Batch: databases, files -> Glue or EMR -> Iceberg tables on S3
+Iceberg tables -> Glue Data Catalog and Lake Formation -> Athena, Redshift, EMR, SageMaker
+%table
+Need | Choose
+ACID updates and deletes on S3 data (GDPR erasure) | Apache Iceberg tables
+Managed Iceberg storage with maintenance | S3 Tables
+Join warehouse tables with lake data | Redshift Spectrum or Redshift querying the catalogue
+Sub-second dashboards on large aggregates | Redshift with materialized views
+%keywords lakehouse, Apache Iceberg, S3 Tables, time travel, Redshift Spectrum, MSK
+%tip "Delete one customer's records from petabyte-scale S3 data": Iceberg tables with row-level deletes.
+%check A data lake must support row-level updates for GDPR and let Athena and EMR query the same tables consistently. What should be adopted? || CSV files partitioned by date ;; *Apache Iceberg tables catalogued in Glue ;; Separate copies per engine ;; DynamoDB || Iceberg provides ACID transactions and row-level operations readable by multiple engines.
+%doc https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables.html | Working with S3 Tables and table buckets
+
+@@ db-selection-pro | Database selection and global scaling | 1.5, 1.5.3, 1.5.4 | aurora, dynamodb, rds, documentdb, neptune
+%what Choose databases by access pattern, consistency and scale, then scale them across AZs and Regions.
+%table
+Requirement | Design
+Relational, global reads, Region failover in about a minute | Aurora Global Database
+Multi-Region active-active writes, key-value | DynamoDB global tables
+Multi-Region strong consistency for key-value | DynamoDB global tables multi-Region strong consistency
+Multi-Region active-active relational with strong consistency | Aurora DSQL
+Read scaling in one Region | Aurora replicas, read replicas
+%how Aurora Global Database: one primary Region, up to several secondary Regions with storage-level replication; write forwarding lets secondaries send writes to the primary. Switchover (planned, no data loss) versus failover (unplanned, possible small data loss).
+%keywords global database, global tables, write forwarding, switchover, Aurora DSQL, consistency
+%tip "Active-active writes in several Regions for a relational app" points to Aurora DSQL; for key-value, DynamoDB global tables.
+%check A trading app needs users in three Regions to write to the same key-value data with conflicts resolved automatically and local latency. What fits? || Aurora Global Database with write forwarding ;; *DynamoDB global tables ;; RDS cross-Region read replicas ;; ElastiCache Global Datastore || Global tables replicate writes across Regions, each Region accepting local writes.
+%doc https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/GlobalTables.html | Global tables
+
+@@ storage-caching-pro | Storage design and caching strategy | 1.5, 1.5.5, 1.5.6 | s3, ebs, efs, fsx-ontap, elasticache, dax
+%what Map each data set to a storage type by access pattern, latency and sharing, then cache hot data to protect databases.
+%table
+Pattern | Choose
+Shared enterprise NAS with NFS and SMB, snapshots, multi-protocol | FSx for NetApp ONTAP
+Serverless shared Linux file system | EFS
+Lowest-latency object access for ML training | S3 Express One Zone
+Hot keys with write-heavy load | ElastiCache cluster mode with sharding
+Global cache reads in several Regions | ElastiCache Global Datastore
+DynamoDB microsecond reads | DAX
+%keywords multi-protocol, ONTAP, Express One Zone, Global Datastore, cluster mode
+%check A media company needs one file system accessible over NFS by Linux and SMB by Windows, with snapshots and replication to another Region. What should be used? || EFS ;; FSx for Windows File Server ;; *FSx for NetApp ONTAP ;; S3 File Gateway || ONTAP supports both protocols, snapshots and SnapMirror replication.
+%doc https://docs.aws.amazon.com/fsx/latest/ONTAPGuide/what-is-fsx-ontap.html | What is FSx for ONTAP?
+
+@@ data-sharing | Data cataloguing and cross-account sharing | 1.5, 1.5.7 | glue, lake-formation, redshift, ram
+%what Share governed data between accounts and partners without copying: Lake Formation cross-account grants, Redshift data sharing, and AWS Clean Rooms for joint analysis without exposing raw data.
+%table
+Need | Choose
+Share lake tables with other accounts with column and row filters | Lake Formation cross-account grants (through RAM)
+Live read access to warehouse data in another cluster or account | Redshift data sharing
+Two companies analyse overlapping customers without sharing raw data | AWS Clean Rooms
+Central catalogue across accounts | Glue Data Catalog with Lake Formation, data mesh with producer and consumer accounts
+%keywords data mesh, data sharing, Clean Rooms, cross-account catalog, Lake Formation
+%check A retailer and an advertiser want to measure campaign overlap on customer lists without either seeing the other's raw data. What should they use? || Share S3 buckets ;; Redshift data sharing ;; *AWS Clean Rooms ;; Lake Formation cross-account grants || Clean Rooms runs approved analyses on combined data with controls that prevent raw data exposure.
+%doc https://docs.aws.amazon.com/lake-formation/latest/dg/cross-account-permissions.html | Cross-account data sharing in Lake Formation

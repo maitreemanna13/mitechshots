@@ -1,0 +1,41 @@
+#page disaster-recovery | Disaster recovery architectures | 4 | Disaster recovery
+#intro DR strategy by RTO, RPO and cost, continuous replication, recovery procedures and testing, multi-Region data and failover, and container DR.
+#link saa:resilient | Associate: DR strategies, RTO and RPO
+
+@@ dr-design-pro | Designing DR to business requirements | 4.2, 4.2.1, 4.2.4 | route53, aurora, dynamodb, s3, arc
+%what DR design starts from each application's RTO, RPO and budget, then chooses data replication and failover mechanisms per tier.
+%table
+Tier | Replication | Failover mechanism
+DNS and traffic | n/a | Route 53 health checks, ARC routing controls, Global Accelerator
+Relational database | Aurora Global Database, RDS cross-Region replicas | Global Database switchover or failover, replica promotion
+Key-value | DynamoDB global tables | Already active in each Region
+Objects | S3 Cross-Region Replication (with RTC for SLA) | Multi-Region Access Points failover controls
+Compute | AMIs and IaC in DR Region; warm standby fleets | Scale up on failover
+%how Prefer static stability: the DR Region should not depend on the failed Region's control plane to recover. Use data plane operations (Route 53 health checks, ARC routing controls) for failover, and pre-provision what the RTO requires.
+%keywords static stability, data plane, control plane, Multi-Region Access Points, routing controls
+%tip Failover that requires creating resources through control plane APIs during a Regional event is fragile; pre-provision.
+%check A payments app needs RPO under 1 second and RTO under 5 minutes across Regions for its relational database. What fits? || RDS snapshots copied hourly ;; Cross-Region read replica with manual promotion only ;; *Aurora Global Database with managed failover, plus ARC routing controls for traffic ;; DynamoDB backups || Global Database replicates with typical sub-second lag and supports fast cross-Region failover.
+%doc https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-global-database-disaster-recovery.html | Using failover in an Aurora global database
+
+@@ continuous-replication | Continuous replication and recovery procedures | 4.2, 4.2.2, 4.2.3, 4.2.5 | drs, resilience-hub, systems-manager
+%what AWS Elastic Disaster Recovery continuously replicates servers (on-premises, other clouds or EC2) to a staging area; Resilience Hub assesses applications against RTO and RPO targets; Systems Manager runbooks automate recovery steps.
+%how DRS keeps lightweight staging resources and launches full recovery instances at failover, with point-in-time recovery to before ransomware. Run non-disruptive drills. Resilience Hub scores the application, recommends improvements and can generate FIS tests and alarms; rerun after changes in the pipeline.
+%keywords Elastic Disaster Recovery, staging area, point-in-time, drill, Resilience Hub, runbook
+%check A company must prove quarterly that each critical app meets its RTO and RPO, and find weaknesses before audits. What should it use? || Trusted Advisor ;; *AWS Resilience Hub assessments with recommended tests, plus scheduled DR drills ;; CloudTrail ;; Config rules only || Resilience Hub evaluates apps against targets and tracks drift and test results.
+%doc https://docs.aws.amazon.com/resilience-hub/latest/userguide/what-is.html | What is AWS Resilience Hub?
+
+@@ container-dr | Multi-cluster container resilience | 4.2, 4.2.6 | eks, ecs, ecr, route53
+%what Container platforms survive cluster or Region failures by running multiple clusters with replicated images and configuration, and routing between them.
+%how Replicate ECR images across Regions; deploy the same manifests or task definitions to each cluster with GitOps or pipelines; keep state in replicated data stores; route with Route 53 or Global Accelerator. Use multiple clusters even in one Region for blast-radius reduction during upgrades.
+%keywords multi-cluster, GitOps, ECR replication, blast radius, cluster upgrade
+%check An EKS platform must survive a Regional outage with RTO 15 minutes. What design fits? || One larger cluster ;; *Clusters in two Regions deployed from the same GitOps repository, ECR cross-Region replication, replicated data stores, Route 53 failover ;; Backups of etcd only ;; Spot nodes || Identical active or warm clusters in two Regions with replicated images and data can take traffic quickly.
+%doc https://docs.aws.amazon.com/AmazonECR/latest/userguide/replication.html | Private image replication in Amazon ECR
+
+@@ case-bank-dr | Case study: multi-Region DR for a bank | 4.2, 4.2.1, 4.2.4, 4.3.2 | aurora, dynamodb, arc, route53, backup, kms
+%what A retail bank's online banking must survive a Regional outage: RTO 15 minutes, RPO 1 minute for accounts, zero for the payments ledger within the Region; data must stay in the country (two Regions available).
+%scenario Design the architecture and failover process. || Warm standby in Region B: Aurora Global Database for accounts (managed failover), ledger with synchronous Multi-AZ inside each Region and async cross-Region replication accepted at RPO 1 minute (or Aurora DSQL if multi-Region strong consistency is required); DynamoDB global tables for sessions; multi-Region KMS keys; AWS Backup with Vault Lock and cross-Region copies within the country; ARC routing controls with readiness checks to fail over traffic; runbooks in Systems Manager; quarterly game days with FIS; Region-deny SCPs for other countries' Regions.
+%flow
+Users -> Route 53 with ARC routing controls -> Region A: active stack -> Aurora Global Database primary
+Route 53 with ARC routing controls -> Region B: warm standby stack -> Aurora secondary, promoted on failover
+%keywords banking DR, warm standby, routing controls, readiness checks, data residency
+%doc https://docs.aws.amazon.com/whitepapers/latest/disaster-recovery-workloads-on-aws/disaster-recovery-workloads-on-aws.html | Disaster Recovery of Workloads on AWS

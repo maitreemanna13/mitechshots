@@ -1,0 +1,78 @@
+#page migration | Migration strategies with AWS frameworks | 4 | Migration
+#intro Discovery and wave planning, rehost, replatform and refactor strategies, database and data migration, and modernising legacy and mainframe workloads.
+#revise
+- 7 Rs: retire, retain, rehost, relocate, repurchase, replatform, refactor.
+- Discover with Migration Evaluator, AWS Transform discovery or agent-based tools; plan waves by dependency groups.
+- Rehost servers with AWS Transform MGN (previously Application Migration Service); move VMware estates with relocate options.
+- Databases: DMS full load plus change data capture (CDC); SCT or DMS Schema Conversion for engine changes.
+- Large data: DataSync online, Snowball offline; time = size / usable bandwidth.
+
+@@ discovery-waves | Discovery, portfolio assessment and waves | 4.1, 4.1.1 | migration-hub, mgn
+%what Before moving anything, inventory servers, applications and dependencies, then group them into waves that move together.
+%how Collect utilisation and network connections (agent-based or agentless discovery, or import from a CMDB). Map dependencies so tightly coupled systems share a wave. Assign a 7 R strategy per application with a business case (Migration Evaluator for TCO). Start with low-risk waves to build a migration factory.
+%keywords discovery, dependency mapping, wave planning, 7 Rs, TCO, migration factory
+%check A company has 3,000 servers and little documentation. What is the first step for wave planning? || Start rehosting the largest servers ;; *Run discovery to collect inventory, utilisation and network dependencies, then group dependent servers into waves ;; Order Snowball devices ;; Refactor everything to Lambda || Dependency data prevents splitting systems that must move together.
+%doc https://docs.aws.amazon.com/prescriptive-guidance/latest/large-migration-guide/welcome.html | Guide for AWS large migrations
+
+@@ rehost-replatform | Rehost and replatform | 4.1, 4.1.2, 4.1.4 | mgn, rds, aurora, ecs, lambda, beanstalk
+%what Rehost moves servers as they are, fastest; replatform changes the platform (managed database, containers) without rewriting the application.
+%how AWS Transform MGN replicates block storage continuously to a staging area, launches test instances, then cuts over with minutes of downtime. Replatform: databases to RDS or Aurora, Java apps to containers on ECS, cron jobs to EventBridge Scheduler and Lambda.
+%table
+Goal | Strategy
+Exit data centre in 6 months, minimal change | Rehost with MGN
+Reduce DBA effort, keep the engine | Replatform to RDS
+Reduce licence and ops | Replatform to Aurora
+Containerise without rewriting | Replatform to ECS or EKS
+%keywords rehost, lift and shift, replatform, AWS Transform MGN, cutover, staging area
+%check 600 VMs must leave a data centre in 4 months with cutover downtime under an hour each. What should be used? || Rebuild each app manually ;; *AWS Transform MGN with continuous replication and scheduled cutovers ;; Export VMs to S3 monthly ;; Snowball for every VM || Continuous block replication allows short cutover windows at scale.
+%doc https://docs.aws.amazon.com/mgn/latest/ug/what-is-application-migration-service.html | What is AWS Transform MGN?
+
+@@ db-data-migration | Database and data migration | 4.1, 4.1.3 | dms, sct, datasync, snow
+%what DMS migrates databases with minimal downtime using full load plus change data capture; schema conversion handles engine changes; DataSync and Snowball move files and objects.
+%how Homogeneous (MySQL to RDS MySQL): native tools or DMS. Heterogeneous (Oracle to Aurora PostgreSQL): convert schema and code with DMS Schema Conversion or SCT, then DMS full load and CDC; validate with DMS data validation; cut over when lag is near zero. Very large databases: seed with Snowball plus DMS CDC.
+%flow
+Source database -> DMS full load -> Target -> DMS CDC keeps target in sync -> Validate -> Stop writes, final sync -> Switch application
+%keywords DMS, CDC, full load, Schema Conversion, SCT, heterogeneous, data validation
+%check A 5 TB Oracle database must move to Aurora PostgreSQL with under 30 minutes of downtime. What is the approach? || Export dump, ship, import ;; *Convert schema with DMS Schema Conversion, run DMS full load with CDC, validate, then cut over ;; Use MGN ;; DataSync the data files || Full load plus CDC keeps the target current so cutover is brief.
+%doc https://docs.aws.amazon.com/dms/latest/userguide/CHAP_Task.CDC.html | Creating tasks for ongoing replication using AWS DMS
+
+@@ refactor-legacy | Refactoring and legacy modernisation | 4.1, 4.1.5, 4.1.6 | api-gateway, lambda, ecs, eventbridge
+%what Refactoring rebuilds applications for cloud-native benefits. The strangler fig pattern replaces a monolith piece by piece behind a routing layer; mainframes are modernised by refactoring code (with AWS Transform for mainframe) or replatforming.
+%how Put an API Gateway or ALB in front of the monolith; route one capability at a time to new microservices; sync data with events (EventBridge) or CDC; retire monolith parts when unused. Use anti-corruption layers to translate between old and new models.
+%flow
+Clients -> API Gateway or ALB -> path /orders -> New order service: Lambda or ECS
+API Gateway or ALB -> all other paths -> Legacy monolith
+%keywords strangler fig, microservices, anti-corruption layer, incremental modernisation, mainframe
+%check A team must modernise a monolith without a big-bang rewrite and keep it running throughout. What pattern fits? || Rewrite everything then switch ;; *Strangler fig: route features one by one to new services behind a facade ;; Rehost only ;; Retire the application || Incremental replacement reduces risk while the monolith keeps serving.
+%doc https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/strangler-fig.html | Strangler fig pattern
+
+@@ case-oracle-aurora | Case study: Oracle to Aurora PostgreSQL | 4.1, 4.1.3, 4.1.4 | dms, sct, aurora
+%what A retailer runs a 12 TB Oracle OLTP database with PL/SQL packages; licence renewal is in 9 months.
+%scenario Requirements: under 1 hour downtime, cut licence cost, keep reporting working. || Assess with DMS Schema Conversion to see what converts automatically; rewrite remaining PL/SQL (or move logic to the app); build Aurora PostgreSQL with Multi-AZ; DMS full load plus CDC; run parallel validation and performance tests; cut over in a maintenance window; keep the Oracle source read-only for rollback for a short period.
+%prod Watch for sequences, Oracle-specific data types (NUMBER precision, DATE with time), empty string versus NULL, and stored procedure performance differences.
+%keywords heterogeneous migration, PL/SQL conversion, licence exit
+%doc https://docs.aws.amazon.com/dms/latest/oracle-to-aurora-postgresql-migration-playbook/chap-oracle-aurora-pg.html | Oracle to Aurora PostgreSQL migration playbook
+
+@@ case-hadoop | Case study: on-premises Hadoop to AWS | 4.1, 1.5.2 | emr, s3, glue, athena, datasync
+%what A bank runs a 400-node Hadoop cluster with 2 PB in HDFS; usage is heavy at night and light by day.
+%scenario Requirements: cut cost, separate storage from compute, keep Spark and Hive jobs. || Move data to S3 (DataSync from HDFS, or Snowball for bulk); migrate the Hive metastore to the Glue Data Catalog; run Spark jobs on EMR (transient clusters per pipeline, Spot task nodes) or EMR Serverless; ad hoc SQL moves to Athena; govern with Lake Formation.
+%keywords Hadoop migration, decouple storage and compute, transient clusters, Glue Data Catalog
+%doc https://docs.aws.amazon.com/prescriptive-guidance/latest/migration-hadoop-to-amazon-emr/welcome.html | Migrating Hadoop workloads to Amazon EMR
+
+@@ case-edw | Case study: enterprise data warehouse to Redshift | 4.1, 1.5.1 | redshift, sct, dms, s3
+%what An insurer runs a 60 TB on-premises warehouse (Teradata-like) with 3,000 ETL jobs and BI dashboards.
+%scenario Requirements: migrate within a year, keep dashboards, reduce cost. || Convert schema and SQL with SCT; extract with SCT data extraction agents or DMS to S3; load into Redshift (RA3 or Serverless) with COPY; move ETL to Glue or keep tools pointed at Redshift; validate row counts and report outputs; use data sharing for departmental clusters; Redshift Spectrum for historical data kept in S3.
+%keywords data warehouse migration, Redshift, SCT, extraction agents
+%doc https://docs.aws.amazon.com/SchemaConversionTool/latest/userguide/agents.html | Migrating data from an on-premises data warehouse using SCT
+
+@@ case-100tb | Case study: moving 100 TB with a deadline | 4.1, 4.1.3 | snow, datasync, direct-connect
+%what A media company must move 100 TB of video archives to S3 in 3 weeks over a 500 Mbps link shared with business traffic.
+%scenario Choose the method and show the arithmetic. || At 500 Mbps fully used, 100 TB takes about 19 days; with only part of the link available it will miss the deadline. Order Snowball Edge devices for the bulk copy (shipping plus copying fits in under 3 weeks), then run DataSync for files changed after the devices were loaded.
+%keywords offline transfer, transfer time, Snowball, incremental sync
+%doc https://docs.aws.amazon.com/snowball/latest/developer-guide/whatisedge.html | What is AWS Snowball Edge?
+
+@@ case-bank-cutover | Case study: core banking migration with minimal downtime | 4.1, 4.2.1 | mgn, dms, route53, direct-connect
+%what A bank moves its payments platform (application servers plus a SQL Server database) to AWS; the regulator allows at most 15 minutes of downtime.
+%scenario Design the cutover. || Redundant Direct Connect; MGN replicating application servers; DMS (or native Always On availability group) replicating the database continuously; rehearsed cutover runbook with timings; lower DNS TTLs days before; freeze writes, confirm replication lag is zero, switch DNS and connection strings, run smoke tests; documented rollback by reversing replication.
+%keywords minimal downtime, cutover runbook, rollback, rehearsal, DNS TTL
+%doc https://docs.aws.amazon.com/prescriptive-guidance/latest/migration-sql-server/welcome.html | Migration strategies for SQL Server databases

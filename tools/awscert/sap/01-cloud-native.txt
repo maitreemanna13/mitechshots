@@ -1,0 +1,101 @@
+#page cloud-native | Architectures built for the cloud | 1 | Cloud-native design
+#intro Event-driven, stateless, containerised and multi-tenant designs at enterprise scale: delivery guarantees, durable workflows, cross-account event routing, service-to-service networking, edge compute and tenant isolation. Builds on the Associate lesson on decoupled architectures.
+#link saa:scalable-decoupled | Associate: scalable and loosely coupled architectures
+#link saa:compute-performance | Associate: compute performance
+
+@@ event-semantics | Event-driven messaging guarantees | 1.1, 1.1.1, 1.1.2 | sqs, sns, eventbridge, kinesis-streams, dynamodb
+%what Every messaging service offers a specific mix of ordering, delivery and retention. At Professional level you design consumers around those guarantees rather than assume exactly-once behaviour.
+%why Questions describe duplicate charges, out-of-order updates or lost events and ask for the design that fixes them with the least change.
+%table
+Service | Ordering | Delivery | Retention and replay
+SQS standard | Best effort | At least once | Up to 14 days, no replay after delete
+SQS FIFO | Per message group | Exactly-once processing within the deduplication window | Up to 14 days
+SNS standard / FIFO | None / per group | At least once (FIFO dedupes) | None (use SQS subscribers or archive)
+EventBridge | None | At least once, retries up to 24 hours | Archive and replay
+Kinesis Data Streams | Per shard (partition key) | At least once | 24 hours to 365 days, replay by position
+%how Make consumers idempotent: store a processed-message key (for example in DynamoDB with a conditional write, or Powertools for AWS Lambda idempotency utility) and skip repeats. Keep state outside compute (DynamoDB, S3, ElastiCache) so any instance can handle any message.
+%code python Idempotent handler with a DynamoDB conditional write
+import boto3
+table = boto3.resource("dynamodb").Table("processed")
+
+def handle(msg_id, payload):
+    try:
+        table.put_item(Item={"id": msg_id}, ConditionExpression="attribute_not_exists(id)")
+    except table.meta.client.exceptions.ConditionalCheckFailedException:
+        return "duplicate, skipped"
+    charge(payload)          # runs once per message id
+%internals
+- SQS FIFO deduplication uses a 5-minute window keyed on the deduplication ID (or a content hash).
+- Kinesis keeps order only within a shard; resharding splits ordering across parent and child shards, which the KCL handles by finishing the parent first.
+%mistakes
+- Using FIFO everywhere for "safety": throughput per group is lower and ordering is rarely needed across all messages.
+%keywords idempotency, at-least-once, exactly-once, message group, ordering, replay, externalised state
+%tip When the requirement is "no duplicate side effects" and the source is at-least-once, the answer adds idempotency, not a different queue.
+%check A payment consumer reads from SQS standard and occasionally charges twice. Ordering does not matter. What is the least disruptive fix? || Switch to SQS FIFO and re-architect producers ;; Increase the visibility timeout to 12 hours ;; *Make the consumer idempotent using the message ID with a DynamoDB conditional write ;; Use SNS instead of SQS || At-least-once delivery means duplicates can occur; idempotent processing removes their effect without changing producers.
+%doc https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/FIFO-queues-exactly-once-processing.html | Exactly-once processing in Amazon SQS
+
+@@ durable-workflows | Durable workflows and serverless pipelines | 1.1, 1.1.3, 1.1.4 | step-functions, lambda, glue, athena, kinesis-streams
+%what Long-running business processes and data pipelines need state that survives failures, retries and waits. Step Functions Standard workflows and Lambda durable functions persist progress; serverless pipelines combine Kinesis, Lambda, Glue and Athena without clusters.
+%how Step Functions Standard: exactly-once step execution, up to one year, wait-for-callback with task tokens for human or external steps, Distributed Map for millions of items in S3. Lambda durable functions let code checkpoint steps and wait without paying for idle compute. A serverless analytics pipeline: Kinesis or Firehose ingest, Lambda or Managed Flink transform, S3 in Parquet, Glue Data Catalog, Athena queries.
+%table
+Need | Choose
+Orchestrate many services with visual history and retries | Step Functions Standard
+High-volume short event processing | Step Functions Express
+Workflow expressed in code within one function, with checkpoints | Lambda durable functions
+Process millions of S3 objects in parallel | Step Functions Distributed Map
+%example A loan application waits up to 10 days for a human underwriter: a Standard workflow issues a task token in an approval request and pauses until the callback.
+%keywords durable execution, task token, callback, Distributed Map, saga, serverless pipeline
+%tip "Coordinate steps that can take days, with no servers and full audit history": Step Functions Standard.
+%check A document pipeline must process 5 million files in S3 nightly with a concurrency limit and per-item retries, with no servers. What fits best? || One Lambda listing the bucket ;; *Step Functions Distributed Map over the S3 inventory with Lambda per item ;; EMR cluster ;; SQS with EC2 workers || Distributed Map runs child workflows at scale with concurrency and retry control.
+%doc https://docs.aws.amazon.com/step-functions/latest/dg/state-map-distributed.html | Using Map state in Distributed mode
+
+@@ cross-account-events | Cross-account and cross-Region event routing | 1.1, 1.1.5 | eventbridge, organizations
+%what EventBridge buses can send events to buses in other accounts and Regions, so many workload accounts can publish to a central bus that routes to consumers.
+%how A rule on the source bus targets the destination bus ARN; the destination bus resource policy allows the source accounts (or the whole organization with `aws:PrincipalOrgID`). Global endpoints add Regional failover for event ingestion.
+%flow
+Workload accounts: default buses -> rules -> Central events account: custom bus -> rules -> Security tooling, analytics, ticketing
+%keywords event bus, cross-account, resource policy, PrincipalOrgID, global endpoint
+%tip Prefer an organization condition in the bus policy over listing account IDs.
+%check Security findings from 300 accounts must reach one central bus that new accounts join automatically. How should the central bus policy grant access? || List each account ID and update it on every new account ;; *Allow events:PutEvents with a condition on aws:PrincipalOrgID ;; Make the bus public ;; Use SNS topics per account || The organization condition covers current and future member accounts.
+%doc https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-cross-account.html | Sending and receiving events between AWS accounts
+
+@@ containers-mesh | Container orchestration, service networking and images | 1.1, 1.1.6, 1.1.7, 1.1.8, 1.1.9 | ecs, eks, fargate, ecr, vpc-lattice
+%what Microservices run on ECS or EKS, on Fargate or EC2. Service-to-service traffic needs discovery, auth and observability: ECS Service Connect inside ECS, VPC Lattice across VPCs and accounts, or a mesh on EKS. ECR stores images with scanning and lifecycle rules.
+%table
+Need | Choose
+AWS-native orchestration, least overhead | ECS on Fargate
+Kubernetes API, portability, ecosystem tools | EKS (Auto Mode or managed node groups, Karpenter)
+Service discovery and traffic metrics between ECS services | ECS Service Connect
+Connect and authorise services across VPCs and accounts with IAM | VPC Lattice
+Scan images, expire old ones | ECR enhanced scanning (Inspector) and lifecycle policies
+%how Scaling: ECS service auto scaling on CPU, memory or request count; EKS Horizontal Pod Autoscaler for pods and Karpenter or Cluster Autoscaler for nodes; Lambda reserved and provisioned concurrency.
+%keywords ECS, EKS, Fargate, Karpenter, HPA, Service Connect, VPC Lattice, ECR lifecycle
+%tip "Services in many accounts must call each other with IAM auth and no peering": VPC Lattice.
+%check Dozens of microservices in 12 accounts and overlapping VPC CIDRs must call each other over HTTP with IAM-based authorisation and no network peering. What should be used? || Transit Gateway with route tables ;; VPC peering mesh ;; *Amazon VPC Lattice service network shared through RAM ;; Public ALBs || Lattice connects services at the application layer across accounts and works with overlapping CIDRs.
+%doc https://docs.aws.amazon.com/vpc-lattice/latest/ug/what-is-vpc-lattice.html | What is Amazon VPC Lattice?
+
+@@ ingress-edge | Ingress, edge compute and real-time APIs | 1.1, 1.1.10, 1.1.11, 1.1.12 | elb, cloudfront, api-gateway, appsync
+%what Choose the right front door and push simple logic to the edge. ALB, NLB and the AWS Load Balancer Controller for EKS handle ingress; CloudFront Functions and Lambda@Edge run code near users; API Gateway WebSocket APIs and AppSync Events deliver real-time updates.
+%table
+Edge need | Choose
+Header rewrites, redirects, simple auth on every request, sub-millisecond | CloudFront Functions
+Network calls, body access, longer logic at origin request | Lambda@Edge
+Real-time push to browsers | API Gateway WebSocket or AppSync Events
+Kubernetes ingress to ALB or NLB | AWS Load Balancer Controller
+%keywords CloudFront Functions, Lambda@Edge, WebSocket, pub/sub, ingress controller
+%tip CloudFront Functions are cheaper and faster for lightweight viewer-request logic; Lambda@Edge for anything needing network or body access.
+%check A site must add security headers and normalise URLs on every request at the lowest cost and latency. What should be used? || Lambda@Edge on origin request ;; *CloudFront Functions on viewer request and response ;; An ALB rule ;; API Gateway mapping templates || CloudFront Functions run at the edge for lightweight header and URL manipulation.
+%doc https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/edge-functions-choosing.html | Differences between CloudFront Functions and Lambda@Edge
+
+@@ multi-tenant | Multi-tenant SaaS isolation | 1.1, 1.1.13 | cognito, dynamodb, iam, aurora
+%what SaaS platforms choose between silo (resources per tenant), pool (shared resources with tenant context) and bridge (mix by tier). Isolation must be enforced, not just assumed by application code.
+%how Put the tenant ID in the token (Cognito custom claims). In pooled designs, scope access with IAM policies using session tags (`dynamodb:LeadingKeys` matching the tenant), row-level security in PostgreSQL, or per-tenant KMS keys. Premium tenants can get silo stacks for noisy-neighbour isolation.
+%table
+Model | Isolation | Cost per tenant | Ops effort
+Silo | Strongest | Highest | Highest
+Pool | Enforced by policy and context | Lowest | Lowest
+Bridge | Mixed by tier | Medium | Medium
+%keywords tenant isolation, silo, pool, noisy neighbour, LeadingKeys, row-level security
+%tip "Tenant data must be isolated even if application code has a bug": enforce with IAM session tags or database row-level security, not just WHERE clauses.
+%check A pooled SaaS stores all tenants in one DynamoDB table with the tenant ID as partition key. How can isolation be enforced below the application? || One table per tenant only ;; *Assume a role with a session tag for the tenant and a policy condition on dynamodb:LeadingKeys ;; Encrypt with one KMS key ;; Use DAX || The policy permits only items whose partition key matches the caller's tenant tag.
+%doc https://docs.aws.amazon.com/whitepapers/latest/saas-architecture-fundamentals/tenant-isolation.html | Tenant isolation

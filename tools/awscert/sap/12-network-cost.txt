@@ -1,0 +1,31 @@
+#page network-cost | Data transfer and network cost | 3 | Network cost
+#intro Content delivery design, private connectivity and traffic locality, cost-aware replication, network service pricing and AI inference routing costs.
+#link saa:cost-network | Associate: network cost basics
+
+@@ delivery-design | Content delivery, origins and failover | 3.2, 3.2.1 | cloudfront, s3, route53
+%what CloudFront lowers origin load and egress cost when the cache hit ratio is high, and adds origin failover.
+%how Raise hit ratio with cache policies that include only needed headers, cookies and query strings; Origin Shield to collapse requests from many edges; long TTLs with versioned file names. Origin groups fail over to a secondary origin on errors. Price classes limit edge locations to cheaper regions when global latency is less important.
+%keywords cache hit ratio, cache policy, Origin Shield, origin group, price class
+%check A video site's origin egress cost is high; many edge locations miss the cache for the same objects. What reduces origin fetches most? || Shorter TTLs ;; *Enable Origin Shield in the Region closest to the origin ;; Add more origins ;; Use Global Accelerator || Origin Shield adds a central cache layer so edges fetch from it instead of the origin.
+%doc https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/origin-shield.html | Use Amazon CloudFront Origin Shield
+
+@@ transfer-locality | Private connectivity and traffic locality | 3.2, 3.2.2, 3.2.4 | vpc, privatelink, transit-gateway, direct-connect
+%what Network cost depends on path: NAT processing, Transit Gateway processing, cross-AZ and cross-Region transfer, and endpoint hours.
+%table
+Path | Cost characteristic | Optimisation
+NAT gateway | Hourly plus per GB processed | Gateway endpoints for S3 and DynamoDB
+Transit Gateway | Per attachment hour plus per GB processed | Peering for high-volume pairs
+Interface endpoints | Per hour per AZ plus per GB | Centralise shared endpoints in a hub VPC with Route 53 private zones
+Cross-AZ | Per GB both directions | AZ-aware routing, keep chatty services together
+Direct Connect | Port hours plus lower transfer-out rate | Large steady hybrid traffic
+%keywords Transit Gateway processing, endpoint hours, centralised endpoints, AZ affinity
+%tip Centralising interface endpoints saves hours but adds Transit Gateway processing per GB; compare both at the expected volume.
+%check 200 VPCs each have interface endpoints for 10 services in 3 AZs. Traffic is low. How can cost be reduced? || Add more endpoints ;; *Centralise endpoints in a shared services VPC reached through Transit Gateway, with private hosted zones for resolution ;; Use NAT gateways instead ;; Use VPC peering mesh || With low volume, endpoint hours dominate, so sharing endpoints cuts cost.
+%doc https://docs.aws.amazon.com/whitepapers/latest/building-scalable-secure-multi-vpc-network-infrastructure/centralized-access-to-vpc-private-endpoints.html | Centralized access to VPC private endpoints
+
+@@ replication-cost | Cost-aware multi-Region replication | 3.2, 3.2.3, 3.2.5 | s3, dynamodb, bedrock
+%what Replication doubles storage and adds inter-Region transfer; replicate only what the business needs.
+%how S3 Replication with filters by prefix or tag, replicating to a cheaper storage class in the destination; Replication Time Control only where a 15-minute SLA is needed. DynamoDB global tables charge replicated writes: replicate only tables that need multi-Region. For AI, cross-Region inference may route requests to other Regions within a geography; consider data transfer and residency when choosing inference profiles.
+%keywords S3 Replication, RTC, destination storage class, replicated writes, cross-Region inference
+%check Only the /critical prefix of a 2 PB bucket needs a copy in another Region for DR, rarely read. What is most cost-effective? || Replicate the whole bucket to S3 Standard ;; *S3 Replication filtered to /critical, storing replicas in Glacier Flexible Retrieval or Standard-IA ;; Daily DataSync of all data ;; Global tables || Filtering and a cheaper destination class reduce both transfer and storage cost.
+%doc https://docs.aws.amazon.com/AmazonS3/latest/userguide/replication.html | Replicating objects within and across Regions
