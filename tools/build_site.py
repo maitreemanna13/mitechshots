@@ -1048,8 +1048,36 @@ def ring_badge(text, size=150, mid_icon='sparkle', fill='currentColor'):
             f'font-size="{size/12:.1f}" fill="{fill}"><textPath href="#ring{size}" textLength="{6.2832 * r - 6:.0f}" lengthAdjust="spacing">{text}</textPath></text></svg>'
             f'<span class="mid">{icon(mid_icon, int(size/4.2))}</span>')
 
+# Ordered groups for tracks whose guides are shared with other tracks (a guide's own group field, g[5], is used otherwise).
+# Order = suggested learning order; it sets the track page, guide numbering, "Start learning" and My learning.
+TRACK_GROUPS = {
+    'data-engineering': [
+        ('Foundations', ['Python Reference.html', 'Hadoop HDFS Reference.html']),
+        ('Spark &amp; Databricks', ['Apache Spark Reference.html', 'Spark Databricks Reference.html', 'Databricks Advanced Reference.html']),
+        ('Warehousing &amp; Modelling', ['Data Warehouse Reference.html', 'Data Modelling Reference.html', 'dbt Reference.html']),
+        ('Data Lakes &amp; Table Formats', ['Data Lake Reference.html', 'Delta Lake Reference.html', 'Apache Iceberg Reference.html', 'Apache Hudi Reference.html']),
+        ('Pipelines &amp; Orchestration', ['Incremental Load Reference.html', 'Apache Airflow Reference.html']),
+        ('Streaming', ['Streaming Kafka Kinesis Reference.html', 'PyFlink Reference.html', 'Streaming Architecture Reference.html',
+                       'Streaming Troubleshooting Reference.html', 'Streaming Interview Reference.html']),
+        ('NoSQL Databases', ['MongoDB Reference.html']),
+        ('Architecture', ['Data Architecture Patterns Reference.html', 'Data Architect Reference.html']),
+    ],
+}
+
 def guides_for(slug):
-    return [g for g in GUIDES if slug in g[4]]
+    gs = [g for g in GUIDES if slug in g[4]]
+    if slug in TRACK_GROUPS:
+        order = [f for _, fs in TRACK_GROUPS[slug] for f in fs]
+        assert sorted(order) == sorted(g[0] for g in gs), (slug, 'TRACK_GROUPS must list every guide of the track exactly once',
+                                                          sorted(set(order) ^ {g[0] for g in gs}))
+        gs.sort(key=lambda g: order.index(g[0]))
+    return gs
+
+def group_of(slug, g):
+    for name, fs in TRACK_GROUPS.get(slug, []):
+        if g[0] in fs:
+            return name
+    return g[5] if len(g) > 5 else ''
 
 # guides whose card also links to their part of the Practice page
 PRACTICE_LINK = {f: ('practice/#python', 'Practise Python') for f in ('Python for Data Engineers Reference.html', 'Python Reference.html')}
@@ -1322,7 +1350,7 @@ def build_track(t):
     gs, page = guides_for(t['slug']), f'{t["slug"]}.html'
     groups = []
     for g in gs:
-        name = g[5] if len(g) > 5 else ''
+        name = group_of(t['slug'], g)
         if name not in [n for n, _ in groups]:
             groups.append((name, []))
         next(lst for n, lst in groups if n == name).append(g)
