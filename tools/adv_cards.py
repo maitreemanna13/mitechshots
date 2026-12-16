@@ -59,7 +59,10 @@ CARDS = [
   'Practical GenAI for data workflows: how LLMs work and what they cost, reliable structured outputs, retrieval systems and simple, dependable agents.', 'G'),
 ]
 
-ADV_GUIDES = [(f, title, desc, topics, [TRACK], group)
+# other tracks that also list a guide (the guide page keeps this track's theme, because TRACK stays first)
+ALSO_IN = {'GenAI for Data Engineers Reference.html': ['gen-ai']}
+
+ADV_GUIDES = [(f, title, desc, topics, [TRACK] + ALSO_IN.get(f, []), group)
               for mod, f, title, desc, topics, group, sub, letter in CARDS
               if os.path.exists(os.path.join(ROOT, f))]
 
