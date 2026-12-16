@@ -34,10 +34,10 @@ Branch `feature/aws-sa-courses` in worktree `mitechshots-python`. Push / PR / me
       Choose-N, flag for review; scenario practice; mock engine; planner; My Progress; 7 tools; UI test aws_ui.mjs 61/61)
 - [x] 2 Associate lessons (all 14 tasks): 14 pages, 68 topics, every doc link checked (soft-404 aware)
 - [x] 3 Professional lessons (all 20 tasks / 115 skills): 21 pages, 84 topics incl. 6 case studies; 0 uncovered skills
-- [ ] 4 Service registry + new service guides + cross-links
-- [ ] 5 Practice/scenario questions (SAA ≥100 scenarios, SAP ≥120; totals with mocks SAA 350, SAP 400)
-- [ ] 6 Mock exams: 3 × 65 (130 min) SAA, 3 × 75 (180 min) SAP, no overlap
-- [ ] 7 Cheat sheets, comparisons, decoder, patterns (35), labs (30 + 20), tools (7)
+- [x] 4 Service registry + new service guides + cross-links
+- [x] 5 Practice/scenario questions (SAA ≥100 scenarios, SAP ≥120; totals with mocks SAA 350, SAP 400)
+- [x] 6 Mock exams: 3 × 65 (130 min) SAA, 3 × 75 (180 min) SAP, no overlap
+- [x] 7 Cheat sheets, comparisons, decoder, patterns (35), labs (30 + 20), tools (7)
 - [ ] 8 Study planner, My Progress, readiness, tests, link/SEO checks, report
 
 ## Counts (update as built)
@@ -45,13 +45,17 @@ Branch `feature/aws-sa-courses` in worktree `mitechshots-python`. Push / PR / me
 |---|---|---|
 | SAA lessons (topics) | all tasks | 14 (68), 14/14 tasks |
 | SAP lessons (topics) | all skills | 21 (84), 115/115 skills |
-| SAA practice questions | ≥155 (incl. ≥100 scenarios) | 0 new (+20 existing) |
-| SAP practice questions | ≥175 (incl. ≥120 scenarios) | 0 new (+20 existing) |
-| SAA mock questions | 195 | 0 |
-| SAP mock questions | 225 | 0 |
-| Patterns | 35 | 0 |
-| Labs | 30 SAA + 20 SAP | 0 |
-| Comparisons | ≥36 | 0 |
-| Decoder entries | 20 | 0 |
-| Cheat sheets | 28 + 6 special | 0 |
+| SAA practice questions | ≥155 (incl. ≥100 scenarios) | 157 (155 new + 2 earlier), 156 scenarios, 10 multi (+20 legacy set kept) |
+| SAP practice questions | ≥175 (incl. ≥120 scenarios) | 176 (175 new + 1 earlier), 176 scenarios (+20 legacy set kept) |
+| SAA mock questions | 195 | 195 (3 × 65, 20/17/15/13 by domain, 5 multi each); unique total 352 |
+| SAP mock questions | 225 | 225 (3 × 75, 19/19/11/11/15 by domain, 5 multi each); unique total 401 |
+| Patterns | 35 | 37 |
+| Labs | 30 SAA + 20 SAP | 33 + 22 |
+| Comparisons | ≥36 | 44 |
+| Decoder entries | 20 | 20 |
+| Cheat sheets | 28 + 6 special | 34 |
+| Service registry | 16 categories | 131 services |
 | Tools | 7 | 7 (engine; challenge draws from patterns + decoder) |
+
+
+Answer positions of single-answer questions are spread by `rebalance_answers.py` (idempotent; run after adding questions).
