@@ -1062,6 +1062,10 @@ TRACK_GROUPS = {
         ('NoSQL Databases', ['MongoDB Reference.html']),
         ('Architecture', ['Data Architecture Patterns Reference.html', 'Data Architect Reference.html']),
     ],
+    'gen-ai': [
+        ('Foundations', ['Generative AI Reference.html']),
+        ('Advanced: from the Advanced Data Engineering track', ['GenAI for Data Engineers Reference.html']),
+    ],
 }
 
 def guides_for(slug):
