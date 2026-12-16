@@ -174,6 +174,12 @@ LABS = {
     'cdc': [(['cdc_lab.py'], 'cdc_lab', False), (['-m', 'unittest', 'test_cdc.py'], None, False)],
     'types': [(['types_lab.py'], 'types_lab', False), (['-m', 'unittest', 'test_typemap.py'], None, False)],
     'mig_recon': [(['recon_lab.py'], 'recon_lab', False), (['-m', 'unittest', 'test_recon.py'], None, False)],
+    'etl_modern': [(['etl_lab.py'], 'etl_lab', False), (['-m', 'unittest', 'test_etl.py'], None, False)],
+    'bench': [(['bench_lab.py'], 'bench_lab', False), (['-m', 'unittest', 'test_bench.py'], None, False)],
+    'cutover': [(['cutover_lab.py'], 'cutover_lab', False), (['-m', 'unittest', 'test_runbook.py'], None, False)],
+    'mig_security': [(['secure_lab.py'], 'secure_lab', False), (['-m', 'unittest', 'test_secure.py'], None, False)],
+    'decom': [(['decom_lab.py'], 'decom_lab', False), (['-m', 'unittest', 'test_decom.py'], None, False)],
+    'case100tb': [(['plan_lab.py'], 'plan_lab', False), (['-m', 'unittest', 'test_plan.py'], None, False)],
     'de_agent': [(['run_demo.py'], 'run_demo', False), (['-m', 'unittest', 'test_agent.py'], None, False)],
 }
 
