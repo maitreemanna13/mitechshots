@@ -1,0 +1,51 @@
+1. Organisation, read back from the Organizations API
+   Root
+     OU Infrastructure
+       account network
+     OU Sandbox
+       account sandbox-data-sci
+     OU Security
+       account log-archive
+       account security-tooling
+     OU Workloads
+       OU NonProd
+         account claims-lake-dev
+       OU Prod
+         account analytics-prod
+         account claims-lake-prod
+     account management account
+
+2. What runs where
+   log-archive       (Security): organisation CloudTrail, Config and access logs (Object Lock)
+   security-tooling  (Security): GuardDuty, Security Hub, audit queries
+   network           (Infrastructure): Transit Gateway, endpoints, egress, DNS
+   claims-lake-prod  (Workloads/Prod): S3 lake, Glue catalog, Lake Formation, Kinesis, Spark jobs
+   analytics-prod    (Workloads/Prod): Redshift Serverless, Athena workgroups, BI
+   claims-lake-dev   (Workloads/NonProd): development copies with synthetic data
+   sandbox-data-sci  (Sandbox): experiments with budgets and limits
+
+3. Guardrails: SCPs evaluated from the root down to each account
+   ALLOW claims-lake-prod  s3:CreateBucket                    eu-west-2 allowed at every level
+   DENY  claims-lake-prod  s3:CreateBucket                    us-east-1 region-lock
+   ALLOW claims-lake-prod  iam:CreateRole                     us-east-1 allowed at every level
+   ALLOW claims-lake-dev   redshift:CreateCluster             eu-west-2 allowed at every level
+   DENY  sandbox-data-sci  redshift:CreateCluster             eu-west-2 sandbox-limits
+   DENY  sandbox-data-sci  cloudtrail:StopLogging             eu-west-2 protect-audit
+   DENY  log-archive       s3:DeleteObject                    eu-west-2 protect-log-archive
+   DENY  analytics-prod    s3:PutAccountPublicAccessBlock     eu-west-2 keep-public-access-blocked
+   DENY  analytics-prod    organizations:LeaveOrganization    eu-west-2 deny-leave-org
+
+4. Rollout plan (weeks are estimates)
+   week 1-2    organisation and SCPs *
+   week 3      FinOps (tags, budgets, showback)
+   week 3-4    identity (IAM Identity Center)
+   week 3      log archive account
+   week 3-5    network account and endpoints *
+   week 4-5    security tooling
+   week 6-8    lake account (S3, Glue, KMS) *
+   week 9-10   Lake Formation governance
+   week 9-11   streaming ingestion *
+   week 11-12  analytics account and BI
+   week 12-13  DR and recovery game day *
+   week 14     go-live review *
+   total 14 weeks; * critical path: organisation and SCPs -> network account and endpoints -> lake account (S3, Glue, KMS) -> streaming ingestion -> DR and recovery game day -> go-live review

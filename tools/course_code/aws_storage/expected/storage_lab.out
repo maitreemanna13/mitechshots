@@ -1,0 +1,28 @@
+== 1. Process three S3 events ==
+  {'key': 'claims/2026-12-14/batch-001.csv', 'status': 'processed', 'good': 2, 'bad': 0}
+  {'key': 'claims/2026-12-14/batch-002.csv', 'status': 'processed', 'good': 1, 'bad': 3}
+  {'key': 'claims/2026-12-15/batch-001.csv', 'status': 'processed', 'good': 1, 'bad': 0}
+
+== 2. S3 delivers an event twice (notifications are at-least-once) ==
+  {'key': 'claims/2026-12-14/batch-001.csv', 'status': 'skipped duplicate'}
+
+== 3. Crash after writing output, before the ledger; then the retry ==
+  first attempt: simulated crash after writing output, before the ledger
+  retry: {'key': 'claims/2026-12-15/batch-002.csv', 'status': 'processed', 'good': 1, 'bad': 0}
+  bronze rows for 2026-12-15: 2 (C7 and C8, no duplicates)
+
+== 4. What landed ==
+  s3://calder-bronze/claims/dt=2026-12-14/batch-001.jsonl
+  s3://calder-bronze/claims/dt=2026-12-14/batch-002.jsonl
+  s3://calder-bronze/claims/dt=2026-12-15/batch-001.jsonl
+  s3://calder-bronze/claims/dt=2026-12-15/batch-002.jsonl
+  s3://calder-bronze/quarantine/claims/dt=2026-12-14/batch-002.jsonl
+  Glue partitions: ['2026-12-14', '2026-12-15']
+  ledger entries: 4
+  quarantined problems: ['["amount not numeric"]', '["missing claim_id"]', '["negative amount"]']
+
+== 5. Choosing compute (first cut) ==
+  validate one file on arrival       -> Lambda
+  nightly 2 GB Python transform      -> containers (ECS on Fargate or AWS Batch)
+  daily 300 GB Spark join            -> Glue Spark job
+  hourly Spark on a shared cluster   -> EMR (cluster or Serverless)

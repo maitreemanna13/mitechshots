@@ -387,6 +387,18 @@ MODULES = [
 
 # chapter (module slug, chapter slug) -> content module in tools/courses/data-architecture/ and its status
 CONTENT = {
+    ('cloud-data-architecture', 'aws-storage-processing'): ('ch_aws_storage', 'review'),
+    ('cloud-data-architecture', 'aws-analytics-databases'): ('ch_aws_analytics', 'review'),
+    ('cloud-data-architecture', 'aws-streaming-orchestration'): ('ch_aws_streaming', 'review'),
+    ('cloud-data-architecture', 'lake-formation-governance'): ('ch_aws_governance', 'review'),
+    ('cloud-data-architecture', 'cloud-security-iam-kms'): ('ch_aws_security', 'review'),
+    ('cloud-data-architecture', 'cloud-networking'): ('ch_aws_network', 'review'),
+    ('cloud-data-architecture', 'observability-audit'): ('ch_aws_observe', 'review'),
+    ('cloud-data-architecture', 'cost-finops'): ('ch_aws_cost', 'review'),
+    ('cloud-data-architecture', 'well-architected-ha-dr'): ('ch_aws_resilience', 'review'),
+    ('cloud-data-architecture', 'azure-gcp-equivalents'): ('ch_multicloud', 'review'),
+    ('cloud-data-architecture', 'cloud-decision-matrices'): ('ch_decisions', 'review'),
+    ('cloud-data-architecture', 'multi-account-aws-case-study'): ('ch_aws_case', 'review'),
     ('platform-system-design', 'sla-slo-sli'): ('ch_dataslo', 'review'),
     ('platform-system-design', 'capacity-planning-method'): ('ch_capacity', 'review'),
     ('platform-system-design', 'requirements-to-design'): ('ch_reqdesign', 'review'),
