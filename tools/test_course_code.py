@@ -162,6 +162,12 @@ LABS = {
     'aws_governance': [(['governance_lab.py'], 'governance_lab', 'moto'), (['-m', 'unittest', 'test_governance.py'], None, 'moto')],
     'aws_security': [(['security_lab.py'], 'security_lab', 'moto'), (['-m', 'unittest', 'test_security.py'], None, 'moto')],
     'aws_network': [(['network_lab.py'], 'network_lab', 'moto'), (['-m', 'unittest', 'test_network.py'], None, 'moto')],
+    'aws_observe': [(['observe_lab.py'], 'observe_lab', 'moto'), (['-m', 'unittest', 'test_observe.py'], None, 'moto')],
+    'aws_cost': [(['cost_lab.py'], 'cost_lab', 'moto'), (['-m', 'unittest', 'test_cost.py'], None, 'moto')],
+    'aws_resilience': [(['resilience_lab.py'], 'resilience_lab', 'moto'), (['-m', 'unittest', 'test_resilience.py'], None, 'moto')],
+    'multicloud': [(['multicloud_lab.py'], 'multicloud_lab', False), (['-m', 'unittest', 'test_equivalents.py'], None, False)],
+    'decisions': [(['decisions_lab.py'], 'decisions_lab', False), (['-m', 'unittest', 'test_matrix.py'], None, False)],
+    'aws_org': [(['org_lab.py'], 'org_lab', 'moto'), (['-m', 'unittest', 'test_org.py'], None, 'moto')],
     'de_agent': [(['run_demo.py'], 'run_demo', False), (['-m', 'unittest', 'test_agent.py'], None, False)],
 }
 

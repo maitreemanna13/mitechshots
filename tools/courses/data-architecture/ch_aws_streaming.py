@@ -7,7 +7,7 @@ from chapter_kit import M, Q, Z, ol, snippet, tested, ul
 
 CHAPTER = {
     'slug': 'aws-streaming-orchestration',
-    'title': 'AWS Streaming and Orchestration: Kinesis, Firehose, MSK, Step Functions and MWAA',
+    'title': 'AWS Streaming and Orchestration: Kinesis, Firehose, MSK, DMS, Step Functions and MWAA',
     'description': 'Sizing Kinesis shards, avoiding hot keys, checkpointing consumers safely, and choosing '
                    'Step Functions, MWAA or EventBridge for pipelines.',
     'level': 'A', 'version': '1.0', 'updated': '2026-12-16', 'reviewed': '2026-12-16',
@@ -42,6 +42,7 @@ CHAPTER = {
 <p><strong>Step Functions.</strong> Workflows are written in Amazon States Language. A Retry lists errors, an interval, a backoff rate and a maximum count; the lab\'s ingest waits 10 s then 20 s and succeeds on its third call, and with four throttles it exhausts three retries and a Catch routes to a Notify task. Standard workflows run up to a year with exactly-once workflow steps; Express workflows run up to five minutes at high rates with at-least-once semantics.</p>''',
         'architect': '''
 <p><strong>Choose the transport by consumer needs.</strong> Firehose when the goal is files in S3 or loads into a warehouse; Kinesis Data Streams for several custom consumers with replay; MSK when Kafka compatibility, Connect or Streams matter; SQS for work queues where each message is handled once and deleted; EventBridge for routing business events between services by rules.</p>
+<p><strong>Database changes with DMS.</strong> AWS Database Migration Service runs a full load and then ongoing change data capture from sources such as Aurora, RDS, Oracle and SQL Server, reading the database logs, into targets including S3, Kinesis and Redshift. It suits getting operational tables into the lake without loading the primary. Plan for its limits: large objects and some data types need settings, schema changes need care, and a task restart can replay changes, so downstream merges must be idempotent, as in this chapter\'s lab.</p>
 <p><strong>Choose the orchestrator by workflow shape.</strong> Step Functions for event-driven workflows across AWS services with explicit error paths and pay per transition; MWAA for many scheduled, dependency-heavy batch DAGs that teams write in Python (an always-on environment cost); EventBridge Scheduler for a simple timed trigger. Many platforms use both: Airflow for the data DAGs, Step Functions inside services.</p>
 <p><strong>Design for replays.</strong> Every stream consumer and every retried task should be safe to run twice. Put idempotency in the sink, not in hope.</p>
 <p><strong>Watch the lag.</strong> Alarm on iterator age (how far consumers are behind), throttled writes, and failed workflow executions.</p>''',
@@ -148,6 +149,7 @@ bad:   PartitionKey = "BULK-IMPORT"      (one shard)''', 'text'),
         ('Stream to files or a warehouse', 'Firehose', 'No consumer code.'),
         ('Replayable stream with custom consumers', 'Kinesis Data Streams', 'Shards and retention.'),
         ('Kafka ecosystem', 'Amazon MSK', 'Kafka APIs.'),
+        ('Database changes into the lake', 'AWS DMS (CDC)', 'Log-based, low source load.'),
         ('Service workflows with error paths', 'Step Functions', 'Retry and Catch.'),
         ('Many scheduled batch DAGs', 'MWAA', 'Airflow.')]},
     'assessment': {
@@ -171,6 +173,7 @@ bad:   PartitionKey = "BULK-IMPORT"      (one shard)''', 'text'),
         {'title': 'Amazon Kinesis Data Streams: PutRecords', 'url': 'https://docs.aws.amazon.com/kinesis/latest/APIReference/API_PutRecords.html', 'version': 'current', 'note': 'Batch limits and ordering.'},
         {'title': 'Amazon Data Firehose developer guide', 'url': 'https://docs.aws.amazon.com/firehose/latest/dev/what-is-this-service.html', 'version': 'current', 'note': 'Delivery and buffering.'},
         {'title': 'Amazon MSK developer guide', 'url': 'https://docs.aws.amazon.com/msk/latest/developerguide/what-is-msk.html', 'version': 'current', 'note': 'Managed Kafka.'},
+        {'title': 'AWS DMS: change data capture', 'url': 'https://docs.aws.amazon.com/dms/latest/userguide/CHAP_Task.CDC.html', 'version': 'current', 'note': 'Ongoing replication.'},
         {'title': 'AWS Step Functions: error handling', 'url': 'https://docs.aws.amazon.com/step-functions/latest/dg/concepts-error-handling.html', 'version': 'current', 'note': 'Retry and Catch.'},
         {'title': 'AWS Step Functions: Standard and Express workflows', 'url': 'https://docs.aws.amazon.com/step-functions/latest/dg/concepts-standard-vs-express.html', 'version': 'current', 'note': 'Semantics and durations.'},
         {'title': 'Amazon MWAA user guide', 'url': 'https://docs.aws.amazon.com/mwaa/latest/userguide/what-is-mwaa.html', 'version': 'current', 'note': 'Managed Airflow.'}],
