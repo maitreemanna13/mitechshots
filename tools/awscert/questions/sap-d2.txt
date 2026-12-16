@@ -1,0 +1,728 @@
+@@ sap-p-001 | sap | 2.1.1 | iam, identity-center | Hard | single | security, abac
+%problem A company has 300 accounts and 80 product teams. Each team owns EC2 instances spread across several accounts and new instances appear daily. Today a platform team writes a new IAM policy for every team and account, and policy reviews take weeks.
+%req
+- Engineers may start and stop only their own team's instances.
+- New instances must not need policy changes.
+%constraints
+- Identities come from the corporate identity provider through IAM Identity Center.
+%q Which solution meets the requirements with the LEAST operational overhead?
+%o
+Create one permission set per team per account with a list of instance ARNs, updated by a Lambda function on each launch
+Create an IAM user per engineer in each account with an inline policy
+Use resource-based policies on each EC2 instance
+* Pass the team attribute from the identity provider as a session tag and use one permission set whose policy compares `aws:PrincipalTag/team` with `aws:ResourceTag/team`, with tag policies enforcing the team tag
+%why ABAC uses one policy for every team: access follows the tags, so new instances are covered as soon as they carry the team tag. Tag policies and an SCP protect the tag.
+%wrong
+A Lambda-maintained ARN list is fragile and hits policy size limits at this scale.
+IAM users per engineer per account are the opposite of least overhead and bypass the identity provider.
+EC2 instances do not support resource-based policies.
+%kw least operational overhead, many teams, attribute-based
+%ref abac
+%doc https://docs.aws.amazon.com/singlesignon/latest/userguide/abac.html | Attribute-based access control in IAM Identity Center
+
+@@ sap-p-046 | sap | 2.1.1 | identity-center, iam | Medium | single | federation
+%problem A company uses Microsoft Entra ID for 12,000 employees and has 250 AWS accounts. Joiners and leavers must be reflected in AWS access within minutes.
+%q Which approach fits with the least overhead?
+%o
+IAM SAML providers created in every account
+IAM users synchronised by a script
+* IAM Identity Center with Entra ID as external identity provider and SCIM automatic provisioning, permission sets assigned to groups
+Cognito user pools for employees
+%why Identity Center centralises access to all accounts; SCIM keeps users and groups in sync automatically.
+%wrong
+Per-account SAML providers multiply configuration.
+IAM users are long-term credentials and add overhead.
+Cognito is for customer identities, not workforce access to AWS accounts.
+%kw workforce federation, SCIM
+%ref federation-pro
+
+@@ sap-p-047 | sap | 2.1.1 | sts, iam | Medium | single | cross-account
+%problem A third-party monitoring vendor needs read-only access to 40 customer accounts. The security team worries about the confused deputy problem.
+%q What should the role trust policy include?
+%o
+The vendor's account as principal with no conditions
+An IAM user access key shared with the vendor
+A resource policy on each resource allowing "*"
+* The vendor's account as principal with an sts:ExternalId condition unique to the customer
+%why An external ID stops the vendor being tricked into using its access for another customer.
+%wrong
+Without a condition the role is exposed to confused deputy misuse.
+Shared keys are long-term credentials.
+Wildcard resource policies grant public access.
+%kw external ID, confused deputy
+%ref federation-pro
+
+@@ sap-p-048 | sap | 2.1.2 | cognito, api-gateway | Medium | single | app-authz
+%problem A SaaS app needs fine-grained authorisation (a user can edit document X if they are in the owning project and the document is not locked), with policies managed outside application code and audited.
+%q Which service fits?
+%o
+Cognito groups only
+* Amazon Verified Permissions with Cedar policies, called from the API
+IAM policies for each end user
+WAF rules
+%why Verified Permissions evaluates Cedar policies for application-level decisions centrally and logs them.
+%wrong
+Groups alone cannot express resource attribute rules.
+IAM is not designed for millions of application end users.
+WAF filters HTTP traffic, not business authorisation.
+%kw Cedar, Verified Permissions, fine-grained
+%ref app-authz
+
+@@ sap-p-049 | sap | 2.1.3 | iam | Medium | single | least-privilege
+%problem A company wants to cut existing roles down to the permissions actually used in the last 90 days across 100 accounts.
+%q What should be used?
+%o
+Delete all policies and wait for complaints
+Trusted Advisor cost checks
+* IAM Access Analyzer unused access findings and policy generation from CloudTrail activity
+GuardDuty findings
+%why Access Analyzer reports unused permissions and generates policies from real activity.
+%wrong
+Deleting blindly breaks workloads.
+Cost checks do not analyse permissions.
+GuardDuty detects threats, not unused access.
+%kw unused access, policy generation
+%ref least-privilege-pro
+
+@@ sap-p-050 | sap | 2.1.3 | iam, organizations | Hard | single | permission-boundary
+%problem Developers must be able to create IAM roles for their Lambda functions but must never create a role with more permissions than the developer platform allows.
+%q Which control fits?
+%o
+* Allow iam:CreateRole only when iam:PermissionsBoundary equals the approved boundary policy, and deny removing it
+Allow iam:* to developers
+An SCP denying iam:CreateRole for everyone
+Review roles weekly
+%why Permissions boundaries cap delegated roles; conditions force their use.
+%wrong
+iam:* allows privilege escalation.
+Denying role creation blocks the use case.
+Weekly reviews are detective, not preventive.
+%kw permissions boundary, delegation
+%ref least-privilege-pro
+
+@@ sap-p-051 | sap | 2.1.4 | organizations, s3, vpc | Hard | multi | data-perimeter
+%problem A bank must ensure its data can only be accessed by its own identities from its own networks, and that its identities cannot write data to buckets outside the organization.
+%q Which TWO controls form this data perimeter? (Choose two.)
+%o
+* Resource control policies (RCPs) requiring aws:PrincipalOrgID for access to S3 and KMS resources
+* SCPs and VPC endpoint policies denying access to resources outside the organization using aws:ResourceOrgID
+Making all buckets public with obscure names
+Security groups on S3
+GuardDuty S3 protection only
+%why RCPs protect resources from outside principals; SCPs and endpoint policies keep identities and networks on trusted resources.
+%wrong
+Public buckets are the opposite of a perimeter.
+S3 does not use security groups.
+GuardDuty detects but does not enforce.
+%kw data perimeter, RCP, ResourceOrgID
+%ref data-perimeter
+
+@@ sap-p-052 | sap | 2.1.4 | organizations, s3 | Medium | single | rcp
+%problem A new security rule says no S3 bucket in the organization may be accessed by principals outside the organization, even if a bucket policy allows it. Teams own their bucket policies.
+%q What enforces this centrally?
+%o
+An SCP attached to the organization root
+* A resource control policy (RCP) attached to the organization root
+A Config rule with remediation
+S3 Block Public Access only
+%why RCPs set maximum permissions on resources regardless of resource policies, for supported services.
+%wrong
+SCPs limit the organization's own principals, not external ones.
+Remediation is after the fact.
+Block Public Access does not stop grants to specific outside accounts.
+%kw RCP, external access
+%ref data-perimeter
+
+@@ sap-p-053 | sap | 2.1.5 | iam | Medium | single | workload-identity
+%problem Build servers on premises call AWS APIs with IAM user access keys that are rarely rotated.
+%q Which change removes long-term keys?
+%o
+Rotate the keys every 30 days with a script
+Store the keys in Secrets Manager on the build servers
+* IAM Roles Anywhere using X.509 certificates from the company PKI to obtain temporary credentials
+Attach an IAM role directly to the servers
+%why Roles Anywhere exchanges certificates for temporary role credentials for workloads outside AWS.
+%wrong
+Rotation keeps long-term keys.
+Secrets Manager still holds long-term keys.
+Roles cannot be attached directly to on-premises servers.
+%kw Roles Anywhere, temporary credentials
+%ref workload-identity
+
+@@ sap-p-054 | sap | 2.1.5 | eks, iam | Medium | single | pod-identity
+%problem Pods in an EKS cluster use the node's instance role, so every pod has every permission.
+%q What gives each service its own permissions?
+%o
+Larger node groups per team
+Access keys in Kubernetes secrets
+Security groups per pod only
+* EKS Pod Identity (or IRSA) mapping service accounts to IAM roles
+%why Pod Identity gives temporary credentials per service account.
+%wrong
+More node groups still share roles widely.
+Keys in secrets are long-term credentials.
+Security groups control network, not API permissions.
+%kw Pod Identity, IRSA
+%ref workload-identity
+
+@@ sap-p-055 | sap | 2.2.1 | kms, organizations | Hard | single | kms
+%problem Each of 200 accounts encrypts data with its own KMS keys. A central security team must be able to disable any key quickly in an incident, but must not be able to decrypt data.
+%q Which design fits?
+%o
+* Key policies in each account granting a central security role kms:DisableKey and kms:ScheduleKeyDeletion but not kms:Decrypt, deployed with StackSets
+Share one key across the whole organization
+Give the central team AdministratorAccess in every account
+Use AWS owned keys
+%why Key policies separate key administration from key usage; StackSets roll them out consistently.
+%wrong
+One shared key increases blast radius.
+Admin access includes decrypt.
+AWS owned keys cannot be controlled by the customer.
+%kw separation of duties, key policy
+%ref kms-at-scale
+
+@@ sap-p-056 | sap | 2.2.1 | kms | Medium | single | multi-region-keys
+%problem Data encrypted client-side in us-east-1 is replicated to eu-west-1 and must be decryptable there without calling us-east-1 during a Regional outage.
+%q What should be used?
+%o
+Export the key material and copy it manually
+A separate key in each Region and nightly re-encryption
+AWS owned keys
+* KMS multi-Region keys with a replica key in eu-west-1
+%why Multi-Region keys share key ID and material, allowing local decryption in the replica Region.
+%wrong
+KMS-generated key material cannot be exported.
+Nightly re-encryption is costly and delayed.
+AWS owned keys cannot be used for client-side encryption.
+%kw multi-Region keys
+%ref kms-at-scale
+
+@@ sap-p-057 | sap | 2.2.2 | acm, private-ca, ram | Medium | single | mtls
+%problem Internal microservices across 30 accounts need mutual TLS with certificates that renew automatically.
+%q What should be used?
+%o
+Self-signed certificates copied to hosts
+* AWS Private CA shared through RAM, issuing private certificates through ACM with managed renewal
+Public ACM certificates for internal names
+KMS keys used as certificates
+%why Private CA issues internal certificates across accounts; ACM renews them.
+%wrong
+Self-signed certificates lack central trust and rotation.
+Public certificates cannot be issued for private internal names.
+KMS keys are not certificates.
+%kw private CA, mTLS
+%ref pki-transit
+
+@@ sap-p-058 | sap | 2.2.3 | cloudhsm, kms | Medium | single | hsm
+%problem A payment processor must keep keys in single-tenant HSMs under its exclusive control, but wants AWS services like S3 to use those keys through KMS.
+%q What should be used?
+%o
+The KMS default key store
+* A KMS custom key store backed by an AWS CloudHSM cluster
+Keys generated on an engineer's laptop
+Secrets Manager
+%why A CloudHSM-backed custom key store keeps keys in dedicated HSMs while integrating with KMS.
+%wrong
+The default key store uses multi-tenant KMS HSMs.
+A laptop is not a key manager.
+Secrets Manager stores secrets, not HSM keys.
+%kw custom key store, CloudHSM
+%ref cloudhsm-pro
+
+@@ sap-p-059 | sap | 2.2.3 | kms | Hard | single | xks
+%problem A regulator requires that keys for certain data remain in the company's on-premises key manager outside AWS, while S3 and EBS still encrypt through KMS.
+%q Which option fits?
+%o
+* A KMS external key store (XKS) connected to the on-premises key manager
+Import key material into KMS
+CloudHSM in an AWS Region
+Client-side encryption with keys copied to every server
+%why XKS keeps key material outside AWS while integrated services still call KMS.
+%wrong
+Imported key material is held inside KMS.
+CloudHSM runs inside AWS.
+Copying keys to servers breaks control and integration.
+%kw external key store, sovereignty
+%ref cloudhsm-pro
+
+@@ sap-p-060 | sap | 2.2.4 | elb, cloudfront | Medium | single | post-quantum
+%problem A government agency wants to reduce harvest-now-decrypt-later risk for traffic to its public endpoints.
+%q What should it do?
+%o
+Use TLS 1.0 for compatibility
+Disable TLS to remove weak ciphers
+Encrypt payloads twice with the same key
+* Use TLS security policies that support hybrid post-quantum key exchange (ML-KEM) where supported, and track client support
+%why Hybrid post-quantum key exchange protects session keys against future quantum attacks.
+%wrong
+TLS 1.0 is weak.
+Disabling TLS removes protection.
+Double encryption with one key does not address key exchange.
+%kw post-quantum, ML-KEM, hybrid TLS
+%ref post-quantum
+
+@@ sap-p-061 | sap | 2.3.1 | control-tower, organizations | Medium | single | landing-zone
+%problem A company creating 20 new accounts a month wants each account to arrive with baseline guardrails, logging and networking automatically.
+%q What should be used?
+%o
+Manual console checklists
+A single account with many VPCs
+* Control Tower Account Factory (or Account Factory for Terraform) with customisations
+IAM users per team
+%why Account Factory vends accounts with baselines and customisations consistently.
+%wrong
+Manual checklists drift.
+One account breaks isolation.
+IAM users do not create accounts.
+%kw account vending, landing zone
+%ref landing-zone
+
+@@ sap-p-062 | sap | 2.3.2 | cloudtrail, s3 | Medium | single | central-logging
+%problem Auditors require all API activity from every account kept seven years, tamper-proof, and readable only by the security team.
+%q Which design fits?
+%o
+A CloudTrail trail per account writing to local buckets
+CloudWatch Logs with 7-day retention
+* An organization trail to a bucket in a log archive account with S3 Object Lock in compliance mode, KMS encryption and restricted access
+Local log files on EC2
+%why An organization trail centralises logs; Object Lock prevents deletion; the log account isolates them.
+%wrong
+Per-account buckets can be altered by account admins.
+Seven days is far too short.
+Local files are not protected.
+%kw organization trail, Object Lock, log archive
+%ref central-logging
+
+@@ sap-p-063 | sap | 2.3.2 | security-lake, security-hub | Medium | single | security-data
+%problem The security team wants all security logs (CloudTrail, VPC Flow Logs, Route 53 resolver logs, Security Hub findings) normalised into one open format for its SIEM and analytics.
+%q What should be used?
+%o
+Each team exports logs in its own format
+Trusted Advisor
+* Amazon Security Lake (OCSF) with subscriber access for the SIEM
+CloudWatch dashboards
+%why Security Lake centralises and normalises security data in OCSF in S3.
+%wrong
+Mixed formats prevent correlation.
+Trusted Advisor gives recommendations.
+Dashboards do not normalise data.
+%kw Security Lake, OCSF
+%ref central-logging
+
+@@ sap-p-064 | sap | 2.3.3 | ram, organizations | Medium | single | sharing
+%problem Transit gateways, subnets and Resolver rules owned by the network account must be available to all accounts in specific OUs, including future accounts.
+%q What should be used?
+%o
+Recreate the resources in each account
+VPC peering to every account
+IAM cross-account roles for each resource
+* AWS RAM shares to the OUs with sharing within the organization enabled
+%why RAM shares supported resources with OUs, including accounts added later.
+%wrong
+Recreating duplicates resources.
+Peering does not share these resources.
+Roles do not share the resources themselves.
+%kw RAM, OU sharing
+%ref sharing-policies
+
+@@ sap-p-065 | sap | 2.3.4 | organizations | Medium | single | policies
+%problem The company must prevent use of all Regions except two and prevent any account from leaving the organization, while keeping global services working.
+%q What should be applied?
+%o
+* SCPs denying actions when aws:RequestedRegion is outside the approved list (exempting global services) and denying organizations:LeaveOrganization
+IAM policies in every role
+Config rules
+Budgets alerts
+%why SCPs set maximum permissions for all principals in member accounts.
+%wrong
+Per-role policies can be changed by account admins.
+Config is detective.
+Budgets do not restrict actions.
+%kw Region deny, SCP
+%ref sharing-policies
+
+@@ sap-p-066 | sap | 2.3.4 | organizations, ec2 | Medium | single | declarative
+%problem The company wants a configuration baseline, such as blocking public sharing of AMIs and EBS snapshots, enforced across all accounts at the service level.
+%q What should be used?
+%o
+Config remediation scripts
+IAM permissions boundaries
+* Declarative policies in AWS Organizations
+CloudWatch alarms
+%why Declarative policies enforce service configuration baselines across accounts.
+%wrong
+Remediation acts after the fact.
+Boundaries limit principals, not service configuration.
+Alarms do not enforce.
+%kw declarative policies, baseline
+%ref sharing-policies
+
+@@ sap-p-067 | sap | 2.3.5 | config, security-hub, systems-manager | Medium | single | compliance-automation
+%problem A company must continuously evaluate 400 accounts against the CIS benchmark and automatically fix accounts where EBS encryption by default is off.
+%q Which combination fits?
+%o
+Annual manual audits
+GuardDuty only
+Inspector only
+* Security Hub CIS standard with Config, and Config remediation through Systems Manager Automation
+%why Security Hub checks standards continuously; Config remediation fixes drift automatically.
+%wrong
+Annual audits miss drift.
+GuardDuty finds threats, not configuration.
+Inspector scans vulnerabilities.
+%kw continuous compliance, auto-remediation
+%ref compliance-automation
+
+@@ sap-p-068 | sap | 2.3.6 | config, organizations | Medium | single | conformance
+%problem The compliance team must deploy the same 40 Config rules and remediations across all accounts and see aggregated compliance.
+%q What should be used?
+%o
+Create the rules account by account
+* Organization conformance packs and a Config aggregator in the delegated administrator account
+CloudTrail Lake
+Service Catalog
+%why Conformance packs deploy rule sets organization-wide; the aggregator gives a central view.
+%wrong
+Manual setup drifts.
+CloudTrail Lake queries API activity.
+Service Catalog distributes products, not rules.
+%kw conformance packs, aggregator
+%ref compliance-automation
+
+@@ sap-p-069 | sap | 2.4.1 | macie, s3 | Medium | single | data-protection
+%problem A company has thousands of buckets and must find which contain personal data and see which are publicly exposed.
+%q What should be used?
+%o
+GuardDuty
+Inspector
+* Amazon Macie with automated sensitive data discovery across the organization
+Hand-written Athena queries on every bucket
+%why Macie discovers sensitive data and evaluates bucket security posture.
+%wrong
+GuardDuty detects threats.
+Inspector scans workloads.
+Manual queries do not classify sensitive data at scale.
+%kw Macie, PII discovery
+%ref data-protection-pro
+
+@@ sap-p-070 | sap | 2.4.2 | organizations, s3, config, audit-manager | Medium | single | sovereignty
+%problem EU customer data must stay in EU Regions, and the company needs proof of where the data resides.
+%q Which approach fits?
+%o
+Trust developers to choose correct Regions
+* SCPs restricting Regions for the EU workload OUs, S3 replication only to EU Regions, and Config and Audit Manager evidence of resource locations
+Put CloudFront in front of everything
+Encrypt the data and ignore its location
+%why Preventive Region controls plus collected evidence prove residency.
+%wrong
+Trust is not enforcement.
+CloudFront caches globally and proves nothing about residency.
+Encryption does not address location.
+%kw data residency, Region control
+%ref sovereignty
+
+@@ sap-p-071 | sap | 2.4.4 | s3 | Medium | single | retention
+%problem Financial records must be immutable for seven years and then deleted automatically.
+%q Which design fits?
+%o
+* S3 Object Lock in compliance mode with seven-year retention, and a lifecycle expiration rule for after retention ends
+S3 Versioning only
+S3 Glacier with manual deletes
+An IAM deny on deletes only
+%why Compliance-mode Object Lock blocks deletion by anyone during retention; lifecycle removes data afterwards.
+%wrong
+Versioning still allows versions to be deleted.
+Manual deletes are error-prone.
+IAM denies can be changed by admins.
+%kw Object Lock, WORM, retention
+%ref sovereignty
+
+@@ sap-p-072 | sap | 2.4.5 | audit-manager, artifact | Medium | single | evidence
+%problem Before an external audit, the company needs automated evidence collection mapped to a framework, plus AWS's own compliance reports.
+%q Which pair fits?
+%o
+* AWS Audit Manager for evidence and AWS Artifact for AWS compliance reports
+CloudWatch and X-Ray
+Trusted Advisor and Budgets
+Macie and Inspector
+%why Audit Manager collects evidence against frameworks; Artifact provides AWS reports such as SOC.
+%wrong
+Monitoring tools are not evidence frameworks.
+Advisor and Budgets are best-practice and cost tools.
+Macie and Inspector find data and vulnerabilities.
+%kw evidence, Audit Manager, Artifact
+%ref evidence-risk
+
+@@ sap-p-073 | sap | 2.4.6 | guardduty, security-hub, detective | Medium | single | threat
+%problem The SOC needs organization-wide threat detection, a single prioritised view of findings, and investigation graphs.
+%q Which combination fits?
+%o
+* GuardDuty with a delegated administrator, Security Hub aggregation, and Detective for investigation
+Inspector, Macie and Config
+CloudTrail only
+WAF and Shield
+%why Each service covers one role: detection, aggregation and investigation.
+%wrong
+These do not provide threat detection and investigation together.
+CloudTrail is raw activity.
+WAF and Shield protect the edge.
+%kw threat detection, investigation
+%ref evidence-risk
+
+@@ sap-p-074 | sap | 2.5.1 | bedrock | Medium | single | guardrails
+%problem A customer service assistant built on Bedrock must block PII in responses, refuse investment advice, and reduce ungrounded answers.
+%q What should be configured?
+%o
+A longer system prompt only
+WAF rules on the API
+* Bedrock Guardrails with sensitive information filters, denied topics and contextual grounding checks
+Macie on the responses
+%why Guardrails provide PII filtering, topic denial and grounding checks.
+%wrong
+Prompts alone are not enforced controls.
+WAF inspects HTTP requests, not model output.
+Macie scans stored data, not live responses.
+%kw Guardrails, denied topics, grounding
+%ref guardrails
+
+@@ sap-p-075 | sap | 2.5.1 | bedrock | Hard | single | automated-reasoning
+%problem An insurance chatbot must show that its answers comply with written policy rules, with a verifiable explanation.
+%q Which capability fits best?
+%o
+Setting temperature to 0
+Content filters only
+More fine-tuning data
+* Automated Reasoning checks in Bedrock Guardrails using a policy built from the rules
+%why Automated Reasoning checks validate responses against formalised policy rules and explain the result.
+%wrong
+Low temperature does not verify correctness.
+Content filters target harmful content.
+More data does not verify answers.
+%kw Automated Reasoning, verifiable
+%ref guardrails
+
+@@ sap-p-076 | sap | 2.5.2 | bedrock, iam | Hard | single | agent-access
+%problem An AI agent can call refund tools. Security requires that it acts only with the end user's permissions and that every tool call is logged.
+%q Which design fits?
+%o
+Give the agent an administrator role
+Put API keys in the agent's prompt
+Disable logging for performance
+* Propagate the user's identity to the tool gateway, authorise each tool call against that user's permissions with scoped short-lived credentials, and log every call
+%why The agent must never exceed the user's rights; scoped credentials and logs keep control.
+%wrong
+Admin roles allow privilege escalation.
+Keys in prompts can leak.
+Logging is required.
+%kw agent permissions, identity propagation
+%ref agent-access
+
+@@ sap-p-077 | sap | 2.5.3 | step-functions, bedrock | Medium | single | human-oversight
+%problem An AI agent drafts refunds. Refunds over $500 must be approved by a person before payment.
+%q What should be added?
+%o
+Raise the model's confidence threshold
+* A human approval step (for example a Step Functions task token or agent return of control) for refunds above the limit
+Hide large refunds from logs
+Run the agent only at night
+%why High-impact actions need a human in the loop with an auditable approval.
+%wrong
+Confidence does not replace approval.
+Hiding logs breaks audit.
+Timing adds no oversight.
+%kw human in the loop, approval
+%ref human-oversight
+
+@@ sap-p-078 | sap | 2.1.1 | identity-center, cloudtrail | Medium | multi | access
+%problem Engineers occasionally need production admin access during incidents. Standing admin access must be removed.
+%q Which TWO measures fit? (Choose two.)
+%o
+* Temporary elevated access with approval through IAM Identity Center
+* Alerting and logging on every use of the elevated permission set
+Permanent AdministratorAccess for on-call engineers
+Shared root credentials in a vault for daily use
+Disable CloudTrail during incidents
+%why Just-in-time, approved and logged access replaces standing privilege.
+%wrong
+Permanent admin is standing access.
+Sharing root for daily use is unsafe.
+Disabling CloudTrail destroys evidence.
+%kw just-in-time access, break-glass
+%ref federation-pro
+
+@@ sap-p-079 | sap | 2.1.4 | vpc, s3 | Medium | single | endpoint-policy
+%problem Instances in private subnets reach S3 through a gateway endpoint. They must not be able to upload data to personal buckets.
+%q What should be configured?
+%o
+* A VPC endpoint policy allowing access only to resources in the organization (aws:ResourceOrgID)
+Security group rules for S3
+A NAT gateway
+A public bucket policy
+%why Endpoint policies restrict which buckets can be reached through the endpoint.
+%wrong
+Security groups cannot filter by bucket.
+NAT allows any bucket.
+Public policies expose data.
+%kw endpoint policy, exfiltration
+%ref data-perimeter
+
+@@ sap-p-080 | sap | 2.2.1 | kms, s3 | Medium | single | kms-cost
+%problem An application writing millions of small objects to an SSE-KMS bucket hits KMS request quotas and high KMS costs.
+%q What should be enabled?
+%o
+Client-side encryption with a new KMS call per object
+A separate KMS key for every object
+Disable encryption
+* S3 Bucket Keys
+%why Bucket Keys reduce KMS requests by using a bucket-level key to create data keys.
+%wrong
+Per-object calls keep the request volume.
+Per-object KMS keys are impractical.
+Disabling encryption breaks compliance.
+%kw Bucket Keys, KMS throttling
+%ref kms-at-scale
+
+@@ sap-p-081 | sap | 2.3.1 | control-tower, cloudformation | Medium | single | controls
+%problem Control Tower is in place. The security team wants a check that blocks CloudFormation stacks from creating unencrypted RDS instances before they are provisioned.
+%q Which control type fits?
+%o
+A detective control
+GuardDuty
+* A proactive control (CloudFormation hooks)
+A CloudWatch alarm
+%why Proactive controls evaluate resources before CloudFormation provisions them.
+%wrong
+Detective controls report after creation.
+GuardDuty detects threats.
+Alarms do not block provisioning.
+%kw proactive controls, CloudFormation hooks
+%ref landing-zone
+
+@@ sap-p-082 | sap | 2.4.3 | secrets-manager, rds | Medium | single | secrets
+%problem Database credentials for 200 applications are hardcoded in configuration files and never rotated.
+%q What should be implemented?
+%o
+Plain-text strings in Parameter Store
+* Secrets Manager with automatic rotation, with applications retrieving secrets at runtime through IAM roles
+Environment variables baked into AMIs
+A shared spreadsheet
+%why Secrets Manager stores and rotates secrets with IAM-controlled access.
+%wrong
+Plain strings are neither encrypted nor rotated.
+Baked-in variables spread secrets.
+Spreadsheets are insecure.
+%kw rotation, secrets
+%ref data-protection-pro
+
+@@ sap-p-083 | sap | 2.3.2 | cloudtrail | Medium | single | cloudtrail-lake
+%problem Investigators need SQL queries over seven years of CloudTrail events from all accounts with immutable storage, without building a data lake.
+%q What should be used?
+%o
+* A CloudTrail Lake organization event data store with long retention
+CloudWatch Logs Insights with default retention
+Athena over local log copies
+X-Ray
+%why CloudTrail Lake stores immutable events with long retention and supports SQL.
+%wrong
+Default retention settings and log groups are not immutable.
+Local copies are not central or trusted.
+X-Ray traces requests.
+%kw CloudTrail Lake
+%ref central-logging
+
+@@ sap-p-084 | sap | 2.4.6 | guardduty, s3 | Medium | single | malware
+%problem Files uploaded by the public to an S3 bucket must be scanned for malware before processing.
+%q What should be used?
+%o
+Macie
+Inspector
+Shield
+* GuardDuty Malware Protection for S3, with processing gated on the scan-result tag
+%why GuardDuty Malware Protection scans new objects and tags the result.
+%wrong
+Macie finds sensitive data.
+Inspector scans workloads.
+Shield protects against DDoS.
+%kw malware scanning, uploads
+%ref evidence-risk
+
+@@ sap-p-085 | sap | 2.1.2 | cognito, s3 | Medium | single | customer-identity
+%problem A mobile banking app needs customer sign-up, MFA, social login and short-lived AWS credentials to upload documents to S3.
+%q Which design fits?
+%o
+IAM users per customer
+IAM Identity Center for customers
+Access keys embedded in the app
+* A Cognito user pool for authentication and an identity pool for temporary scoped AWS credentials
+%why Cognito handles customer sign-in; identity pools exchange tokens for scoped credentials.
+%wrong
+IAM users do not scale to customers.
+Identity Center is for workforce users.
+Embedded keys are insecure.
+%kw Cognito, identity pool
+%ref app-authz
+
+@@ sap-p-086 | sap | 2.4.6 | inspector, ecr, lambda | Medium | single | vulnerability
+%problem The company needs continuous vulnerability scanning for EC2, container images and Lambda functions across all accounts.
+%q What should be used?
+%o
+* Amazon Inspector with an organization delegated administrator
+GuardDuty
+Macie
+Trusted Advisor
+%why Inspector continuously scans EC2, ECR images and Lambda functions for vulnerabilities.
+%wrong
+GuardDuty detects threats.
+Macie finds sensitive data.
+Trusted Advisor gives best-practice checks.
+%kw vulnerability management
+%ref evidence-risk
+
+@@ sap-p-087 | sap | 2.3.1 | control-tower, organizations | Medium | multi | ou-design
+%problem A company is designing its OU structure. Production and non-production need different guardrails, and security tooling must be isolated.
+%q Which TWO choices follow best practice? (Choose two.)
+%o
+* A Security OU holding the log archive and security tooling accounts
+* A Workloads OU split into Prod and NonProd OUs with different policies
+All accounts directly under the root with no OUs
+Workloads in the management account
+One OU per employee
+%why OUs group accounts by control needs; security accounts stay isolated.
+%wrong
+No OUs prevents targeted policies.
+The management account should not run workloads.
+Per-employee OUs do not scale.
+%kw OU structure, multi-account
+%ref landing-zone
+
+@@ sap-p-088 | sap | 2.4.1 | dynamodb, rds, kms, config | Medium | single | encryption
+%problem A company must prove all RDS and DynamoDB data uses customer managed keys, and new resources without them must not be created.
+%q What should be used?
+%o
+* Preventive controls (SCP conditions or proactive controls) on encryption settings plus Config rules for evidence
+Tag resources as encrypted
+Quarterly manual reviews
+Encrypt only the backups
+%why Prevention stops non-compliant resources; Config proves the state.
+%wrong
+Tags are not enforcement.
+Manual reviews miss resources.
+Backups alone leave live data unprotected.
+%kw encryption enforcement
+%ref data-protection-pro
+
+@@ sap-p-089 | sap | 2.2.2 | elb, acm | Medium | single | tls
+%problem Compliance requires TLS 1.2 or higher on all public load balancers and encryption all the way to the targets.
+%q What should be configured?
+%o
+HTTP listeners and HTTP targets
+* HTTPS listeners with a TLS 1.2+ security policy and HTTPS target groups
+TCP listeners without TLS
+CloudFront with HTTP to the origins
+%why Listener security policies set minimum TLS; HTTPS targets keep encryption to the backends.
+%wrong
+HTTP is unencrypted.
+No TLS fails the requirement.
+HTTP origins break end-to-end encryption.
+%kw TLS policy, end-to-end encryption
+%ref pki-transit

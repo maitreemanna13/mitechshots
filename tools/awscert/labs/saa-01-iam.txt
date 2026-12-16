@@ -1,0 +1,247 @@
+@@ iam-role-ec2 | Give an EC2 instance S3 access with a role | saa | 30 | free | 1.1
+%objective Replace access keys with an IAM role: create a role for EC2, attach it and read a bucket from the instance with no stored credentials.
+%flow
+EC2 instance -> Instance profile: role -> S3 bucket: read objects
+%prereq
+- A sandbox AWS account and the AWS CLI v2 configured with an admin role.
+%cost
+- One t3.micro or t4g.micro instance for under an hour (Free Tier eligible for new accounts).
+%perms json IAM policy for the role
+{"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": ["s3:GetObject", "s3:ListBucket"], "Resource": ["arn:aws:s3:::amzn-s3-demo-bucket", "arn:aws:s3:::amzn-s3-demo-bucket/*"]}]}
+%steps
+- Create a bucket and upload a text file.
+- Create a role for EC2 with the policy above.
+- Launch an instance with the role's instance profile.
+%cli bash Create the role
+aws iam create-role --role-name lab-ec2-s3-read --assume-role-policy-document file://trust.json
+%expect
+- `aws s3 ls s3://amzn-s3-demo-bucket` works on the instance with no `aws configure`.
+%validate
+- `aws sts get-caller-identity` on the instance shows the assumed role.
+%trouble
+Symptom | Cause | Fix
+AccessDenied | Policy resource ARN wrong | Include both the bucket and bucket/* ARNs
+%cleanup
+- Terminate the instance, delete the bucket, then the role.
+%check Where does the SDK on the instance get credentials? || From ~/.aws/credentials ;; *From the instance metadata service ;; From an environment variable set at launch ;; From AWS Secrets Manager || The instance profile delivers role credentials through IMDS.
+
+@@ policy-evaluation-sim | Predict IAM decisions with the policy simulator | saa | 25 | free | 1.1
+%objective Practise policy evaluation: write identity policies with Allow and Deny statements and predict, then verify, the decision for several actions.
+%flow
+Identity policy + permissions boundary -> IAM policy simulator -> Allowed, explicit deny or implicit deny
+%prereq
+- A sandbox account (the simulator makes no changes) or paper and the evaluation rules from the lesson.
+%cost
+- No charge: the policy simulator does not create resources.
+%steps
+- Create a test role with a policy allowing `s3:*` on one bucket and denying `s3:DeleteObject`.
+- Before simulating, write down your expected result for GetObject, DeleteObject and PutObject on another bucket.
+- Run the simulator for each action and compare.
+- Add a permissions boundary that allows only `s3:GetObject` and simulate again.
+%cli bash Simulate one call
+aws iam simulate-principal-policy --policy-source-arn arn:aws:iam::111122223333:role/lab-sim --action-names s3:DeleteObject --resource-arns arn:aws:s3:::amzn-s3-demo-bucket/a.txt
+%expect
+- DeleteObject: explicitDeny. PutObject on another bucket: implicitDeny. After the boundary, PutObject on the allowed bucket: implicitDeny.
+%validate
+- Your predictions match the simulator for all cases.
+%trouble
+Symptom | Cause | Fix
+Unexpected allow | Wildcard resource | Narrow the Resource ARN
+%cleanup
+- Delete the test role and its policies.
+%check With an identity policy allowing s3:* and a boundary allowing only s3:GetObject, what is the result for s3:PutObject? || Allowed ;; Explicit deny ;; *Implicit deny ;; Depends on the bucket policy only || Both must allow; the boundary does not, so the request is implicitly denied.
+
+@@ scp-region-guardrail | Restrict Regions with an SCP | saa | 30 | free | 1.1
+%objective Use AWS Organizations to stop any principal in a member account from using unapproved Regions, while keeping global services working.
+%flow
+Management account -> SCP: deny outside approved Regions -> OU -> Member account
+%prereq
+- A sandbox organization with a test member account. Never test guardrails on production OUs.
+%cost
+- Organizations and SCPs have no charge.
+%perms json SCP (excerpt)
+{"Version": "2012-10-17", "Statement": [{"Sid": "DenyOtherRegions", "Effect": "Deny", "NotAction": ["iam:*", "organizations:*", "sts:*", "support:*", "cloudfront:*", "route53:*", "budgets:*"], "Resource": "*", "Condition": {"StringNotEquals": {"aws:RequestedRegion": ["eu-west-1", "eu-central-1"]}}}]}
+%steps
+- Enable all features and SCPs in the organization.
+- Create the SCP and attach it to a test OU containing the member account.
+- In the member account, try to list EC2 instances in us-east-1 and in eu-west-1.
+%expect
+- us-east-1 calls fail with an explicit deny from an SCP; eu-west-1 works; IAM still works.
+%validate
+- The error message mentions a service control policy.
+%trouble
+Symptom | Cause | Fix
+IAM console broken | Global services not exempted | Add them to NotAction
+%cleanup
+- Detach and delete the SCP; move the account back.
+%check Why are IAM and STS in NotAction? || They are free ;; *They are global services whose requests use us-east-1 and would otherwise be denied ;; SCPs cannot deny them ;; To allow root user || Global services must be exempted from Region restrictions.
+
+@@ s3-cloudfront-oac | Private S3 origin with CloudFront OAC | saa | 40 | low | 1.3
+%objective Serve a private bucket through CloudFront using origin access control, with Block Public Access on.
+%flow
+Viewer -> CloudFront distribution -> OAC -> Private S3 bucket
+%prereq
+- Sandbox account; a test HTML file.
+%cost
+- CloudFront and S3 requests for testing cost cents or less; free tier may cover it.
+%steps
+- Create a bucket with Block Public Access on and upload index.html.
+- Create a distribution with the bucket as origin and a new OAC.
+- Copy the generated bucket policy into the bucket.
+- Open the distribution URL, then try the S3 object URL directly.
+%expect
+- The CloudFront URL loads; the direct S3 URL returns AccessDenied.
+%validate
+- The bucket policy principal is cloudfront.amazonaws.com with a SourceArn condition for the distribution.
+%trouble
+Symptom | Cause | Fix
+403 from CloudFront | Bucket policy missing or wrong distribution ARN | Use the policy CloudFront generates
+%cleanup
+- Disable and delete the distribution, then empty and delete the bucket.
+%check What stops users bypassing CloudFront? || Signed URLs ;; *Bucket policy allowing only the CloudFront service principal for that distribution ;; WAF ;; Versioning || Only requests signed through OAC for that distribution are allowed.
+
+@@ kms-cmk-s3 | Encrypt S3 with a customer managed KMS key | saa | 30 | low | 1.3
+%objective Create a customer managed key, set it as a bucket's default encryption, and see how key policy and IAM work together.
+%flow
+User -> S3 PutObject -> SSE-KMS: customer managed key -> CloudTrail: kms:GenerateDataKey event
+%prereq
+- Sandbox account with CloudTrail event history.
+%cost
+- A customer managed key is billed monthly (prorated) plus requests; schedule deletion after the lab.
+%steps
+- Create a symmetric customer managed key; key users: your lab role.
+- Set bucket default encryption to SSE-KMS with the key and enable S3 Bucket Keys.
+- Upload and download an object.
+- Remove your role from key users and try to download again.
+%expect
+- Download fails with a KMS AccessDenied after removing key use permission.
+%validate
+- CloudTrail shows GenerateDataKey and Decrypt calls for the key.
+%trouble
+Symptom | Cause | Fix
+Upload works, download fails for other users | No kms:Decrypt | Add them in key policy or IAM with key policy allowing IAM
+%cleanup
+- Delete objects and bucket; schedule key deletion (7 days minimum).
+%check What do S3 Bucket Keys reduce? || Storage cost ;; *The number of KMS requests and their cost ;; Encryption strength ;; Replication time || A bucket-level key reduces calls to KMS.
+
+@@ secrets-rotation | Rotate database credentials with Secrets Manager | saa | 45 | paid | 1.2
+%objective Store RDS credentials in Secrets Manager, enable managed rotation and read the secret from code.
+%flow
+App -> Secrets Manager: GetSecretValue -> RDS database -> rotation every N days
+%prereq
+- Sandbox account. Chargeable: a small RDS instance and the secret. Simulation alternative: use a Parameter Store parameter and read it from the CLI to practise retrieval only.
+%cost
+- RDS instance hours and the secret's monthly charge; delete the same day.
+%steps
+- Create a db.t4g.micro RDS instance with "Manage master credentials in AWS Secrets Manager".
+- Open the secret and note the rotation schedule.
+- Retrieve the secret with the CLI.
+- Rotate immediately and connect with the new password.
+%cli bash Read the secret
+aws secretsmanager get-secret-value --secret-id <secret-arn> --query SecretString --output text
+%expect
+- After rotation, the old password fails and the new one works.
+%validate
+- Secret versions show AWSCURRENT and AWSPREVIOUS labels.
+%trouble
+Symptom | Cause | Fix
+App fails after rotation | Cached old password | Retry on auth error by refetching the secret
+%cleanup
+- Delete the RDS instance (no final snapshot for the lab) and the secret.
+%check What label does the newest secret version get after rotation? || AWSPENDING ;; *AWSCURRENT ;; AWSPREVIOUS ;; LATEST || AWSCURRENT marks the active version.
+
+@@ vpc-three-tier | Build a three-tier VPC | saa | 45 | paid | 1.2
+%objective Create public, private and isolated subnets in two AZs with correct route tables.
+%flow
+Internet gateway -> Public subnets: ALB, NAT -> Private subnets: app -> Isolated subnets: database
+%prereq
+- Sandbox account. Chargeable: NAT gateways are billed hourly. Simulation alternative: build everything except the NAT gateways and draw the routes on paper.
+%cost
+- NAT gateway hours and data; VPCs, subnets and route tables are free.
+%steps
+- Create a VPC 10.0.0.0/16 with six /24 subnets across two AZs.
+- Attach an internet gateway; route public subnets to it.
+- Create one NAT gateway per AZ in public subnets; route each private subnet to its AZ's NAT.
+- Leave isolated subnets with only the local route.
+%expect
+- An instance in a private subnet can reach the internet outbound; an isolated subnet instance cannot.
+%validate
+- Route tables match the design; Reachability Analyzer confirms paths.
+%trouble
+Symptom | Cause | Fix
+Private instance has no internet | NAT in private subnet | NAT must sit in a public subnet
+%cleanup
+- Delete NAT gateways and release Elastic IPs first, then the VPC.
+%check Why one NAT gateway per AZ? || Required by AWS ;; *So private subnets keep internet access if one AZ fails and avoid cross-AZ charges ;; Cheaper ;; For IPv6 || A single NAT gateway is an AZ-level single point of failure.
+
+@@ sg-nacl-troubleshoot | Troubleshoot security groups and NACLs | saa | 30 | sim | 1.2
+%objective Diagnose blocked traffic from rule tables without creating resources.
+%flow
+Client -> NACL inbound -> Security group inbound -> Instance -> Security group (stateful return) -> NACL outbound
+%prereq
+- None; work from the scenarios below.
+%cost
+- No AWS account needed.
+%steps
+- Scenario 1: NACL allows inbound 443, outbound only 443. HTTPS fails. Find why.
+- Scenario 2: Security group allows 443 from the ALB security group; ALB health checks fail on port 8080. Find why.
+- Scenario 3: NACL rule 100 allows 0.0.0.0/0, rule 50 denies 198.51.100.0/24. Is 198.51.100.7 allowed?
+- Write the fix for each.
+%expect
+- 1: add outbound ephemeral ports 1024-65535. 2: allow 8080 from the ALB group. 3: denied by rule 50.
+%validate
+- Compare with the security groups and NACL comparison page.
+%trouble
+Symptom | Cause | Fix
+Intermittent failures | Ephemeral range too narrow | Use 1024-65535
+%cleanup
+- Nothing to clean up.
+%check Which control is stateless? || Security group ;; *Network ACL ;; Both ;; Neither || NACLs evaluate return traffic separately.
+
+@@ s3-gateway-endpoint | Reach S3 privately with a gateway endpoint | saa | 25 | free | 1.2
+%objective Let a private instance use S3 without NAT, and restrict the bucket to the endpoint.
+%flow
+Private instance -> Route table: S3 prefix list -> Gateway endpoint -> S3 bucket policy: aws:SourceVpce
+%prereq
+- A VPC with a private subnet and an instance reachable through Session Manager.
+%cost
+- Gateway endpoints are free; instance free tier eligible.
+%steps
+- Create an S3 gateway endpoint and associate the private route table.
+- From the instance, list the bucket.
+- Add a bucket policy denying access unless aws:SourceVpce equals the endpoint ID.
+- Try listing from your laptop.
+%expect
+- Instance access works; laptop access is denied.
+%validate
+- The route table shows a pl- prefix list route to vpce-.
+%trouble
+Symptom | Cause | Fix
+Timeout from instance | Route table not associated | Associate the private route table
+%cleanup
+- Remove the bucket policy first, then delete endpoint and resources.
+%check Can on-premises servers use this gateway endpoint over VPN? || Yes ;; *No, use an S3 interface endpoint instead ;; Only with Direct Connect ;; Only with peering || Gateway endpoints only serve traffic from within the VPC.
+
+@@ waf-rate-limit | Protect an ALB with AWS WAF | saa | 35 | paid | 1.2
+%objective Attach a web ACL with managed rules and a rate-based rule, then observe blocked requests.
+%flow
+Client -> ALB -> WAF web ACL: managed rules, rate rule -> Targets
+%prereq
+- Sandbox account with an ALB. Chargeable: ALB hours and WAF web ACL and rule charges. Simulation alternative: write the web ACL JSON and test request samples on paper.
+%cost
+- WAF monthly web ACL and rule fees (prorated) plus requests; ALB hours.
+%steps
+- Create a web ACL with the AWS managed core rule set and SQL database rule group.
+- Add a rate-based rule limiting each IP.
+- Associate it with the ALB.
+- Send a request with a SQL injection pattern in a query string.
+%expect
+- The request is blocked with 403; sampled requests show the matching rule.
+%validate
+- CloudWatch WAF metrics show BlockedRequests.
+%trouble
+Symptom | Cause | Fix
+Legitimate traffic blocked | Rule too broad | Set the rule to Count first, then Block
+%cleanup
+- Disassociate and delete the web ACL; delete the ALB.
+%check Which rule stops one IP sending too many requests? || Geo match ;; *Rate-based rule ;; IP set allow ;; Managed core rules || Rate-based rules count requests per IP over a window.

@@ -1,0 +1,787 @@
+@@ s3-efs-ebs | S3 vs EFS vs EBS | Storage | s3, efs, ebs
+%table
+Feature | S3 | EFS | EBS
+Type | Object | File (NFS) | Block
+Access | HTTPS API from anywhere | Many instances mount at once, across AZs | One instance (Multi-Attach for io1/io2 only, same AZ)
+Scope | Regional | Regional (or One Zone) | One AZ
+Scaling | Unlimited, automatic | Grows and shrinks automatically | Provisioned size, can be increased
+Typical use | Static assets, backups, data lake | Shared content, home directories, containers | Boot volumes, databases
+%choose
+- Shared POSIX files for many Linux instances: EFS.
+- Disk for one instance or a self-managed database: EBS.
+- Any amount of objects reached over HTTP, data lakes and backups: S3.
+%decide
+Scenario | Choose | Why
+Boot volume for an instance | EBS | Block device attached to the instance
+Web servers in three AZs share uploads | EFS | Regional file system mounted by all
+Store 500 TB of images for a website | S3 | Unlimited, durable, cheap, served through CloudFront
+%traps
+- "Mount S3" is a trap: S3 is not a file system (Mountpoint for S3 exists, but it is not POSIX-complete).
+- EBS volumes cannot move between AZs directly; use a snapshot.
+
+@@ s3-storage-classes | S3 storage classes | Storage | s3
+%table
+Class | Retrieval | Minimum duration | Best for
+Standard | Milliseconds | None | Frequent access
+Intelligent-Tiering | Milliseconds (archive tiers optional) | None | Unknown or changing access
+Standard-IA | Milliseconds, per-GB fee | 30 days | Monthly access, multi-AZ
+One Zone-IA | Milliseconds, per-GB fee | 30 days | Re-creatable infrequent data
+Glacier Instant Retrieval | Milliseconds | 90 days | Quarterly access
+Glacier Flexible Retrieval | Minutes to hours | 90 days | Yearly access, backups
+Glacier Deep Archive | 12 to 48 hours | 180 days | Compliance archives
+%choose
+- Access pattern unknown: Intelligent-Tiering.
+- Rarely read but needed in milliseconds: Glacier Instant Retrieval.
+- Kept for years, read almost never: Deep Archive.
+%decide
+Scenario | Choose | Why
+Thumbnails that can be regenerated | One Zone-IA | Cheaper, loss is acceptable
+Medical images read a few times a year but needed instantly | Glacier Instant Retrieval | Millisecond access at archive price
+Logs kept 7 years for audit | Deep Archive | Lowest cost
+%traps
+- Deleting IA or Glacier objects before the minimum duration still bills the minimum.
+
+@@ ebs-volume-types | EBS volume types | Storage | ebs
+%table
+Type | Media | Performance model | Boot volume | Use
+gp3 | SSD | Baseline 3,000 IOPS, 125 MiB/s, add more independently | Yes | Most workloads
+io2 Block Express | SSD | Provisioned IOPS, sub-millisecond, highest durability | Yes | Critical databases
+st1 | HDD | Throughput-optimised | No | Sequential big data, logs
+sc1 | HDD | Lowest cost throughput | No | Cold sequential data
+Instance store | Local NVMe | Very high, ephemeral | Some types | Caches, scratch
+%choose
+- Default: gp3.
+- Highest IOPS and durability for databases: io2 Block Express.
+- Large sequential reads at low cost: st1.
+%decide
+Scenario | Choose | Why
+Boot volume, moderate IOPS | gp3 | Cheapest SSD with predictable baseline
+Oracle database needing very high IOPS | io2 Block Express | Provisioned IOPS and durability
+Temporary shuffle data | Instance store | Fastest, data loss acceptable
+%traps
+- HDD volumes cannot be boot volumes.
+- Instance store data is lost when the instance stops.
+
+@@ efs-fsx | EFS vs FSx family | Storage | efs, fsx-windows, fsx-lustre, fsx-ontap, fsx-openzfs
+%table
+Service | Protocol | Best for
+EFS | NFS | Linux shared files, serverless and containers
+FSx for Windows File Server | SMB | Windows apps, Active Directory integration
+FSx for Lustre | Lustre | HPC, ML training, S3-linked high throughput
+FSx for NetApp ONTAP | NFS, SMB, iSCSI | Multi-protocol, NetApp migration, snapshots and SnapMirror
+FSx for OpenZFS | NFS | ZFS migrations, low-latency Linux file workloads
+%choose
+- Linux, simple, elastic: EFS.
+- Windows shares: FSx for Windows.
+- Both NFS and SMB on the same data: FSx for ONTAP.
+%decide
+Scenario | Choose | Why
+.NET app needs SMB shares with AD permissions | FSx for Windows | Native SMB and AD
+ML training reads 200 TB from S3 at high speed | FSx for Lustre | S3 integration and throughput
+Migrating NetApp filers with SnapMirror | FSx for ONTAP | Same features and replication
+%traps
+- EFS does not support Windows clients.
+
+@@ hybrid-transfer | Storage Gateway vs DataSync vs Snowball vs Transfer Family | Storage | storage-gateway, datasync, snow, transfer-family
+%table
+Service | Purpose | Online or offline | Ongoing access
+Storage Gateway | On-premises access to cloud storage (file, tape, volume) | Online | Yes, hybrid
+DataSync | Copy and sync data between storage systems | Online | Scheduled tasks
+Snowball Edge | Move large data physically, edge compute | Offline | No
+Transfer Family | SFTP, FTPS, FTP, AS2 into S3 or EFS | Online | Yes, for partners
+%choose
+- Keep using files on premises with S3 behind: File Gateway.
+- Migrate or replicate data fast over the network: DataSync.
+- Network too slow for the volume or deadline: Snowball.
+%decide
+Scenario | Choose | Why
+Replace tape library | Tape Gateway | Same backup software, virtual tapes
+Copy 30 TB to S3 over 10 Gbps in a week | DataSync | Fast, verified, incremental
+200 TB over a 100 Mbps line | Snowball Edge | Network would take months
+%traps
+- DataSync is a transfer tool, not a way for on-premises apps to keep reading files from S3.
+
+@@ ec2-lambda-fargate | EC2 vs Lambda vs Fargate | Compute | ec2, lambda, fargate
+%table
+Feature | EC2 | Lambda | Fargate
+Unit | Instance | Function invocation | Container task
+Max run time | Unlimited | 15 minutes | Unlimited
+Management | OS, patching, scaling | None | No servers, you manage images
+Scaling | Auto Scaling groups | Automatic per request | Service auto scaling
+Pricing | Per second of instance | Per request and GB-second | Per vCPU and GB per second
+Special hardware | GPUs, any instance type | Limited (memory up to 10 GB) | Limited sizes, GPU not supported
+%choose
+- Short event-driven code: Lambda.
+- Long-running containers without servers: Fargate.
+- Full control, special hardware, licensing: EC2.
+%decide
+Scenario | Choose | Why
+Resize images on upload | Lambda | Event-driven, seconds long
+Containerised API running all day | Fargate (or ECS on EC2 for steady high scale) | No servers, always-on container
+GPU model training | EC2 | GPU instances
+%traps
+- Anything over 15 minutes rules out Lambda.
+
+@@ ecs-eks | ECS vs EKS | Compute | ecs, eks, fargate
+%table
+Feature | ECS | EKS
+API | AWS-native | Kubernetes
+Learning curve | Lower | Higher
+Portability | AWS only | Kubernetes anywhere
+Control plane cost | No charge | Per cluster hour
+Ecosystem | AWS integrations | Helm, operators, CNCF tools
+Compute | Fargate, EC2, ECS Anywhere | Fargate, EC2 (managed nodes, Karpenter, Auto Mode), EKS Anywhere
+%choose
+- Simplest AWS-native containers: ECS on Fargate.
+- Existing Kubernetes skills, manifests or multi-cloud: EKS.
+%decide
+Scenario | Choose | Why
+Startup with no Kubernetes experience | ECS | Least operational overhead
+Migrate Helm charts from on-premises Kubernetes | EKS | Same API
+%traps
+- "Containers" alone does not mean Kubernetes.
+
+@@ purchase-options | On-Demand vs Savings Plans vs Reserved vs Spot | Compute | ec2, savings-plans
+%table
+Option | Commitment | Discount | Interruptible | Capacity guarantee
+On-Demand | None | None | No | No
+Compute Savings Plans | 1 or 3 years spend | Large, flexible across EC2, Fargate, Lambda | No | No
+EC2 Instance Savings Plans | 1 or 3 years on a family in a Region | Larger | No | No
+Reserved Instances | 1 or 3 years | Similar to Savings Plans | No | Zonal RIs only
+Spot | None | Largest | Yes, 2-minute notice | No
+Capacity Reservations | None | None (can combine with SP) | No | Yes
+%choose
+- Steady baseline: Savings Plans.
+- Fault-tolerant flexible work: Spot.
+- Short or unpredictable: On-Demand.
+%decide
+Scenario | Choose | Why
+24/7 web fleet for 3 years | Compute Savings Plans | Steady, flexible
+CI build agents | Spot | Restartable
+Must have 50 instances available for an event | Capacity Reservation | Only option that guarantees capacity
+%traps
+- Discounts do not equal capacity.
+
+@@ app-platforms | Elastic Beanstalk vs App Runner vs Lightsail | Compute | beanstalk, app-runner, lightsail
+%table
+Service | What you give | Control | Best for
+Elastic Beanstalk | Application code (many platforms) | You can tune the underlying EC2, ALB, Auto Scaling | Traditional web apps on familiar platforms
+App Runner | Source repo or container image | Minimal | Web apps and APIs with no infrastructure
+Lightsail | Choose a bundle | Simple VPS-style | Small sites, predictable monthly price
+%choose
+- Container or code, zero infrastructure: App Runner (existing customers only since 30 April 2026; new customers use ECS Express Mode).
+- Want platform plus access to the underlying resources: Beanstalk.
+- Simple small workload, fixed price: Lightsail.
+%decide
+Scenario | Choose | Why
+Developers deploy a Java WAR and want managed scaling | Elastic Beanstalk | Platform handles provisioning
+Containerised API, no VPC knowledge | App Runner | Fully managed
+%traps
+- Beanstalk is not serverless; it manages EC2 for you.
+- App Runner closed to new customers on 30 April 2026; it still appears in exam questions as the simplest container web service.
+
+@@ rds-aurora | RDS vs Aurora | Databases | rds, aurora
+%table
+Feature | RDS | Aurora
+Engines | MySQL, PostgreSQL, MariaDB, Oracle, SQL Server, Db2 | MySQL- and PostgreSQL-compatible
+Storage | EBS per instance | Shared cluster volume, 6 copies across 3 AZs, grows automatically
+Replicas | Read replicas (async) | Up to 15 replicas on shared storage, fast failover
+Failover | Multi-AZ standby, typically 1 to 2 minutes | Promote a replica, typically under a minute
+Global | Cross-Region read replicas | Global Database, typically sub-second replication
+Serverless | No | Serverless v2
+%choose
+- Oracle, SQL Server or Db2: RDS.
+- MySQL or PostgreSQL needing performance, many replicas, global: Aurora.
+%decide
+Scenario | Choose | Why
+SQL Server app with licence included | RDS for SQL Server | Aurora does not run SQL Server
+PostgreSQL with 10 read replicas and cross-Region DR | Aurora | Shared storage and Global Database
+%traps
+- Aurora is not a choice for Oracle without a migration.
+
+@@ relational-nosql | Aurora vs DynamoDB | Databases | aurora, dynamodb
+%table
+Feature | Aurora | DynamoDB
+Model | Relational SQL | Key-value and document
+Queries | Joins, ad hoc SQL | By key and indexes, known access patterns
+Scaling | Replicas, larger instances, Serverless v2 | Virtually unlimited, automatic partitions
+Latency | Milliseconds | Single-digit milliseconds, microseconds with DAX
+Transactions | Full ACID | ACID transactions across items
+Operations | Instances to size (or serverless) | Fully serverless
+%choose
+- Complex queries and relationships: Aurora.
+- Massive scale, simple access patterns, serverless: DynamoDB.
+%decide
+Scenario | Choose | Why
+Shopping cart for millions of users | DynamoDB | Key lookups at scale
+Financial reporting with joins | Aurora | SQL and joins
+%traps
+- DynamoDB cannot run ad hoc joins efficiently; design for access patterns first.
+
+@@ caches | ElastiCache vs DAX vs MemoryDB | Databases | elasticache, dax, memorydb
+%table
+Service | Role | Durability | Works with
+ElastiCache (Valkey, Redis OSS) | Cache, sessions, leaderboards, pub/sub | Replication, optional backups | Any data source
+ElastiCache (Memcached) | Simple multi-threaded cache | None | Any data source
+DAX | Write-through cache for DynamoDB | Cache only | DynamoDB API
+MemoryDB | Primary in-memory database | Multi-AZ transaction log | Redis-compatible clients
+%choose
+- DynamoDB microsecond reads: DAX.
+- General cache: ElastiCache.
+- In-memory speed and durability as the database of record: MemoryDB.
+%decide
+Scenario | Choose | Why
+Cache RDS query results | ElastiCache | Generic cache
+Leaderboard that must not lose data | MemoryDB | Durable primary store
+%traps
+- DAX does not cache data from other databases.
+
+@@ multiaz-replicas | Multi-AZ vs read replicas | Databases | rds, aurora
+%table
+Feature | Multi-AZ (instance) | Read replica
+Purpose | High availability | Read scaling, DR copy
+Replication | Synchronous | Asynchronous
+Readable | No (Multi-AZ DB cluster standbys are readable) | Yes
+Failover | Automatic | Manual promotion
+Cross-Region | No | Yes
+%choose
+- Survive AZ failure: Multi-AZ.
+- Offload reads: read replicas.
+- Region DR: cross-Region replica (or Aurora Global Database).
+%decide
+Scenario | Choose | Why
+Production database must survive an AZ outage automatically | Multi-AZ | Automatic failover
+Reporting slows the primary | Read replica | Offloads reads
+%traps
+- The Multi-AZ instance standby cannot serve reads.
+
+@@ global-databases | Aurora Global Database vs DynamoDB global tables | Databases | aurora, dynamodb
+%table
+Feature | Aurora Global Database | DynamoDB global tables
+Writes | One primary Region (write forwarding from secondaries) | Every Region (active-active)
+Replication lag | Typically under a second | Typically about a second (or strong consistency mode)
+Failover | Switchover or failover to a secondary | Not needed; route to another Region
+Model | Relational | Key-value
+%choose
+- Relational, one writer, fast DR: Aurora Global Database.
+- Key-value, write anywhere: DynamoDB global tables.
+%decide
+Scenario | Choose | Why
+Global game profiles updated in every Region | Global tables | Multi-Region writes
+ERP database needs Region DR with RPO about a second | Aurora Global Database | Relational with fast replication
+%traps
+- Cross-Region read replicas of RDS are not the same as Aurora Global Database (slower, manual promotion).
+
+@@ analytics-engines | Redshift vs Athena vs EMR | Databases | redshift, athena, emr
+%table
+Feature | Redshift | Athena | EMR
+Model | Data warehouse | Serverless SQL on S3 | Managed Hadoop, Spark, Hive, Presto
+Pricing | Cluster hours or Serverless RPU | Per TB scanned | Instance hours (or Serverless)
+Best for | Repeated BI queries, many users | Ad hoc queries | Custom big data processing
+Data location | Managed storage plus S3 via Spectrum | S3 | S3 or HDFS
+%choose
+- Occasional SQL on S3: Athena.
+- Dashboards and complex joins all day: Redshift.
+- Spark jobs needing control: EMR.
+%decide
+Scenario | Choose | Why
+Weekly queries on logs in S3 | Athena | Pay per query
+500 analysts running BI dashboards | Redshift | Concurrency and performance
+%traps
+- Athena costs grow with data scanned; use Parquet and partitions.
+
+@@ dynamodb-capacity | DynamoDB on-demand vs provisioned | Databases | dynamodb
+%table
+Feature | On-demand | Provisioned
+Planning | None | Set read and write capacity, auto scaling
+Cost at steady load | Higher | Lower (reserved capacity cheaper still)
+Spikes | Handled instantly within limits | Auto scaling reacts in minutes
+Best for | New, unpredictable, spiky | Predictable traffic
+%choose
+- Unknown traffic: on-demand.
+- Steady traffic: provisioned with auto scaling.
+%decide
+Scenario | Choose | Why
+New app launching next week | On-demand | No capacity planning
+Steady 5,000 writes per second all day | Provisioned | Cheaper
+%traps
+- You can switch modes, but not unlimited times per day; plan.
+
+@@ sqs-sns-eventbridge | SQS vs SNS vs EventBridge | Integration | sqs, sns, eventbridge
+%table
+Feature | SQS | SNS | EventBridge
+Model | Queue (pull) | Pub/sub (push) | Event bus with rules (push)
+Consumers per message | One | Many subscribers | Many targets per rule
+Filtering | None (consumers decide) | Subscription filter policies | Content-based rules on any field
+Persistence | Up to 14 days | None (retries only) | Archive and replay
+Sources | Your producers | Your producers | Your apps, AWS services, SaaS partners
+%choose
+- Buffer work for workers: SQS.
+- Fan out quickly to many endpoints: SNS.
+- Route events by content, integrate SaaS and AWS events: EventBridge.
+%decide
+Scenario | Choose | Why
+Workers process orders at their own pace | SQS | Buffering
+Send order event to 3 queues | SNS to SQS fan-out | Each gets a copy
+React to EC2 state changes and Zendesk events | EventBridge | AWS and SaaS sources
+%traps
+- SNS does not store messages for offline consumers.
+
+@@ sqs-standard-fifo | SQS standard vs FIFO | Integration | sqs
+%table
+Feature | Standard | FIFO
+Ordering | Best effort | Strict within a message group
+Delivery | At least once | Exactly-once processing (deduplication window)
+Throughput | Nearly unlimited | High, limits per API action (higher with high-throughput mode)
+Name | Any | Must end in .fifo
+%choose
+- Order matters or no duplicates allowed: FIFO.
+- Maximum throughput, consumers idempotent: Standard.
+%decide
+Scenario | Choose | Why
+Bank transactions per account in order | FIFO with account as message group | Ordered per account
+Image thumbnail jobs | Standard | Order irrelevant
+%traps
+- An existing standard queue cannot be converted to FIFO; create a new queue.
+
+@@ kinesis-sqs | Kinesis Data Streams vs SQS | Integration | kinesis-streams, sqs
+%table
+Feature | Kinesis Data Streams | SQS
+Consumers | Many applications read the same data | Each message to one consumer
+Ordering | Per shard | FIFO queues only
+Replay | Yes, within retention (up to 365 days) | No, deleted after processing
+Use | Real-time analytics, streams | Task queues, decoupling
+%choose
+- Several apps read the same events and may reprocess: Kinesis.
+- Work queue: SQS.
+%decide
+Scenario | Choose | Why
+Clickstream read by analytics and fraud apps | Kinesis | Multiple consumers and replay
+Email sending jobs | SQS | Simple queue
+%traps
+- Kinesis needs shard capacity (or on-demand mode); SQS scales automatically.
+
+@@ streaming-services | Kinesis Data Streams vs Data Firehose vs MSK | Integration | kinesis-streams, firehose, msk
+%table
+Feature | Data Streams | Data Firehose | MSK
+Management | Shards or on-demand | Fully managed delivery | Kafka clusters (or Serverless)
+Latency | Milliseconds | Buffered (seconds) | Milliseconds
+Consumers | Custom | Destinations: S3, Redshift, OpenSearch, HTTP | Kafka consumers
+Transformation | In consumers | Lambda, format conversion | Kafka Streams, Connect
+%choose
+- Load to S3 or Redshift with no code: Firehose.
+- Custom real-time consumers: Data Streams.
+- Kafka APIs: MSK.
+%decide
+Scenario | Choose | Why
+Logs to S3 in Parquet | Firehose | Managed delivery and conversion
+Migrating Kafka producers unchanged | MSK | Kafka compatible
+%traps
+- Firehose is near real time, not milliseconds.
+
+@@ api-front-doors | API Gateway vs ALB vs AppSync | Integration | api-gateway, elb, appsync
+%table
+Feature | API Gateway | ALB | AppSync
+Protocols | REST, HTTP, WebSocket | HTTP/HTTPS, gRPC | GraphQL, real-time
+API keys and usage plans | Yes (REST) | No | API keys
+Throttling per client | Yes | No | Yes
+Targets | Lambda, HTTP, AWS services | Instances, IPs, containers, Lambda | Data sources: DynamoDB, Lambda, HTTP, RDS
+Pricing | Per request | Per hour and LCU | Per request and connection minutes
+%choose
+- Public API product with keys, quotas: API Gateway.
+- High-volume HTTP to containers: ALB.
+- GraphQL: AppSync.
+%decide
+Scenario | Choose | Why
+Partners pay per API call tier | API Gateway usage plans | Keys and quotas
+Microservices on ECS behind one domain with path routing | ALB | Cost-effective at volume
+%traps
+- At very high constant traffic, ALB can be cheaper than API Gateway.
+
+@@ step-functions-types | Step Functions Standard vs Express | Integration | step-functions
+%table
+Feature | Standard | Express
+Duration | Up to 1 year | Up to 5 minutes
+Execution semantics | Exactly-once | At least once (async) or at most once (sync)
+History | Full, in console | CloudWatch Logs
+Pricing | Per state transition | Per request and duration
+Use | Long business processes, human approval | High-volume event processing
+%choose
+- Long, auditable, human steps: Standard.
+- Short, high-volume: Express.
+%decide
+Scenario | Choose | Why
+Order fulfilment over days | Standard | Long-running and auditable
+IoT event transformation at 10,000 per second | Express | Cheap and fast
+%traps
+- Express workflows cannot wait days for a callback.
+
+@@ load-balancers | ALB vs NLB vs GWLB | Networking | elb
+%table
+Feature | ALB | NLB | GWLB
+Layer | 7 (HTTP) | 4 (TCP, UDP, TLS) | 3 (IP packets, GENEVE)
+Routing | Path, host, header, query | Port | To appliance fleet
+Static IP | No (use Global Accelerator) | Yes, Elastic IP per AZ | n/a
+WAF | Yes | No | No
+Use | Web apps, microservices | Extreme performance, non-HTTP, PrivateLink | Firewalls and inspection
+%choose
+- HTTP routing: ALB. TCP/UDP or static IPs: NLB. Inline appliances: GWLB.
+%decide
+Scenario | Choose | Why
+Route /api and /images to different services | ALB | Path routing
+Expose a service through PrivateLink | NLB | Endpoint services need NLB (or GWLB)
+%traps
+- WAF does not attach to NLB.
+
+@@ cloudfront-ga | CloudFront vs Global Accelerator | Networking | cloudfront, global-accelerator
+%table
+Feature | CloudFront | Global Accelerator
+Protocols | HTTP, HTTPS, WebSocket | TCP, UDP
+Caching | Yes | No
+IP addresses | Changing edge IPs | Two static anycast IPs
+Failover | Origin groups | Regional endpoint failover in seconds
+Edge compute | CloudFront Functions, Lambda@Edge | No
+%choose
+- Cacheable web content: CloudFront.
+- Non-HTTP, static IPs, fast Regional failover: Global Accelerator.
+%decide
+Scenario | Choose | Why
+Video streaming site | CloudFront | Caching
+Multiplayer UDP game in two Regions | Global Accelerator | UDP and failover
+%traps
+- Both use the AWS edge network, but only CloudFront caches.
+
+@@ vpc-connectivity-options | Peering vs Transit Gateway vs PrivateLink vs VPC Lattice | Networking | vpc, transit-gateway, privatelink, vpc-lattice
+%table
+Feature | Peering | Transit Gateway | PrivateLink | VPC Lattice
+Scope | Two VPCs | Many VPCs and on-premises | One service to many consumers | Services across VPCs and accounts
+Transitive | No | Yes | n/a | n/a
+Overlapping CIDRs | No | No | Yes | Yes
+Layer | Network | Network | Service (TCP) | Application (HTTP, gRPC, TCP)
+Cost | Data transfer only | Attachment hours plus per GB | Endpoint hours plus per GB | Service hours, requests, per GB
+%choose
+- Few VPCs: peering. Many VPCs: Transit Gateway. One service: PrivateLink. Service-to-service with IAM auth: Lattice.
+%decide
+Scenario | Choose | Why
+100 VPCs and two data centres | Transit Gateway | Hub and transitive routing
+SaaS vendor exposes API to customer VPCs | PrivateLink | No network merging
+%traps
+- Peering is not transitive.
+
+@@ vpn-direct-connect | Site-to-Site VPN vs Direct Connect | Networking | vpn, direct-connect
+%table
+Feature | Site-to-Site VPN | Direct Connect
+Path | Internet, IPsec encrypted | Private dedicated connection
+Setup time | Hours | Weeks
+Bandwidth | Up to about 1.25 Gbps per tunnel | 1 to 400 Gbps dedicated, smaller hosted
+Consistency | Variable | Consistent
+Encryption | Yes | No by default (MACsec or VPN over DX)
+%choose
+- Quick, encrypted, lower volume: VPN.
+- Steady large volume and consistent latency: Direct Connect.
+- Both: DX primary with VPN backup.
+%decide
+Scenario | Choose | Why
+Connect this week | VPN | Fast setup
+Daily 20 TB replication | Direct Connect | Bandwidth and cost per GB
+%traps
+- Direct Connect alone is not encrypted.
+
+@@ nat-endpoints | NAT gateway vs VPC endpoints | Networking | vpc, privatelink
+%table
+Feature | NAT gateway | Gateway endpoint | Interface endpoint
+Destinations | Any internet address | S3, DynamoDB | Most AWS services, PrivateLink services
+Cost | Hourly plus per GB | Free | Hourly per AZ plus per GB
+Traffic path | Internet | AWS network | AWS network
+On-premises use | No | No | Yes
+%choose
+- Reach the internet: NAT. S3 or DynamoDB: gateway endpoint. Other AWS APIs privately: interface endpoint.
+%decide
+Scenario | Choose | Why
+Private instances pull from S3 | Gateway endpoint | Free and private
+On-premises apps call KMS privately | Interface endpoint | Reachable over DX or VPN
+%traps
+- Gateway endpoints are not reachable from on-premises or peered VPCs.
+
+@@ sg-nacl | Security groups vs network ACLs | Networking | vpc
+%table
+Feature | Security group | Network ACL
+Applies to | ENI | Subnet
+Rules | Allow only | Allow and deny
+State | Stateful | Stateless
+Order | All evaluated | Lowest number first
+References | Other security groups | CIDR only
+%choose
+- Tier-to-tier access: security group references.
+- Block specific IP ranges: NACL deny.
+%decide
+Scenario | Choose | Why
+Allow app tier only from ALB | Security group reference | Follows instances automatically
+Block an attacker's /24 | NACL deny | Security groups cannot deny
+%traps
+- NACLs need ephemeral port rules for return traffic.
+
+@@ kms-cloudhsm | KMS vs CloudHSM | Security | kms, cloudhsm
+%table
+Feature | KMS | CloudHSM
+Tenancy | Multi-tenant HSMs managed by AWS | Single-tenant HSMs you control
+Integration | Most AWS services | Via KMS custom key store, or direct APIs (PKCS#11, JCE)
+Management | Fully managed | You manage users, keys, cluster sizing
+Validation | FIPS 140-3 validated HSMs | FIPS 140-3 Level 3
+%choose
+- Default for encryption: KMS.
+- Regulation demands exclusive HSM control: CloudHSM (or custom key store).
+%decide
+Scenario | Choose | Why
+Encrypt EBS and S3 | KMS | Native integration
+Oracle TDE with keys in your HSM | CloudHSM | Direct PKCS#11
+%traps
+- CloudHSM is not automatically integrated with AWS services except through KMS custom key stores.
+
+@@ secrets-parameters | Secrets Manager vs Parameter Store | Security | secrets-manager, systems-manager
+%table
+Feature | Secrets Manager | Parameter Store
+Rotation | Built in (managed or Lambda) | No built-in rotation
+Cross-Region replication | Yes | No
+Cost | Per secret per month plus API calls | Standard parameters free; advanced paid
+Max size | 64 KB | 4 KB standard, 8 KB advanced
+%choose
+- Credentials that must rotate: Secrets Manager.
+- Configuration and simple secrets at low cost: Parameter Store.
+%decide
+Scenario | Choose | Why
+RDS password rotated every 30 days | Secrets Manager | Managed rotation
+Feature flags and URLs | Parameter Store | Free tier
+%traps
+- Parameter Store SecureString is encrypted but not rotated for you.
+
+@@ threat-detection | GuardDuty vs Inspector vs Macie vs Security Hub vs Detective | Security | guardduty, inspector, macie, security-hub, detective
+%table
+Service | Question it answers | Data
+GuardDuty | Is something malicious happening? | CloudTrail, VPC Flow Logs, DNS, EKS, S3, runtime
+Inspector | What is vulnerable? | EC2, ECR images, Lambda code and packages
+Macie | Where is sensitive data in S3? | S3 objects
+Security Hub | What is my posture and all findings? | Findings from services, standards checks
+Detective | Why did this happen? | Graph of activity for investigation
+%choose
+- Threats: GuardDuty. CVEs: Inspector. PII: Macie. Aggregate: Security Hub. Investigate: Detective.
+%decide
+Scenario | Choose | Why
+Crypto-mining on EC2 detected | GuardDuty | Threat detection
+Container images with critical CVEs | Inspector | Vulnerability scanning
+%traps
+- None of them block traffic by themselves.
+
+@@ edge-security | WAF vs Shield vs Network Firewall vs Firewall Manager | Security | waf, shield, network-firewall, firewall-manager
+%table
+Service | Protects | Layer
+WAF | HTTP apps on CloudFront, ALB, API Gateway, AppSync | 7
+Shield Standard | All customers against common DDoS | 3 and 4
+Shield Advanced | Critical apps, DDoS response team, cost protection | 3, 4, 7 with WAF
+Network Firewall | VPC traffic, IDS/IPS, domain filtering | 3 to 7
+Firewall Manager | Central policy for WAF, Shield, SGs, Network Firewall across accounts | Management
+%choose
+- SQL injection: WAF. DDoS protection with experts and cost protection: Shield Advanced. VPC egress filtering: Network Firewall.
+%decide
+Scenario | Choose | Why
+Block outbound traffic to unapproved domains | Network Firewall | Domain filtering
+Apply WAF rules to every ALB in 100 accounts | Firewall Manager | Central policy
+%traps
+- WAF cannot filter non-HTTP traffic.
+
+@@ cognito-identity-center | Cognito vs IAM Identity Center | Security | cognito, identity-center
+%table
+Feature | Cognito | IAM Identity Center
+Users | Customers of your app | Your workforce
+Access to | Your applications (and AWS via identity pools) | AWS accounts and business apps
+Federation | Social, SAML, OIDC | SAML, SCIM from IdP
+Scale | Millions of users | Employees
+%choose
+- App sign-in for customers: Cognito. Employees into AWS accounts: Identity Center.
+%decide
+Scenario | Choose | Why
+Mobile app with Google sign-in | Cognito | Customer identity
+Staff access to 200 accounts | Identity Center | Workforce SSO
+%traps
+- Do not use IAM users for customers.
+
+@@ policy-types | SCP vs RCP vs permissions boundary vs identity policy | Security | organizations, iam
+%table
+Policy | Attached to | Grants | Limits
+Identity policy | User, group, role | Yes | Within guardrails
+Permissions boundary | User or role | No | Maximum for that entity
+SCP | OU or account | No | Principals in member accounts
+RCP | OU or account | No | Resources in member accounts
+Resource policy | Resource | Yes (can be cross-account) | Within guardrails
+%choose
+- Org-wide principal guardrails: SCP. Org-wide resource guardrails: RCP. Delegated role creation: boundary.
+%decide
+Scenario | Choose | Why
+No one may disable GuardDuty in members | SCP | Applies to admins too
+No bucket readable by outsiders | RCP | Caps resource policies
+%traps
+- SCPs do not affect the management account or service-linked roles.
+
+@@ cloudtrail-config-cloudwatch | CloudTrail vs Config vs CloudWatch | Operations | cloudtrail, config, cloudwatch
+%table
+Service | Answers | Example
+CloudTrail | Who did what, when (API calls) | Who deleted the security group?
+Config | What did the resource look like, is it compliant? | Was this bucket encrypted last Tuesday?
+CloudWatch | How is it performing? Metrics, logs, alarms | CPU at 90%, error rate alarm
+%choose
+- Audit actions: CloudTrail. Configuration history and rules: Config. Performance and alarms: CloudWatch.
+%decide
+Scenario | Choose | Why
+Find who changed an IAM policy | CloudTrail | API history
+Auto-remediate public buckets | Config rule with remediation | Compliance
+%traps
+- CloudTrail does not show resource configuration over time; Config does.
+
+@@ cfn-cdk | CloudFormation vs CDK vs Terraform-style tools | Operations | cloudformation, cdk
+%table
+Feature | CloudFormation | CDK
+Language | YAML or JSON | TypeScript, Python, Java, C#, Go
+Abstraction | Resources | Constructs with sensible defaults
+Engine | CloudFormation service | Synthesises CloudFormation
+Testing | Linters, Guard | Unit tests, assertions, Aspects
+%choose
+- Declarative templates for review and Service Catalog: CloudFormation. Reusable abstractions in code: CDK.
+%decide
+Scenario | Choose | Why
+Platform team publishes reusable VPC patterns | CDK constructs | Libraries
+Security reviews every template | CloudFormation with Guard | Readable, policy-checked
+%traps
+- CDK still deploys through CloudFormation; stack limits and drift apply.
+
+@@ backup-dr-tools | AWS Backup vs Elastic Disaster Recovery vs snapshots | Operations | backup, drs, ebs
+%table
+Feature | AWS Backup | Elastic Disaster Recovery | Manual snapshots
+Purpose | Policy-based backups across services | Continuous server replication and fast recovery | Point-in-time copies
+RPO | Hours (schedule), continuous for some | Seconds | When taken
+RTO | Restore time | Minutes | Restore time
+Governance | Org policies, Vault Lock, audit | Drills, PIT recovery | Scripts
+%choose
+- Central backups and retention: AWS Backup. Server DR with low RPO: DRS.
+%decide
+Scenario | Choose | Why
+Daily backups of RDS, EFS, DynamoDB in 50 accounts | AWS Backup | Policies
+On-premises servers need RTO 15 minutes in AWS | DRS | Continuous replication
+%traps
+- Backups alone rarely meet minute-level RTO.
+
+@@ org-control-tower | Organizations vs Control Tower | Operations | organizations, control-tower
+%table
+Feature | Organizations | Control Tower
+Role | Accounts, OUs, policies, consolidated billing | Landing zone built on Organizations
+Guardrails | SCPs, RCPs, other policies you write | Managed controls (preventive, detective, proactive)
+Account creation | API | Account Factory with baselines
+Logging | You set up | Log archive and audit accounts created
+%choose
+- New multi-account setup with best practices quickly: Control Tower. Custom design or existing complex org: Organizations directly (can enrol later).
+%decide
+Scenario | Choose | Why
+Startup wants governed accounts in a day | Control Tower | Ready landing zone
+%traps
+- Control Tower uses Organizations; it does not replace it.
+
+@@ migration-tools | DMS vs MGN vs DataSync vs Snowball | Migration | dms, mgn, datasync, snow
+%table
+Tool | Moves | Downtime approach
+DMS | Database data (with CDC) | Continuous replication, short cutover
+AWS Transform MGN | Whole servers (block replication) | Continuous replication, short cutover
+DataSync | Files and objects | Incremental syncs
+Snowball Edge | Large data sets offline | Bulk then sync deltas
+%choose
+- Databases: DMS (with schema conversion for engine changes). Servers as is: MGN. Files: DataSync. Huge data, slow network: Snowball.
+%decide
+Scenario | Choose | Why
+Oracle to Aurora PostgreSQL | DMS Schema Conversion + DMS | Heterogeneous
+300 VMs lift and shift | MGN | Rehost at scale
+%traps
+- MGN can move a database server, but DMS is the answer when changing engine or minimising database downtime with CDC.
+
+@@ bedrock-sagemaker | Bedrock vs SageMaker AI | AI and ML | bedrock, sagemaker
+%table
+Feature | Bedrock | SageMaker AI
+What | Foundation models through an API | Build, train, tune and host any model
+Infrastructure | Serverless | Managed instances and endpoints
+Customisation | Prompting, RAG, fine-tuning, distillation | Full training control
+Best for | Generative AI apps, agents | Custom ML, tabular prediction, custom LLM hosting
+%choose
+- Generative AI with least effort: Bedrock. Custom models and full ML lifecycle: SageMaker AI.
+%decide
+Scenario | Choose | Why
+Chatbot over internal documents | Bedrock Knowledge Bases | Managed RAG
+Fraud model on tabular data | SageMaker AI | Custom training
+%traps
+- Training a foundation model from scratch is rarely the answer.
+
+@@ ai-services | Rekognition vs Textract vs Comprehend vs Transcribe vs Translate vs Polly | AI and ML | rekognition, textract, comprehend, transcribe, translate, polly
+%table
+Service | Input | Output
+Rekognition | Images, video | Labels, faces, text, moderation
+Textract | Documents | Text, forms, tables
+Comprehend | Text | Sentiment, entities, PII, topics
+Transcribe | Audio | Text
+Translate | Text | Another language
+Polly | Text | Speech
+%choose
+- Pick by input and output; no ML expertise needed.
+%decide
+Scenario | Choose | Why
+Extract fields from scanned invoices | Textract | Forms and tables
+Detect PII in support tickets | Comprehend | Entity and PII detection
+%traps
+- Rekognition reads text in images but Textract is for documents and forms.
+
+@@ dr-strategies-compare | DR strategies compared | Operations | backup, drs, route53, aurora
+%table
+Strategy | DR Region runs | RTO | RPO | Cost
+Backup and restore | Backups only | Hours | Hours | Lowest
+Pilot light | Data replication, core off | Tens of minutes | Minutes | Low
+Warm standby | Scaled-down full stack | Minutes | Seconds to minutes | Medium
+Active-active | Full stack serving | Near zero | Near zero | Highest
+%choose
+- Cheapest strategy that meets RTO and RPO.
+%decide
+Scenario | Choose | Why
+RTO 24 h, lowest cost | Backup and restore | Enough and cheapest
+RTO 5 min, RPO seconds | Warm standby | Running stack scales up
+%traps
+- Multi-AZ is not DR for a Region failure.
+
+@@ cost-tools | Cost Explorer vs Budgets vs Anomaly Detection vs CUR | Operations | cost-explorer, budgets, cost-anomaly, cur
+%table
+Tool | Purpose
+Cost Explorer | Visualise, filter, forecast; RI and SP recommendations
+Budgets | Thresholds with alerts and actions
+Cost Anomaly Detection | ML-based detection of unusual spend
+CUR 2.0 / Data Exports | Line-item data for custom analysis
+%choose
+- Analyse: Cost Explorer. Alert on threshold: Budgets. Unexpected spikes: Anomaly Detection. Custom chargeback: CUR.
+%decide
+Scenario | Choose | Why
+Email when forecast exceeds $10,000 | Budgets | Forecast alerts
+Build per-team showback in Quick Sight | CUR with Athena | Line items
+%traps
+- Budgets do not stop spend unless you configure budget actions.
+
+@@ rto-routing | Route 53 routing policies | Networking | route53
+%table
+Policy | Use
+Simple | One resource
+Failover | Active-passive
+Weighted | Split traffic, canary
+Latency | Best Region for latency
+Geolocation | By user location (country, continent)
+Geoproximity | By distance with bias
+Multivalue | Several healthy IPs
+IP-based | By client CIDR
+%choose
+- Compliance by country: geolocation. Performance: latency. DR: failover. Testing: weighted.
+%decide
+Scenario | Choose | Why
+EU users must hit EU Region | Geolocation | Location based
+Shift 5% to new stack | Weighted | Proportional
+%traps
+- Latency routing does not guarantee a country; geolocation does.

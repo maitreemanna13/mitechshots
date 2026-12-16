@@ -1,0 +1,163 @@
+#page iam-access | Secure access: IAM, roles, federation and multiple accounts | 1 | Secure access
+#intro Who can do what in AWS. The shared responsibility model, protecting the root user, users, groups, roles and policies, how a request is evaluated, temporary credentials, federation for people, resource policies and guardrails across many accounts.
+#revise
+- Root user: MFA, no access keys, used only for the few tasks that need it.
+- Roles for workloads and cross-account access; IAM Identity Center for people; no long-term keys in code.
+- Explicit Deny beats Allow; no Allow means deny; SCPs and boundaries only limit.
+- Cross-account needs both sides to allow: identity policy in the caller's account and resource policy or trust policy in the other.
+- Organizations + SCPs for guardrails; Control Tower for a governed landing zone with least effort.
+#link svc:iam | IAM service guide
+#link svc:organizations | AWS Organizations service guide
+
+@@ shared-responsibility | Shared responsibility and global infrastructure | 1.1 | iam
+%what AWS secures the cloud itself (facilities, hardware, the virtualisation layer, managed service software); you secure what you put in the cloud (identities, data, network settings, operating systems on EC2, encryption choices). The split moves with the service: on EC2 you patch the OS, on Lambda or DynamoDB AWS does.
+%why Many questions ask who is responsible for a control, or pick the service that moves work to AWS ("least operational overhead").
+%how The global infrastructure is built from Regions (separate geographic areas), each with at least three Availability Zones (one or more data centres with independent power and networking, connected by low-latency links). Edge locations serve CloudFront, Route 53 and Global Accelerator. Most services are Regional; IAM, Route 53 and CloudFront are global.
+%table
+Layer | EC2 | RDS | Lambda | S3
+Physical, host, hypervisor | AWS | AWS | AWS | AWS
+Operating system patching | You | AWS | AWS | AWS
+Database engine patching | You (self-managed) | AWS (you choose the window) | Not applicable | Not applicable
+Network rules | You (security groups, NACLs) | You (security groups) | You (if in a VPC) | You (bucket policies)
+Data encryption and access | You | You | You | You
+%use Use the model to decide which managed service removes the work a question complains about.
+%keywords shared responsibility, Region, Availability Zone, edge location, managed service
+%tip Requirement "the company does not want to manage OS patching": move from EC2 to a managed or serverless service.
+%traps
+- Customers always own their data and IAM configuration, whichever service they use.
+%check Which task is the customer's responsibility for an Amazon RDS database? || Patching the underlying host OS ;; Replacing failed disks ;; *Controlling which security groups can reach the database ;; Patching the hypervisor || AWS runs the host and engine software; network access to the instance is configured by the customer.
+%doc https://docs.aws.amazon.com/whitepapers/latest/aws-risk-and-compliance/shared-responsibility-model.html | Shared responsibility model
+
+@@ root-and-users | Protect the root user and design users, groups and roles | 1.1 | iam, identity-center
+%what The root user has unrestricted access to the account and cannot be limited by IAM policies. Day-to-day access should come from IAM Identity Center (for people) or roles (for workloads). IAM users with long-term keys are a last resort, for example for a legacy tool that cannot assume a role.
+%why "Secure the root user" and "replace IAM users with something better" are classic first-domain questions.
+%how Turn on MFA for the root user, delete any root access keys, store the credentials securely and use root only for the tasks that require it (such as changing the account's support plan or closing the account). Give people permission sets through Identity Center groups; give workloads roles.
+%features
+- Groups collect users with the same job function; policies attach to groups, not individuals.
+- Managed policies (AWS or customer) are reusable; inline policies are tied to one identity.
+- Password policy and MFA enforcement for any remaining IAM users.
+%use Use groups or permission sets by job function and roles for every application.
+%avoid Avoid sharing one IAM user between people or applications.
+%mistakes
+- Creating access keys for the root user.
+- Attaching policies directly to dozens of individual users.
+%keywords root user, MFA, IAM user, group, least privilege
+%tip When a question offers "use the root user with MFA for daily administration", it is wrong: create admin access through Identity Center or roles.
+%check A new account will be used by 20 developers. What is the MOST secure way to give them access? || Share the root credentials protected with MFA ;; Create one IAM user and share its password ;; *Use IAM Identity Center with a group and a permission set for developers ;; Create IAM users with AdministratorAccess || Identity Center gives each person their own identity, MFA and short-lived credentials, managed by group.
+%doc https://docs.aws.amazon.com/IAM/latest/UserGuide/root-user-best-practices.html | Root user best practices
+
+@@ policy-evaluation | How IAM evaluates a request | 1.1 | iam, organizations
+%what Every API call is checked against all the policies that apply. An explicit Deny anywhere ends the evaluation; otherwise the request needs an Allow from a granting policy, and every limiting policy (SCP, RCP, permissions boundary, session policy) must also allow it.
+%why Exam questions often show two policies that seem to conflict. Knowing the order gives the answer in seconds.
+%how Within one account an Allow in either the identity policy or the resource policy is enough. Across accounts both sides must allow: the caller's identity policy and the resource policy (or the role trust policy).
+%flow
+Request -> Explicit Deny in any policy?: yes, deny -> SCP and RCP allow?: no, deny -> Identity or resource policy allows?: no, deny -> Boundary and session allow?: yes, allow
+%table
+Policy type | Attached to | Grants? | Typical use
+Identity-based | User, group or role | Yes | What a principal can do
+Resource-based | S3 bucket, KMS key, SQS queue and more | Yes | Who can use a resource, including other accounts
+Permissions boundary | User or role | No, limits only | Delegated admins creating roles safely
+Service control policy | Root, OU or account | No, limits only | Guardrails across an organization
+Session policy | An assumed-role session | No, limits only | Narrowing a session further
+%tip If a user "has AdministratorAccess but still cannot" do something, look for an SCP, a permissions boundary or an explicit Deny.
+%traps
+- SCPs do not affect the management account.
+- SCPs do not grant: an account still needs IAM policies that allow the action.
+%mistakes
+- Forgetting the resource policy side in cross-account access.
+%keywords explicit deny, SCP, permissions boundary, cross-account
+%check An SCP on an OU allows only `s3:*`. A user in an account in that OU has `AdministratorAccess`. What can the user do? || Everything, because AdministratorAccess allows all actions ;; *Only Amazon S3 actions ;; Nothing, because SCPs deny by default ;; Only IAM actions || The SCP sets the maximum: the identity policy allows everything, the SCP allows only S3, so only S3 actions work.
+%deep Permissions boundaries in practice
+A team lead may create roles for their Lambda functions but must not create a role more powerful than they are. Give them `iam:CreateRole` only with a condition that the new role has a specific permissions boundary attached. Whatever policy they attach, the boundary caps it.
+%doc https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic.html | Policy evaluation logic
+
+@@ roles-temp | Roles, STS and temporary credentials | 1.1 | iam, sts
+%what An IAM role is an identity with permissions but no password or long-term keys. A trusted principal assumes it through AWS STS and receives temporary credentials that expire (one hour by default, configurable).
+%why Roles remove stored secrets. Any option that puts access keys on an instance, in code or in a container image is wrong when a role would work.
+%how The role's trust policy says who may assume it. EC2 gets the role through an instance profile and the instance metadata service; Lambda and ECS tasks get an execution or task role; another account assumes the role with `sts:AssumeRole`; people switch roles in the console.
+%use Use roles for every workload, for cross-account access and for temporary elevated access.
+%avoid Do not create IAM users for applications.
+%code json Trust policy that lets one account assume the role, only with MFA
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Principal": {"AWS": "arn:aws:iam::111122223333:root"},
+    "Action": "sts:AssumeRole",
+    "Condition": {"Bool": {"aws:MultiFactorAuthPresent": "true"}}
+  }]
+}
+%deep Instance metadata
+Require IMDSv2 (session-oriented) on EC2 so a server-side request forgery bug cannot read the role's credentials with a simple GET request.
+%example A CI pipeline in a tools account assumes a deploy role in each workload account. Nothing is stored in the pipeline; each run gets fresh credentials scoped to that account.
+%security
+- Add an external ID condition for third parties (prevents the confused deputy problem); use `aws:SourceIdentity` to trace who assumed a role.
+%keywords assume role, trust policy, instance profile, external ID, temporary credentials
+%scenario A partner's SaaS needs read access to one bucket in your account. How? || Create a role trusted by the partner's account with an external ID condition and a policy that allows read on that bucket only. The partner assumes it with their own credentials.
+%check Where does the AWS SDK on an EC2 instance with an instance profile get credentials? || From ~/.aws/credentials created at launch ;; *From the instance metadata service, rotated automatically ;; From a Secrets Manager secret ;; From environment variables set in user data || The SDK's default chain reads temporary role credentials from instance metadata and refreshes them before they expire.
+%see
+svc:sts | AWS STS
+%doc https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles.html | IAM roles
+
+@@ federation | Federation for people: Identity Center, SAML and directories | 1.1 | identity-center, directory-service, cognito
+%what Federation lets people sign in with an existing identity (corporate directory, external identity provider) instead of new IAM users. For the workforce across many accounts the managed answer is IAM Identity Center; for customers of your apps it is Amazon Cognito.
+%why Questions ask which identity service fits employees versus customers, and when to connect Active Directory.
+%how Identity Center connects to an external IdP (SAML 2.0 and SCIM provisioning) or to Active Directory (AWS Managed Microsoft AD or AD Connector). Users get a portal; permission sets become roles in each assigned account. For a single account, direct SAML federation to IAM roles is also possible.
+%table
+Need | Service
+Employees, many AWS accounts, existing IdP | IAM Identity Center with SAML and SCIM
+Employees with on-premises Active Directory | Identity Center with AD Connector or AWS Managed Microsoft AD
+Customers of a web or mobile app | Amazon Cognito user pools (plus identity pools for AWS credentials)
+Windows workloads needing a domain | AWS Managed Microsoft AD
+%use Use Identity Center for workforce access by default.
+%avoid Avoid syncing passwords into IAM users.
+%keywords federation, SAML, single sign-on, Active Directory, AD Connector, Cognito
+%tip "Use existing on-premises Active Directory credentials to sign in to AWS, without copying the directory": AD Connector with IAM Identity Center.
+%traps
+- Cognito is for application end users, not for console access by staff.
+%check A company wants employees to use their corporate Microsoft Entra ID accounts to access 40 AWS accounts. Which solution needs the LEAST effort? || Create IAM users in every account with the same names ;; *Connect Entra ID to IAM Identity Center as an external IdP and assign permission sets ;; Use Amazon Cognito user pools ;; Deploy AWS Managed Microsoft AD and create trusts in each account || Identity Center supports external IdPs with SAML and SCIM and assigns access to all accounts centrally.
+%doc https://docs.aws.amazon.com/singlesignon/latest/userguide/what-is.html | What is IAM Identity Center?
+
+@@ resource-policies | Resource-based policies and cross-account access | 1.1 | iam, s3, kms, sqs
+%what A resource-based policy is attached to the resource (an S3 bucket, KMS key, SQS queue, SNS topic, Lambda function, Secrets Manager secret) and names the principals that may use it, including principals in other accounts or AWS services.
+%why "Allow another account or service to use this resource" is solved either with a resource policy or with a role to assume. The exam tests which is simpler and which the service supports.
+%how With a resource policy the caller keeps its own identity (and its own permissions in its account). With a role, the caller gives up its own permissions for the session. Conditions such as `aws:PrincipalOrgID` allow every account in your organization without listing them.
+%use Use resource policies for buckets, keys and queues shared with other accounts or services (for example SNS writing to SQS).
+%avoid Not every service supports resource policies (EC2 instances do not); use roles there.
+%code json Bucket policy: read access for every account in the organization
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Principal": "*",
+    "Action": "s3:GetObject",
+    "Resource": "arn:aws:s3:::amzn-s3-demo-bucket/*",
+    "Condition": {"StringEquals": {"aws:PrincipalOrgID": "o-exampleorgid"}}
+  }]
+}
+%security
+- IAM Access Analyzer reports resource policies that grant access outside your organization.
+%keywords resource-based policy, bucket policy, key policy, aws:PrincipalOrgID, cross-account
+%tip "Grant all current and future accounts in the organization access to a bucket": bucket policy with `aws:PrincipalOrgID`.
+%check An SNS topic must deliver messages to an SQS queue in the same account. What is required? || An IAM user for SNS ;; *A queue policy that allows the SNS topic to send messages ;; A VPC endpoint for SNS ;; An SCP that allows sqs:SendMessage || The SQS queue's resource policy must allow the SNS service principal, scoped to the topic ARN.
+%doc https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_identity-vs-resource.html | Identity-based and resource-based policies
+
+@@ multi-account | Multi-account strategy: Organizations, SCPs and Control Tower | 1.1 | organizations, control-tower, ram
+%what Separate accounts isolate workloads, environments and teams; AWS Organizations manages them centrally with OUs, consolidated billing and policies; AWS Control Tower sets up a governed landing zone with controls and account vending.
+%why The Associate exam asks for guardrails that even administrators cannot bypass (SCPs) and for the least-effort way to set up many accounts (Control Tower).
+%how Group accounts into OUs (for example Security, Infrastructure, Workloads/Prod, Workloads/Dev). Attach SCPs to OUs: deny actions such as leaving the organization, disabling CloudTrail or using unapproved Regions. Use a log archive account and an audit account, and share networks with RAM.
+%flow
+Management account: billing and Organizations -> Security OU: log archive, audit -> Infrastructure OU: network account -> Workloads OU: prod and dev accounts with SCPs
+%use Use multiple accounts as the main isolation boundary: blast radius, billing visibility and quotas are per account.
+%avoid Avoid running workloads in the management account.
+%keywords organization, OU, SCP, landing zone, Control Tower, account vending, guardrail
+%tip "Least effort to set up a secure multi-account environment with best-practice guardrails": AWS Control Tower.
+%traps
+- An SCP that denies an action applies to the member account's root user too (it never applies to the management account).
+%mistakes
+- Using IAM policies in each account as guardrails: account admins can change them.
+%check Developers in member accounts must never be able to delete VPC flow logs, even with administrator rights. What should be used? || An IAM policy attached to each developer ;; *A service control policy on the OUs that denies the flow log delete action ;; An AWS Config rule that reports deletions ;; A permissions boundary created by each account admin || SCPs limit everyone in member accounts, including administrators; Config only detects after the fact.
+%example A company with 60 accounts uses Control Tower: Account Factory creates accounts with a baseline VPC and logging, controls block public S3 access and unencrypted volumes, and an SCP restricts workloads to two Regions.
+%see
+svc:control-tower | AWS Control Tower
+%doc https://docs.aws.amazon.com/whitepapers/latest/organizing-your-aws-environment/organizing-your-aws-environment.html | Organizing your AWS environment using multiple accounts

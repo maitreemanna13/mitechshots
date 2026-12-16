@@ -1,0 +1,276 @@
+@@ sqs | Amazon SQS | Application integration | A,P | 2.1, 3.5
+%purpose Fully managed message queues that decouple producers from consumers, buffer load and retry failed processing.
+%what Amazon SQS stores messages until a consumer receives and deletes them. Standard queues give nearly unlimited throughput with at-least-once delivery and best-effort ordering; FIFO queues give ordering per message group and exactly-once processing within a deduplication window.
+%why Queues are the standard answer for decoupling tiers, absorbing spikes, and making processing resilient to consumer failures.
+%how A consumer polls (long polling cuts empty responses), processes a message and deletes it. While processing, the message is hidden for the visibility timeout; if the consumer fails, it reappears. After a set number of receives, it moves to a dead-letter queue.
+%features
+- Standard and FIFO queues; message groups for parallel ordered processing; deduplication IDs.
+- Visibility timeout, delay queues, message timers, long polling, retention from one minute to 14 days.
+- Dead-letter queues and redrive; server-side encryption with SQS-managed keys or KMS.
+- Lambda event source mapping with batch processing and partial batch responses.
+%use Use it between tiers to buffer requests, smooth spikes, fan out work to a worker fleet and retry failures.
+%avoid Avoid it when several consumers each need every message (SNS or EventBridge fan-out, or a stream) or when consumers must replay history (Kinesis, MSK).
+%security
+- Queue policies for cross-account and SNS access; KMS encryption; VPC endpoint.
+%resilience
+- Messages are stored redundantly across AZs; a DLQ isolates poison messages.
+%performance
+- Standard queues scale almost without limit; FIFO throughput is limited per message group and per queue (high-throughput mode raises it).
+%pricing
+- Per million requests (FIFO slightly higher); first million per month free.
+%limits
+- Message size up to 1 MiB (larger payloads via S3 with the extended client library); retention up to 14 days.
+%mistakes
+- Visibility timeout shorter than processing time, causing duplicate processing.
+- Using FIFO when order does not matter, limiting throughput.
+%keywords decouple, buffer, queue, at-least-once, FIFO, dead-letter queue, visibility timeout
+%tip Orders must be processed exactly once and in order per customer: FIFO queue with the customer ID as message group ID.
+%traps
+- SQS is pull-based: one message goes to one consumer. For one-to-many, put SNS in front (fan-out).
+%flow
+Producer -> SQS queue: buffered across AZs -> Consumers: EC2, ECS or Lambda -> Failures: dead-letter queue
+%example A web tier writes orders to SQS; an Auto Scaling group of workers scales on backlog per instance; messages that fail five times go to a DLQ with an alarm.
+%related sns, eventbridge, lambda, auto-scaling
+%card AWS SQS Reference.html
+%doc
+https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/welcome.html | What is Amazon SQS?
+https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-dead-letter-queues.html | Dead-letter queues
+
+@@ sns | Amazon SNS | Application integration | A,P | 2.1
+%purpose Pub/sub messaging that pushes each message to many subscribers: SQS, Lambda, HTTP endpoints, email, SMS and mobile push.
+%use Use it to fan out one event to several independent consumers (SNS to several SQS queues) and for notifications.
+%avoid Avoid it when consumers need to replay or filter on complex event content across many sources (EventBridge), or need ordered streams.
+%security
+- Topic policies, KMS encryption, message data protection for sensitive data.
+%resilience
+- Retries delivery; DLQs for subscriptions; FIFO topics for ordered fan-out to FIFO queues.
+%pricing
+- Per million publishes and per delivery by type.
+%keywords pub/sub, fan-out, push notification, topic
+%tip "One order event must reach the billing, shipping and analytics services independently": SNS topic fanning out to an SQS queue per service.
+%related sqs, eventbridge, lambda
+%card AWS SNS EventBridge Reference.html
+%doc https://docs.aws.amazon.com/sns/latest/dg/welcome.html | What is Amazon SNS?
+
+@@ eventbridge | Amazon EventBridge | Application integration | A,P | 2.1, 5.4
+%purpose Serverless event bus that routes events from AWS services, SaaS partners and your apps to targets by content-based rules, plus schedules and pipes.
+%use Use it for event-driven architectures, reacting to AWS service events (for example GuardDuty findings or EC2 state changes), cross-account event routing and cron-like schedules (EventBridge Scheduler).
+%avoid Avoid it for high-throughput streaming with replay at millions of events per second (Kinesis, MSK) or simple one-to-one queues (SQS).
+%security
+- Resource policies on buses for cross-account delivery; IAM roles for targets.
+%resilience
+- Retries with backoff for up to 24 hours; DLQs; archive and replay; global endpoints for Regional failover.
+%pricing
+- Per million events published (AWS service events to the default bus are free), per Scheduler invocation and per pipe request.
+%keywords event bus, content-based filtering, SaaS events, scheduler, decoupled event-driven
+%tip "React automatically when any account in the organization launches a non-compliant resource": EventBridge rules sending events to a central bus.
+%related sns, sqs, lambda, step-functions
+%card AWS SNS EventBridge Reference.html
+%doc https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-what-is.html | What is Amazon EventBridge?
+
+@@ mq | Amazon MQ | Application integration | A,P | 2.1, 1.3
+%purpose Managed Apache ActiveMQ and RabbitMQ brokers that speak standard protocols such as JMS, AMQP, MQTT and STOMP.
+%use Use it to move existing applications that use these brokers and protocols without rewriting them.
+%avoid For new cloud-native designs SQS and SNS scale further with less to operate.
+%security
+- Runs in your VPC; encryption at rest and in transit.
+%resilience
+- Active/standby brokers across AZs (ActiveMQ) or clusters (RabbitMQ).
+%pricing
+- Per broker instance hour and storage.
+%keywords JMS, AMQP, MQTT, existing message broker, lift and shift
+%tip "On-premises app uses JMS with ActiveMQ; migrate with minimal code changes": Amazon MQ.
+%related sqs, sns
+%doc https://docs.aws.amazon.com/amazon-mq/latest/developer-guide/welcome.html | What is Amazon MQ?
+
+@@ appflow | Amazon AppFlow | Application integration | A,P | 3.5
+%purpose No-code data flows between SaaS applications (Salesforce, SAP, ServiceNow and more) and AWS services such as S3 and Redshift.
+%use Use it to bring SaaS data into a data lake on a schedule or on events, with filtering and masking.
+%avoid For database migration use DMS; for custom transformation at scale use Glue.
+%security
+- Encryption with KMS; PrivateLink for supported sources.
+%pricing
+- Per flow run and data processed.
+%keywords SaaS integration, Salesforce to S3, no-code data flow
+%tip "Copy Salesforce data into S3 daily with no code": AppFlow.
+%related glue, s3
+%doc https://docs.aws.amazon.com/appflow/latest/userguide/what-is-appflow.html | What is Amazon AppFlow?
+
+@@ iot-core | AWS IoT Core | Application integration | A,P | 3.5
+%purpose Connects devices to AWS over MQTT and HTTPS, authenticates them with certificates and routes their messages with rules.
+%use Use it to ingest telemetry from many devices and route it to Kinesis, Timestream, S3, Lambda or DynamoDB.
+%avoid For server-side streams without devices, Kinesis or MSK fit better.
+%security
+- X.509 certificates per device and IoT policies.
+%pricing
+- Per million messages and connection minutes.
+%keywords MQTT, device telemetry, IoT rules
+%tip "Millions of sensors send MQTT messages that must be stored and analysed": IoT Core with rules to Kinesis or Timestream.
+%related kinesis-streams, timestream
+%doc https://docs.aws.amazon.com/iot/latest/developerguide/what-is-aws-iot.html | What is AWS IoT?
+
+@@ kinesis-streams | Amazon Kinesis Data Streams | Analytics | A,P | 3.5
+%purpose Real-time data streams with ordered records per shard, multiple consumers and replay for up to 365 days.
+%use Use it to ingest clickstreams, logs and telemetry in real time where several applications read the same data and order per key matters.
+%avoid For simple delivery to S3 or Redshift without custom consumers, Firehose is easier; for Kafka APIs use MSK.
+%security
+- KMS encryption, IAM, VPC endpoints.
+%resilience
+- Data replicated across three AZs; retention 24 hours by default, extendable to 365 days.
+%performance
+- On-demand mode scales automatically; provisioned shards each take 1 MB/s or 1,000 records/s of writes; enhanced fan-out gives each consumer its own throughput.
+%pricing
+- On-demand per GB written and read plus stream hours, or provisioned per shard hour.
+%keywords real-time streaming, shard, partition key, replay, multiple consumers, ordering
+%tip "Several applications must process the same clickstream in real time and replay the last 7 days": Kinesis Data Streams.
+%related firehose, msk, managed-flink, lambda
+%card AWS Kinesis Reference.html
+%doc https://docs.aws.amazon.com/streams/latest/dev/introduction.html | What is Amazon Kinesis Data Streams?
+
+@@ firehose | Amazon Data Firehose | Analytics | A,P | 3.5
+%purpose Fully managed delivery of streaming data to S3, Redshift, OpenSearch, Splunk, Apache Iceberg tables and HTTP endpoints, with buffering, transformation and format conversion.
+%use Use it to land streaming data in a data lake or warehouse with no consumers to write, converting JSON to Parquet on the way.
+%avoid It is near real-time (buffering seconds to minutes), not for sub-second custom processing or replay.
+%security
+- KMS encryption; IAM role for delivery.
+%resilience
+- Retries delivery and backs up failed records to S3.
+%pricing
+- Per GB ingested, plus format conversion and VPC delivery.
+%keywords load streaming data into S3, near real-time, Parquet conversion, no consumers
+%tip "Load streaming logs into S3 as Parquet with the least operational overhead": Firehose with format conversion.
+%related kinesis-streams, s3, redshift, opensearch
+%card AWS Kinesis Reference.html
+%doc https://docs.aws.amazon.com/firehose/latest/dev/what-is-this-service.html | What is Amazon Data Firehose?
+
+@@ msk | Amazon MSK | Analytics | A,P | 3.5
+%purpose Managed Apache Kafka (provisioned or serverless) with Kafka Connect and replication.
+%use Use it when applications already use Kafka APIs or need Kafka's ecosystem, retention and consumer groups.
+%avoid For AWS-native streaming without Kafka knowledge, Kinesis is simpler.
+%security
+- VPC, IAM access control, TLS, KMS.
+%resilience
+- Brokers across AZs; MSK Replicator for cross-Region.
+%pricing
+- Per broker hour and storage, or serverless per cluster hour and data.
+%keywords Kafka, topics, consumer groups, Kafka Connect
+%tip "Migrate a self-managed Kafka cluster with no code changes": Amazon MSK.
+%related kinesis-streams, managed-flink
+%card AWS MSK Reference.html
+%doc https://docs.aws.amazon.com/msk/latest/developerguide/what-is-msk.html | What is Amazon MSK?
+
+@@ managed-flink | Amazon Managed Service for Apache Flink | Analytics | A,P | 3.5
+%purpose Runs Apache Flink applications for real-time stream processing with SQL, Java, Scala or Python.
+%use Use it for windowed aggregations, anomaly detection and enrichment on Kinesis or MSK streams.
+%avoid For plain delivery to storage use Firehose; for small per-record logic Lambda may be enough.
+%security
+- VPC, IAM, encryption.
+%pricing
+- Per Kinesis Processing Unit hour.
+%keywords stream processing, windowed aggregation, real-time analytics, Flink
+%tip "Compute rolling five-minute aggregates over a stream in real time": Managed Service for Apache Flink.
+%related kinesis-streams, msk
+%doc https://docs.aws.amazon.com/managed-flink/latest/java/what-is.html | What is Managed Service for Apache Flink?
+
+@@ glue | AWS Glue | Analytics | A,P | 3.5
+%purpose Serverless data integration: Spark and Python ETL jobs, crawlers, the Data Catalog, data quality and visual authoring.
+%use Use it for serverless ETL into a data lake, cataloguing S3 data for Athena and Redshift Spectrum, and schema discovery.
+%avoid For long-running, highly customised Spark or Hadoop clusters EMR gives more control; for streaming delivery only, Firehose.
+%security
+- IAM roles per job; encryption; Lake Formation permissions on catalog tables.
+%pricing
+- Per DPU-hour for jobs and crawlers; Data Catalog storage and requests.
+%keywords ETL, Data Catalog, crawler, serverless Spark, schema discovery
+%tip "Catalogue CSV files in S3 so Athena can query them": Glue crawler and Data Catalog.
+%related athena, lake-formation, emr, s3
+%card AWS Glue Reference.html
+%doc https://docs.aws.amazon.com/glue/latest/dg/what-is-glue.html | What is AWS Glue?
+
+@@ athena | Amazon Athena | Analytics | A,P | 3.5, 4.1
+%purpose Serverless, interactive SQL queries on data in S3 (and other sources through connectors), billed per data scanned.
+%use Use it for ad hoc analysis of logs and data lakes without loading data anywhere.
+%avoid Avoid it for low-latency, high-concurrency dashboards on structured data (Redshift) or OLTP.
+%security
+- IAM, Lake Formation fine-grained access, encryption of results.
+%performance
+- Partitioning, columnar formats (Parquet, ORC) and compression cut data scanned, time and cost.
+%pricing
+- Per TB scanned, or provisioned capacity.
+%keywords serverless SQL, query S3, pay per query, ad hoc analysis
+%tip "Query CloudTrail or ALB logs in S3 with SQL and no infrastructure": Athena.
+%related glue, s3, quicksight, lake-formation
+%card AWS Athena Reference.html
+%doc https://docs.aws.amazon.com/athena/latest/ug/what-is.html | What is Amazon Athena?
+
+@@ emr | Amazon EMR | Analytics | A,P | 3.5
+%purpose Managed big data frameworks (Spark, Hive, Presto/Trino, HBase, Flink) on EC2, EKS or EMR Serverless.
+%use Use it for large-scale Spark and Hadoop processing with control over configuration, and for migrating on-premises Hadoop.
+%avoid For simple serverless ETL Glue may need less operation.
+%security
+- Security configurations for encryption, Kerberos, Lake Formation integration.
+%pricing
+- EMR charge plus EC2 (Spot works well for task nodes), or EMR Serverless per vCPU and GB.
+%keywords Hadoop, Spark cluster, big data, Spot task nodes
+%tip "Migrate an on-premises Hadoop cluster and keep Spark and Hive jobs": EMR, with data in S3 instead of HDFS.
+%related glue, s3, athena
+%card AWS EMR Reference.html
+%doc https://docs.aws.amazon.com/emr/latest/ManagementGuide/emr-what-is-emr.html | What is Amazon EMR?
+
+@@ redshift | Amazon Redshift | Analytics | A,P | 3.3, 3.5, 1.5
+%purpose Managed, columnar data warehouse (provisioned or serverless) for SQL analytics across large structured and semi-structured data.
+%use Use it for BI dashboards, complex joins over large history, and lake queries with Redshift Spectrum.
+%avoid Avoid it for OLTP or key-value lookups.
+%security
+- VPC, KMS encryption, IAM, row- and column-level security, data sharing across accounts.
+%resilience
+- RA3 multi-AZ deployments; automated snapshots and cross-Region snapshot copy.
+%performance
+- Distribution and sort keys, materialised views, concurrency scaling.
+%pricing
+- Per node hour (reserved nodes) or Serverless per RPU-hour; managed storage per GB.
+%keywords data warehouse, columnar, OLAP, BI, Spectrum, zero-ETL
+%tip "Business analysts run complex SQL over years of sales data": Redshift.
+%related athena, glue, quicksight, aurora
+%card AWS Redshift Reference.html
+%doc https://docs.aws.amazon.com/redshift/latest/mgmt/welcome.html | What is Amazon Redshift?
+
+@@ opensearch | Amazon OpenSearch Service | Analytics | A,P | 3.3, 3.5
+%purpose Managed OpenSearch clusters and serverless collections for full-text search, log analytics and vector search.
+%use Use it for search boxes, log and observability analytics, and vector stores for generative AI retrieval.
+%avoid Not a primary transactional database.
+%security
+- VPC access, fine-grained access control, encryption.
+%resilience
+- Multi-AZ with standby; snapshots.
+%pricing
+- Per instance hour and storage, or serverless OCUs.
+%keywords full-text search, log analytics, vector search, Kibana-style dashboards
+%tip "Full-text search across product descriptions": OpenSearch Service.
+%related firehose, dynamodb, bedrock
+%doc https://docs.aws.amazon.com/opensearch-service/latest/developerguide/what-is.html | What is Amazon OpenSearch Service?
+
+@@ quicksight | Amazon Quick Sight (formerly QuickSight) | Analytics | A,P | 3.5
+%purpose Serverless business intelligence dashboards and reports with natural-language queries.
+%use Use it for dashboards on Athena, Redshift, RDS and SaaS data, embedded analytics and per-user pricing.
+%avoid Not an ETL or storage service.
+%security
+- Row-level security, IAM Identity Center integration, VPC connections.
+%pricing
+- Per user per month or capacity pricing.
+%keywords dashboard, BI, visualisation
+%tip "Interactive dashboards on data in Athena for 500 business users": QuickSight.
+%related athena, redshift
+%doc https://docs.aws.amazon.com/quicksight/latest/user/welcome.html | What is Amazon QuickSight?
+
+@@ lake-formation | AWS Lake Formation | Analytics | A,P | 1.3, 2.4
+%purpose Builds and governs data lakes on S3 with fine-grained (database, table, column, row and cell) permissions and cross-account sharing.
+%use Use it to centralise permissions for Athena, Redshift Spectrum, EMR and Glue on catalogued S3 data, and to share data across accounts with tag-based access control.
+%avoid For a single bucket with simple bucket policies, Lake Formation adds unneeded layers.
+%security
+- Column- and row-level filters; LF-Tags; audit in CloudTrail.
+%pricing
+- No charge for permissions; some features charged by data scanned.
+%keywords data lake governance, column-level security, LF-Tags, cross-account data sharing
+%tip "Analysts may see only some columns of a table in the data lake": Lake Formation column-level permissions.
+%related glue, athena, s3
+%doc https://docs.aws.amazon.com/lake-formation/latest/dg/what-is-lake-formation.html | What is AWS Lake Formation?

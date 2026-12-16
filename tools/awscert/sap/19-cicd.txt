@@ -1,0 +1,39 @@
+#page cicd | CI/CD and DevSecOps pipelines | 5 | CI/CD
+#intro Build and deploy pipelines, security scanning and signing, multi-account promotion, AI output evaluation and deployment strategies with rollback.
+
+@@ pipelines | Pipelines and multi-account promotion | 5.2, 5.2.1, 5.2.3 | codepipeline, codebuild, codedeploy, cloudformation
+%what CodePipeline orchestrates source, build, test and deploy stages; CodeBuild runs builds; CodeDeploy deploys to EC2, on-premises, ECS and Lambda. Enterprises run pipelines in a tooling account and deploy to workload accounts by assuming roles.
+%how Tooling account holds the pipeline and an artifact bucket encrypted with a customer managed KMS key that target accounts can use. Each stage assumes a deployment role in dev, test and prod accounts. Promote the same immutable artifact through environments with manual approval before production.
+%flow
+Source -> CodeBuild: build, unit tests, scans -> Artifact: S3 with KMS -> Deploy dev account: assume role -> Tests -> Approval -> Deploy prod account: assume role
+%keywords cross-account pipeline, artifact promotion, KMS artifact key, deployment role, manual approval
+%tip Cross-account pipelines fail most often on the artifact bucket's KMS key policy, not IAM.
+%check A pipeline in a tooling account must deploy CloudFormation to prod accounts. Deployment fails reading artifacts. What is likely missing? || A VPC endpoint ;; *Permission in the artifact KMS key policy (and bucket policy) for the prod account's deployment role ;; A CodeBuild project in prod ;; SCP allowing CloudFormation || Target account roles must be able to decrypt the artifacts.
+%doc https://docs.aws.amazon.com/codepipeline/latest/userguide/pipelines-create-cross-account.html | Create a pipeline that uses resources from another account
+
+@@ devsecops | Security scanning and artifact signing | 5.2, 5.2.2 | inspector, ecr, codebuild
+%what Shift security left: scan code, dependencies and images in the pipeline, and sign artifacts so only trusted builds deploy.
+%how Inspector scans ECR images (enhanced scanning) and can scan in CI with the Inspector SBOM generator; CodeGuru Security or third-party SAST in CodeBuild; fail the build on critical findings. Sign container images with AWS Signer (Notation) and Lambda code with code signing configurations, and verify at deploy.
+%keywords SAST, SBOM, image scanning, AWS Signer, code signing, fail build
+%check Production Lambda functions must run only code built by the official pipeline. What enforces this? || IAM policy on developers ;; *Lambda code signing configuration requiring signatures from the pipeline's Signer profile ;; ECR scanning ;; Version aliases || Lambda rejects deployment packages not signed by trusted profiles.
+%doc https://docs.aws.amazon.com/lambda/latest/dg/configuration-codesigning.html | Using code signing to verify code integrity with Lambda
+
+@@ deploy-strategies | Deployment strategies and rollback | 5.2, 5.2.5 | codedeploy, lambda, ecs, elb
+%what Reduce deployment risk by shifting traffic gradually and rolling back automatically on alarms.
+%table
+Strategy | How | Rollback
+Rolling | Replace instances in batches | Redeploy previous version
+Blue/green | New environment, switch traffic | Switch back
+Canary | Small percentage first, then all | Shift traffic back on alarm
+Linear | Equal increments over time | Shift back on alarm
+%how CodeDeploy for Lambda and ECS supports canary and linear traffic shifting with CloudWatch alarm-based rollback; ECS deployment circuit breaker rolls back failed rolling deployments; feature flags in AppConfig separate release from deploy.
+%keywords blue/green, canary, linear, circuit breaker, automatic rollback, feature flags
+%check A team wants to send 10% of Lambda traffic to a new version for 10 minutes and roll back automatically if errors rise. What should be configured? || Rolling update ;; *CodeDeploy canary deployment (Canary10Percent10Minutes) with CloudWatch alarms ;; Manual alias change ;; New function per release || CodeDeploy shifts alias traffic and rolls back on alarm.
+%doc https://docs.aws.amazon.com/codedeploy/latest/userguide/deployment-configurations.html | Working with deployment configurations
+
+@@ ai-evaluation | Evaluating AI applications | 5.2, 5.2.4 | bedrock
+%what Generative AI outputs vary, so pipelines need evaluation: automatic metrics, LLM-as-a-judge, human review and RAG-specific checks (retrieval relevance, faithfulness).
+%how Bedrock Evaluations runs model and knowledge base evaluations on your prompt sets; add evaluation as a pipeline gate before promoting a new prompt, model or retrieval configuration.
+%keywords model evaluation, LLM-as-a-judge, RAG evaluation, regression gate
+%check A team changes the chunking strategy of a knowledge base and needs evidence that answers did not get worse before release. What should they do? || Deploy and watch user complaints ;; *Run Bedrock knowledge base evaluations on a fixed test set and gate the release on the scores ;; Increase model size ;; Use CloudWatch metrics only || Automated evaluations compare quality before and after the change.
+%doc https://docs.aws.amazon.com/bedrock/latest/userguide/evaluation.html | Evaluate the performance of Amazon Bedrock resources

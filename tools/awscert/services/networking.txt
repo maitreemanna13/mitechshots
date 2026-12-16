@@ -1,0 +1,247 @@
+@@ vpc | Amazon VPC | Networking | A,P | 1.2, 1.4, 3.4, 4.4
+%purpose Your own logically isolated network in a Region: IP ranges, subnets per AZ, route tables, gateways and traffic controls.
+%what A virtual private cloud is a private network you define with an IPv4 CIDR block (and optionally IPv6). You divide it into subnets, each in one Availability Zone, and decide how traffic flows with route tables, gateways, security groups and network ACLs.
+%why Network segmentation, public and private subnets, NAT, endpoints and traffic controls appear in security, resilience, performance and cost questions on both exams.
+%how A subnet is public when its route table sends `0.0.0.0/0` to an internet gateway; private subnets reach the internet only through a NAT gateway in a public subnet. Security groups are stateful allow-lists on network interfaces; network ACLs are stateless allow and deny rules on subnets, evaluated in number order.
+%features
+- IPv4 blocks from /16 to /28, secondary CIDR blocks, IPv6 with egress-only internet gateways.
+- Internet gateway, NAT gateways (managed, per AZ), VPC peering, Transit Gateway attachments, virtual private gateways.
+- Gateway endpoints for S3 and DynamoDB (no charge) and interface endpoints (AWS PrivateLink) for most other services.
+- VPC Flow Logs to CloudWatch Logs, S3 or Firehose; Reachability Analyzer; traffic mirroring.
+- VPC sharing through AWS RAM.
+%use Every workload with EC2, RDS, ECS, EKS, Lambda in a VPC or other network-attached resources uses a VPC: public subnets for load balancers and NAT, private subnets for application and data tiers.
+%avoid Do not put databases or application servers in public subnets; do not open security groups to `0.0.0.0/0` except for public load balancers on 80 and 443.
+%security
+- Security groups referencing other security groups (for example the app tier accepts traffic only from the ALB's group).
+- NACLs to block specific IP ranges at the subnet edge (security groups cannot deny).
+- Endpoints so traffic to S3, DynamoDB and other AWS services stays on the AWS network; endpoint policies to restrict which buckets are reachable.
+%resilience
+- Spread subnets over at least two AZs; NAT gateways are zonal, so use one per AZ and route each AZ's private subnets to its own NAT gateway.
+%performance
+- Peering and Transit Gateway keep traffic on the AWS backbone; placement groups and enhanced networking cut latency between instances.
+%pricing
+- No charge for the VPC itself; NAT gateways (hourly plus per GB processed), interface endpoints, Transit Gateway, public IPv4 addresses and cross-AZ data transfer are charged.
+%limits
+- AWS reserves five IP addresses in every subnet; peered VPCs cannot have overlapping CIDRs; peering is not transitive.
+%mistakes
+- One NAT gateway for all AZs: an AZ failure cuts internet access for the others, and cross-AZ traffic costs more.
+- Sending large S3 traffic through a NAT gateway instead of a free gateway endpoint.
+- Forgetting ephemeral ports in NACL outbound rules for return traffic.
+%keywords subnet, route table, internet gateway, NAT gateway, security group, NACL, VPC endpoint, peering, flow logs
+%tip Instances in private subnets download large amounts of data from S3 and the NAT bill is high: add an S3 gateway endpoint.
+%traps
+- Security groups are stateful (return traffic allowed automatically); NACLs are stateless (rules needed both ways).
+- VPC peering does not allow edge-to-edge routing through the peer's internet gateway, NAT or VPN.
+%flow
+Internet -> Internet gateway -> Public subnet: ALB and NAT gateway -> Private subnet: app tier -> Private subnet: database tier
+%deep Security groups or network ACLs
+Security groups attach to network interfaces, only allow, are stateful and can reference other groups: they are the main control. Network ACLs attach to subnets, allow and deny, are stateless and evaluate rules in number order: use them for coarse subnet-level blocks such as denying a known bad CIDR.
+%internals Each subnet has one route table; the most specific route wins (longest prefix match). The VPC's local route cannot be removed, which is why every subnet can reach every other subnet in the VPC unless security groups or NACLs stop it.
+%example A three-tier app uses public subnets in three AZs for the ALB and three NAT gateways, private app subnets for an Auto Scaling group, and isolated database subnets with no internet route for Aurora; S3 and DynamoDB gateway endpoints keep data traffic off the NAT gateways.
+%related transit-gateway, privatelink, direct-connect, network-firewall, route53
+%card AWS Reference.html#networking
+%doc
+https://docs.aws.amazon.com/vpc/latest/userguide/what-is-amazon-vpc.html | What is Amazon VPC?
+https://docs.aws.amazon.com/vpc/latest/userguide/vpc-security-groups.html | Security groups for your VPC
+
+@@ route53 | Amazon Route 53 | Networking | A,P | 2.2, 3.4, 4.2
+%purpose Highly available DNS: domain registration, public and private hosted zones, health checks and routing policies for traffic management and failover.
+%what Route 53 answers DNS queries for your domains from a global network of servers, with a 100% availability SLA for the DNS service. It can route each query differently depending on health, latency, location or weights.
+%why DNS-based failover, latency routing and weighted releases are common resilience and performance answers, and alias records are a frequent detail.
+%how A hosted zone holds records. A routing policy decides which record set answers: simple, weighted, latency-based, failover, geolocation, geoproximity, multivalue answer or IP-based. Health checks (endpoint, calculated or CloudWatch alarm based) remove unhealthy targets from answers.
+%features
+- Alias records to AWS resources (ELB, CloudFront, S3 website, API Gateway, another record) that work at the zone apex and have no query charge.
+- Private hosted zones associated with VPCs; Resolver inbound and outbound endpoints and forwarding rules for hybrid DNS.
+- DNSSEC signing, domain registration, Resolver DNS Firewall and query logging.
+- Application Recovery Controller for routing controls and readiness checks in multi-Region failover.
+%use Use it for every public domain on AWS, for active-passive and active-active multi-Region routing, and for hybrid DNS between on-premises and VPCs.
+%avoid DNS failover depends on client caching and TTLs; for near-instant failover without DNS changes use Global Accelerator.
+%security
+- DNSSEC, DNS Firewall for outbound query filtering, IAM control of record changes.
+%resilience
+- Health-checked failover between Regions; set low TTLs on records that fail over.
+%performance
+- Latency-based routing sends users to the Region with the lowest network latency for them.
+%pricing
+- Per hosted zone per month, per million queries (alias queries to AWS resources are free), per health check.
+%limits
+- A CNAME cannot be used at the zone apex: use an alias record.
+%mistakes
+- Using geolocation routing when the requirement is lowest latency (latency-based routing).
+- Long TTLs on failover records.
+%keywords DNS, alias record, failover routing, latency routing, weighted routing, geolocation, health check, private hosted zone
+%tip Blue/green release sending 10% of users to the new stack: weighted routing. Content that must stay in a country: geolocation routing.
+%traps
+- Geolocation routes by user location (with a default record for unmatched locations); latency routing uses measured network latency.
+- Resolver inbound endpoints let on-premises servers resolve AWS private zones; outbound endpoints let VPCs resolve on-premises names.
+%flow
+User -> Route 53: routing policy and health checks -> Primary Region endpoint -> Secondary Region endpoint: used when primary is unhealthy
+%example An active-passive design uses failover records: the primary points at an ALB in eu-west-1 with a health check, the secondary at a static maintenance site in S3 or a warm standby ALB in eu-central-1.
+%related cloudfront, global-accelerator, elb, arc
+%doc
+https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/Welcome.html | What is Amazon Route 53?
+https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/routing-policy.html | Choosing a routing policy
+
+@@ cloudfront | Amazon CloudFront | Networking | A,P | 2.1, 3.4, 4.4
+%purpose Content delivery network that caches and serves content from edge locations worldwide, terminates TLS close to users and protects origins.
+%what CloudFront is a global CDN. Users connect to the nearest edge location; cached responses are returned immediately and misses are fetched from the origin (S3, an ALB, API Gateway, a VPC origin or any HTTP server) over the AWS network.
+%why It is the answer for global low-latency delivery of static and dynamic content, reducing origin load and data transfer cost, and securing S3 content with origin access control.
+%how Behaviours match URL paths to origins and cache policies. Edge locations and regional edge caches hold objects for their TTL. Origin access control signs requests to S3 so the bucket can stay private. Edge functions (CloudFront Functions, Lambda@Edge) change requests and responses.
+%features
+- Cache and origin request policies, TTLs, invalidations and versioned file names.
+- Signed URLs and signed cookies for private content; geographic restrictions; field-level encryption.
+- Origin groups for automatic origin failover; VPC origins for private ALBs and instances.
+- Integrated AWS WAF, Shield Standard, ACM certificates (from us-east-1) and HTTP/3.
+%use Use it in front of S3 static sites, media, downloads, APIs and web apps with global users, and to protect origins from direct access.
+%avoid Avoid it for non-HTTP traffic (Global Accelerator) or when content cannot be cached and users are in one Region near the origin.
+%security
+- Keep the S3 bucket private with origin access control; require HTTPS; attach WAF; use custom headers or VPC origins so ALBs accept only CloudFront traffic.
+%resilience
+- Origin failover to a second origin on errors; edge caches keep serving cached content during origin issues.
+%performance
+- High cache hit ratio is the goal: cache on as few headers, cookies and query strings as possible.
+%pricing
+- Per GB delivered by region and per request; data transfer from AWS origins to CloudFront has no charge.
+%limits
+- ACM certificates for CloudFront must be in us-east-1.
+%mistakes
+- Forwarding all headers and cookies to the origin, which destroys the cache hit ratio.
+- Leaving the S3 bucket public as well as behind CloudFront.
+%keywords CDN, edge location, cache, origin access control, signed URL, Lambda@Edge, global users
+%tip Paying subscribers download private videos: CloudFront signed URLs or signed cookies with a private S3 origin.
+%traps
+- Signed URLs suit one file each; signed cookies suit many files (a whole video library).
+- CloudFront caches HTTP content; Global Accelerator improves TCP/UDP paths with static IPs and does not cache.
+%flow
+User -> Edge location: cache hit returns at once -> Regional edge cache -> Origin: S3 with OAC or ALB
+%example A news site serves images and scripts from S3 and pages from an ALB through one distribution: `/static/*` caches for a day, `/api/*` is not cached, WAF blocks bad bots.
+%related s3, route53, waf, global-accelerator, acm
+%doc
+https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/Introduction.html | What is Amazon CloudFront?
+https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-restricting-access-to-s3.html | Restrict access to an Amazon S3 origin
+
+@@ global-accelerator | AWS Global Accelerator | Networking | A,P | 2.2, 3.4
+%purpose Two static anycast IP addresses that route TCP and UDP traffic over the AWS global network to healthy endpoints in one or more Regions.
+%use Use it for non-HTTP or latency-sensitive apps (gaming, VoIP, IoT), static IPs for allow-listing, and fast multi-Region failover without DNS caching delays.
+%avoid It does not cache content: for cacheable HTTP use CloudFront.
+%security
+- Shield Standard included; endpoints can stay private behind ALBs and NLBs.
+%resilience
+- Health checks shift traffic between Regions in seconds; traffic dials and endpoint weights for gradual moves.
+%performance
+- Users enter the AWS network at the nearest edge location instead of crossing the public internet.
+%pricing
+- Hourly per accelerator plus a premium per GB transferred.
+%keywords static anycast IP, TCP and UDP, fast failover, AWS backbone, gaming
+%tip "Static IP addresses, multi-Region, failover in seconds, UDP": Global Accelerator.
+%related cloudfront, route53, elb
+%doc https://docs.aws.amazon.com/global-accelerator/latest/dg/what-is-global-accelerator.html | What is AWS Global Accelerator?
+
+@@ direct-connect | AWS Direct Connect | Networking | A,P | 1.2, 1.3, 1.4, 4.4
+%purpose Private, dedicated network connections from your premises to AWS with consistent bandwidth and latency.
+%use Use it for steady high-volume hybrid traffic, predictable performance, and lower data transfer out rates than the internet.
+%avoid Avoid it when you need connectivity in days: a new connection can take weeks; use Site-to-Site VPN first.
+%security
+- Traffic is private but not encrypted by default: use MACsec on supported dedicated connections or an IPsec VPN over Direct Connect.
+%resilience
+- For high resilience use connections at two or more Direct Connect locations; a VPN can back up a single connection.
+%performance
+- Dedicated connections from 1 to 400 Gbps; hosted connections from partners for smaller capacity.
+%pricing
+- Port hours plus data transfer out per GB at reduced rates.
+%keywords dedicated connection, private link to on-premises, consistent latency, virtual interface, Direct Connect gateway
+%tip "Consistent network performance for large daily transfers between the data centre and AWS": Direct Connect, with a VPN as backup.
+%traps
+- Encryption needed over Direct Connect: MACsec or VPN over it, not Direct Connect alone.
+%related vpn, transit-gateway, vpc
+%doc https://docs.aws.amazon.com/directconnect/latest/UserGuide/Welcome.html | What is AWS Direct Connect?
+
+@@ vpn | AWS Site-to-Site VPN | Networking | A,P | 1.2, 1.4
+%purpose Encrypted IPsec tunnels over the internet between your network and a virtual private gateway or Transit Gateway.
+%use Use it for quick, encrypted hybrid connectivity, as a backup to Direct Connect, or for branch offices.
+%avoid Avoid it as the only link when you need consistent high bandwidth and latency.
+%security
+- IPsec encryption; two tunnels per connection to different AWS endpoints.
+%resilience
+- Configure both tunnels; use two customer gateway devices for device redundancy.
+%performance
+- Throughput per tunnel is limited (about 1.25 Gbps); ECMP over Transit Gateway aggregates tunnels; accelerated VPN uses Global Accelerator.
+%pricing
+- Per connection hour plus data transfer out.
+%keywords IPsec, encrypted tunnel, quick hybrid connectivity, backup link
+%tip "Connectivity needed this week, encrypted, low cost": Site-to-Site VPN.
+%related direct-connect, transit-gateway, client-vpn
+%doc https://docs.aws.amazon.com/vpn/latest/s2svpn/VPC_VPN.html | What is AWS Site-to-Site VPN?
+
+@@ client-vpn | AWS Client VPN | Networking | A | 1.2
+%purpose Managed OpenVPN-based remote access for users' devices into VPCs and on-premises networks.
+%use Use it for remote employees who need network-level access to private resources.
+%avoid For browser access to specific internal apps, Verified Access avoids a VPN entirely.
+%security
+- Authentication with AD, SAML or certificates; authorization rules per network.
+%pricing
+- Per endpoint association hour and per active connection hour.
+%keywords remote access VPN, user devices, OpenVPN
+%tip "Remote staff need secure access to private subnets": Client VPN.
+%related vpn, verified-access
+%doc https://docs.aws.amazon.com/vpn/latest/clientvpn-admin/what-is.html | What is AWS Client VPN?
+
+@@ transit-gateway | AWS Transit Gateway | Networking | A,P | 1.4, 3.4
+%purpose Regional network hub that connects many VPCs, VPNs and Direct Connect gateways with route tables for segmentation.
+%use Use it when more than a handful of VPCs must connect (hub and spoke instead of a mesh of peering), for central egress or inspection, and to share connectivity across accounts with RAM.
+%avoid For two or three VPCs with no transitive needs, VPC peering is simpler and has no hourly charge.
+%security
+- Separate route tables isolate environments (production cannot reach development).
+%resilience
+- Attach a subnet in every AZ; inter-Region peering for global networks.
+%performance
+- High bandwidth per VPC attachment; equal-cost multipath for VPN tunnels.
+%pricing
+- Per attachment hour and per GB processed.
+%keywords hub and spoke, transitive routing, many VPCs, central egress, network segmentation
+%tip "Connect 50 VPCs and on-premises with the least management": Transit Gateway.
+%traps
+- Peering is non-transitive; Transit Gateway is transitive within its route tables.
+%related vpc, direct-connect, vpn, network-firewall, cloud-wan
+%doc https://docs.aws.amazon.com/vpc/latest/tgw/what-is-transit-gateway.html | What is a transit gateway?
+
+@@ privatelink | AWS PrivateLink and VPC endpoints | Networking | A,P | 1.2, 1.4, 4.4
+%purpose Private connectivity to AWS services and to services in other VPCs through interface endpoints, without internet gateways, NAT or peering.
+%use Use interface endpoints for AWS APIs from private subnets, and endpoint services (behind an NLB) to offer your service to other VPCs or customers, even with overlapping CIDRs.
+%avoid For S3 and DynamoDB from the same Region, gateway endpoints cost nothing; use interface endpoints only when you need access from on-premises or other Regions.
+%security
+- Endpoint policies limit what the endpoint can reach; security groups on interface endpoints; consumers can only reach the exposed service, not the whole VPC.
+%resilience
+- Create endpoint network interfaces in several AZs.
+%pricing
+- Interface endpoints per hour per AZ and per GB processed; gateway endpoints are free.
+%keywords interface endpoint, gateway endpoint, endpoint service, private access, overlapping CIDR, SaaS
+%tip "Expose one service to hundreds of customer VPCs with overlapping IP ranges": PrivateLink endpoint service behind an NLB.
+%related vpc, s3, dynamodb, elb
+%doc https://docs.aws.amazon.com/vpc/latest/privatelink/what-is-privatelink.html | What is AWS PrivateLink?
+
+@@ vpc-lattice | Amazon VPC Lattice | Networking | P | 1.4
+%purpose Application networking that connects, secures and monitors service-to-service traffic across VPCs and accounts without managing IP connectivity.
+%use Use it for microservices spread over many VPCs and accounts, with auth policies per service and support for instances, containers and Lambda.
+%avoid For plain network-level connectivity between VPCs, Transit Gateway is the fit.
+%security
+- IAM-based auth policies on service networks and services.
+%pricing
+- Per service hour, per GB processed and per request.
+%keywords service-to-service, application networking, cross-account microservices
+%tip "Microservices in many accounts need to call each other with IAM authorization, overlapping CIDRs allowed": VPC Lattice.
+%related privatelink, transit-gateway
+%doc https://docs.aws.amazon.com/vpc-lattice/latest/ug/what-is-vpc-lattice.html | What is Amazon VPC Lattice?
+
+@@ cloud-wan | AWS Cloud WAN | Networking | P | 1.4
+%purpose Builds and manages a global network across Regions and on-premises sites from one central policy.
+%use Use it for large multi-Region networks with segments (production, development) defined by policy rather than per-Region Transit Gateway peering.
+%avoid A single-Region network is simpler with Transit Gateway.
+%security
+- Segments isolate traffic; policies control attachments.
+%pricing
+- Per core network edge hour, attachment and data processed.
+%keywords global network, segments, policy-based networking, multi-Region
+%tip "Global WAN across many Regions managed from one policy": Cloud WAN.
+%related transit-gateway, direct-connect
+%doc https://docs.aws.amazon.com/network-manager/latest/cloudwan/what-is-cloudwan.html | What is AWS Cloud WAN?

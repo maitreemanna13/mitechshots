@@ -1,0 +1,370 @@
+@@ ec2 | Amazon EC2 | Compute | A,P | 2.2, 3.2, 4.2
+%purpose Resizable virtual servers with a choice of processor, memory, storage, networking and purchase option.
+%what Amazon EC2 gives you virtual machines (instances) on the Nitro System. You pick an Amazon Machine Image (AMI), an instance type, a subnet, security groups, storage and an IAM role, and you manage the operating system.
+%why EC2 underlies many exam scenarios: right-sizing, purchase options, placement, high availability across AZs and cost optimisation.
+%how Each instance runs on a host in one Availability Zone. Its network interface sits in a subnet of your VPC. Instance families target workloads: general purpose (M, T), compute optimised (C), memory optimised (R, X), storage optimised (I, D) and accelerated computing (P, G, Inf, Trn).
+%features
+- Purchase options: On-Demand, Savings Plans, Reserved Instances, Spot Instances, Dedicated Hosts, Dedicated Instances and On-Demand Capacity Reservations.
+- Placement groups: cluster (low latency in one AZ), spread (separate hardware for a few critical instances) and partition (separate racks for HDFS, Cassandra or Kafka).
+- Launch templates, user data, instance metadata (IMDSv2), hibernation and Elastic IP addresses.
+- Graviton (Arm) instances for better price performance on supported software.
+%use Use EC2 when you need full OS control, specific software or licences, long-running processes, or hardware such as GPUs.
+%avoid Avoid it when a managed or serverless service (Lambda, Fargate, RDS) removes the patching and scaling work and meets the requirement.
+%security
+- Attach an IAM role through an instance profile; never store access keys on the instance.
+- Use security groups, private subnets and Systems Manager Session Manager instead of open SSH ports.
+- Require IMDSv2.
+%resilience
+- An instance lives in one AZ: run several instances across AZs behind a load balancer in an Auto Scaling group.
+- Use EC2 auto recovery or Auto Scaling health checks to replace impaired instances.
+%performance
+- Choose the family by bottleneck (CPU, memory, storage I/O, network); enhanced networking (ENA) and cluster placement groups for low latency.
+%pricing
+- On-Demand per second (Linux) or hour; Savings Plans and Reserved Instances for steady use (1 or 3 years); Spot for fault-tolerant work at a large discount with a two-minute interruption notice.
+%limits
+- vCPU-based quotas per instance family and purchase option per Region; spread placement groups allow up to seven running instances per AZ per group.
+%mistakes
+- Running steady 24x7 workloads On-Demand for years.
+- Using Spot for a stateful job that cannot be interrupted.
+- Opening port 22 to 0.0.0.0/0.
+%keywords virtual server, instance type, AMI, Spot, Savings Plans, placement group, Dedicated Host, user data
+%tip Licences tied to physical cores or sockets (bring your own licence): Dedicated Hosts. Interruptible batch at the lowest cost: Spot.
+%traps
+- Dedicated Instances isolate hardware but do not give socket and core visibility; Dedicated Hosts do.
+- A cluster placement group is in one AZ, so it is not a high-availability design.
+%flow
+AMI and launch template -> Auto Scaling group: instances in several AZs -> Load balancer: health checks -> Users
+%deep Choosing a purchase option
+Steady baseline: Compute Savings Plans (flexible across family, Region, Fargate and Lambda) or EC2 Instance Savings Plans (higher discount, fixed family and Region). Predictable but must have capacity: On-Demand Capacity Reservations, combined with Savings Plans for the discount. Spiky or fault-tolerant: Spot with a diversified instance list and capacity-optimised allocation.
+%example A web tier runs on an Auto Scaling group across three AZs: a base of On-Demand instances covered by a Compute Savings Plan, with Spot instances for peaks in a mixed instances policy.
+%related auto-scaling, elb, ebs, savings-plans, systems-manager
+%card AWS Reference.html#compute
+%doc
+https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/concepts.html | What is Amazon EC2?
+https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/instance-purchasing-options.html | Instance purchasing options
+
+@@ auto-scaling | Amazon EC2 Auto Scaling | Compute | A,P | 2.2, 3.2, 4.2
+%purpose Keeps the right number of healthy EC2 instances running, replacing failed ones and adding or removing capacity with demand.
+%what An Auto Scaling group launches instances from a launch template into subnets in several AZs, keeps the count between a minimum and a maximum, and replaces instances that fail health checks.
+%why High availability and elasticity questions for EC2 almost always involve an Auto Scaling group across AZs behind a load balancer.
+%how Scaling policies adjust the desired capacity: target tracking keeps a metric (for example average CPU at 50%) near a target; step scaling reacts to alarm thresholds; scheduled scaling changes capacity at set times; predictive scaling forecasts daily and weekly patterns.
+%features
+- Health checks from EC2 status and, optionally, the load balancer.
+- Mixed instances policies combining On-Demand and Spot across several instance types.
+- Lifecycle hooks to run setup or draining actions during launch and termination.
+- Warm pools of pre-initialised instances for apps with long start-up times.
+- Instance refresh for rolling AMI updates.
+%use Use it for every EC2 fleet that must survive instance or AZ failure or follow demand.
+%avoid For containers or functions the service's own scaling (ECS service auto scaling, Lambda) usually replaces it.
+%security
+- Launch templates carry the IAM role, security groups and IMDSv2 setting for every instance.
+%resilience
+- Spread subnets across at least two AZs; Auto Scaling rebalances when an AZ recovers.
+- Turn on ELB health checks so instances with a failing app are replaced, not only failed hosts.
+%performance
+- Use target tracking on a metric that reflects load (requests per target, queue depth per instance) and warm pools for slow starts.
+%pricing
+- No charge for Auto Scaling; you pay for the instances.
+%limits
+- Scaling is not instant: instances take time to launch and warm up; set the default instance warmup.
+%mistakes
+- Scaling on CPU for a queue worker whose bottleneck is the queue backlog.
+- Minimum capacity of one instance in one AZ for a production workload.
+%keywords elasticity, self-healing, desired capacity, target tracking, scheduled scaling, predictive scaling
+%tip Known daily peak at 9 a.m.: scheduled or predictive scaling, so capacity is ready before the load arrives.
+%traps
+- Scaling on SQS: use backlog per instance (messages visible divided by instances), not just the raw queue length.
+%flow
+CloudWatch metric -> Scaling policy: target tracking -> Auto Scaling group: launch or terminate -> Load balancer: register targets
+%example An order-processing fleet scales on the SQS backlog per instance with a target of 100 messages, using a warm pool because each instance loads a 2 GB model at start-up.
+%related ec2, elb, cloudwatch, sqs
+%doc
+https://docs.aws.amazon.com/autoscaling/ec2/userguide/what-is-amazon-ec2-auto-scaling.html | What is Amazon EC2 Auto Scaling?
+https://docs.aws.amazon.com/autoscaling/ec2/userguide/as-scaling-target-tracking.html | Target tracking scaling policies
+
+@@ elb | Elastic Load Balancing | Networking | A,P | 2.1, 2.2, 3.4
+%purpose Distributes traffic across healthy targets in several AZs: Application Load Balancer (HTTP), Network Load Balancer (TCP, UDP, TLS) and Gateway Load Balancer (appliances).
+%what Elastic Load Balancing is a family of managed load balancers. Each one has nodes in the AZs you enable, checks the health of its targets and sends traffic only to healthy ones.
+%why Choosing ALB, NLB or GWLB, and knowing cross-zone balancing, stickiness and health checks, is central to resilience and performance questions.
+%how Clients connect to the load balancer's DNS name. Listeners accept traffic on a port and protocol; rules forward it to target groups of instances, IP addresses, Lambda functions (ALB) or another ALB (NLB).
+%features
+- ALB: layer 7 routing by path, host, header, method and query string; redirects and fixed responses; authentication with Cognito or OIDC; WebSockets, HTTP/2 and gRPC.
+- NLB: layer 4, very high throughput and low latency, a static IP (or Elastic IP) per AZ, client IP preservation, TLS termination and PrivateLink endpoint services.
+- GWLB: layer 3 gateway for firewalls and inspection appliances using GENEVE.
+- Health checks, deregistration delay (connection draining), sticky sessions and slow start.
+%use Use ALB for web apps and microservices, NLB for TCP or UDP, static IPs or extreme performance, GWLB for inserting third-party appliances.
+%avoid A load balancer does not cross Regions: use Route 53 or Global Accelerator for multi-Region traffic.
+%security
+- Terminate TLS with ACM certificates; attach AWS WAF to ALB; security groups on ALB and NLB.
+%resilience
+- Enable at least two AZs; cross-zone load balancing is on by default for ALB and off by default for NLB and GWLB.
+%performance
+- ALB scales automatically; NLB handles millions of requests per second with ultra-low latency.
+%pricing
+- Per hour plus load balancer capacity units (LCUs) based on connections, bandwidth and rule evaluations.
+%limits
+- One Region per load balancer; ALB cannot provide a static IP (put an NLB or Global Accelerator in front if needed).
+%mistakes
+- Using an NLB when path-based routing is needed.
+- Health checks pointing at a page that does not reflect app health.
+%keywords path-based routing, layer 7, layer 4, static IP, sticky sessions, health check, TLS offload
+%tip Partner firewall must allow-list fixed IP addresses for your web app: NLB with Elastic IPs, or Global Accelerator in front of the ALB.
+%traps
+- Lambda targets are ALB-only.
+- UDP needs NLB.
+%flow
+Client -> Listener: port and protocol -> Rules: path, host -> Target group: healthy targets in several AZs
+%deep ALB, NLB or GWLB
+ALB understands HTTP: it can route `/api/*` and `/images/*` to different services and authenticate users. NLB works on connections: it preserves source IPs and gives static addresses. GWLB transparently sends packets through a fleet of appliances and back.
+%example An e-commerce site uses one ALB with host-based rules for `shop.example.com` and `api.example.com`, WAF attached, targets in three AZs and a 30-second deregistration delay for rolling deployments.
+%related auto-scaling, ec2, route53, global-accelerator, waf
+%doc
+https://docs.aws.amazon.com/elasticloadbalancing/latest/userguide/what-is-load-balancing.html | What is Elastic Load Balancing?
+https://docs.aws.amazon.com/elasticloadbalancing/latest/application/introduction.html | What is an Application Load Balancer?
+
+@@ beanstalk | AWS Elastic Beanstalk | Compute | A | 2.1
+%purpose Deploys and runs web applications on managed platforms (EC2, load balancer, Auto Scaling) from your code.
+%use Use it to get a conventional web app running quickly while keeping access to the underlying EC2 resources.
+%avoid For containers at scale ECS or EKS fits better; for event-driven code, Lambda.
+%security
+- Instance profile and service role; resources sit in your VPC.
+%pricing
+- No extra charge; you pay for the resources it creates.
+%keywords platform as a service, quick deployment, web application, managed platform
+%tip "Developers want to upload code and have capacity, load balancing and scaling handled": Elastic Beanstalk.
+%related ec2, auto-scaling, elb
+%doc https://docs.aws.amazon.com/elasticbeanstalk/latest/dg/Welcome.html | What is Elastic Beanstalk?
+
+@@ batch | AWS Batch | Compute | A,P | 3.2, 4.2
+%purpose Queues and runs batch computing jobs on managed EC2, Spot or Fargate capacity.
+%use Use it for large numbers of containerised batch jobs with dependencies, retries and priorities.
+%avoid Avoid it for short event-driven tasks (Lambda) or always-on services.
+%security
+- Job roles give each job its own permissions.
+%pricing
+- No extra charge; you pay for the compute.
+%keywords batch jobs, job queue, HPC, Spot
+%tip "Thousands of overnight jobs at the lowest cost": AWS Batch with Spot compute environments.
+%related ec2, fargate, step-functions
+%doc https://docs.aws.amazon.com/batch/latest/userguide/what-is-batch.html | What is AWS Batch?
+
+@@ lightsail | Amazon Lightsail | Compute | A | 4.2
+%purpose Simple virtual servers, databases and containers with predictable monthly bundles.
+%use Use it for small websites, blogs and test environments that need little AWS knowledge.
+%avoid Avoid it for workloads that need the full range of VPC, scaling and instance options.
+%security
+- Firewall rules per instance; snapshots.
+%pricing
+- Fixed monthly bundles.
+%keywords simple VPS, predictable price, small website
+%tip "Simple WordPress site, fixed monthly price, minimal AWS knowledge": Lightsail.
+%related ec2
+%doc https://docs.aws.amazon.com/lightsail/latest/userguide/what-is-amazon-lightsail.html | What is Amazon Lightsail?
+
+@@ outposts | AWS Outposts | Compute | P | 1.3
+%purpose AWS-managed racks or servers in your data centre running EC2, EBS, ECS, EKS, RDS and more with the same APIs.
+%use Use it for low latency to on-premises systems, local data processing or data residency where a Region is not close enough.
+%avoid Avoid it when a Region or Local Zone meets the latency need.
+%security
+- Data stays on premises; the Outpost connects to its parent Region for management.
+%resilience
+- Needs a reliable link to the parent Region; plan local capacity for failures.
+%pricing
+- Committed term pricing for the hardware configuration.
+%keywords hybrid, on-premises AWS, data residency, low latency to factory
+%tip "Run AWS services in our own data centre for single-digit millisecond latency to plant systems": Outposts.
+%related local-zones, ec2
+%doc https://docs.aws.amazon.com/outposts/latest/userguide/what-is-outposts.html | What is AWS Outposts?
+
+@@ local-zones | AWS Local Zones and Wavelength | Networking | A,P | 3.4, 1.3
+%purpose Extensions of a Region close to large cities (Local Zones) or inside telecom 5G networks (Wavelength) for low-latency workloads.
+%use Use Local Zones for media rendering, gaming or real-time apps near users; Wavelength for mobile edge apps on 5G.
+%avoid Not every service is available; check before designing.
+%security
+- Subnets in a Local Zone belong to your VPC.
+%pricing
+- Resources are priced per zone.
+%keywords single-digit millisecond latency, metro area, 5G edge
+%tip "Single-digit millisecond latency to users in one city with no data centre": Local Zones.
+%related outposts, vpc
+%doc https://docs.aws.amazon.com/local-zones/latest/ug/what-is-aws-local-zones.html | What are AWS Local Zones?
+
+@@ app-runner | AWS App Runner | Compute | A | 2.1
+%purpose Runs web applications and APIs from source code or a container image with automatic scaling, TLS and load balancing. Closed to new customers since 30 April 2026; existing customers can keep using it, and AWS recommends Amazon ECS Express Mode for new work.
+%use Use it for HTTP services when you want no cluster, load balancer or scaling configuration at all.
+%avoid Avoid it for non-HTTP workloads or when you need fine control over networking and tasks (ECS).
+%security
+- VPC connector for private resources; IAM instance role.
+%pricing
+- Per vCPU and memory while active, plus provisioned memory while idle.
+%keywords simplest container web service, source to URL
+%tip "Fastest way from a container image to a scaled HTTPS endpoint": App Runner in older questions; for new accounts, ECS Express Mode (or ECS on Fargate).
+%related ecs, fargate, beanstalk
+%doc https://docs.aws.amazon.com/apprunner/latest/dg/what-is-apprunner.html | What is AWS App Runner?
+
+@@ ecs | Amazon ECS | Containers | A,P | 2.1, 3.2
+%purpose AWS-native container orchestration that runs and scales containerised services and tasks on EC2 or Fargate.
+%use Use it to run Docker containers with deep AWS integration and less complexity than Kubernetes.
+%avoid Choose EKS when the organisation standardises on Kubernetes APIs and tooling.
+%security
+- Task roles give each task its own IAM permissions; the task execution role pulls images and writes logs.
+%resilience
+- Services spread tasks across AZs and replace unhealthy ones; integrate with ALB.
+%performance
+- Service auto scaling with target tracking; capacity providers manage EC2 or Fargate capacity.
+%pricing
+- No charge for ECS; pay for EC2 or Fargate.
+%keywords container orchestration, task definition, service, task role, Fargate launch type
+%tip "Run containers without managing servers or Kubernetes": ECS on Fargate.
+%related fargate, eks, ecr, elb
+%doc https://docs.aws.amazon.com/AmazonECS/latest/developerguide/Welcome.html | What is Amazon ECS?
+
+@@ eks | Amazon EKS | Containers | A,P | 2.1, 3.2
+%purpose Managed Kubernetes control plane with managed node groups, Fargate, EKS Auto Mode and add-ons.
+%use Use it when teams use Kubernetes manifests, Helm and the Kubernetes ecosystem, or need portability with on-premises clusters.
+%avoid Avoid it for a few simple services where ECS or App Runner means far less to operate.
+%security
+- EKS Pod Identity or IAM roles for service accounts give pods AWS permissions; network policies; envelope encryption of secrets.
+%resilience
+- The control plane runs across several AZs; spread nodes and pods across AZs.
+%performance
+- Karpenter or Cluster Autoscaler for nodes; Horizontal Pod Autoscaler for pods.
+%pricing
+- Per cluster hour plus the compute.
+%keywords Kubernetes, pods, Helm, managed node groups, portability
+%tip "Already run Kubernetes on premises and want the same tooling on AWS": EKS.
+%related ecs, fargate, ecr
+%card Kubernetes Reference.html
+%doc https://docs.aws.amazon.com/eks/latest/userguide/what-is-eks.html | What is Amazon EKS?
+
+@@ fargate | AWS Fargate | Containers | A,P | 2.1, 4.2
+%purpose Serverless compute for containers on ECS and EKS: no instances to choose, patch or scale.
+%use Use it for containers when you want per-task isolation and no node management, including Fargate Spot for interruptible tasks.
+%avoid Avoid it when you need GPUs, privileged containers or deep host control, or when large steady fleets are cheaper on EC2 with Savings Plans.
+%security
+- Each task runs in its own isolated environment.
+%pricing
+- Per vCPU and GB of memory per second; Compute Savings Plans apply.
+%keywords serverless containers, no servers, per-task billing
+%tip "Containers with the least operational overhead": ECS on Fargate.
+%related ecs, eks, lambda
+%doc https://docs.aws.amazon.com/AmazonECS/latest/developerguide/AWS_Fargate.html | AWS Fargate for Amazon ECS
+
+@@ ecr | Amazon ECR | Containers | A,P | 2.1, 5.2
+%purpose Managed container image registry with scanning, replication and lifecycle policies.
+%use Use it to store images for ECS, EKS, Lambda and App Runner, with cross-Region and cross-account replication.
+%avoid Public images can come from ECR Public Gallery; do not run your own registry on EC2.
+%security
+- Repository policies, image tag immutability and vulnerability scanning with Inspector.
+%pricing
+- Per GB stored and data transferred.
+%keywords container registry, image scanning, replication
+%tip "Scan images on push and block deployment of critical vulnerabilities": ECR enhanced scanning with Inspector in the pipeline.
+%related ecs, eks, inspector
+%doc https://docs.aws.amazon.com/AmazonECR/latest/userguide/what-is-ecr.html | What is Amazon ECR?
+
+@@ lambda | AWS Lambda | Serverless | A,P | 2.1, 3.2, 4.2
+%purpose Runs code in response to events without servers, scaling automatically and billing per request and duration.
+%what AWS Lambda runs your function in a managed, isolated environment when an event arrives: an HTTP request through API Gateway or a function URL, an S3 upload, a queue message, a stream record or a schedule.
+%why Lambda is the default answer for event-driven, spiky and glue workloads with the least operational overhead, as long as its limits fit.
+%how Invocations are synchronous (API Gateway, ALB), asynchronous (S3, SNS, EventBridge: Lambda queues the event and retries) or through event source mappings that poll SQS, Kinesis, DynamoDB Streams, MSK and Kafka. Each concurrent request uses one execution environment; environments are reused, which is why initialisation code outside the handler runs once.
+%features
+- Memory from 128 MB to 10,240 MB (CPU scales with memory); up to 15 minutes per invocation; ephemeral `/tmp` storage up to 10 GB.
+- Zip packages or container images up to 10 GB; layers for shared code.
+- Reserved concurrency (cap and guarantee), provisioned concurrency and SnapStart to cut cold starts.
+- Destinations and dead-letter queues for failed asynchronous events; partial batch responses for SQS.
+- VPC access to private resources through managed network interfaces.
+%use Use it for APIs with variable traffic, file and stream processing, automation, scheduled jobs and glue between services.
+%avoid Avoid it for jobs longer than 15 minutes, long-lived connections, very steady high-volume compute that is cheaper on containers, or workloads needing GPUs.
+%security
+- One execution role per function with least privilege; secrets from Secrets Manager or Parameter Store, not environment variables in plain text.
+%resilience
+- Runs across AZs in the Region automatically; asynchronous invocations retry twice, then go to a destination or DLQ.
+%performance
+- Cold starts add latency on new environments; provisioned concurrency or SnapStart remove most of it. Concurrency quota per Region applies to all functions together.
+%pricing
+- Per request and per GB-second of duration (Arm is cheaper per GB-second); provisioned concurrency is charged while configured.
+%limits
+- 15-minute timeout; payload 6 MB synchronous request and response; 1,000 concurrent executions per Region by default (can be raised).
+%mistakes
+- Opening a new database connection per invocation against RDS: use RDS Proxy.
+- Letting one noisy function use all Regional concurrency: set reserved concurrency.
+%keywords serverless, event-driven, pay per use, cold start, concurrency, 15 minutes
+%tip Job runs 40 minutes: not Lambda. Use Fargate, Batch or Step Functions to split the work.
+%traps
+- Lambda in a VPC has no internet access unless the subnet routes through a NAT gateway (or uses VPC endpoints for AWS services).
+%flow
+Event source: API Gateway, S3, SQS -> Lambda: function with execution role -> Downstream: DynamoDB, S3, SNS -> Failures: destination or DLQ
+%deep Concurrency in practice
+Concurrency is roughly requests per second times average duration in seconds. A function handling 500 requests per second at 200 ms needs about 100 concurrent environments. Reserved concurrency caps a function and guarantees it capacity; provisioned concurrency keeps environments initialised.
+%example Image uploads to S3 trigger a Lambda function that creates thumbnails and writes metadata to DynamoDB; failures go to an SQS dead-letter queue that an alarm watches.
+%related api-gateway, sqs, step-functions, dynamodb, eventbridge
+%card AWS Lambda Reference.html
+%doc
+https://docs.aws.amazon.com/lambda/latest/dg/welcome.html | What is AWS Lambda?
+https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html | Lambda quotas
+
+@@ api-gateway | Amazon API Gateway | Serverless | A,P | 2.1, 3.4
+%purpose Creates, secures, throttles and monitors REST, HTTP and WebSocket APIs in front of Lambda, HTTP back ends and AWS services.
+%what API Gateway is a managed front door for APIs. It handles TLS, authentication, throttling, request validation and transformation, caching (REST APIs) and staged deployments.
+%why Serverless architectures and many integration scenarios put API Gateway in front of Lambda or other services; exam questions test its API types, authorizers, throttling and caching.
+%how A client calls a stage URL or custom domain. API Gateway authorises the call (IAM, Cognito user pool, Lambda authorizer or JWT), applies throttling and usage plans, then invokes the integration: Lambda, an HTTP endpoint, a private resource through a VPC link, or an AWS service API directly.
+%features
+- REST APIs: usage plans and API keys, caching, request validation, WAF, private APIs, canary releases.
+- HTTP APIs: lower cost and latency, JWT authorizers, simpler features.
+- WebSocket APIs for two-way real-time messaging.
+- Edge-optimised, Regional and private endpoint types; custom domains with ACM certificates.
+%use Use it for public or private APIs in serverless and microservice architectures, especially with per-client throttling and authentication.
+%avoid Avoid it for very long-running requests (default 29-second integration timeout) or plain load balancing of HTTP servers (ALB).
+%security
+- Authorizers, resource policies (private APIs, IP rules), WAF on REST APIs, mutual TLS on custom domains.
+%resilience
+- Managed and multi-AZ; Regional APIs can be paired with Route 53 failover for multi-Region.
+%performance
+- Throttling protects back ends (account-level quota per Region plus per-stage and per-method limits); REST API caching cuts back-end calls.
+%pricing
+- Per million requests (HTTP APIs cheaper than REST), plus cache hours and data transfer.
+%limits
+- Default integration timeout 29 seconds; payload size 10 MB.
+%mistakes
+- Using REST APIs when only JWT authorisation and proxying are needed: HTTP APIs cost less.
+%keywords REST API, throttling, usage plan, API key, authorizer, WebSocket, serverless API
+%tip Different rate limits per customer: REST API usage plans with API keys.
+%traps
+- API keys identify clients for usage plans; they are not an authentication method on their own.
+%flow
+Client -> API Gateway: auth, throttling, cache -> Integration: Lambda, HTTP, AWS service -> Response
+%example A mobile back end exposes an HTTP API with a Cognito JWT authorizer; each route invokes a Lambda function that reads DynamoDB.
+%related lambda, cognito, waf, cloudfront
+%doc
+https://docs.aws.amazon.com/apigateway/latest/developerguide/welcome.html | What is Amazon API Gateway?
+https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-vs-rest.html | Choose between REST APIs and HTTP APIs
+
+@@ step-functions | AWS Step Functions | Serverless | A,P | 2.1, 5.4
+%purpose Orchestrates multi-step workflows as state machines with retries, branching, parallel steps, waits and direct calls to over 200 AWS services.
+%use Use Standard workflows for long-running, exactly-once business processes (up to a year) and Express workflows for high-volume, short event processing.
+%avoid Avoid it for simple one-step triggers (direct event source to Lambda) or streaming data processing.
+%security
+- One IAM role per state machine; execution history for audit (Standard).
+%resilience
+- Built-in retry with backoff and catch for every state.
+%pricing
+- Standard per state transition; Express per request and duration.
+%keywords orchestration, workflow, state machine, retries, human approval, saga
+%tip "Coordinate several Lambda functions with retries and a manual approval step": Step Functions Standard with a callback task.
+%related lambda, eventbridge, sqs
+%card AWS Step Functions Reference.html
+%doc https://docs.aws.amazon.com/step-functions/latest/dg/welcome.html | What is Step Functions?
+
+@@ appsync | AWS AppSync | Serverless | A,P | 2.1
+%purpose Managed GraphQL and real-time Pub/Sub APIs that combine data from DynamoDB, Lambda, HTTP and other sources.
+%use Use it when clients need GraphQL, offline sync or real-time subscriptions.
+%avoid For plain REST endpoints API Gateway is simpler.
+%security
+- API keys, IAM, Cognito, OIDC and Lambda authorisation; WAF integration.
+%pricing
+- Per query, mutation and real-time message.
+%keywords GraphQL, real-time subscriptions, mobile data sync
+%tip "Mobile app needs a GraphQL API with real-time updates": AppSync.
+%related api-gateway, dynamodb, lambda
+%doc https://docs.aws.amazon.com/appsync/latest/devguide/what-is-appsync.html | What is AWS AppSync?

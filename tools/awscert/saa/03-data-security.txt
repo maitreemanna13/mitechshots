@@ -1,0 +1,103 @@
+#page data-security | Data security: encryption, keys, backups and compliance | 1 | Data security
+#intro How to protect data at rest and in transit, choose and govern encryption keys, control access to data, keep it recoverable and meet retention and compliance rules.
+#revise
+- At rest: KMS keys (AWS managed, customer managed) or CloudHSM for single-tenant HSMs. In transit: TLS with ACM certificates.
+- Key policies are the primary access control for KMS keys; cross-account use needs the key policy and the caller's IAM policy.
+- S3 Block Public Access, bucket policies, Object Ownership (ACLs disabled) and default encryption on every bucket.
+- Retention: S3 Object Lock (compliance mode cannot be shortened by anyone), Glacier Vault Lock, AWS Backup Vault Lock.
+- Unencrypted RDS or EBS: snapshot, copy the snapshot with encryption, restore.
+#link svc:kms | AWS KMS service guide
+
+@@ encryption-rest | Encryption at rest with AWS KMS | 1.3 | kms, s3, ebs, rds
+%what Most AWS storage services encrypt data at rest with keys held in AWS KMS. You choose between AWS owned keys (invisible), AWS managed keys (aws/service, no policy control) and customer managed keys (your policy, rotation and auditing).
+%why "The company must control who can use the key and audit every use" is the trigger for a customer managed key.
+%how Services use envelope encryption: KMS generates a data key, the service encrypts data with it and stores only the encrypted data key. Every decrypt calls KMS, so it is logged in CloudTrail and can be blocked by the key policy.
+%table
+Key type | Who controls policy | Rotation | Use when
+AWS owned | AWS | AWS | No visibility needed
+AWS managed | AWS | Automatic yearly | Default encryption with audit trail
+Customer managed | You | Optional, configurable | Control, cross-account, separation of duties
+CloudHSM | You (single-tenant HSM) | You | Dedicated hardware, full key custody
+%use Use customer managed keys for regulated data and anything shared across accounts.
+%avoid Avoid AWS managed keys when another account must decrypt: their key policy cannot be changed.
+%security
+- Separate key administrators from key users in the key policy.
+- Deleting a key makes its data unreadable; KMS enforces a 7 to 30 day waiting period.
+%keywords envelope encryption, customer managed key, key policy, CloudHSM, rotation
+%tip "Encrypted snapshot shared with another account fails": the snapshot must use a customer managed key whose policy allows that account.
+%check Auditors require that the company can disable the encryption key for an S3 bucket immediately and see every use of it. What should be used? || SSE-S3 ;; *SSE-KMS with a customer managed key ;; SSE-KMS with the AWS managed key aws/s3 ;; Client-side encryption with a key in the application config || A customer managed key can be disabled by you and every use is logged in CloudTrail.
+%doc https://docs.aws.amazon.com/kms/latest/developerguide/concepts.html | AWS KMS concepts
+
+@@ encryption-transit | Encryption in transit and certificates | 1.3 | acm, cloudfront, elb
+%what Protect data moving between clients, services and data centres with TLS. AWS Certificate Manager (ACM) issues and renews public certificates for integrated services at no extra charge.
+%why Questions ask how to enforce HTTPS, where TLS terminates and how to avoid managing certificate renewal.
+%how ACM certificates attach to load balancers, CloudFront and API Gateway; for CloudFront the certificate must be in us-east-1. Enforce TLS on S3 with a bucket policy that denies requests where `aws:SecureTransport` is false.
+%code json Deny any S3 request that is not over TLS
+{
+  "Effect": "Deny",
+  "Principal": "*",
+  "Action": "s3:*",
+  "Resource": ["arn:aws:s3:::amzn-s3-demo-bucket", "arn:aws:s3:::amzn-s3-demo-bucket/*"],
+  "Condition": {"Bool": {"aws:SecureTransport": "false"}}
+}
+%use Use ACM for public endpoints; Private CA for internal mutual TLS.
+%keywords TLS, HTTPS, ACM, SecureTransport, end-to-end encryption
+%traps
+- ACM public certificates cannot be exported to install on your own EC2 instance; use ACM on the load balancer instead.
+%check A company needs HTTPS for a website on CloudFront with automatic certificate renewal. Where must the ACM certificate be requested? || In the Region of the origin ;; *In US East (N. Virginia), us-east-1 ;; In every Region where users are ;; ACM cannot be used with CloudFront || CloudFront uses certificates from ACM in us-east-1.
+%doc https://docs.aws.amazon.com/acm/latest/userguide/acm-overview.html | What is AWS Certificate Manager?
+
+@@ s3-data-access | Controlling access to data in S3 | 1.3 | s3, iam
+%what S3 access is decided by IAM policies, bucket policies, Block Public Access, Object Ownership and access points. Keep ACLs disabled and Block Public Access on unless a bucket is intentionally public (and prefer CloudFront with origin access control even then).
+%why "Users must access files only through CloudFront" and "share a bucket with a partner account" appear in many questions.
+%how Block Public Access overrides any policy that would grant public access. Access points give each application its own policy and network origin. Presigned URLs give time-limited access to one object using the signer's permissions.
+%table
+Need | Use
+Private content served through CloudFront | Origin access control plus a bucket policy for the CloudFront service principal
+Temporary download link for one user | Presigned URL
+Many apps with different permissions on one bucket | S3 access points
+Another account reads the bucket | Bucket policy for that account plus IAM in that account
+%keywords Block Public Access, origin access control, presigned URL, access point, Object Ownership
+%tip Origin access control (OAC) is the current way; origin access identity (OAI) is legacy.
+%check Users must download private S3 files only through CloudFront, never directly from S3. What should be configured? || Make the bucket public and use signed URLs ;; *Use origin access control on CloudFront and a bucket policy that allows only the CloudFront distribution ;; Enable S3 Transfer Acceleration ;; Use an S3 gateway endpoint || OAC signs CloudFront's requests and the bucket policy allows only that distribution.
+%doc https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-restricting-access-to-s3.html | Restrict access to an Amazon S3 origin
+
+@@ retention-backup | Retention, immutability and backups | 1.3 | s3, backup
+%what Keep data recoverable and unchangeable for as long as rules require: S3 Versioning and Object Lock, MFA Delete, AWS Backup plans with Vault Lock, and lifecycle rules for expiry.
+%why Ransomware and regulatory retention questions ("must not be deleted by anyone for 7 years") test which control is truly immutable.
+%how Object Lock needs Versioning. Governance mode allows users with a special permission to remove locks; compliance mode allows no one, including the root user, until the retention date. AWS Backup centralises backup schedules for EBS, RDS, DynamoDB, EFS and more, with cross-account and cross-Region copies.
+%table
+Requirement | Control
+Nobody can delete for 7 years | S3 Object Lock compliance mode
+Admins can override in emergencies | Object Lock governance mode
+Undo accidental overwrite | S3 Versioning
+Immutable central backups | AWS Backup Vault Lock
+Indefinite hold during litigation | Object Lock legal hold
+%keywords WORM, Object Lock, compliance mode, governance mode, Vault Lock, ransomware
+%tip "Not even the root user can delete": compliance mode.
+%check Financial records must be kept for 7 years and no user, including administrators, can delete or change them. What should be used? || S3 Versioning with MFA Delete ;; *S3 Object Lock in compliance mode with 7-year retention ;; Object Lock governance mode ;; An IAM policy denying s3:DeleteObject || Compliance mode retention cannot be shortened or removed by any user.
+%doc https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html | Locking objects with Object Lock
+
+@@ encrypt-existing | Encrypting existing resources | 1.3 | ebs, rds, kms
+%what Some resources cannot be switched to encrypted in place. RDS instances and EBS volumes created unencrypted are encrypted by copying a snapshot with encryption and restoring from it.
+%why A classic exam task: "an unencrypted production database must be encrypted with minimal effort".
+%how EBS: snapshot, copy with encryption (or create the volume from the snapshot with encryption), swap. RDS: snapshot, copy snapshot with a KMS key, restore new instance, switch the endpoint. Turn on EBS encryption by default per Region so new volumes are always encrypted. S3: set default encryption, and use Batch Operations to re-encrypt existing objects.
+%keywords encrypt existing, snapshot copy, EBS default encryption, Batch Operations
+%traps
+- Read replicas of an encrypted RDS instance must be encrypted; you cannot have an unencrypted replica of an encrypted primary or the reverse.
+%check An RDS for MySQL instance was created without encryption. How do you encrypt it? || Modify the instance and enable encryption ;; *Take a snapshot, copy it with encryption enabled, and restore a new instance from the copy ;; Create an encrypted read replica and promote it ;; Enable KMS on the subnet group || Encryption at rest cannot be enabled on an existing RDS instance; use the snapshot copy method.
+%doc https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Overview.Encryption.html | Encrypting Amazon RDS resources
+
+@@ data-compliance | Data classification and compliance evidence | 1.3 | macie, config, artifact, cloudtrail
+%what Know where sensitive data is, prove controls are in place, and keep audit records. Macie discovers sensitive data in S3, Config records configuration and evaluates rules, CloudTrail records API activity, and Artifact provides AWS compliance reports.
+%why Questions frame compliance needs ("prove all buckets are encrypted", "get AWS's SOC report") and expect the matching service.
+%table
+Need | Service
+Find PII in S3 | Macie
+Continuous check that buckets are encrypted | Config rule (managed rule)
+Who deleted this resource? | CloudTrail
+AWS's own compliance reports | Artifact
+%keywords PII, compliance, audit, configuration history, Artifact
+%tip Config tells you what changed and whether it is compliant; CloudTrail tells you who did it.
+%check An auditor asks for AWS's ISO certification report. Where is it obtained? || AWS Config ;; AWS Security Hub ;; *AWS Artifact ;; AWS Audit Manager || Artifact gives on-demand access to AWS compliance reports.
+%doc https://docs.aws.amazon.com/config/latest/developerguide/WhatIsConfig.html | What is AWS Config?

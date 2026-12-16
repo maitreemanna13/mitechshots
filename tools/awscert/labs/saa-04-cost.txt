@@ -1,0 +1,116 @@
+@@ s3-lifecycle-lab | Automate S3 tiering and expiry | saa | 20 | free | 4.1
+%objective Create lifecycle rules for a logs prefix and versioned objects.
+%flow
+S3 logs/ -> 30 days Standard-IA -> 90 days Glacier Flexible Retrieval -> expire 7 years; noncurrent versions expire 30 days
+%prereq
+- Sandbox bucket with versioning.
+%cost
+- Lifecycle rules are free; transitions have small request charges.
+%steps
+- Create the rule from the cost-storage lesson JSON.
+- Add AbortIncompleteMultipartUpload after 7 days.
+- Check the rule summary in the console.
+%cli bash Apply a lifecycle configuration
+aws s3api put-bucket-lifecycle-configuration --bucket amzn-s3-demo-bucket --lifecycle-configuration file://lifecycle.json
+%expect
+- The bucket shows the rules with transitions and expirations.
+%validate
+- get-bucket-lifecycle-configuration returns the JSON.
+%trouble
+Symptom | Cause | Fix
+Validation error | Transition days below minimum for class | Standard-IA needs at least 30 days
+%cleanup
+- Delete the rule and bucket.
+%check Why expire noncurrent versions? || Required for IA ;; *Old versions keep costing storage after deletes ;; To speed queries ;; For encryption || Versioned deletes leave previous versions billed.
+
+@@ budgets-actions | Budgets with alerts and an action | saa | 25 | free | 4.2
+%objective Create a cost budget with forecast alerts and an action that applies a restrictive policy.
+%flow
+Budget: monthly cost -> threshold -> SNS email -> budget action: attach deny policy to a role
+%prereq
+- Sandbox account; billing access.
+%cost
+- A small number of budgets are free; actions-enabled budgets may have a small daily charge after the free allowance.
+%steps
+- Create a monthly cost budget with alerts at 80% actual and 100% forecast.
+- Add an action that attaches a policy denying ec2:RunInstances to the developer role, requiring approval.
+- Review the action history.
+%expect
+- Alerts configured; the action waits for approval when triggered.
+%validate
+- Budget details show the action configuration.
+%trouble
+Symptom | Cause | Fix
+Action fails | Budgets service role missing permissions | Create the execution role it requests
+%cleanup
+- Delete the budget and action.
+%check Do budgets stop spending by default? || Yes ;; *No, only alerts unless actions are configured ;; Only for EC2 ;; Only in Organizations || Actions must be added to restrict.
+
+@@ cost-allocation-tags | Tag-based cost allocation | saa | 25 | free | 4.2
+%objective Activate cost allocation tags and view cost by project.
+%flow
+Tag resources: Project -> Activate tag in Billing -> Cost Explorer group by tag
+%prereq
+- Sandbox account with a few tagged resources.
+%cost
+- No charge for tags; Cost Explorer UI is free.
+%steps
+- Tag resources with Project=alpha or beta.
+- Activate Project as a cost allocation tag.
+- After data refresh (up to 24 hours), group cost by Project.
+%expect
+- Costs appear per project; untagged shows as "No tag key".
+%validate
+- Cost Explorer filter by tag works.
+%trouble
+Symptom | Cause | Fix
+Tag not listed | Not activated or not yet used | Activate in the management account
+%cleanup
+- Remove tags if not needed.
+%check Where are cost allocation tags activated in an organization? || Each member account ;; *The management (payer) account ;; IAM ;; Config || Billing settings are managed by the payer.
+
+@@ rightsizing-sim | Right-size and choose purchase options | saa | 30 | sim | 4.2
+%objective Use utilisation data to choose sizes and purchase options for a fleet.
+%flow
+Utilisation table -> right-size -> baseline commitment -> Spot for flexible work
+%prereq
+- None. Use the cost calculator tool with your own price inputs.
+%cost
+- No AWS account needed.
+%steps
+- Fleet: 20 web instances at 12% average CPU, 24/7; 50 batch instances nightly for 3 hours, interruptible; 5 dev instances used 9 to 6 on weekdays.
+- Decide sizes and purchase options.
+- Enter your own prices into the cost calculator to compare.
+%expect
+- Web: downsize and cover with Savings Plans. Batch: Spot. Dev: schedule stop outside hours.
+%validate
+- Each choice matches the usage pattern.
+%trouble
+Symptom | Cause | Fix
+Commitment wasted | Bought before right-sizing | Right-size first
+%cleanup
+- Nothing to clean up.
+%check What should be done first when optimising compute cost? || Buy 3-year commitments ;; *Right-size based on utilisation ;; Move everything to Spot ;; Change Regions || Commit only to what you need.
+
+@@ nat-cost-sim | Find the hidden network cost | saa | 20 | sim | 4.4
+%objective Identify the cheapest fix for high NAT gateway and cross-AZ charges from a bill excerpt.
+%flow
+Bill excerpt -> traffic paths -> endpoints and AZ affinity
+%prereq
+- None.
+%cost
+- No AWS account needed.
+%steps
+- Bill: NAT gateway processing 80 TB a month; traffic analysis shows 70 TB to S3 and 8 TB to DynamoDB.
+- Inter-AZ transfer 40 TB between app servers in AZ a and a cache in AZ b.
+- Propose fixes.
+%expect
+- Add S3 and DynamoDB gateway endpoints; route app instances to a cache node in the same AZ or use read replicas per AZ.
+%validate
+- Remaining NAT traffic is only true internet egress.
+%trouble
+Symptom | Cause | Fix
+Costs remain | Route tables not associated with endpoints | Associate all private route tables
+%cleanup
+- Nothing to clean up.
+%check Which change removes S3 traffic from NAT at no extra charge? || Interface endpoint ;; *Gateway endpoint ;; Transit Gateway ;; Direct Connect || Gateway endpoints are free.

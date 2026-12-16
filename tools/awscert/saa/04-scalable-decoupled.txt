@@ -1,0 +1,113 @@
+#page scalable-decoupled | Scalable and loosely coupled architectures | 2 | Decoupled design
+#intro How to design systems whose parts scale and fail independently: queues, topics and event buses, serverless and container compute, API front doors, caching, workflows and horizontal scaling.
+#revise
+- Buffer spikes and decouple producers from consumers: SQS. Fan out one message to many: SNS (often SNS to several SQS queues). Route events by content between services and SaaS: EventBridge.
+- Strict order and exactly-once processing: SQS FIFO (or Kinesis per shard). Replay and multiple consumers of a stream: Kinesis Data Streams.
+- Stateless compute behind a load balancer with Auto Scaling; state in DynamoDB, ElastiCache or S3.
+- Serverless first when "least operational overhead": Lambda, Fargate, API Gateway, Step Functions, DynamoDB.
+- Read-heavy: cache (CloudFront at the edge, ElastiCache or DAX in front of the database, read replicas).
+#link svc:sqs | Amazon SQS service guide
+
+@@ queues-topics | Queues, topics and event buses | 2.1 | sqs, sns, eventbridge
+%what Asynchronous messaging lets one part of a system hand off work without waiting for the other. SQS stores messages until a consumer processes them; SNS pushes each message to every subscriber; EventBridge routes events to targets by rules that match event content.
+%why Decoupling is the core of Domain 2; most "the order system fails when the payment system is slow" questions are solved with a queue.
+%how A producer sends to an SQS queue; consumers poll, process and delete. If processing fails, the message becomes visible again after the visibility timeout, and after maxReceiveCount it moves to a dead-letter queue. SNS fan-out: publish once to a topic with several SQS queues subscribed, each consumer gets its own copy.
+%flow
+Order service -> SNS topic -> SQS: billing queue -> Billing workers
+SNS topic -> SQS: shipping queue -> Shipping workers
+SNS topic -> SQS: analytics queue -> Analytics
+%table
+Need | Choose
+Buffer work, consumers scale independently | SQS standard
+Strict ordering, no duplicates | SQS FIFO
+Same message to many systems | SNS topic (with SQS subscribers for durability)
+Route by event content, SaaS and AWS events, schedules | EventBridge
+Ordered stream, many readers, replay | Kinesis Data Streams
+Existing JMS or AMQP application moved as is | Amazon MQ
+%use Use a queue between any two tiers that can run at different speeds.
+%avoid Avoid synchronous calls between services when the caller does not need the answer immediately.
+%resilience
+- Set the visibility timeout above the longest processing time, and always configure a dead-letter queue.
+%performance
+- Scale consumers on the queue depth (ApproximateNumberOfMessagesVisible, or backlog per instance) with target tracking.
+%keywords decouple, buffer, fan-out, dead-letter queue, visibility timeout, FIFO, event-driven
+%tip "Messages are processed more than once": increase the visibility timeout, make processing idempotent, or use FIFO for exactly-once processing.
+%traps
+- SNS alone does not store messages for later; if a subscriber is down, use SQS subscriptions.
+%check An order must be sent to billing, shipping and analytics, and each must process it even if it is temporarily down. What is the best design? || Three synchronous API calls from the order service ;; *Publish to an SNS topic with an SQS queue per consumer subscribed ;; One SQS queue read by all three consumers ;; Write orders to S3 and poll the bucket || SNS fans out a copy to each queue; each queue holds messages until its consumer is ready. One shared queue would give each message to only one consumer.
+%scenario A web front end accepts video uploads and calls the transcoding servers directly; uploads fail when transcoding is busy. || Put upload jobs on an SQS queue, run transcoding workers in an Auto Scaling group (or as Fargate tasks) scaled on queue backlog per worker, and use a dead-letter queue for jobs that keep failing.
+%doc https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/welcome.html | What is Amazon SQS?
+
+@@ serverless-compute | Serverless and container compute | 2.1 | lambda, fargate, ecs, eks, app-runner
+%what Choose compute by how much you want to manage. Lambda runs functions per event, up to 15 minutes. Fargate runs containers without servers, under ECS or EKS. ECS and EKS on EC2 give control of instances. App Runner runs a web app or API from code or an image with no cluster at all.
+%why "Least operational overhead" plus a workload description (event, long-running, container, Kubernetes) points to one option.
+%table
+Workload | Choose
+Short event-driven tasks (under 15 minutes) | Lambda
+Long-running containers, no servers to manage | ECS on Fargate
+Kubernetes required or existing manifests | EKS (Fargate or EC2 nodes)
+Need GPU, specific instance or daemon access | ECS or EKS on EC2
+Simple web app from a container image or source | App Runner (closed to new customers since 30 April 2026) or ECS Express Mode
+%how Lambda scales by running more concurrent environments; reserved concurrency guarantees and caps a function's share, provisioned concurrency keeps environments warm to remove cold starts.
+%use Use Lambda and Fargate by default for new, spiky workloads.
+%avoid Avoid Lambda for jobs longer than 15 minutes or needing steady high CPU all day (EC2 or Fargate is simpler and often cheaper).
+%keywords serverless, container, Fargate, Kubernetes, cold start, provisioned concurrency
+%tip "Containers, no EC2 management": Fargate. "Kubernetes": EKS. Neither word: often Lambda or ECS.
+%check A batch job takes 40 minutes per file and runs in a Docker image. The team does not want to manage servers. What should run it? || Lambda with the maximum timeout ;; *ECS tasks on Fargate ;; EC2 instances in an Auto Scaling group ;; Lambda with provisioned concurrency || Lambda is limited to 15 minutes; Fargate runs the container without servers.
+%doc https://docs.aws.amazon.com/AmazonECS/latest/developerguide/AWS_Fargate.html | Amazon ECS on AWS Fargate
+
+@@ api-frontdoor | APIs and the front door | 2.1 | api-gateway, elb, appsync, cloudfront
+%what Clients reach backends through a managed entry point. API Gateway handles REST, HTTP and WebSocket APIs with throttling, authorisation and caching; Application Load Balancers route HTTP to instances, containers or Lambda; AppSync serves GraphQL.
+%why Questions contrast API Gateway and ALB and test throttling, caching and usage plans.
+%table
+Need | Choose
+API keys, usage plans, per-client throttling | API Gateway REST API
+Cheapest low-latency API for Lambda or HTTP backends | API Gateway HTTP API
+Real-time two-way messages | API Gateway WebSocket API
+HTTP routing to containers and instances, long-lived high traffic | ALB
+GraphQL with real-time subscriptions | AppSync
+%how API Gateway can integrate directly with services (for example send to SQS or start Step Functions) without Lambda in the middle.
+%keywords throttling, usage plan, API key, REST, WebSocket, GraphQL
+%tip "Protect the backend from too many requests from one partner": usage plan with throttling on API Gateway.
+%check A mobile app needs live chat over a persistent two-way connection with serverless backends. What should be used? || ALB with sticky sessions ;; *API Gateway WebSocket API with Lambda ;; SQS long polling ;; CloudFront with Lambda@Edge || WebSocket APIs keep a two-way connection and invoke backends per message.
+%doc https://docs.aws.amazon.com/apigateway/latest/developerguide/api-gateway-request-throttling.html | Throttle requests to your REST APIs
+
+@@ horizontal-scaling | Horizontal scaling and stateless design | 2.1 | auto-scaling, elb, dynamodb, elasticache
+%what Scale out by adding identical instances rather than making one bigger. That only works when instances are stateless: sessions, files and data live outside the instance.
+%why Scaling questions often hide a state problem: "users are logged out when instances scale in".
+%how Store sessions in ElastiCache or DynamoDB, uploads in S3, shared files in EFS. Auto Scaling policies: target tracking (keep CPU at 50%), step scaling, scheduled scaling for known peaks, predictive scaling for recurring patterns.
+%table
+Pattern | Scaling policy
+Keep a metric near a value | Target tracking
+Known daily or weekly peak | Scheduled (or predictive)
+Queue workers | Target tracking on backlog per instance
+%use Use target tracking unless there is a reason not to.
+%avoid Avoid sticky sessions as the fix for state: they unbalance load and lose sessions when an instance ends.
+%keywords stateless, session state, scale out, target tracking, scheduled scaling
+%tip "Lose shopping carts when instances terminate": move sessions to ElastiCache or DynamoDB.
+%check Every Monday at 08:00 traffic triples within minutes, and new instances take 6 minutes to be ready. What reduces errors at the peak? || Increase the health check grace period ;; *A scheduled scaling action (or predictive scaling) that adds capacity before 08:00 ;; Step scaling on CPU ;; Move the ALB to another AZ || Capacity is added before the known peak so instances are ready in time.
+%doc https://docs.aws.amazon.com/autoscaling/ec2/userguide/as-scale-based-on-demand.html | Dynamic scaling for Amazon EC2 Auto Scaling
+
+@@ workflows | Workflows and orchestration | 2.1 | step-functions, eventbridge, lambda
+%what Step Functions coordinates multi-step processes as a state machine with retries, branches, parallel steps, waits and human approval. EventBridge Scheduler runs tasks on a schedule.
+%why "Coordinate several Lambda functions with retries and error handling, with the least custom code" is a Step Functions question.
+%how Standard workflows run up to a year with exactly-once step execution and full history; Express workflows are for high-volume, short (up to 5 minutes) event processing. Service integrations call over 200 AWS services directly.
+%keywords orchestration, state machine, retry, human approval, saga
+%tip Lambda calling Lambda in a chain is the wrong answer: use Step Functions.
+%check An order process calls inventory, payment and shipping services, needs retries and compensation if payment fails, and must be auditable. What fits best? || One Lambda that calls the others in sequence ;; SQS queues between each step ;; *A Step Functions Standard workflow with retry and catch steps ;; Cron jobs on EC2 || Step Functions handles retries, compensation branches and keeps execution history.
+%doc https://docs.aws.amazon.com/step-functions/latest/dg/welcome.html | What is Step Functions?
+
+@@ caching | Caching strategies | 2.1, 3.3 | cloudfront, elasticache, dax
+%what Serve repeated reads from a fast copy instead of the source: CloudFront at the edge, API Gateway caching, ElastiCache (Redis OSS, Valkey or Memcached) for application data and sessions, DAX for DynamoDB.
+%why Read-heavy performance questions usually want a cache, not a bigger database.
+%table
+Data | Cache
+Static and cacheable web content worldwide | CloudFront
+Database query results, sessions, leaderboards | ElastiCache
+DynamoDB reads in microseconds, no code changes beyond the DAX client | DAX
+API responses | API Gateway cache or CloudFront
+%how Lazy loading fills the cache on a miss (data can be stale; use a TTL). Write-through updates the cache on every write (fresh, but caches data that may never be read).
+%keywords cache, TTL, lazy loading, write-through, read-heavy, microsecond
+%tip "Microsecond reads for DynamoDB": DAX. "Sub-millisecond, sorted sets, sessions": ElastiCache.
+%check A product catalogue on RDS receives the same queries thousands of times a minute; database CPU is at 90%. What is the most effective fix? || Increase the RDS storage size ;; *Add ElastiCache and cache query results with a TTL ;; Enable Multi-AZ ;; Move to a larger EBS volume || Repeated reads are served from the cache, removing load from the database. Multi-AZ adds availability, not read capacity.
+%doc https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/Strategies.html | Caching strategies

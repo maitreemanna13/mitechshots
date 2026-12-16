@@ -1,0 +1,161 @@
+@@ bedrock-kb-rag | RAG with Bedrock Knowledge Bases | sap | 60 | paid | 1.2.4
+%objective Build a knowledge base over a few documents and query it with citations.
+%flow
+Documents in S3 -> Knowledge base: chunk, embed -> vector store -> RetrieveAndGenerate -> answer with citations
+%prereq
+- Sandbox account with model access to an embedding and a text model. Chargeable: vector store and model tokens. Simulation alternative: design chunking and metadata for your documents on paper.
+%cost
+- Embedding and generation tokens; the vector store (choose S3 Vectors for lowest cost where available); delete the same day.
+%steps
+- Upload three policy documents to S3 with metadata files (department).
+- Create a knowledge base with the default chunking and a vector store.
+- Sync, then ask questions in the console test window.
+- Add a metadata filter department = hr and compare results.
+%expect
+- Answers cite chunks from the documents; filtering limits sources.
+%validate
+- Citations link to the S3 objects.
+%trouble
+Symptom | Cause | Fix
+Irrelevant answers | Poor chunking | Try semantic or hierarchical chunking
+%cleanup
+- Delete the knowledge base, vector store and bucket.
+%check Why use metadata filtering in enterprise RAG? || Faster sync ;; *To restrict retrieval to documents the user is entitled to ;; To reduce tokens only ;; Required for citations || Filtering enforces access before generation.
+
+@@ bedrock-guardrails-lab | Apply Bedrock Guardrails | sap | 30 | low | 2.5.1
+%objective Create a guardrail with a denied topic and PII masking and test it.
+%flow
+Prompt -> Guardrail: input checks -> model -> Guardrail: output checks -> response
+%prereq
+- Sandbox account with model access.
+%cost
+- Guardrail text units and a few model tokens.
+%steps
+- Create a guardrail: deny topic "investment advice", mask phone numbers and account numbers.
+- Test prompts asking for stock tips and including a phone number.
+- Use ApplyGuardrail on plain text without calling a model.
+%expect
+- Advice requests are blocked with the configured message; numbers masked.
+%validate
+- Trace shows which policy intervened.
+%trouble
+Symptom | Cause | Fix
+Topic not blocked | Definition too narrow | Add example phrases
+%cleanup
+- Delete the guardrail.
+%check How can the same guardrail protect a model hosted outside Bedrock? || It cannot ;; *ApplyGuardrail API on the inputs and outputs ;; WAF ;; Macie || ApplyGuardrail evaluates any text.
+
+@@ cross-account-pipeline | Cross-account CodePipeline deployment | sap | 60 | low | 5.2.3
+%objective Deploy a CloudFormation stack from a tooling account into a target account.
+%flow
+Tooling account: CodePipeline -> artifact bucket with KMS -> target account: deployment role -> CloudFormation stack
+%prereq
+- Two sandbox accounts.
+%cost
+- Pipeline monthly charge (prorated) and small S3 and KMS usage.
+%steps
+- Create a customer managed KMS key and artifact bucket in tooling; allow the target account in both policies.
+- Create a role in the target account trusted by tooling, with CloudFormation permissions and a passable execution role.
+- Add a deploy action using the role ARN.
+- Release a change.
+%expect
+- Stack created in the target account.
+%validate
+- CloudTrail in target shows AssumeRole from tooling.
+%trouble
+Symptom | Cause | Fix
+Access denied on artifacts | KMS key policy | Allow target role kms:Decrypt
+%cleanup
+- Delete stack, pipeline, roles, bucket and schedule key deletion.
+%check Which policies must allow the target account to read artifacts? || Only IAM ;; *Bucket policy and KMS key policy ;; SCP ;; Trust policy only || Both storage and key access are needed.
+
+@@ canary-lambda | Canary deployment with automatic rollback | sap | 40 | free | 5.2.5
+%objective Shift Lambda alias traffic gradually and roll back on an alarm.
+%flow
+Alias live -> 10% new version for 5 minutes -> CloudWatch alarm -> rollback or 100%
+%prereq
+- Sandbox account; SAM CLI or CodeDeploy.
+%cost
+- Free tier covers the invocations.
+%steps
+- Deploy a function with an alias and DeploymentPreference Canary10Percent5Minutes.
+- Add an alarm on the alias Errors metric.
+- Deploy a version that throws errors.
+%expect
+- CodeDeploy detects the alarm and shifts traffic back.
+%validate
+- Deployment status Stopped with rollback.
+%trouble
+Symptom | Cause | Fix
+No rollback | Alarm not attached | Add alarm to deployment group
+%cleanup
+- Delete the stack.
+%check What actually shifts traffic between versions? || Route 53 ;; *Lambda alias weights managed by CodeDeploy ;; ALB rules ;; API Gateway stages || Aliases support weighted routing to two versions.
+
+@@ observability-account | Cross-account observability | sap | 35 | low | 5.3.3
+%objective Link a source account to a monitoring account and view its metrics and logs centrally.
+%flow
+Source accounts -> OAM sink in monitoring account -> dashboards, Logs Insights across accounts
+%prereq
+- Two sandbox accounts in an organization.
+%cost
+- No additional charge for linking; normal CloudWatch charges apply.
+%steps
+- In the monitoring account, create a sink allowing the organization.
+- In the source account, create a link sharing metrics, logs and traces.
+- Run a Logs Insights query across accounts.
+%expect
+- Source account data visible in the monitoring account.
+%validate
+- Account selector shows linked accounts.
+%trouble
+Symptom | Cause | Fix
+Link fails | Sink policy | Allow the organization or account
+%cleanup
+- Delete link and sink.
+%check Does cross-account observability copy logs to the monitoring account? || Yes ;; *No, it queries data in place in source accounts ;; Only metrics ;; Only for EKS || Data stays in source accounts.
+
+@@ cur-chargeback | Chargeback with CUR 2.0 and Athena | sap | 45 | low | 3.3.2
+%objective Export billing data and query cost by cost category and tag.
+%flow
+Data Exports: CUR 2.0 -> S3 -> Athena -> cost by team -> Quick Sight (optional)
+%prereq
+- Sandbox payer account with billing access.
+%cost
+- S3 storage and Athena scanning of small exports.
+%steps
+- Create a cost category grouping accounts into teams.
+- Create a CUR 2.0 export with resource IDs and Parquet.
+- After delivery, query cost by cost category and by a tag column.
+%expect
+- A table of cost per team per service.
+%validate
+- Totals reconcile with Cost Explorer for the period.
+%trouble
+Symptom | Cause | Fix
+Empty export | First delivery takes up to 24 hours | Wait
+%cleanup
+- Delete export, bucket and Athena tables.
+%check Which billing feature groups costs by business rules across accounts and tags? || Budgets ;; *Cost categories ;; Anomaly detection ;; Savings Plans || Cost categories map costs to business units.
+
+@@ ssm-runbook-safe | Safe automation with rate controls | sap | 35 | free | 5.4.2
+%objective Run a Systems Manager Automation runbook across many targets with concurrency and error limits.
+%flow
+EventBridge or manual -> Automation: AWS-RestartEC2Instance -> targets by tag -> max concurrency, max errors
+%prereq
+- Sandbox account with a few tagged test instances.
+%cost
+- Automation steps within the free allowance; instance hours.
+%steps
+- Start the runbook targeting tag env=lab with max concurrency 1 and max errors 1.
+- Make one instance fail (for example stopped state mismatch) and observe.
+%expect
+- Execution halts once the error threshold is reached.
+%validate
+- Execution shows TimedOut or Failed for the run with remaining targets not processed.
+%trouble
+Symptom | Cause | Fix
+Runs all targets at once | Concurrency default too high | Set explicit values
+%cleanup
+- Terminate test instances.
+%check Why set max errors on automation? || Billing ;; *To stop automation from spreading damage when a shared cause makes it fail ;; Required by SSM ;; For logging || It acts as a circuit breaker.

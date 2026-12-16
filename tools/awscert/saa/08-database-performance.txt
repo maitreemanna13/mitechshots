@@ -1,0 +1,72 @@
+#page database-performance | High-performing databases | 3 | Databases
+#intro How to choose the right database engine for the access pattern, scale reads and writes, manage connections and pick capacity modes.
+#revise
+- Relational with joins and transactions: RDS or Aurora. Key-value at any scale with single-digit millisecond latency: DynamoDB. Cache: ElastiCache or DAX.
+- Graph: Neptune. Documents with MongoDB compatibility: DocumentDB. Time series: Timestream. Cassandra: Keyspaces. Durable in-memory primary database: MemoryDB.
+- Aurora: up to 15 read replicas, reader endpoint load-balances reads, Aurora Serverless v2 scales capacity in fine steps.
+- DynamoDB: on-demand for unknown or spiky traffic, provisioned with auto scaling for steady traffic; design partition keys with many distinct values.
+#link svc:dynamodb | Amazon DynamoDB service guide
+
+@@ engine-choice | Choosing a database engine | 3.3 | rds, aurora, dynamodb, neptune, documentdb, timestream, keyspaces, memorydb
+%what AWS offers purpose-built databases. The exam rewards choosing by data model and access pattern, not by habit.
+%why Questions describe data (social graph, sensor readings, product catalogue) and ask which database.
+%table
+Data and access | Choose
+Relational, joins, ACID, existing SQL apps | RDS (MySQL, PostgreSQL, MariaDB, Oracle, SQL Server, Db2) or Aurora
+High-scale key-value, predictable low latency, serverless | DynamoDB
+Relationships and traversals (friends of friends, fraud rings) | Neptune
+JSON documents with MongoDB API | DocumentDB
+Metrics and IoT readings over time | Timestream
+Cassandra (CQL) workloads | Keyspaces
+Redis-compatible durable primary database | MemoryDB
+Analytics over large data sets | Redshift (not an OLTP database)
+%keywords OLTP, key-value, graph, document, time series, purpose-built
+%tip "Millions of requests per second, serverless, single-digit milliseconds": DynamoDB.
+%check A social app must query friends-of-friends recommendations several levels deep in milliseconds. Which database? || Aurora PostgreSQL ;; DynamoDB ;; *Neptune ;; Timestream || Graph databases traverse relationships efficiently; deep joins in SQL get slow.
+%doc https://docs.aws.amazon.com/decision-guides/latest/databases-on-aws-how-to-choose/databases-on-aws-how-to-choose.html | Choosing an AWS database service
+
+@@ relational-scaling | Scaling RDS and Aurora | 3.3 | rds, aurora, rds-proxy
+%what Relational databases scale up (bigger instance, faster storage) and out for reads (replicas). Aurora separates compute from a shared storage volume that grows automatically.
+%why Questions on read-heavy load, unpredictable load and connection storms.
+%table
+Problem | Fix
+Read-heavy | Read replicas (Aurora reader endpoint spreads reads)
+Unpredictable or intermittent load | Aurora Serverless v2
+Many short-lived connections (Lambda) | RDS Proxy
+Write-heavy beyond one instance | Scale up; consider sharding or DynamoDB
+Storage I/O bound | Provisioned IOPS (io2) or gp3 with more IOPS; Aurora I/O-Optimized for I/O-heavy clusters
+%how Aurora endpoints: cluster (writer), reader (load-balanced replicas), custom (subset of replicas, for example for analytics), instance.
+%keywords read replica, reader endpoint, Aurora Serverless v2, RDS Proxy, custom endpoint
+%tip "Send reporting queries only to two larger replicas": Aurora custom endpoint.
+%check An Aurora cluster has 4 replicas; reads should be spread across them automatically. Which endpoint should the app use for reads? || Cluster endpoint ;; Instance endpoint of replica 1 ;; *Reader endpoint ;; Custom endpoint with the writer || The reader endpoint load-balances connections across available replicas.
+%doc https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/Aurora.Overview.Endpoints.html | Amazon Aurora endpoint connections
+
+@@ dynamodb-design | DynamoDB capacity and data modelling | 3.3 | dynamodb, dax
+%what DynamoDB performance depends on spreading requests across partitions and choosing a capacity mode.
+%why Hot partition and capacity mode questions are common.
+%how Every item has a partition key (and optional sort key). High-cardinality partition keys spread load. Global secondary indexes add other query patterns; local secondary indexes share the partition key and must be created with the table. Read consistency: eventually consistent by default, strongly consistent on request (for the base table and LSIs).
+%table
+Traffic | Capacity mode
+New, unknown or very spiky | On-demand
+Steady and predictable | Provisioned with auto scaling (cheaper)
+Read-heavy hot items | DAX in front
+%use Use Streams with Lambda to react to changes; TTL to expire items for free.
+%mistakes
+- Using a low-cardinality key like "status" or "date" as the partition key, causing hot partitions.
+%keywords partition key, hot partition, GSI, LSI, on-demand, provisioned, TTL, streams
+%tip "Query by a different attribute": add a global secondary index.
+%check Writes to a DynamoDB table are throttled even though total capacity is far below the limit; most items share the partition key value "2026-12-16". What fixes it? || Switch to strongly consistent reads ;; Add DAX ;; *Choose a higher-cardinality partition key (or add a random suffix to spread writes) ;; Add an LSI || The load concentrates on one partition; spreading keys spreads the load.
+%doc https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/bp-partition-key-design.html | Best practices for designing partition keys
+
+@@ db-caching | Database caching and in-memory stores | 3.3 | elasticache, dax, memorydb
+%what In-memory stores serve hot data in microseconds or sub-milliseconds. ElastiCache caches any database; DAX is a write-through cache built for DynamoDB; MemoryDB is a durable Redis-compatible primary database.
+%why Distinguishing cache from database and Redis-style from Memcached features is tested.
+%table
+Need | Choose
+Cache with replication, persistence, sorted sets, pub/sub | ElastiCache (Valkey or Redis OSS)
+Simple multithreaded cache, no persistence | ElastiCache (Memcached)
+DynamoDB read acceleration with minimal code change | DAX
+Primary database that needs in-memory speed and durability | MemoryDB
+%keywords in-memory, sub-millisecond, leaderboard, session store, DAX, MemoryDB
+%check A gaming leaderboard needs real-time ranking with sorted sets and must survive a node failure. What should be used? || ElastiCache for Memcached ;; *ElastiCache for Valkey or Redis OSS with replication and Multi-AZ ;; DAX ;; S3 || Sorted sets and replication with automatic failover are Redis-style features.
+%doc https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/SelectEngine.html | Comparing node-based Valkey, Memcached and Redis OSS clusters

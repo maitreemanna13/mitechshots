@@ -1,0 +1,175 @@
+@@ rcp-data-perimeter | Build a data perimeter with an RCP | sap | 40 | free | 2.1.4
+%objective Apply a resource control policy so S3 buckets in a test OU deny access from principals outside the organization.
+%flow
+Outside account -> S3 bucket in member account -> RCP: deny unless aws:PrincipalOrgID matches -> denied
+%prereq
+- A sandbox organization with all features, one member account in a test OU and a second, separate AWS account for testing.
+%cost
+- Organizations policies are free; one small bucket.
+%perms json RCP (excerpt)
+{"Version": "2012-10-17", "Statement": [{"Sid": "EnforceOrgIdentities", "Effect": "Deny", "Principal": "*", "Action": "s3:*", "Resource": "*", "Condition": {"StringNotEqualsIfExists": {"aws:PrincipalOrgID": "o-exampleorgid"}, "BoolIfExists": {"aws:PrincipalIsAWSService": "false"}}}]}
+%steps
+- Enable the RCP policy type and attach the policy to the test OU.
+- In the member account, create a bucket with a bucket policy that allows the outside account to read.
+- From the outside account, try to read an object.
+%expect
+- Access is denied despite the permissive bucket policy.
+%validate
+- The error indicates an explicit deny in a resource control policy.
+%trouble
+Symptom | Cause | Fix
+AWS service integrations fail | Service principals denied | Keep the aws:PrincipalIsAWSService exception
+%cleanup
+- Detach and delete the RCP; delete the bucket.
+%check What does an RCP restrict? || What principals in the account can do ;; *What can be done to resources in the account, by anyone ;; Only the root user ;; Only KMS keys || RCPs set maximum permissions on resources.
+
+@@ identity-center-abac | Identity Center permission sets with ABAC | sap | 45 | free | 2.1.1
+%objective Assign a permission set to a group and use a user attribute as a session tag for ABAC.
+%flow
+Identity source -> Identity Center: attribute for access control (team) -> permission set -> role session tag -> resource tag match
+%prereq
+- Sandbox organization with Identity Center enabled (identity store directory is fine for the lab).
+%cost
+- Identity Center has no additional charge.
+%steps
+- Create users with a "team" attribute (red, blue).
+- Enable attributes for access control mapping team.
+- Create a permission set with the ABAC policy from the identity lesson; assign to a group in a member account.
+- Tag two EC2 instances team=red and team=blue; sign in as a red user and try to stop both.
+%expect
+- The red user can stop only the red instance.
+%validate
+- CloudTrail shows the principal tag on the session.
+%trouble
+Symptom | Cause | Fix
+Both denied | Attribute not mapped | Check attribute mapping key matches policy tag key
+%cleanup
+- Remove assignments, users and instances.
+%check What makes ABAC scale better than role-per-team? || Fewer users ;; *One policy covers new teams and resources through matching tags ;; It avoids MFA ;; It is required by Identity Center || Tags, not new policies, grant access.
+
+@@ stacksets-baseline | Deploy a baseline with service-managed StackSets | sap | 40 | low | 5.1.4
+%objective Deploy a stack to every account in an OU and two Regions, including future accounts.
+%flow
+Delegated admin -> StackSet: service-managed -> OU targets -> accounts x Regions -> stack instances
+%prereq
+- Sandbox organization with trusted access for CloudFormation StackSets.
+%cost
+- The sample stack creates an SNS topic and a CloudWatch alarm (cents).
+%steps
+- Write a template creating an SNS topic and an alarm on EstimatedCharges or a simple metric.
+- Create a service-managed StackSet with automatic deployment enabled.
+- Target the test OU and two Regions with concurrency and failure tolerance set.
+- Move a new account into the OU.
+%expect
+- Stack instances appear for existing and newly added accounts.
+%validate
+- StackSet operations show SUCCEEDED for each instance.
+%trouble
+Symptom | Cause | Fix
+Instances OUTDATED | Deployment failed in an account | Check the stack events in that account
+%cleanup
+- Delete stack instances, then the StackSet.
+%check Which setting deploys to accounts added to the OU later? || Self-managed permissions ;; *Automatic deployment ;; Drift detection ;; Change sets || Automatic deployment adds stacks when accounts join.
+
+@@ guard-policy-as-code | Policy as code with CloudFormation Guard | sap | 30 | sim | 5.1.2
+%objective Write Guard rules that fail templates with unencrypted S3 buckets or public access, and run them locally.
+%flow
+Template -> cfn-guard validate -> pass or fail -> pipeline gate or CloudFormation Hook
+%prereq
+- cfn-guard installed locally (open-source CLI). No AWS account needed.
+%cost
+- No AWS account needed.
+%perms text Guard rule (excerpt)
+let buckets = Resources.*[ Type == 'AWS::S3::Bucket' ]
+rule s3_encrypted when %buckets !empty {
+  %buckets.Properties.BucketEncryption exists
+}
+%steps
+- Write two templates: one compliant, one without encryption.
+- Run cfn-guard validate against both.
+- Discuss how the same rule becomes a CloudFormation Hook for org-wide proactive enforcement.
+%cli bash Validate
+cfn-guard validate --data template.yaml --rules s3.guard
+%expect
+- The non-compliant template fails with the rule name.
+%validate
+- Exit code is non-zero for failures (usable as a pipeline gate).
+%trouble
+Symptom | Cause | Fix
+Rule passes everything | Wrong path | Check the Resources query
+%cleanup
+- Nothing to clean up.
+%check Where can Guard rules block deployments before resources are created, across accounts? || Config rules ;; *CloudFormation Hooks ;; Trusted Advisor ;; CloudTrail || Hooks evaluate resources pre-provisioning.
+
+@@ config-conformance | Conformance pack with auto-remediation | sap | 40 | low | 2.3.5
+%objective Deploy a conformance pack and auto-remediate public S3 buckets.
+%flow
+Config recorder -> conformance pack rules -> non-compliant -> SSM Automation remediation -> compliant
+%prereq
+- Sandbox account with AWS Config enabled.
+%cost
+- Config charges per configuration item and rule evaluation; small for a sandbox.
+%steps
+- Deploy a conformance pack including s3-bucket-public-read-prohibited.
+- Configure automatic remediation with the AWS-DisableS3BucketPublicReadWrite runbook.
+- Create a bucket and make it public for testing (sandbox only).
+%expect
+- Config flags the bucket and remediation removes public access.
+%validate
+- Rule shows compliant after remediation.
+%trouble
+Symptom | Cause | Fix
+Remediation fails | Automation role lacks permissions | Provide an assume role with S3 permissions
+%cleanup
+- Delete the pack, the bucket and, if created for the lab, the recorder.
+%check What does Config auto-remediation run? || Lambda only ;; *Systems Manager Automation documents ;; CloudFormation ;; Step Functions || Remediation actions are SSM Automation runbooks.
+
+@@ cross-account-external-id | Third-party access with an external ID | sap | 25 | free | 2.1.3
+%objective Create a cross-account role for a vendor with an external ID and test assumption.
+%flow
+Vendor account -> sts:AssumeRole with ExternalId -> Your role: read-only -> resources
+%prereq
+- Two sandbox accounts.
+%cost
+- No charge.
+%perms json Trust policy
+{"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Principal": {"AWS": "arn:aws:iam::222233334444:root"}, "Action": "sts:AssumeRole", "Condition": {"StringEquals": {"sts:ExternalId": "vendor-7f3k"}}}]}
+%steps
+- Create the role with ReadOnlyAccess and the trust policy.
+- From the second account, assume the role without and then with the external ID.
+%cli bash Assume with external ID
+aws sts assume-role --role-arn arn:aws:iam::111122223333:role/vendor-read --role-session-name test --external-id vendor-7f3k
+%expect
+- Without the ID: AccessDenied. With it: temporary credentials.
+%validate
+- CloudTrail in your account shows the AssumeRole event with the vendor account.
+%trouble
+Symptom | Cause | Fix
+Always denied | Caller lacks sts:AssumeRole permission in its account | Allow it in the caller's IAM policy
+%cleanup
+- Delete the role.
+%check What risk does the external ID address? || Password reuse ;; *The confused deputy problem ;; Key rotation ;; MFA bypass || It ensures the vendor acts for the right customer.
+
+@@ central-logging-lab | Organization trail into a locked log archive | sap | 40 | low | 2.3.2
+%objective Create an organization trail delivering to a log archive bucket with Object Lock.
+%flow
+All accounts -> Organization trail -> Log archive bucket: Object Lock governance for the lab -> Athena
+%prereq
+- Sandbox organization with a log archive account.
+%cost
+- One additional trail copy of management events and S3 storage; small.
+%steps
+- Create a bucket with Object Lock (governance mode, short retention for the lab) in the log archive account.
+- Add a bucket policy allowing CloudTrail for the organization.
+- Create an organization trail with log file validation.
+- Query logs with Athena.
+%expect
+- Logs from all member accounts arrive under the organization ID prefix.
+%validate
+- validate-logs reports valid digests.
+%trouble
+Symptom | Cause | Fix
+Trail creation fails | Bucket policy missing aws:SourceArn for trail | Use the policy from the documentation
+%cleanup
+- Delete the trail; remove objects after retention (use governance mode to allow cleanup).
+%check Why use governance mode in a lab but compliance in production? || Governance is cheaper ;; *Governance can be bypassed with permission so the lab can be cleaned up; compliance cannot ;; Compliance is slower ;; Same thing || Compliance mode would prevent deleting lab data.

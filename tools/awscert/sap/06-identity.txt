@@ -1,0 +1,79 @@
+#page identity-architecture | Identity security architectures | 2 | Identity
+#intro Identity at organization scale: one source of identity for people, roles for workloads, attribute-based access, and guardrails that hold across hundreds of accounts. Builds on the Associate lesson on IAM.
+#link saa:iam-access | Associate: IAM, roles and federation
+
+@@ abac | Attribute-based access control at scale | 2.1, 2.1.1 | iam, identity-center
+%what ABAC grants access by matching tags on the principal to tags on the resource, so one policy covers many teams and new resources need no policy change.
+%why With hundreds of accounts and teams, role-per-team-per-resource policies grow beyond quotas and become impossible to review.
+%how IAM Identity Center passes user attributes from the identity provider as session tags. A policy allows an action when `aws:PrincipalTag/team` equals `aws:ResourceTag/team`.
+%code json Policy fragment: allow only on resources with the caller's team tag
+{
+  "Effect": "Allow",
+  "Action": ["ec2:StartInstances", "ec2:StopInstances"],
+  "Resource": "*",
+  "Condition": {"StringEquals": {"aws:ResourceTag/team": "${aws:PrincipalTag/team}"}}
+}
+%prod Protect the tags themselves: deny `ec2:CreateTags` and `ec2:DeleteTags` on the team key except during creation, and enforce tag values with tag policies.
+%tip ABAC is the answer when the question stresses many teams, frequent new resources and fewer policies to manage.
+%doc https://docs.aws.amazon.com/IAM/latest/UserGuide/introduction_attribute-based-access-control.html | What is ABAC for AWS?
+
+@@ federation-pro | Workforce federation at scale | 2.1, 2.1.1 | identity-center, directory-service, iam
+%what IAM Identity Center connects an external identity provider (Microsoft Entra ID, Okta, Google Workspace or AD) to every account in the organization, with permission sets that become roles in each account.
+%how SAML 2.0 for sign-in; SCIM to provision users and groups automatically so removals propagate. Permission sets are assigned to groups per account. Use a delegated administrator account rather than the management account. Trusted identity propagation passes the user's identity to services such as Redshift, Athena and Quick Sight for per-user data access.
+%table
+Protocol | Role
+SAML 2.0 | Workforce sign-in federation
+OIDC | Web and mobile apps, CI/CD (GitHub Actions to IAM roles)
+SCIM | Automatic user and group provisioning
+%keywords SAML, SCIM, OIDC, permission set, trusted identity propagation, delegated administrator
+%tip "Leavers must lose access everywhere within minutes": SCIM provisioning from the IdP to Identity Center.
+%check 20,000 employees in Okta need role-based access to 400 accounts, and deprovisioning must be automatic. What is the best design? || IAM users per account synced by script ;; SAML federation to IAM in each account ;; *IAM Identity Center with Okta as identity source, SCIM provisioning and permission sets assigned to groups ;; Cognito user pools || Identity Center centralises access for all accounts; SCIM keeps users and groups in sync.
+%doc https://docs.aws.amazon.com/singlesignon/latest/userguide/provision-automatically.html | Automatic provisioning with SCIM
+
+@@ app-authz | Application authentication and authorisation | 2.1, 2.1.2 | cognito, eks, api-gateway
+%what Applications authenticate end users with Cognito user pools (OAuth 2.0 and OIDC tokens) and get AWS credentials for them with identity pools. Workloads on EKS use EKS Pod Identity to receive IAM roles per pod. Fine-grained app permissions can be expressed as policies in Amazon Verified Permissions (Cedar).
+%table
+Need | Choose
+Sign-up, sign-in, MFA, social and SAML federation for customers | Cognito user pools
+Temporary AWS credentials for app users (for example upload to S3 prefix) | Cognito identity pools
+IAM role per Kubernetes service account | EKS Pod Identity (or IRSA)
+Machine-to-machine API auth | OAuth client credentials with a user pool
+Externalised fine-grained authorisation | Amazon Verified Permissions
+%keywords user pool, identity pool, OAuth 2.0, OIDC, Pod Identity, client credentials, Cedar
+%check Mobile users must upload photos directly to their own S3 prefix without passing through a backend. What provides the credentials? || IAM users per customer ;; *Cognito identity pool issuing temporary credentials with a policy using the identity ID in the S3 prefix ;; Access keys embedded in the app ;; API Gateway API keys || Identity pools exchange user pool tokens for scoped temporary AWS credentials.
+%doc https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-identity.html | Amazon Cognito identity pools
+
+@@ least-privilege-pro | Least privilege at scale | 2.1, 2.1.3 | iam, sts, organizations
+%what Combine guardrails (SCPs, RCPs), permissions boundaries, session policies and temporary credentials so teams can self-serve without escalating privilege.
+%how Permissions boundaries cap what a role created by a developer can do, letting developers create roles safely. Cross-account access uses roles with trust policies, external IDs for third parties, and `aws:SourceAccount` / `aws:SourceArn` conditions against confused deputies. IAM Access Analyzer generates policies from CloudTrail activity and finds unused access.
+%code json Allow developers to create roles only with the boundary attached
+{
+  "Effect": "Allow",
+  "Action": ["iam:CreateRole", "iam:PutRolePolicy", "iam:AttachRolePolicy"],
+  "Resource": "arn:aws:iam::*:role/app-*",
+  "Condition": {"StringEquals": {"iam:PermissionsBoundary": "arn:aws:iam::111122223333:policy/DevBoundary"}}
+}
+%keywords permissions boundary, external ID, confused deputy, session policy, unused access, policy generation
+%tip "Developers may create roles for their Lambda functions but must not escalate privilege": permissions boundary required on CreateRole.
+%check A third-party monitoring vendor needs read access to 50 customer accounts. How should access be granted securely? || Share an IAM user's access keys ;; *A role in each account trusting the vendor's account with a unique external ID condition ;; A bucket policy ;; Root credentials with MFA || External IDs prevent the confused deputy problem for third-party role assumption.
+%doc https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_boundaries.html | Permissions boundaries for IAM entities
+
+@@ data-perimeter | Data perimeters and external access | 2.1, 2.1.4 | iam, organizations, privatelink, s3
+%what A data perimeter ensures only trusted identities access trusted resources from expected networks. It is built from SCPs, resource control policies (RCPs), VPC endpoint policies and resource policies with organization conditions.
+%table
+Perimeter | Control | Condition keys
+Only trusted identities reach my resources | RCPs, resource policies | aws:PrincipalOrgID, aws:PrincipalIsAWSService
+My identities reach only trusted resources | SCPs, endpoint policies | aws:ResourceOrgID
+Access only from expected networks | SCPs, RCPs, resource policies | aws:SourceVpc, aws:SourceVpce, aws:SourceIp
+%how IAM Access Analyzer external access findings show resources shared outside the zone of trust; unused access findings help remove stale permissions.
+%keywords data perimeter, RCP, ResourceOrgID, PrincipalOrgID, endpoint policy, Access Analyzer
+%tip "No S3 bucket in any account may be accessed by principals outside the organization": an RCP with aws:PrincipalOrgID.
+%check A company must prevent any of its S3 buckets from being readable by outside accounts, even if a developer writes a permissive bucket policy. What enforces this centrally? || An SCP on developers ;; Macie ;; *A resource control policy denying S3 access unless aws:PrincipalOrgID matches (with exceptions for AWS services) ;; Block Public Access only || RCPs cap resource permissions across the organization regardless of resource policies.
+%doc https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_rcps.html | Resource control policies
+
+@@ workload-identity | Workload identity for hybrid and multi-cloud | 2.1, 2.1.5 | iam, private-ca
+%what Servers and containers outside AWS should not hold long-term access keys. IAM Roles Anywhere exchanges an X.509 certificate from a trusted CA for temporary role credentials.
+%how Register a trust anchor (AWS Private CA or your own CA), create a profile mapping to roles, and run the credential helper on the workload. For other clouds and CI systems, OIDC federation (AssumeRoleWithWebIdentity) avoids keys.
+%keywords Roles Anywhere, X.509, trust anchor, OIDC federation, no long-term keys
+%check On-premises batch servers use IAM user access keys to write to S3. Security wants short-lived credentials using the company's existing PKI. What should be used? || Rotate the keys weekly ;; *IAM Roles Anywhere with the corporate CA as trust anchor ;; Cognito identity pools ;; Store keys in Secrets Manager || Roles Anywhere issues temporary credentials to workloads holding certificates from a trusted CA.
+%doc https://docs.aws.amazon.com/rolesanywhere/latest/userguide/introduction.html | What is IAM Roles Anywhere?

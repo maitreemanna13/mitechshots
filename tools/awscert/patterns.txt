@@ -1,0 +1,959 @@
+@@ static-website | Secure static website with CloudFront and S3 | A | cloudfront, s3
+%req
+- Serve a static site worldwide with low latency over HTTPS.
+%flow
+Viewer -> CloudFront: cache and TLS -> S3 bucket: private, origin access control
+%dataflow
+- The viewer resolves the site name to CloudFront.
+- CloudFront serves from cache or fetches from S3 with origin access control.
+%services
+Service | Why
+CloudFront | Edge caching and HTTPS
+S3 | Durable, low-cost object storage
+%alt Host on EC2 behind an ALB: more to run and patch.
+%security
+- Keep Block Public Access on and allow only the distribution through origin access control.
+%scale
+- CloudFront and S3 scale without capacity planning.
+%avail
+- S3 stores across AZs; CloudFront serves cached content.
+%cost
+- Pay per request and transfer; caching reduces S3 requests.
+%failure
+Failure | Effect | Mitigation
+S3 Regional issue | New content cannot be fetched | Origin failover to a replica bucket
+%question How should the bucket be secured so that only CloudFront can read it? || Make the bucket public ;; *Use origin access control and a bucket policy that allows only the distribution ;; Use a presigned URL for every request ;; Put the bucket in a VPC || Origin access control signs CloudFront's requests and the bucket policy allows only that distribution.
+
+@@ three-tier-web | Highly available three-tier web application | A | elb, auto-scaling, ec2, rds, vpc
+%req
+- Web app with a relational database must survive an AZ failure and scale with traffic.
+%flow
+Users -> Route 53 -> ALB: public subnets, 2 AZs -> Auto Scaling group: private subnets -> RDS Multi-AZ: isolated subnets
+%dataflow
+- ALB spreads requests over healthy instances in two AZs.
+- Instances keep no session state; sessions in ElastiCache or DynamoDB.
+- RDS primary replicates synchronously to a standby.
+%services
+Service | Why
+ALB | Health checks, HTTPS, path routing
+EC2 Auto Scaling | Replace and scale instances
+RDS Multi-AZ | Automatic database failover
+%alt ECS on Fargate instead of EC2 removes instance management.
+%security
+- Security groups chained: ALB from internet, app from ALB group, database from app group.
+%scale
+- Target tracking on request count per target; read replicas for read load.
+%avail
+- Every tier spans two AZs; NAT gateway per AZ.
+%cost
+- Savings Plans for the baseline; scale in at night.
+%failure
+Failure | Effect | Mitigation
+AZ outage | Half the instances lost | Auto Scaling launches in the other AZ; RDS fails over
+Instance crash | Requests fail on it | ALB health checks remove it
+%question The app logs users out whenever Auto Scaling removes an instance. What fixes it? || Sticky sessions ;; *Store sessions in ElastiCache or DynamoDB ;; Larger instances ;; Disable scale-in || External session state lets any instance serve any user.
+
+@@ serverless-api | Serverless REST API | A | api-gateway, lambda, dynamodb, cognito
+%req
+- Public API with sign-in, unpredictable traffic, least operational overhead.
+%flow
+Client -> Cognito: sign in -> API Gateway: JWT authorizer, throttling -> Lambda -> DynamoDB
+%dataflow
+- Clients send the Cognito token; API Gateway validates it.
+- Lambda reads and writes DynamoDB items by key.
+%services
+Service | Why
+API Gateway | Auth, throttling, usage plans
+Lambda | Pay-per-request compute
+DynamoDB | Serverless, scales automatically
+Cognito | User sign-in
+%alt ALB with containers: cheaper at steady very high traffic, more to run.
+%security
+- Least-privilege role per function; WAF on the API.
+%scale
+- Lambda concurrency and DynamoDB on-demand absorb spikes.
+%avail
+- All services are multi-AZ by default.
+%cost
+- No idle cost; consider caching for repeated reads.
+%failure
+Failure | Effect | Mitigation
+Throttling at peak | 429 errors | Raise concurrency quota, reserved concurrency, API caching
+%question Partners must be limited to 100 requests per second each. What should be configured? || Lambda reserved concurrency ;; *API Gateway usage plans with API keys and throttling ;; WAF geo match ;; DynamoDB provisioned capacity || Usage plans throttle per client key.
+
+@@ fan-out-events | Event fan-out to independent consumers | A | sns, sqs, lambda
+%req
+- One order event must trigger billing, shipping and analytics independently, without losing messages.
+%flow
+Order service -> SNS topic -> SQS: billing -> SQS: shipping -> SQS: analytics
+%dataflow
+- SNS copies each message to every subscribed queue.
+- Each consumer reads its queue at its own pace, with a DLQ.
+%services
+Service | Why
+SNS | Push one message to many
+SQS | Durable buffer per consumer
+%alt EventBridge with rules per consumer when routing depends on event content.
+%security
+- Queue policies allow only the topic; encrypt with KMS.
+%scale
+- Each consumer scales on its own queue depth.
+%avail
+- Messages wait in queues if a consumer is down.
+%cost
+- Pay per request; long polling reduces empty receives.
+%failure
+Failure | Effect | Mitigation
+Shipping service down | Messages accumulate | Queue retains them up to 14 days; alarm on age
+%question Analytics must receive only orders over $1,000. What is the simplest change? || Filter in the consumer code ;; *An SNS subscription filter policy on the analytics subscription ;; A second topic ;; A Lambda between SNS and SQS || Filter policies deliver only matching messages.
+
+@@ queue-workers | Queue-based worker fleet | A | sqs, auto-scaling, ec2
+%req
+- Long-running jobs submitted by a web tier; workers must scale with backlog.
+%flow
+Web tier -> SQS queue -> Auto Scaling group of workers -> S3: results
+%dataflow
+- Web tier sends job messages.
+- Workers poll, process and delete; failed jobs go to a DLQ after retries.
+%services
+Service | Why
+SQS | Buffer and retry
+Auto Scaling | Scale on backlog per instance
+%alt Lambda when jobs finish within 15 minutes; Fargate tasks for containers.
+%security
+- Workers use an instance role; queue encrypted.
+%scale
+- Target tracking on backlog per instance.
+%avail
+- Workers in several AZs; Spot with diversification for cost.
+%cost
+- Spot Instances for interruptible jobs.
+%failure
+Failure | Effect | Mitigation
+Worker dies mid-job | Message reappears after visibility timeout | Idempotent processing
+%question Jobs take up to 20 minutes and some are processed twice. What is the likely cause? || Long polling ;; *Visibility timeout shorter than the processing time ;; DLQ missing ;; FIFO queue || The message becomes visible again before the first worker finishes.
+
+@@ s3-event-processing | Event-driven file processing | A | s3, lambda, eventbridge, step-functions
+%req
+- Process each uploaded file automatically within seconds, with no servers.
+%flow
+Upload -> S3 bucket -> EventBridge or S3 notification -> Lambda or Step Functions -> Output bucket
+%dataflow
+- An object-created event triggers processing.
+- Results go to a separate bucket to avoid recursive triggers.
+%services
+Service | Why
+S3 events | Trigger on upload
+Lambda | Short processing
+Step Functions | Multi-step or long processing
+%alt Polling with cron on EC2: delay and servers.
+%security
+- Function role limited to the two buckets.
+%scale
+- Lambda scales per object.
+%avail
+- Retries and DLQ or on-failure destinations.
+%cost
+- Pay per invocation.
+%failure
+Failure | Effect | Mitigation
+Writing output to the same bucket prefix | Infinite loop | Separate bucket or prefix filters
+%question A Lambda function writes thumbnails back to the same bucket and invocations explode. What fixes it? || Increase concurrency ;; *Write to a different bucket or filter events by prefix ;; Use FIFO ;; Disable versioning || The function's own writes trigger it again.
+
+@@ multi-az-database | Database high availability and read scaling | A | rds, aurora, rds-proxy
+%req
+- Relational database must fail over automatically and serve heavy reads.
+%flow
+App -> RDS Proxy -> Aurora writer: AZ a -> Aurora replicas: AZ b, AZ c -> reader endpoint
+%dataflow
+- Writes go to the cluster endpoint; reads to the reader endpoint.
+- On writer failure, a replica is promoted.
+%services
+Service | Why
+Aurora | Shared storage, fast failover, many replicas
+RDS Proxy | Connection pooling, faster failover handling
+%alt RDS Multi-AZ plus read replicas.
+%security
+- Encryption with KMS; IAM database authentication; Secrets Manager.
+%scale
+- Replica auto scaling.
+%avail
+- Six copies across three AZs.
+%cost
+- Reserved instances for steady writer.
+%failure
+Failure | Effect | Mitigation
+Writer instance fails | Short write outage | Automatic promotion of a replica
+%question How can an application reduce failover disruption and connection storms? || Larger instance ;; *Connect through RDS Proxy ;; Disable Multi-AZ ;; Use instance endpoints || RDS Proxy holds client connections and reconnects to the new writer.
+
+@@ backup-restore-dr | Backup and restore DR | A | backup, s3, cloudformation
+%req
+- Recover in another Region within a day at minimum cost.
+%flow
+Primary Region: workloads -> AWS Backup: cross-Region copy -> DR Region: vault -> restore with CloudFormation when needed
+%dataflow
+- Scheduled backups copy to the DR Region.
+- In a disaster, IaC rebuilds infrastructure and data is restored.
+%services
+Service | Why
+AWS Backup | Central plans and cross-Region copies
+CloudFormation | Rebuild quickly and consistently
+%alt Pilot light for faster RTO.
+%security
+- Vault Lock and separate KMS keys in DR Region.
+%scale
+- Restore at full size only when needed.
+%avail
+- RTO hours, RPO = backup interval.
+%cost
+- Lowest: only storage in DR Region.
+%failure
+Failure | Effect | Mitigation
+Region outage | Hours of downtime | Practised restore runbooks
+%question What determines the RPO in this pattern? || The restore speed ;; *How often backups are taken and copied ;; Number of AZs ;; Instance size || Data since the last copied backup is lost.
+
+@@ pilot-light | Pilot light DR | A,P | aurora, ec2, route53, cloudformation
+%req
+- RTO tens of minutes, RPO minutes, low ongoing cost.
+%flow
+Primary Region: full stack -> data replication -> DR Region: database replica running, AMIs and IaC ready, compute off -> Route 53 failover
+%dataflow
+- Database replicates continuously.
+- On disaster, launch compute from AMIs, promote database, switch DNS.
+%services
+Service | Why
+Aurora Global Database or cross-Region replica | Live data copy
+Route 53 failover | Redirect users
+%alt Warm standby for faster RTO.
+%security
+- Same controls and keys replicated to DR Region.
+%scale
+- Scale out after failover.
+%avail
+- Depends on how quickly compute launches.
+%cost
+- Pay for data replication and minimal resources.
+%failure
+Failure | Effect | Mitigation
+Capacity shortage at failover | Slow recovery | Capacity reservations for critical instances
+%question What runs continuously in the DR Region in pilot light? || The full application at full size ;; *The data tier replica (core components) only ;; Nothing ;; Only backups || Core data is live; compute starts on failover.
+
+@@ warm-standby | Warm standby DR | A,P | aurora, auto-scaling, route53, elb
+%req
+- RTO minutes, RPO seconds, moderate cost.
+%flow
+Primary Region: full stack -> replication -> DR Region: scaled-down full stack running -> Route 53 failover -> scale up
+%dataflow
+- A small but complete stack handles health checks (or some traffic).
+- On failover, Auto Scaling grows it to full size.
+%services
+Service | Why
+Aurora Global Database | Fast replication and failover
+Auto Scaling | Grow DR fleet
+Route 53 health checks | Automatic failover
+%alt Active-active for near-zero RTO.
+%security
+- Identical controls in both Regions.
+%scale
+- Pre-warm or reserve capacity for the scale-up.
+%avail
+- Minutes to full capacity.
+%cost
+- Running minimal fleet in DR.
+%failure
+Failure | Effect | Mitigation
+DNS caching delays failover | Users hit failed Region | Low TTLs or Global Accelerator
+%question How does warm standby differ from pilot light? || It has no data replication ;; *A functional scaled-down copy of the whole stack is already running ;; It needs no DNS change ;; It is cheaper || Warm standby can take traffic immediately at reduced capacity.
+
+@@ active-active | Multi-Region active-active | P | dynamodb, route53, global-accelerator, lambda
+%req
+- Near-zero RTO and RPO for a global application.
+%flow
+Users -> Route 53 latency or Global Accelerator -> Region A and Region B: identical stacks -> DynamoDB global tables
+%dataflow
+- Each Region serves local users and writes locally.
+- Global tables replicate writes between Regions.
+%services
+Service | Why
+DynamoDB global tables | Multi-Region writes
+Route 53 or Global Accelerator | Steer users, fail over
+%alt Aurora DSQL for relational active-active.
+%security
+- Multi-Region KMS keys; same IaC in both Regions.
+%scale
+- Each Region sized to take all traffic.
+%avail
+- Region loss handled by routing away.
+%cost
+- Highest: double capacity.
+%failure
+Failure | Effect | Mitigation
+Write conflicts | Last writer wins | Design for idempotent updates or strong consistency mode
+%question What must each Region be able to handle in true active-active DR? || Half the traffic ;; *All traffic if the other Region fails ;; Only reads ;; Only static content || Otherwise a Region failure overloads the survivor.
+
+@@ data-lake | Governed S3 data lake | A | s3, glue, lake-formation, athena, quicksight
+%req
+- Central analytics on varied data with fine-grained access.
+%flow
+Sources -> S3 raw -> Glue ETL -> S3 curated: Parquet -> Glue Data Catalog -> Lake Formation -> Athena, Quick Sight
+%dataflow
+- Crawlers catalogue tables; ETL writes partitioned Parquet.
+- Lake Formation grants column and row access.
+%services
+Service | Why
+S3 | Cheap durable storage
+Glue | ETL and catalogue
+Lake Formation | Permissions
+Athena | Serverless SQL
+%alt Redshift warehouse for heavy BI concurrency.
+%security
+- Encryption, Lake Formation grants, no direct S3 access for analysts.
+%scale
+- Storage and queries scale independently.
+%avail
+- S3 and serverless engines are multi-AZ.
+%cost
+- Columnar formats and partitions reduce Athena scanning.
+%failure
+Failure | Effect | Mitigation
+Schema change breaks queries | Failed reports | Schema versioning, Iceberg tables
+%question Analysts must not see the salary column. What enforces this? || S3 prefixes ;; *Lake Formation column-level permissions ;; Separate bucket ;; IAM user per analyst || Lake Formation filters columns for integrated engines.
+
+@@ streaming-analytics | Real-time streaming analytics | A | kinesis-streams, managed-flink, firehose, s3, opensearch
+%req
+- Analyse events within seconds and keep raw data for later.
+%flow
+Producers -> Kinesis Data Streams -> Managed Flink: aggregates -> OpenSearch dashboards
+Kinesis Data Streams -> Firehose -> S3: raw archive
+%dataflow
+- One stream, two consumers: real-time analytics and archive.
+%services
+Service | Why
+Kinesis Data Streams | Ordered, replayable stream
+Managed Flink | Streaming SQL and windows
+Firehose | Managed delivery to S3
+%alt MSK for Kafka compatibility.
+%security
+- Encryption at rest with KMS, IAM for producers.
+%scale
+- On-demand stream mode.
+%avail
+- Multi-AZ storage of records.
+%cost
+- Enhanced fan-out only for consumers that need it.
+%failure
+Failure | Effect | Mitigation
+Hot shard | Throttled producers | Better partition key
+%question Two applications must read the same stream each with dedicated throughput. What should be enabled? || More shards only ;; *Enhanced fan-out consumers ;; SQS ;; Firehose buffering || Enhanced fan-out gives each consumer its own read throughput.
+
+@@ hybrid-resilient | Resilient hybrid connectivity | P | direct-connect, vpn, transit-gateway
+%req
+- Critical hybrid traffic must survive device and location failures.
+%flow
+Data centres -> DX location 1 and DX location 2 -> Direct Connect gateway -> Transit Gateway -> VPCs
+Data centres -> Site-to-Site VPN backup -> Transit Gateway
+%dataflow
+- BGP prefers DX; VPN takes over if both DX paths fail.
+%services
+Service | Why
+Direct Connect | Consistent bandwidth
+Transit Gateway | Hub for many VPCs
+VPN | Backup path
+%alt SD-WAN through Transit Gateway Connect.
+%security
+- MACsec or IPsec for encryption.
+%scale
+- Link aggregation groups for bandwidth.
+%avail
+- Two locations, two devices.
+%cost
+- VPN backup is cheaper than a third DX.
+%failure
+Failure | Effect | Mitigation
+One DX location fails | Traffic shifts | Second location carries load
+%question Which design meets "maximum resiliency" for critical workloads? || Two connections on one device ;; One DX plus nothing ;; *Separate connections on separate devices in at least two DX locations ;; VPN only || Location and device diversity remove single points of failure.
+
+@@ hub-spoke | Hub-and-spoke network with Transit Gateway | P | transit-gateway, ram, vpc
+%req
+- Connect hundreds of VPCs across accounts with segmentation.
+%flow
+Network account: Transit Gateway -> RAM share -> Spoke VPCs: prod, non-prod -> Shared services VPC -> On-premises
+%dataflow
+- Separate route tables isolate prod from non-prod while both reach shared services.
+%services
+Service | Why
+Transit Gateway | Central routing
+RAM | Share across accounts
+%alt Cloud WAN for global multi-Region policy.
+%security
+- Route table segmentation; inspection VPC for east-west.
+%scale
+- Thousands of attachments.
+%avail
+- Regional, multi-AZ attachments.
+%cost
+- Per attachment hour and per GB.
+%failure
+Failure | Effect | Mitigation
+Wrong propagation | Prod reaches dev | Associate and propagate per segment carefully
+%question How is the Transit Gateway shared with workload accounts? || VPC peering ;; *AWS RAM ;; IAM role ;; StackSets || RAM shares Transit Gateways across accounts.
+
+@@ central-egress-inspection | Centralised egress and inspection | P | network-firewall, transit-gateway, vpc
+%req
+- All internet-bound and east-west traffic must be inspected in one place.
+%flow
+Spoke VPCs -> Transit Gateway -> Inspection VPC: Network Firewall -> Egress VPC: NAT gateways -> Internet
+%dataflow
+- Spokes default-route to Transit Gateway, which sends traffic through firewall endpoints, then NAT.
+%services
+Service | Why
+Network Firewall | Stateful rules, domain lists, IPS
+Transit Gateway | Steer traffic through inspection
+%alt GWLB with third-party appliances.
+%security
+- Domain allow lists for egress.
+%scale
+- Firewall endpoints per AZ.
+%avail
+- Appliance mode for symmetric routing.
+%cost
+- Fewer NAT gateways than one per VPC.
+%failure
+Failure | Effect | Mitigation
+Asymmetric routing | Dropped flows | Enable appliance mode
+%question Spoke instances must reach only approved software repositories on the internet. What provides this? || Security groups ;; *Network Firewall domain allow list in the central egress path ;; NACLs ;; WAF || Network Firewall filters by domain name (SNI and HTTP host).
+
+@@ shared-endpoints | Centralised VPC interface endpoints | P | privatelink, route53, transit-gateway
+%req
+- Hundreds of VPCs need private access to AWS APIs at low cost.
+%flow
+Spoke VPCs -> Transit Gateway -> Shared services VPC: interface endpoints -> Route 53 private hosted zones associated with spokes
+%dataflow
+- Private hosted zones map service names to shared endpoint IPs.
+%services
+Service | Why
+Interface endpoints | Private API access
+Route 53 private zones | Name resolution
+%alt Endpoints in every VPC (simpler, more hourly cost).
+%security
+- Endpoint policies restrict actions and resources.
+%scale
+- Endpoint throughput scales; monitor.
+%avail
+- Endpoint ENIs in several AZs.
+%cost
+- Saves hourly charges; adds TGW processing per GB.
+%failure
+Failure | Effect | Mitigation
+DNS misconfiguration | Calls go to public endpoints | Disable private DNS on shared endpoints, use private zones
+%question What makes spokes resolve service names to the shared endpoints? || Public DNS ;; *Private hosted zones associated with spoke VPCs ;; Hosts files ;; NAT gateway || Private zones override the public names inside associated VPCs.
+
+@@ landing-zone | Multi-account landing zone | P | organizations, control-tower, identity-center, cloudtrail, config
+%req
+- Hundreds of accounts with consistent security, logging and access.
+%flow
+Management account -> Control Tower -> OUs: Security, Infrastructure, Workloads, Sandbox -> Account Factory -> New accounts with baselines
+%dataflow
+- New accounts inherit guardrails, logging and Identity Center access.
+%services
+Service | Why
+Control Tower | Landing zone and controls
+Organizations | OUs, SCPs, RCPs
+Identity Center | Workforce access
+%alt Custom Organizations setup with StackSets.
+%security
+- SCPs, central CloudTrail, delegated admin for security services.
+%scale
+- Account vending automation (AFT).
+%avail
+- Global services; per-Region baselines.
+%cost
+- Consolidated billing and shared Savings Plans.
+%failure
+Failure | Effect | Mitigation
+Manual changes drift | Control Tower drift | Detect and repair drift
+%question Where should workloads run? || Management account ;; *Member accounts in workload OUs ;; Log archive account ;; Audit account || The management account should hold no workloads.
+
+@@ central-logging | Centralised security logging | P | cloudtrail, config, security-lake, s3
+%req
+- All logs from all accounts kept immutably and queryable.
+%flow
+All accounts -> Organization trail, Config aggregator, Security Lake -> Log archive account: S3 with Object Lock -> Athena, SIEM
+%dataflow
+- Logs land in a bucket that workload accounts cannot modify.
+%services
+Service | Why
+CloudTrail organization trail | API activity
+Security Lake | Normalised OCSF security data
+S3 Object Lock | Immutability
+%alt CloudWatch Logs subscriptions to a central account.
+%security
+- Bucket policy and SCP stop deletion; separate KMS key.
+%scale
+- Partitioned data, lifecycle to archive.
+%avail
+- S3 durability, optional replication.
+%cost
+- Lifecycle to Glacier for old logs.
+%failure
+Failure | Effect | Mitigation
+Attacker disables logging | Gap in evidence | SCP deny, organization trail
+%question How can logs be protected from deletion by any account admin? || Versioning only ;; *S3 Object Lock compliance mode in the log archive account ;; CloudWatch alarms ;; IAM user policy || Compliance mode cannot be bypassed.
+
+@@ data-perimeter-pattern | Data perimeter | P | organizations, iam, privatelink, s3
+%req
+- Data only accessible by trusted identities from trusted networks.
+%flow
+SCPs: identities to trusted resources -> RCPs: resources only for trusted identities -> VPC endpoint policies: network path
+%dataflow
+- Three policy layers combine with organization condition keys.
+%services
+Service | Why
+SCP | Limits principals
+RCP | Limits resources
+Endpoint policies | Limits network paths
+%alt Per-resource policies only (hard to keep consistent).
+%security
+- PrincipalOrgID, ResourceOrgID, SourceVpce conditions.
+%scale
+- Applies to all accounts automatically.
+%avail
+- No runtime component.
+%cost
+- No extra charge for policies.
+%failure
+Failure | Effect | Mitigation
+AWS service access blocked | Integrations break | Exceptions with aws:PrincipalIsAWSService
+%question Which policy type stops outside principals from accessing any S3 bucket in the organization? || SCP ;; *RCP ;; Permissions boundary ;; Session policy || RCPs restrict access to resources.
+
+@@ saas-tenancy | Multi-tenant SaaS with tenant isolation | P | cognito, api-gateway, lambda, dynamodb, iam
+%req
+- Pooled SaaS with enforced tenant isolation and tier-based performance.
+%flow
+Tenant users -> Cognito: tenant claim -> API Gateway -> Lambda: assume role with tenant tag -> DynamoDB: LeadingKeys = tenant
+%dataflow
+- Token carries tenant ID; scoped credentials enforce data access.
+%services
+Service | Why
+Cognito | Tenant context in tokens
+IAM session tags | Enforce isolation
+DynamoDB | Pooled storage
+%alt Silo accounts per premium tenant.
+%security
+- Policy conditions per tenant; per-tenant keys for premium.
+%scale
+- Usage plans per tier to limit noisy neighbours.
+%avail
+- Serverless multi-AZ.
+%cost
+- Pooled resources lower cost per tenant.
+%failure
+Failure | Effect | Mitigation
+App bug omits tenant filter | Data leak | IAM-level enforcement blocks it
+%question How is a noisy tenant prevented from exhausting shared API capacity? || Bigger Lambda memory ;; *API Gateway usage plans per tenant tier ;; More DynamoDB indexes ;; CloudFront || Usage plans throttle per tenant key.
+
+@@ containers-microservices | Microservices on ECS with service networking | A,P | ecs, fargate, elb, ecr
+%req
+- Independent services deployed separately, scaling per service.
+%flow
+Users -> ALB: path routing -> ECS services on Fargate -> Service Connect between services -> DynamoDB, Aurora
+%dataflow
+- Each service owns its data store; calls between services go through Service Connect.
+%services
+Service | Why
+ECS Fargate | No servers
+ALB | Path routing
+ECR | Images with scanning
+%alt EKS for Kubernetes requirements.
+%security
+- Task roles per service; image scanning.
+%scale
+- Service auto scaling per service.
+%avail
+- Tasks across AZs; deployment circuit breaker.
+%cost
+- Fargate Spot for tolerant services.
+%failure
+Failure | Effect | Mitigation
+Bad deployment | Errors | Circuit breaker rollback, blue/green
+%question Which feature automatically rolls back a failing ECS rolling deployment? || Container Insights ;; *Deployment circuit breaker ;; Capacity providers ;; Service Connect || It detects failed task launches and rolls back.
+
+@@ strangler | Strangler fig modernisation | P | api-gateway, lambda, ecs, dms
+%req
+- Replace a monolith gradually with no big-bang cutover.
+%flow
+Clients -> API Gateway or ALB facade -> new microservices for migrated paths -> legacy monolith for the rest
+%dataflow
+- Routes move one at a time; data synchronised by events or CDC.
+%services
+Service | Why
+API Gateway or ALB | Route by path
+DMS CDC or EventBridge | Keep data in sync
+%alt Full rewrite (higher risk).
+%security
+- Same auth at the facade for both.
+%scale
+- New services scale independently.
+%avail
+- Rollback by switching routes back.
+%cost
+- Run both during transition.
+%failure
+Failure | Effect | Mitigation
+Data divergence | Inconsistent results | Single source of truth per entity during transition
+%question What makes rollback easy in this pattern? || Database snapshots ;; *Routing at the facade can send a path back to the monolith ;; Multi-AZ ;; Blue/green on the monolith || Traffic routing is the switch.
+
+@@ rag-assistant | Enterprise RAG assistant | P | bedrock, s3, opensearch, lambda, cognito
+%req
+- Answer employee questions from internal documents with citations and access control.
+%flow
+Documents in S3 -> Bedrock Knowledge Base: chunk and embed -> Vector store -> User via Cognito -> Lambda: retrieve with metadata filter -> Bedrock model with Guardrails -> Answer with citations
+%dataflow
+- Metadata filters limit retrieval to documents the user may see.
+%services
+Service | Why
+Bedrock Knowledge Bases | Managed RAG
+Guardrails | Safety and PII
+OpenSearch Serverless or S3 Vectors | Vector storage
+%alt Fine-tuning (stale facts, no citations).
+%security
+- Filter by user groups; invocation logging; PrivateLink.
+%scale
+- Serverless components.
+%avail
+- Managed multi-AZ.
+%cost
+- Prompt caching, smaller models, batch ingestion.
+%failure
+Failure | Effect | Mitigation
+User sees restricted document | Data leak | Metadata filtering on retrieval by user entitlements
+%question How can answers avoid using documents a user is not allowed to read? || A system prompt ;; *Metadata filters on retrieval based on the user's groups ;; Larger model ;; Guardrail word filters || Retrieval must exclude unauthorised content before the model sees it.
+
+@@ cross-account-cicd | Cross-account CI/CD pipeline | P | codepipeline, codebuild, kms, cloudformation
+%req
+- One pipeline promotes the same artifact through dev, test and prod accounts.
+%flow
+Source -> Tooling account: CodePipeline and CodeBuild -> artifact bucket with KMS -> Dev account role -> Test account role -> approval -> Prod account role
+%dataflow
+- Each stage assumes a role in the target account.
+%services
+Service | Why
+CodePipeline | Orchestration
+KMS customer managed key | Shared artifact encryption
+CloudFormation | Deployments
+%alt Separate pipelines per account (artifacts can differ).
+%security
+- Least-privilege deploy roles; approvals before prod.
+%scale
+- Add accounts as stages or StackSets.
+%avail
+- Pipeline failures do not affect running apps.
+%cost
+- Pay per pipeline and build minutes.
+%failure
+Failure | Effect | Mitigation
+Prod cannot decrypt artifacts | Deploy fails | Key policy grants prod role
+%question Why must the artifact key be customer managed? || Faster builds ;; *Other accounts must be granted decrypt in the key policy ;; It is free ;; AWS managed keys expire || AWS managed key policies cannot grant other accounts.
+
+@@ blue-green | Blue/green deployment | A,P | elb, route53, codedeploy, auto-scaling
+%req
+- Release with near-zero downtime and instant rollback.
+%flow
+Users -> ALB or Route 53 weighted -> Blue environment: current -> Green environment: new version -> switch traffic
+%dataflow
+- Green is tested, then traffic shifts; blue kept for rollback.
+%services
+Service | Why
+CodeDeploy | Automated shift and rollback
+ALB target groups or Route 53 weights | Traffic switch
+%alt Canary or rolling for lower cost.
+%security
+- Same IaC for both environments.
+%scale
+- Green pre-scaled to production size.
+%avail
+- Instant rollback.
+%cost
+- Two environments during release.
+%failure
+Failure | Effect | Mitigation
+Schema change incompatible | Rollback breaks | Backward-compatible migrations
+%question What is the main drawback of DNS-based blue/green? || No rollback ;; *Client DNS caching delays the switch ;; Requires Lambda ;; No testing possible || Some clients keep old answers until TTL expires.
+
+@@ caching-layer | Read-heavy app with caching layers | A | cloudfront, elasticache, rds, dax
+%req
+- Reduce latency and database load for repeated reads.
+%flow
+Users -> CloudFront -> ALB -> App -> ElastiCache -> RDS
+%dataflow
+- Static and cacheable responses at edge; query results in ElastiCache with TTL.
+%services
+Service | Why
+CloudFront | Edge cache
+ElastiCache | Application cache
+%alt Read replicas only.
+%security
+- Encryption in transit for ElastiCache; AUTH or IAM auth.
+%scale
+- Cluster mode for more shards.
+%avail
+- Multi-AZ replication groups.
+%cost
+- Smaller database instance.
+%failure
+Failure | Effect | Mitigation
+Cache node fails | More database load | Replica promotion, size DB for some misses
+%question Which caching strategy can serve stale data until expiry? || Write-through ;; *Lazy loading with TTL ;; No cache ;; Read replicas || Data cached on read stays until TTL or eviction.
+
+@@ secure-file-exchange | Secure partner file exchange | A | transfer-family, s3, lambda, kms
+%req
+- Partners upload files by SFTP; files processed and stored encrypted.
+%flow
+Partners -> Transfer Family SFTP -> S3 bucket: KMS -> EventBridge -> Lambda or Step Functions: validate and process
+%dataflow
+- Uploads trigger processing workflows.
+%services
+Service | Why
+Transfer Family | Managed SFTP
+S3 + KMS | Encrypted storage
+%alt EC2 SFTP server (more to manage).
+%security
+- Per-partner home directories and roles.
+%scale
+- Managed endpoint scales.
+%avail
+- Multi-AZ endpoint.
+%cost
+- Endpoint hours plus data.
+%failure
+Failure | Effect | Mitigation
+Malformed file | Processing fails | Quarantine prefix and alerts
+%question Each partner must see only its own folder. How? || Separate buckets per partner only ;; *Logical home directories with a scoped role per user ;; Public bucket ;; NACLs || Transfer Family maps users to scoped directories.
+
+@@ global-api | Global multi-Region API with static IPs | P | global-accelerator, elb, dynamodb
+%req
+- Clients allowlist fixed IPs; API runs in two Regions with fast failover.
+%flow
+Clients -> Global Accelerator: 2 static IPs -> ALB Region A -> ALB Region B -> DynamoDB global tables
+%dataflow
+- Traffic enters the nearest edge and goes to the healthiest Region.
+%services
+Service | Why
+Global Accelerator | Static anycast IPs, failover
+DynamoDB global tables | Multi-Region data
+%alt Route 53 latency routing (DNS caching delays).
+%security
+- WAF on ALBs.
+%scale
+- Traffic dials adjust per Region.
+%avail
+- Failover in seconds.
+%cost
+- Fixed hourly plus data transfer premium.
+%failure
+Failure | Effect | Mitigation
+Region unhealthy | Traffic shifts | Endpoint health checks
+%question Why Global Accelerator rather than Route 53 here? || Caching ;; *Static IPs and failover without DNS caching delay ;; Cheaper ;; WebSocket support || Clients keep the same IPs while routing changes.
+
+@@ batch-spot | Cost-optimised batch on Spot | A | batch, ec2, s3
+%req
+- Thousands of retryable jobs nightly at minimum cost.
+%flow
+Job submitter -> AWS Batch job queue -> Spot compute environment: many instance types -> S3 results
+%dataflow
+- Batch places jobs on Spot capacity, retries interrupted jobs.
+%services
+Service | Why
+AWS Batch | Queues and capacity
+Spot | Lowest cost
+%alt Lambda for short jobs.
+%security
+- Job roles least privilege.
+%scale
+- Scales to zero when idle.
+%avail
+- Diversified types and AZs.
+%cost
+- Spot discount plus no idle capacity.
+%failure
+Failure | Effect | Mitigation
+Spot interruption | Job restarts | Checkpointing, retries
+%question How can Spot interruptions be reduced? || Use one instance type ;; *Diversify instance types and AZs with price-capacity-optimized allocation ;; Bid higher ;; Use smaller jobs only || More pools give more stable capacity.
+
+@@ iot-ingestion | IoT telemetry ingestion | A | iot-core, kinesis-streams, timestream, s3
+%req
+- Millions of devices send readings; dashboards and archive.
+%flow
+Devices -> IoT Core: MQTT, rules -> Kinesis or Timestream -> Dashboards -> S3 archive
+%dataflow
+- IoT rules route messages by topic.
+%services
+Service | Why
+IoT Core | Device connectivity, auth
+Timestream | Time-series storage
+%alt Kinesis to S3 for raw analytics.
+%security
+- X.509 device certificates, policies per device.
+%scale
+- IoT Core scales to billions of messages.
+%avail
+- Managed multi-AZ.
+%cost
+- Retention tiers in Timestream.
+%failure
+Failure | Effect | Mitigation
+Rule target throttled | Lost messages | Error actions to SQS or S3
+%question How do devices authenticate to IoT Core? || IAM users ;; *X.509 certificates with IoT policies ;; API keys ;; Cognito only || Certificates identify each device.
+
+@@ ransomware-backups | Ransomware-resilient backups | P | backup, organizations, kms, s3
+%req
+- Backups must survive compromise of workload accounts.
+%flow
+Workload accounts -> AWS Backup -> copy -> Backup account: Vault Lock compliance -> logically air-gapped vault
+%dataflow
+- Backups copied cross-account with separate keys; deletion blocked.
+%services
+Service | Why
+AWS Backup | Policies and copies
+Vault Lock | Immutability
+%alt S3 Object Lock for object data.
+%security
+- SCP denies changes to backup settings.
+%scale
+- Organization backup policies.
+%avail
+- Cross-Region copies within residency rules.
+%cost
+- Lifecycle to cold storage.
+%failure
+Failure | Effect | Mitigation
+Attacker deletes source backups | Data lost there | Copies locked in isolated account
+%question Which setting prevents anyone from deleting backups before retention ends? || Versioning ;; *Vault Lock in compliance mode ;; MFA ;; Tags || Compliance mode locks the vault policy permanently.
+
+@@ privatelink-saas | SaaS service exposed through PrivateLink | P | privatelink, elb
+%req
+- Offer a service to customer VPCs privately, with overlapping CIDRs.
+%flow
+Customer VPCs: interface endpoints -> PrivateLink -> Provider VPC: NLB -> Service
+%dataflow
+- Customers create endpoints; provider accepts connections.
+%services
+Service | Why
+PrivateLink endpoint service | Private, one-directional access
+NLB | Required front for endpoint service
+%alt VPC peering (CIDR conflicts, full network access).
+%security
+- Allow-list of principals; acceptance required.
+%scale
+- NLB scales; endpoints per AZ.
+%avail
+- Multi-AZ NLB.
+%cost
+- Customers pay endpoint hours.
+%failure
+Failure | Effect | Mitigation
+AZ mismatch | Endpoint cannot be created in some AZs | Provider enables NLB in more AZs
+%question What fronts a PrivateLink endpoint service? || ALB ;; *NLB (or GWLB for appliances) ;; API Gateway ;; CloudFront || Endpoint services are created on NLB or GWLB.
+
+@@ web-cost-optimised | Cost-optimised web platform | A | ec2, auto-scaling, savings-plans, cloudfront, s3
+%req
+- Same performance at lower cost.
+%flow
+Users -> CloudFront -> ALB -> Auto Scaling: Savings Plans baseline + Spot burst -> Aurora Serverless v2
+%dataflow
+- Baseline on committed capacity, burst on Spot.
+%services
+Service | Why
+Savings Plans | Discount for baseline
+Spot | Cheap burst
+CloudFront | Offload origin
+%alt All On-Demand (expensive).
+%security
+- Standard tiered security groups.
+%scale
+- Mixed instances policy.
+%avail
+- Multiple instance types and AZs.
+%cost
+- Graviton, gateway endpoints, lifecycle rules.
+%failure
+Failure | Effect | Mitigation
+Spot reclaimed | Lost burst capacity | On-Demand base and diversification
+%question How should a web tier combine purchase options? || All Spot ;; *Savings Plans or On-Demand base with Spot for extra capacity ;; Dedicated Hosts ;; Reserved for peaks || The base must not be interrupted; burst can be.
+
+@@ self-healing-ops | Self-healing operations | P | cloudwatch, eventbridge, systems-manager, auto-scaling
+%req
+- Common failures fixed automatically with safety limits.
+%flow
+CloudWatch alarm or AWS Health event -> EventBridge -> Systems Manager Automation: rate-limited runbook -> resource -> notify
+%dataflow
+- Events trigger runbooks with concurrency and error limits.
+%services
+Service | Why
+EventBridge | Event routing
+Systems Manager Automation | Runbooks with controls
+%alt Manual on-call steps.
+%security
+- Runbook roles least privilege.
+%scale
+- Organization-wide runbooks.
+%avail
+- Faster recovery.
+%cost
+- Pay per automation step.
+%failure
+Failure | Effect | Mitigation
+Automation loop | Repeated restarts | Circuit breaker and error thresholds
+%question What prevents automation from restarting the whole fleet at once? || More alarms ;; *Max concurrency and error threshold on the runbook ;; Larger instances ;; Disable alarms || Rate controls limit blast radius.
+
+@@ dns-hybrid-pattern | Hybrid DNS with Route 53 Resolver | P | route53, ram
+%req
+- AWS and on-premises resolve each other's private names across many accounts.
+%flow
+On-premises DNS -> inbound endpoints -> private hosted zones
+VPCs -> Resolver rules shared by RAM -> outbound endpoints -> on-premises DNS
+%dataflow
+- Centralised endpoints in a networking account serve all VPCs.
+%services
+Service | Why
+Resolver endpoints | Bridge DNS
+RAM | Share rules
+%alt DNS servers on EC2 (to manage).
+%security
+- Security groups on endpoints; DNS Firewall.
+%scale
+- Add ENIs to endpoints.
+%avail
+- Endpoints in two AZs.
+%cost
+- Per endpoint ENI hour and queries.
+%failure
+Failure | Effect | Mitigation
+Endpoint AZ down | Some queries fail | Two or more AZs
+%question How are forwarding rules applied to VPCs in other accounts? || Copy them ;; *Share via RAM and associate with VPCs ;; StackSets only ;; Peering || RAM shares Resolver rules.
+
+@@ ml-inference-pattern | ML inference at scale | P | sagemaker, api-gateway, sqs
+%req
+- Serve predictions in real time and large offline jobs efficiently.
+%flow
+Apps -> API Gateway -> SageMaker real-time endpoint: auto scaling
+Batch jobs -> S3 -> SageMaker batch transform -> S3 results
+%dataflow
+- Real-time for interactive; batch for bulk.
+%services
+Service | Why
+SageMaker endpoints | Managed hosting
+Batch transform | Offline scoring
+%alt Asynchronous inference for large payloads.
+%security
+- VPC-only endpoints, KMS.
+%scale
+- Endpoint auto scaling on invocations.
+%avail
+- Instances across AZs.
+%cost
+- Serverless inference for low traffic.
+%failure
+Failure | Effect | Mitigation
+Model drift | Worse predictions | Model Monitor alerts
+%question Large images take 5 minutes each to score and traffic is bursty. Which option fits? || Real-time endpoint ;; *Asynchronous inference ;; Lambda ;; Batch transform nightly || Async queues requests and scales to zero.

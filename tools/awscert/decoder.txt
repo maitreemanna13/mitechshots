@@ -1,0 +1,219 @@
+@@ least-overhead | least operational overhead
+%match least operational overhead, least management overhead, minimal operational effort
+%meaning The answer should need the fewest servers, patches, scripts and moving parts to run, even if another option is cheaper.
+%services Managed and serverless services: Lambda, Fargate, DynamoDB, Aurora Serverless, managed integrations.
+%conditions
+- Must still meet every other requirement (latency, compliance).
+%misleading
+- Custom scripts on EC2 that would work but need maintenance.
+%example A team needs to run code when an object lands in S3, with the least operational overhead. What should they use? || A cron job on EC2 that lists the bucket every minute ;; *An S3 event notification that invokes a Lambda function ;; An EMR cluster that scans the bucket ;; A Step Functions workflow polled by an EC2 instance || Event notification plus Lambda has no servers to manage and reacts immediately.
+%reasoning Rank options by what you would have to operate. Serverless and managed integrations usually win unless the question adds a constraint they cannot meet.
+
+@@ most-cost-effective | most cost-effective
+%match most cost-effective, lowest cost, minimise cost, cheapest
+%meaning Among options that meet all requirements, pick the one with the lowest total cost, including idle capacity and data transfer.
+%services Spot, Savings Plans, S3 lifecycle and archive classes, gateway endpoints, serverless for spiky load, right-sizing.
+%conditions
+- Requirements such as availability or durability still apply; a cheaper option that breaks one is wrong.
+%misleading
+- Over-built options (Multi-Region active-active, provisioned IOPS) that exceed the need.
+%example Logs must be kept 7 years and are almost never read; retrieval within 2 days is fine. What is most cost-effective? || S3 Standard ;; S3 Standard-IA ;; *S3 Glacier Deep Archive ;; EBS cold HDD || Deep Archive is the cheapest class and its retrieval time fits.
+%reasoning Eliminate options that miss a requirement, then pick the cheapest of the rest.
+
+@@ highly-available | highly available
+%match highly available, high availability, survive an AZ failure, no single point of failure
+%meaning The workload keeps running if one component or one Availability Zone fails, usually across at least two AZs.
+%services Multi-AZ RDS, Aurora, ALB across AZs, Auto Scaling groups in several AZs, DynamoDB, S3, EFS.
+%conditions
+- Does not by itself mean multi-Region.
+%misleading
+- Bigger single instances, single-AZ deployments, one NAT gateway.
+%example A web app on one EC2 instance with a single-AZ RDS database must become highly available. What should be done? || Use a larger instance ;; *Run instances in an Auto Scaling group across two AZs behind an ALB and enable RDS Multi-AZ ;; Take hourly snapshots ;; Add a read replica in the same AZ || Every tier is spread across AZs with automatic failover.
+%reasoning Check each tier: compute, load balancing, database, NAT. Each must survive one AZ.
+
+@@ fault-tolerant | fault tolerant
+%match fault tolerant, no downtime, continue operating without interruption, zero downtime
+%meaning Stronger than highly available: failure must not cause interruption or capacity loss, so spare capacity is already running.
+%services Over-provisioned Multi-AZ fleets, active-active designs, Aurora, DynamoDB global tables, S3.
+%conditions
+- Capacity after a failure must still meet demand.
+%misleading
+- Solutions that recover after minutes (Auto Scaling replacement, snapshot restore).
+%example An app needs 6 instances at all times, even during an AZ failure, across 3 AZs. What is the minimum? || 6 ;; *9 ;; 12 ;; 18 || 3 per AZ: losing one AZ leaves 6.
+%reasoning Ask: if the failure happens now, is anything interrupted or reduced? If yes, it is not fault tolerant.
+
+@@ decouple | decouple components
+%match decouple, loosely coupled, independent scaling, components fail independently
+%meaning Put a queue, topic or event bus between components so one can slow down or fail without breaking the other.
+%services SQS, SNS, EventBridge, Kinesis, Step Functions.
+%conditions
+- Ordering or exactly-once needs point to FIFO.
+%misleading
+- Direct synchronous calls, larger instances, sticky sessions.
+%example Orders are lost when the processing tier is overloaded. What should be added? || Larger processing instances ;; *An SQS queue between the web tier and processing tier ;; A second ALB ;; Route 53 weighted routing || The queue buffers orders until workers are ready.
+%reasoning Look for the asynchronous hand-off point and place a buffer there.
+
+@@ real-time | real time
+%match real time, near real time, within seconds, immediately
+%meaning Data is processed as it arrives. "Real time" (milliseconds) suggests Kinesis Data Streams or MSK; "near real time" (seconds to a minute) allows Firehose buffering.
+%services Kinesis Data Streams, Firehose, MSK, Managed Service for Apache Flink, Lambda, DynamoDB Streams.
+%conditions
+- Check the destination: S3 with no code suggests Firehose.
+%misleading
+- Batch jobs, nightly ETL, polling every hour.
+%example Clickstream must be analysed with SQL within seconds and results sent to a dashboard. What fits? || Nightly Glue job ;; *Kinesis Data Streams with Managed Service for Apache Flink ;; Athena hourly queries ;; S3 batch uploads || Flink processes streams continuously with SQL.
+%reasoning Match the latency words to stream versus batch services.
+
+@@ minimal-downtime | minimal downtime migration
+%match minimal downtime, near-zero downtime, cut over quickly, keep the source available during migration
+%meaning Data or servers replicate continuously while the source stays live, so cutover takes minutes.
+%services DMS with CDC, AWS Transform MGN, Elastic Disaster Recovery, native replication.
+%conditions
+- Engine change needs schema conversion too.
+%misleading
+- Dump and restore, snapshot copy, offline transfer alone.
+%example A 2 TB MySQL database must move to Aurora with under 10 minutes of downtime. What should be used? || mysqldump and restore ;; *DMS full load plus CDC (or Aurora read replica from the source), then cut over ;; Snowball ;; S3 export || Continuous replication keeps the target in sync until a short cutover.
+%reasoning Downtime limits rule out one-time copies of live data.
+
+@@ without-code-changes | without code changes
+%match without modifying the application, no code changes, minimal changes to the application
+%meaning Choose services that are compatible with what the app already uses: same protocol, engine or API.
+%services RDS same engine, Amazon MQ, MSK, File Gateway, MGN, RDS Proxy, ElastiCache drop-in.
+%conditions
+- Configuration changes (endpoints) are usually allowed.
+%misleading
+- Refactoring to DynamoDB or Lambda.
+%example An app uses JMS with ActiveMQ and must move to AWS without code changes. What should be used? || SQS ;; SNS ;; *Amazon MQ for ActiveMQ ;; EventBridge || Amazon MQ supports the same protocols.
+%reasoning Keep the interface the same; managed equivalents of the current technology win.
+
+@@ secure-by-default | most secure
+%match most secure, least privilege, prevent, ensure no one can
+%meaning Prefer preventive controls (deny, encryption, private networking) over detective ones (alerts) and broad permissions.
+%services SCPs, RCPs, IAM roles, KMS, VPC endpoints, Object Lock, Block Public Access.
+%conditions
+- "Detect" or "notify" changes the answer to Config, GuardDuty, EventBridge alerts.
+%misleading
+- Access keys, wildcard permissions, public resources with IP filters.
+%example Developers must be unable to make any S3 bucket public in all accounts. What should be done? || A Config rule that notifies ;; *Enable S3 Block Public Access at the account level and deny changing it with an SCP ;; Train developers ;; Macie || Preventive settings locked by an SCP stop the action.
+%reasoning "Prevent" means block before it happens; "detect" means alert after.
+
+@@ temporary-credentials | temporary credentials
+%match temporary credentials, avoid long-term credentials, no access keys
+%meaning Use roles and federation so credentials expire automatically.
+%services IAM roles, instance profiles, Identity Center, Cognito identity pools, Roles Anywhere, OIDC federation.
+%conditions
+- Applies to on-premises workloads (Roles Anywhere) and CI (OIDC).
+%misleading
+- Rotating access keys, storing keys in Secrets Manager.
+%example GitHub Actions deploys to AWS using stored access keys. How can keys be removed? || Rotate keys weekly ;; *Configure an OIDC identity provider and a role GitHub Actions assumes ;; Store keys in Parameter Store ;; Use the root user || OIDC federation issues short-lived role credentials.
+%reasoning Any option that still has a long-term key is weaker.
+
+@@ global-users | users around the world
+%match global users, worldwide, low latency for international users
+%meaning Bring content and entry points close to users with edge services, and replicate data to Regions when dynamic.
+%services CloudFront, Global Accelerator, Route 53 latency routing, DynamoDB global tables, Aurora Global Database, S3 Transfer Acceleration.
+%conditions
+- Static content: CloudFront. Non-HTTP: Global Accelerator. Writes worldwide: global tables.
+%misleading
+- Bigger instances in one Region.
+%example Users in Asia download files slowly from a bucket in us-east-1. What helps most? || Larger bucket ;; *Serve through CloudFront ;; Use One Zone-IA ;; NAT gateway || Edge caches serve nearby users.
+%reasoning Identify whether content is cacheable, then pick edge or replication.
+
+@@ unpredictable-traffic | unpredictable traffic
+%match unpredictable, spiky, variable, sudden bursts, unknown traffic
+%meaning Capacity must scale automatically, ideally paying only for use.
+%services Lambda, DynamoDB on-demand, Aurora Serverless v2, SQS buffering, Fargate, Auto Scaling.
+%conditions
+- Predictable spikes suggest scheduled or predictive scaling instead.
+%misleading
+- Reserved capacity, fixed fleets, provisioned throughput.
+%example A new API has unknown traffic that could spike 100 times. What database capacity mode is best? || DynamoDB provisioned without auto scaling ;; *DynamoDB on-demand ;; RDS reserved instance ;; Redshift || On-demand handles spikes without planning.
+%reasoning Unknown load favours pay-per-use services.
+
+@@ shared-file | shared file system
+%match shared storage, shared file system, mounted by multiple instances, concurrent access
+%meaning Several servers need the same files at once through a file protocol.
+%services EFS (Linux NFS), FSx for Windows (SMB), FSx for Lustre (HPC), FSx for ONTAP (multi-protocol).
+%conditions
+- Windows means SMB, so FSx for Windows.
+%misleading
+- EBS (single instance), S3 (not a file system).
+%example Windows web servers need a shared folder with AD permissions. What should be used? || EFS ;; EBS Multi-Attach ;; *FSx for Windows File Server ;; S3 || SMB with AD integration.
+%reasoning Identify OS and protocol, then pick the file service.
+
+@@ rto-rpo | RTO and RPO
+%match RTO, RPO, recovery time objective, recovery point objective, data loss tolerance
+%meaning RTO is maximum downtime; RPO is maximum data loss in time. Together with cost they pick the DR strategy.
+%services AWS Backup, Elastic Disaster Recovery, Aurora Global Database, DynamoDB global tables, Route 53, ARC.
+%conditions
+- Lowest cost that meets both.
+%misleading
+- Active-active when hours are acceptable; backups when seconds are required.
+%example RPO 4 hours, RTO 24 hours, lowest cost. Which DR strategy? || Warm standby ;; Multi-site active-active ;; *Backup and restore ;; Pilot light || Backups every few hours and restore within a day are enough.
+%reasoning Map numbers to the cheapest strategy column that satisfies them.
+
+@@ compliance-audit | audit and compliance
+%match audit, compliance, prove, track changes, who made the change
+%meaning Record activity and configuration so you can prove what happened.
+%services CloudTrail (who), Config (what and compliant), Audit Manager (evidence), Artifact (AWS reports), Security Hub (standards).
+%conditions
+- Immutable logs: S3 Object Lock, log file validation.
+%misleading
+- CloudWatch metrics for audit questions.
+%example Auditors need the configuration history of security groups over the last year. What provides it? || CloudTrail only ;; *AWS Config ;; VPC Flow Logs ;; GuardDuty || Config records configuration items over time.
+%reasoning Who: CloudTrail. What it looked like: Config.
+
+@@ private-connectivity | private connectivity
+%match do not traverse the internet, private connection, private network, no public internet
+%meaning Traffic must stay on AWS or dedicated networks.
+%services VPC endpoints (gateway, interface), PrivateLink, Direct Connect, Transit Gateway, VPC peering.
+%conditions
+- "Encrypted" adds VPN or MACsec over Direct Connect.
+%misleading
+- NAT gateways and internet gateways (internet path), public endpoints with TLS.
+%example EC2 in private subnets must write to DynamoDB without internet access. What should be added? || NAT gateway ;; Internet gateway ;; *DynamoDB gateway VPC endpoint ;; Elastic IP || Gateway endpoints route privately and free.
+%reasoning Any option with an internet gateway or NAT fails the requirement.
+
+@@ ordering-exactly-once | in order and exactly once
+%match in order, ordering, exactly once, no duplicates, sequence
+%meaning Use services that guarantee order per key and deduplicate, or make processing idempotent.
+%services SQS FIFO, SNS FIFO, Kinesis Data Streams (per shard), DynamoDB conditional writes.
+%conditions
+- Order per customer or account: message group ID or partition key.
+%misleading
+- SQS standard, SNS standard, EventBridge (no ordering).
+%example Account updates must be processed in order per account with no duplicates. What should be used? || SQS standard ;; *SQS FIFO with account ID as message group ID ;; SNS standard ;; EventBridge || FIFO orders within each group and deduplicates.
+%reasoning Find the key that needs ordering and map it to group ID or partition key.
+
+@@ scale-millions | millions of requests
+%match millions of requests per second, massive scale, virtually unlimited, internet scale
+%meaning Choose services designed to scale horizontally without limits you must manage.
+%services DynamoDB, S3, Lambda, SQS, CloudFront, Kinesis, NLB.
+%conditions
+- Relational at massive scale may need sharding or Aurora with many replicas.
+%misleading
+- Single RDS instance, vertical scaling.
+%example A gaming backend must handle millions of reads and writes per second of player state with single-digit millisecond latency. What fits? || RDS MySQL ;; *DynamoDB ;; Redshift ;; EFS || DynamoDB scales horizontally with consistent latency.
+%reasoning Vertical scaling hits limits; pick horizontally scaling managed services.
+
+@@ legacy-protocol | existing protocol or engine
+%match existing, same engine, compatible, legacy protocol, lift and shift
+%meaning The answer keeps the current technology so nothing needs rewriting.
+%services RDS same engine, Amazon MQ, MSK, FSx, Storage Gateway, MGN, Transfer Family.
+%conditions
+- "Modernise" or "refactor" flips this to serverless options.
+%misleading
+- Cloud-native services needing code changes.
+%example Partners upload files using SFTP and cannot change their scripts. What should be used? || S3 presigned URLs ;; *AWS Transfer Family SFTP endpoint backed by S3 ;; DataSync ;; API Gateway || Transfer Family keeps the SFTP protocol.
+%reasoning Match the protocol first, then pick the managed service that speaks it.
+
+@@ centrally-manage | centrally manage across accounts
+%match across all accounts, organization-wide, centrally, every new account automatically
+%meaning Use Organizations features and delegated administrators instead of per-account setup.
+%services SCPs, RCPs, Control Tower, StackSets, Firewall Manager, AWS Backup policies, Security Hub, GuardDuty delegated admin, IAM Identity Center.
+%conditions
+- "New accounts automatically" points to OU-targeted policies or StackSets automatic deployment.
+%misleading
+- Scripts per account, IAM users in each account.
+%example GuardDuty must be enabled in every current and future account. What is simplest? || Enable manually in each account ;; *Designate a delegated administrator and enable auto-enable for organization members ;; CloudFormation in each account monthly ;; Config rule || Organization auto-enable covers new accounts.
+%reasoning Organization-level features scale; per-account steps do not.

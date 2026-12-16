@@ -1,0 +1,705 @@
+@@ sap-p-002 | sap | 1.1.1 | sqs, dynamodb, lambda | Medium | single | event-driven
+%problem A payments platform consumes events from an SQS standard queue with Lambda. Customers occasionally see duplicate charges. Ordering is not important and throughput must stay high.
+%q Which change prevents duplicate charges with the least redesign?
+%o
+* Record each payment ID with a DynamoDB conditional write before charging and skip IDs already present
+Switch to SQS FIFO with a single message group
+Increase the Lambda timeout and the queue visibility timeout to 12 hours
+Replace SQS with SNS
+%why At-least-once delivery means duplicates happen; idempotent processing with a conditional write makes repeats harmless while keeping standard queue throughput.
+%wrong
+A single FIFO group serialises all messages and cuts throughput.
+Long timeouts reduce but do not eliminate duplicate deliveries.
+SNS also delivers at least once and does not buffer.
+%kw idempotency, at-least-once, conditional write
+%ref event-semantics
+
+@@ sap-p-003 | sap | 1.1.2 | elasticache, dynamodb, s3 | Medium | single | stateless
+%problem A legacy Java application stores session state and uploaded files on local disk, blocking horizontal scaling across AZs.
+%q Which redesign makes the tier stateless with the least code change?
+%o
+Enable ALB sticky sessions and keep local files
+* Move sessions to ElastiCache (or DynamoDB) and uploaded files to S3
+Use larger instances in a single AZ
+Replicate local disks with rsync every minute
+%why Externalising state lets any instance serve any request and survive instance loss.
+%wrong
+Sticky sessions lose state when an instance is replaced.
+A single larger instance is a single point of failure.
+rsync creates inconsistency windows.
+%kw externalised state, stateless tier
+%ref event-semantics
+
+@@ sap-p-004 | sap | 1.1.3 | kinesis-streams, lambda, glue, athena | Hard | single | serverless-pipeline
+%problem IoT devices send 50,000 JSON events per second. The company needs per-device anomaly flags within seconds and SQL analytics over all history, with no clusters to manage.
+%q Which architecture fits best?
+%o
+SQS to EC2 workers writing CSV files to EBS
+EMR cluster running Spark Streaming 24/7
+* Kinesis Data Streams (on-demand) to Lambda for anomaly checks, and Firehose to S3 in Parquet catalogued by Glue for Athena
+RDS PostgreSQL receiving all events
+%why Serverless streaming handles near-real-time checks; Firehose with Parquet and Glue makes history queryable in Athena.
+%wrong
+EC2 workers and EBS require server management and do not scale easily.
+A permanent EMR cluster contradicts the no-cluster requirement.
+RDS is not designed for this ingest rate or analytics.
+%kw serverless pipeline, streaming, Athena
+%ref durable-workflows
+
+@@ sap-p-005 | sap | 1.1.4 | step-functions | Medium | single | durable-workflow
+%problem A mortgage workflow calls credit checks, valuation and underwriting. Underwriting is a human task that can take up to two weeks. Every step must be auditable.
+%q Which design should be used?
+%o
+* Step Functions Standard workflow with a wait-for-task-token step for the underwriter
+Lambda functions chained with SQS and a DynamoDB status table
+Step Functions Express workflow
+EventBridge Scheduler polling every hour
+%why Standard workflows run up to a year, keep full history and pause for callbacks.
+%wrong
+Custom chaining adds code and partial audit.
+Express workflows run at most 5 minutes.
+Polling adds delay and custom state.
+%kw task token, human approval, durable execution
+%ref durable-workflows
+
+@@ sap-p-006 | sap | 1.1.5 | eventbridge, organizations | Medium | single | cross-account-events
+%problem Security tooling in a central account must receive specific events from 400 workload accounts, including accounts created in the future, without updating policies for each new account.
+%q How should event routing be configured?
+%o
+* Rules on each account's default bus that target a central custom bus whose resource policy allows events:PutEvents with an aws:PrincipalOrgID condition, deployed with StackSets
+SNS topics in every account subscribed by the central account
+CloudWatch Logs subscriptions only
+Lambda functions in each account calling the central API
+%why Cross-account bus targets plus an organization condition scale to new accounts; StackSets deploy the rules automatically.
+%wrong
+Per-account SNS subscriptions need ongoing management.
+Logs subscriptions carry log data, not events.
+Custom Lambda forwarding adds code and cost.
+%kw cross-account event bus, PrincipalOrgID
+%ref cross-account-events
+
+@@ sap-p-007 | sap | 1.1.6 | ecs, eks, fargate | Medium | single | containers
+%problem A company runs 80 microservices with Helm charts on self-managed Kubernetes on premises. It wants to move to AWS with minimal change to tooling and no node management.
+%q Which platform fits?
+%o
+* Amazon EKS with Fargate profiles (or EKS Auto Mode)
+ECS on EC2
+Elastic Beanstalk
+Lambda
+%why EKS keeps the Kubernetes API and Helm; Fargate or Auto Mode removes node management.
+%wrong
+ECS requires converting manifests to task definitions.
+Beanstalk does not run Helm charts.
+Lambda requires rewriting services.
+%kw Kubernetes, Helm, no node management
+%ref containers-mesh
+
+@@ sap-p-008 | sap | 1.1.7 | vpc-lattice, ram | Hard | single | service-networking
+%problem Services in 15 accounts must call each other over HTTPS with IAM authorization, traffic metrics and no VPC peering. Several VPCs use overlapping CIDRs.
+%q Which solution meets the requirements?
+%o
+Transit Gateway with route tables per account
+Public ALBs with security groups
+* Amazon VPC Lattice service network shared with AWS RAM, with auth policies
+Peering between every VPC pair
+%why Lattice connects services at the application layer across accounts, supports IAM auth policies and works with overlapping CIDRs.
+%wrong
+Transit Gateway routing needs non-overlapping CIDRs and gives no IAM auth.
+Public ALBs expose services to the internet.
+Peering does not work with overlapping CIDRs.
+%kw VPC Lattice, service mesh, IAM auth
+%ref containers-mesh
+
+@@ sap-p-009 | sap | 1.1.8 | ecr, inspector | Medium | single | images
+%problem A platform team must block deployment of container images with critical vulnerabilities and remove old untagged images automatically.
+%q What should be configured?
+%o
+* ECR enhanced scanning with Inspector, a pipeline gate on critical findings, and ECR lifecycle policies
+GuardDuty for ECR
+S3 lifecycle rules on the image layers
+Macie on ECR
+%why Enhanced scanning finds CVEs continuously; the gate blocks deploys; lifecycle policies expire images.
+%wrong
+GuardDuty detects threats, not image CVEs.
+Image layers are not managed with S3 lifecycle rules by customers.
+Macie scans S3 data for sensitive content.
+%kw ECR scanning, lifecycle policy
+%ref containers-mesh
+
+@@ sap-p-010 | sap | 1.1.9 | eks | Hard | single | k8s-scaling
+%problem An EKS workload must scale pods on queue depth and add nodes quickly with the cheapest suitable instance types, including Spot.
+%q Which combination fits?
+%o
+Cluster Autoscaler with one fixed node group of On-Demand instances
+Vertical Pod Autoscaler only
+* KEDA or the Horizontal Pod Autoscaler with external metrics for pods, and Karpenter for nodes with Spot and On-Demand capacity types
+Lambda reserved concurrency
+%why Pod autoscaling on queue metrics plus Karpenter's flexible provisioning gives fast, cost-aware scaling.
+%wrong
+A single fixed node group limits instance choice and cost savings.
+VPA changes pod size, not count.
+Lambda settings do not apply to EKS.
+%kw Karpenter, HPA, external metrics
+%ref containers-mesh
+
+@@ sap-p-011 | sap | 1.1.10 | elb | Medium | single | ingress
+%problem A latency-sensitive financial API uses TCP with TLS, must preserve client IPs and needs static IPs per AZ for client allow lists. It runs on EKS.
+%q Which ingress option fits?
+%o
+ALB via the AWS Load Balancer Controller
+* NLB via the AWS Load Balancer Controller with Elastic IPs
+CloudFront
+API Gateway HTTP API
+%why NLB supports TCP/TLS, preserves client IPs and supports Elastic IPs.
+%wrong
+ALB does not offer static IPs.
+CloudFront IPs are not fixed per customer.
+API Gateway does not provide static IPs.
+%kw NLB, static IP, client IP
+%ref ingress-edge
+
+@@ sap-p-012 | sap | 1.1.11 | cloudfront | Medium | single | edge
+%problem A global retailer wants to redirect users to country-specific paths, add security headers and validate a simple signed cookie on every request with sub-millisecond overhead.
+%q What should be used?
+%o
+* CloudFront Functions on viewer request and viewer response
+Lambda@Edge on origin request
+An ALB listener rule
+API Gateway Lambda authorizer
+%why CloudFront Functions run lightweight logic at every edge location with minimal latency and cost.
+%wrong
+Lambda@Edge is heavier and slower for simple viewer logic.
+ALB rules run at the origin, after the edge.
+An authorizer adds latency and needs API Gateway in front.
+%kw CloudFront Functions, edge logic
+%ref ingress-edge
+
+@@ sap-p-013 | sap | 1.1.12 | api-gateway, appsync | Medium | single | real-time
+%problem A trading dashboard must push price updates to 200,000 browsers in real time from a serverless backend.
+%q Which approach fits?
+%o
+* AppSync Events (or API Gateway WebSocket API) publishing to subscribed clients
+Browsers poll a REST API every second
+SQS queues per browser
+S3 static files updated every second
+%why Managed WebSocket/pub-sub pushes updates without polling.
+%wrong
+Polling at this scale is costly and slow.
+Per-browser queues do not scale or reach browsers.
+S3 files cannot push updates.
+%kw pub/sub, WebSocket, real time
+%ref ingress-edge
+
+@@ sap-p-014 | sap | 1.1.13 | cognito, iam, dynamodb | Hard | single | multi-tenant
+%problem A SaaS company pools all tenants in one DynamoDB table keyed by tenant ID. Auditors require that a coding error cannot expose one tenant's data to another.
+%q Which control enforces isolation below the application?
+%o
+WHERE clauses reviewed in code review
+One KMS key for all tenants
+A separate VPC per tenant
+* Lambda assumes a role with a tenant session tag, and the policy allows DynamoDB access only when dynamodb:LeadingKeys matches the tag
+%why IAM enforces that requests touch only items whose partition key matches the tenant.
+%wrong
+Code review does not enforce isolation at runtime.
+A shared key does not separate access.
+VPCs do not isolate items in a shared table.
+%kw tenant isolation, session tags, LeadingKeys
+%ref multi-tenant
+
+@@ sap-p-015 | sap | 1.1.13 | cognito, api-gateway | Medium | multi | saas
+%problem A SaaS platform has free and premium tiers. Premium tenants require dedicated performance and stronger isolation; free tenants must be cheap to run.
+%q Which TWO design choices fit? (Choose two.)
+%o
+* Pooled resources for free tenants with per-tenant throttling through API Gateway usage plans
+* Silo (dedicated stack or account) deployments for premium tenants
+One shared stack for all tenants with no throttling
+A separate AWS account for each free tenant
+Disable authentication for free tenants
+%why A bridge model pools low tiers for cost and silos premium tiers for isolation.
+%wrong
+No throttling allows noisy neighbours.
+Accounts per free tenant are too costly.
+Disabling authentication is unacceptable.
+%kw bridge model, silo, pool
+%ref multi-tenant
+
+@@ sap-p-016 | sap | 1.2.1 | bedrock, organizations | Medium | single | genai
+%problem A company with 300 accounts allows teams to use Amazon Bedrock but only three approved foundation models, and wants logs of all prompts and responses.
+%q Which approach meets both requirements at scale?
+%o
+Ask teams to follow a written policy
+Guardrails only
+A Config rule that alerts on new models
+* An SCP denying Bedrock invocation of any model ARN outside the approved list, plus model invocation logging enabled in every account through StackSets
+%why SCPs enforce model restrictions everywhere; invocation logging records prompts and responses.
+%wrong
+Written policies are not enforced.
+Guardrails filter content but do not restrict models.
+Alerts do not prevent use.
+%kw model governance, SCP, invocation logging
+%ref genai-integration
+
+@@ sap-p-017 | sap | 1.2.1 | bedrock | Medium | single | inference-profiles
+%problem A Bedrock-based assistant hits throughput limits during peaks in one Region. Data may be processed in other Regions within the same geography.
+%q What should be used?
+%o
+Provisioned throughput sized for the peak in one Region
+A larger Lambda function
+* A cross-Region inference profile for the geography
+SageMaker real-time endpoint
+%why Cross-Region inference spreads requests over Regions in the geography for higher throughput.
+%wrong
+Provisioned throughput for peak is costly when idle.
+Lambda size does not change model quotas.
+SageMaker requires hosting the model yourself.
+%kw cross-Region inference
+%ref genai-integration
+
+@@ sap-p-018 | sap | 1.2.4 | bedrock, opensearch | Hard | single | rag
+%problem An HR assistant answers from 30,000 policy documents updated weekly. Answers must cite sources and employees may only see documents for their country.
+%q Which design meets the requirements?
+%o
+* Bedrock Knowledge Base with document metadata (country), retrieval filtered by the user's country, and citations returned
+Fine-tune a model weekly on all documents
+Put all documents into every prompt
+Train a custom model in SageMaker monthly
+%why RAG with metadata filtering keeps answers current, cites sources and enforces entitlement at retrieval.
+%wrong
+Fine-tuning is slow, costly and cannot cite sources.
+Prompts cannot hold 30,000 documents.
+Monthly training is stale and costly.
+%kw RAG, metadata filtering, citations
+%ref agents-rag
+
+@@ sap-p-019 | sap | 1.2.2 | bedrock | Medium | single | agents
+%problem A company is building an agent that books travel by calling internal REST APIs and must remember user preferences between sessions. It wants managed runtime, tool access and memory with any framework.
+%q What should it use?
+%o
+* Amazon Bedrock AgentCore (Runtime, Gateway for tools, Memory)
+A single Lambda with hardcoded API calls
+SageMaker batch transform
+Amazon Lex only
+%why AgentCore provides runtime, a gateway that turns APIs into tools, and memory for agents built with any framework.
+%wrong
+Hardcoded calls do not give agent reasoning, memory or tool management.
+Batch transform is offline inference.
+Lex builds conversational bots but not this agent runtime and tool gateway.
+%kw agents, tools, memory
+%ref agents-rag
+
+@@ sap-p-020 | sap | 1.2.3 | sagemaker | Medium | single | inference
+%problem A medical imaging model takes 3 to 6 minutes per study with payloads up to 500 MB. Requests arrive in bursts, and the endpoint should scale to zero between bursts.
+%q Which SageMaker inference option fits?
+%o
+Real-time endpoint
+* Asynchronous inference
+Serverless inference
+Batch transform once a week
+%why Asynchronous inference queues large, long requests and can scale to zero.
+%wrong
+Real-time endpoints have short timeouts and run continuously.
+Serverless inference has payload and duration limits.
+Weekly batch delays results too much.
+%kw asynchronous inference, large payload
+%ref ml-inference
+
+@@ sap-p-021 | sap | 1.2.4 | bedrock, s3 | Medium | single | vector-store
+%problem A company needs RAG over 500 million document chunks with infrequent queries and wants the lowest-cost vector storage.
+%q Which vector store fits best?
+%o
+OpenSearch Service provisioned cluster sized for all vectors in memory
+ElastiCache
+DynamoDB scans
+* Amazon S3 Vectors as the knowledge base vector store
+%why S3 Vectors offers low-cost, large-scale vector storage suited to infrequent queries.
+%wrong
+An in-memory cluster at this scale is expensive.
+ElastiCache is a cache, not a cost-effective large vector store.
+Scanning DynamoDB is not similarity search.
+%kw vector store, S3 Vectors, cost
+%ref agents-rag
+
+@@ sap-p-022 | sap | 1.3.1 | direct-connect, transit-gateway, vpn | Hard | single | hybrid-connectivity
+%problem A bank needs hybrid connectivity to VPCs in two Regions that survives the loss of any single device or Direct Connect location, with encrypted traffic.
+%q Which design meets the requirements?
+%o
+Two connections at one Direct Connect location to a virtual private gateway
+* Connections at two Direct Connect locations to a Direct Connect gateway associated with Transit Gateways in both Regions, with MACsec (or IPsec VPN over transit VIFs)
+A single Site-to-Site VPN
+VPC peering to the data centre
+%why Location and device diversity remove single points of failure; DX gateway reaches both Regions; MACsec or IPsec encrypts.
+%wrong
+One location is a single point of failure.
+A single VPN lacks bandwidth and redundancy.
+Peering does not connect on-premises networks.
+%kw maximum resiliency, Direct Connect gateway, encryption
+%ref hybrid-connectivity
+
+@@ sap-p-023 | sap | 1.3.2 | datasync, storage-gateway | Medium | single | hybrid-data
+%problem Engineering workstations on premises must keep using an NFS share, but data must land in S3 for analytics, and frequently used files must be cached locally.
+%q Which service fits?
+%o
+DataSync scheduled hourly
+Transfer Family
+* S3 File Gateway
+FSx for Lustre
+%why File Gateway presents NFS with local cache and stores objects in S3.
+%wrong
+DataSync copies data but does not present a share.
+Transfer Family offers SFTP/FTP endpoints.
+Lustre runs in AWS for HPC.
+%kw File Gateway, NFS, hybrid
+%ref hybrid-data
+
+@@ sap-p-024 | sap | 1.3.3 | api-gateway, lambda, mq | Hard | single | legacy-integration
+%problem A mainframe exposes SOAP services with fixed-width records. New mobile apps need a JSON REST API, and some consumers still use an on-premises IBM MQ-style broker.
+%q Which integration design fits?
+%o
+* API Gateway REST API with Lambda transforming JSON to SOAP/fixed-width over Direct Connect, and Amazon MQ to bridge broker-based consumers
+Rewrite the mainframe immediately
+Expose the mainframe directly to the internet
+SQS queues polled by the mainframe
+%why A facade with transformation modernises the interface without rewriting; Amazon MQ bridges broker protocols.
+%wrong
+An immediate rewrite is high risk.
+Direct exposure is insecure and does not convert formats.
+The mainframe cannot easily poll SQS.
+%kw adapter, transformation, facade
+%ref hybrid-data
+
+@@ sap-p-025 | sap | 1.3.4 | route53 | Medium | single | hybrid-dns
+%problem EC2 instances in 50 accounts must resolve the on-premises domain corp.example.com, and on-premises servers must resolve private hosted zone records in AWS.
+%q Which design fits?
+%o
+DNS servers on EC2 in every VPC
+Public hosted zones for both
+* Route 53 Resolver inbound and outbound endpoints in a shared networking VPC, forwarding rules shared with RAM, and on-premises conditional forwarders to the inbound endpoints
+Hosts files on all servers
+%why Central endpoints with shared rules handle both directions at scale.
+%wrong
+EC2 DNS servers add management.
+Public zones expose private names.
+Hosts files do not scale.
+%kw Resolver endpoints, RAM, hybrid DNS
+%ref hybrid-dns
+
+@@ sap-p-026 | sap | 1.3.5 | outposts, local-zones | Medium | single | hybrid-compute
+%problem A manufacturer needs AWS APIs for plant-floor applications with under 5 ms latency to machines, and production data must stay on site.
+%q What should be used?
+%o
+* AWS Outposts in the plant
+Local Zones in the nearest city
+Snowball Edge permanently
+A Region with Direct Connect
+%why Outposts runs AWS infrastructure on premises for low latency and data residency.
+%wrong
+Local Zones are outside the plant.
+Snowball is for transfer and edge computing, not a long-term AWS platform.
+A Region adds network latency and data leaves the site.
+%kw Outposts, low latency, data residency
+%ref hybrid-compute
+
+@@ sap-p-027 | sap | 1.4.1 | transit-gateway, ram | Medium | single | multi-vpc
+%problem Network administrators must control routing for all VPCs, while application teams create resources in their own accounts without managing VPCs.
+%q Which pattern fits?
+%o
+Each team builds its own VPC
+VPC peering per team
+One account for everything
+* Shared VPCs: the network account owns VPCs and shares subnets with workload accounts through RAM
+%why Subnet sharing separates network ownership from resource ownership.
+%wrong
+Team-owned VPCs reduce central control.
+Peering per team does not give central routing ownership.
+One account breaks isolation and limits.
+%kw shared VPC, RAM
+%ref multi-vpc
+
+@@ sap-p-028 | sap | 1.4.2 | vpc | Medium | single | ipam
+%problem Overlapping CIDR ranges keep appearing as teams create VPCs across 300 accounts and 6 Regions.
+%q What prevents overlaps centrally?
+%o
+A wiki of CIDR assignments
+A Config rule that alerts after creation
+Larger VPCs
+* Amazon VPC IPAM with Regional pools shared through RAM and allocation rules
+%why IPAM allocates non-overlapping ranges from managed pools at creation and tracks usage.
+%wrong
+Wikis are not enforced.
+Alerts come after the overlap exists.
+Larger VPCs make overlaps worse.
+%kw IPAM, CIDR management
+%ref ipam-segmentation
+
+@@ sap-p-029 | sap | 1.4.3 | network-firewall, transit-gateway | Hard | single | inspection
+%problem All east-west traffic between 70 spoke VPCs must pass through a central stateful firewall. Some flows are being dropped intermittently after deployment.
+%q What is the most likely fix?
+%o
+Add NACL rules to each spoke
+Use larger firewall endpoints
+Add a second Transit Gateway
+* Enable appliance mode on the inspection VPC's Transit Gateway attachment
+%why Without appliance mode, return traffic may use a different AZ's firewall endpoint, breaking stateful inspection.
+%wrong
+NACLs do not fix asymmetric routing.
+Endpoint size is not configurable this way and does not fix asymmetry.
+A second Transit Gateway adds complexity without fixing symmetry.
+%kw appliance mode, symmetric routing
+%ref inspection
+
+@@ sap-p-030 | sap | 1.4.3 | firewall-manager, waf | Medium | single | central-policy
+%problem Every ALB and CloudFront distribution across 200 accounts must have the company's WAF rules, including resources created later.
+%q What should be used?
+%o
+WAF configured manually per account
+* AWS Firewall Manager WAF policies scoped to the organization
+Shield Standard
+Config rules alerting on missing WAF
+%why Firewall Manager applies and maintains WAF policies across accounts automatically.
+%wrong
+Manual setup misses new resources.
+Shield Standard does not apply WAF rules.
+Alerts do not apply protection.
+%kw Firewall Manager, central WAF
+%ref inspection
+
+@@ sap-p-031 | sap | 1.4.4 | vpc | Medium | single | ipv6
+%problem A company is running out of private IPv4 addresses for EKS pods. New services can be IPv6-only but must still call IPv4-only partner APIs.
+%q Which design fits?
+%o
+Larger IPv4 VPC CIDRs only
+* IPv6-only subnets for pods with DNS64 and NAT64 on a NAT gateway for IPv4 destinations
+Egress-only internet gateway only
+Public IPv4 for every pod
+%why IPv6 removes address exhaustion; DNS64/NAT64 lets IPv6 clients reach IPv4 services.
+%wrong
+More IPv4 space may not be available and delays the problem.
+Egress-only gateways serve IPv6 destinations only.
+Public IPv4 addresses are costly and exposed.
+%kw IPv6-only, DNS64, NAT64
+%ref ipv6
+
+@@ sap-p-032 | sap | 1.4.5 | route53, arc | Hard | single | global-routing
+%problem An active-passive application across two Regions needs failover that an operator triggers, works even if the primary Region's control plane is impaired, and checks that the standby is ready.
+%q What should be used?
+%o
+* Application Recovery Controller routing controls and readiness checks
+Route 53 failover records with health checks only
+Global Accelerator traffic dials changed through the console in the failed Region
+Manual DNS record edits
+%why ARC routing controls operate on a highly available data plane and readiness checks verify the standby.
+%wrong
+Automatic health checks do not give operator control or readiness checks.
+Changes depending on the failed Region's control plane may not work.
+Manual edits are slow and error-prone.
+%kw routing controls, readiness checks, data plane
+%ref global-routing
+
+@@ sap-p-033 | sap | 1.4.5 | global-accelerator, route53 | Medium | single | latency
+%problem A gaming company needs players routed to the closest healthy Region with static IPs and gradual shifting of traffic during Region maintenance.
+%q What should be used?
+%o
+* Global Accelerator with endpoint groups per Region and traffic dials
+Route 53 geolocation
+CloudFront
+Transit Gateway inter-Region peering
+%why Global Accelerator routes to the nearest healthy Region and traffic dials shift load gradually.
+%wrong
+Geolocation does not give static IPs or traffic dials.
+CloudFront does not handle game UDP traffic.
+Transit Gateway is for private networks.
+%kw traffic dial, static IPs
+%ref global-routing
+
+@@ sap-p-034 | sap | 1.5.1 | s3, glue, athena, emr | Hard | single | lakehouse
+%problem A retailer's data lake on S3 must support GDPR deletes of individual customers, time travel for audits, and consistent reads from Athena, EMR and Redshift.
+%q What should it adopt?
+%o
+* Apache Iceberg tables (for example S3 Tables) catalogued in Glue
+CSV files partitioned by day with nightly rewrite jobs
+Copies of the data per engine
+DynamoDB as the data lake
+%why Iceberg gives ACID row-level deletes, time travel and multi-engine consistency.
+%wrong
+Rewriting CSV nightly is slow and not transactional.
+Copies cause inconsistency.
+DynamoDB is not an analytics lake.
+%kw Iceberg, lakehouse, GDPR
+%ref lakehouse
+
+@@ sap-p-035 | sap | 1.5.2 | msk, emr, redshift | Medium | single | analytics
+%problem A company has Kafka producers on premises and wants real-time aggregation plus nightly batch reporting in AWS without changing producers.
+%q Which design fits?
+%o
+* Amazon MSK for ingestion, Managed Service for Apache Flink for real time, and EMR or Redshift for batch
+SQS for streaming and RDS for reporting
+Kinesis Data Streams with producer rewrites
+Lambda polling Kafka on premises
+%why MSK keeps Kafka APIs; Flink handles streams; EMR or Redshift serve batch.
+%wrong
+SQS and RDS do not fit Kafka producers or analytics scale.
+Rewriting producers is not allowed.
+Polling on premises is fragile.
+%kw MSK, Flink, batch
+%ref lakehouse
+
+@@ sap-p-036 | sap | 1.5.3 | dynamodb, aurora | Medium | single | db-choice
+%problem A global e-commerce cart must accept writes in four Regions with local latency; conflicts can be resolved automatically.
+%q Which database fits?
+%o
+Aurora Global Database with a single writer
+* DynamoDB global tables
+RDS cross-Region read replicas
+ElastiCache Global Datastore as primary store
+%why Global tables accept writes in every Region and replicate them.
+%wrong
+Aurora Global Database has one writer Region (write forwarding adds latency).
+Read replicas are read-only.
+A cache is not the primary durable store.
+%kw global tables, multi-Region writes
+%ref db-selection-pro
+
+@@ sap-p-037 | sap | 1.5.4 | aurora | Medium | single | db-scaling
+%problem A relational application needs reads served locally in three Regions and Regional failover with RPO about a second.
+%q Which solution fits?
+%o
+RDS Multi-AZ in one Region
+* Aurora Global Database with secondary Regions
+DynamoDB global tables
+Nightly snapshot copies
+%why Global Database replicates with low lag and supports local reads and fast failover.
+%wrong
+Multi-AZ is in one Region.
+DynamoDB is not relational.
+Nightly snapshots have a 24-hour RPO.
+%kw Aurora Global Database, local reads
+%ref db-selection-pro
+
+@@ sap-p-038 | sap | 1.5.4 | aurora | Hard | single | active-active
+%problem A financial ledger needs a relational database with active-active writes in two Regions and strong consistency.
+%q Which service is designed for this?
+%o
+Aurora Global Database with write forwarding
+RDS for PostgreSQL with logical replication both ways
+* Amazon Aurora DSQL multi-Region clusters
+DynamoDB global tables (eventual mode)
+%why Aurora DSQL provides active-active multi-Region relational with strong consistency.
+%wrong
+Write forwarding sends writes to one primary Region.
+Two-way logical replication risks conflicts and needs custom handling.
+Eventual consistency does not meet strong consistency.
+%kw Aurora DSQL, strong consistency
+%ref db-selection-pro
+
+@@ sap-p-039 | sap | 1.5.5 | fsx-ontap | Medium | single | storage
+%problem A media company migrating NetApp filers needs NFS and SMB access to the same data, snapshots and replication to a DR Region.
+%q Which service fits?
+%o
+* FSx for NetApp ONTAP with SnapMirror
+EFS
+FSx for Windows File Server
+S3 with Mountpoint
+%why ONTAP provides multi-protocol access, snapshots and SnapMirror replication.
+%wrong
+EFS is NFS only.
+FSx for Windows is SMB-focused.
+Mountpoint for S3 is not multi-protocol NAS.
+%kw multi-protocol, SnapMirror
+%ref storage-caching-pro
+
+@@ sap-p-040 | sap | 1.5.6 | elasticache | Medium | single | caching
+%problem A global app needs sub-millisecond reads of the same cached data in three Regions, with writes in one Region.
+%q What should be used?
+%o
+Separate ElastiCache clusters filled independently
+* ElastiCache Global Datastore
+DAX global tables
+CloudFront for API responses only
+%why Global Datastore replicates a primary cluster to secondary Regions for local reads.
+%wrong
+Independent clusters drift and need custom sync.
+DAX does not span Regions.
+CloudFront caching may not fit per-user API data.
+%kw Global Datastore, cross-Region cache
+%ref storage-caching-pro
+
+@@ sap-p-041 | sap | 1.5.7 | lake-formation, ram | Medium | single | data-sharing
+%problem A central data platform team must share curated tables with 20 consumer accounts, with row and column filters per consumer and no data copies.
+%q What should be used?
+%o
+S3 bucket replication to each consumer
+Exporting CSV files daily
+Redshift snapshots shared to consumers
+* Lake Formation cross-account grants with data filters, shared through RAM
+%why Lake Formation shares catalogue tables across accounts with fine-grained filters and no copying.
+%wrong
+Replication creates copies.
+Daily exports are stale copies.
+Snapshots copy whole warehouses.
+%kw data mesh, cross-account sharing
+%ref data-sharing
+
+@@ sap-p-042 | sap | 1.5.7 | redshift | Medium | single | redshift-sharing
+%problem The finance team's Redshift warehouse must give marketing's separate Redshift Serverless workgroup live read access to selected schemas without copying data.
+%q What should be used?
+%o
+* Redshift data sharing
+UNLOAD to S3 and COPY into marketing
+Database links over JDBC
+Snapshot restore daily
+%why Data sharing gives live, read-only access across clusters and accounts.
+%wrong
+UNLOAD/COPY creates copies and delay.
+JDBC links are not a Redshift feature for this.
+Daily snapshots are stale.
+%kw Redshift data sharing
+%ref data-sharing
+
+@@ sap-p-043 | sap | 1.5.7 | lake-formation | Medium | single | clean-rooms
+%problem An advertiser and a retailer want to measure overlapping customers without either party seeing the other's raw records.
+%q Which service fits?
+%o
+* AWS Clean Rooms
+Shared S3 bucket
+Lake Formation cross-account grants of full tables
+Redshift data sharing
+%why Clean Rooms runs approved analyses on combined data with controls that prevent raw data exposure.
+%wrong
+A shared bucket exposes raw data.
+Full table grants expose raw data.
+Data sharing exposes shared tables.
+%kw Clean Rooms, privacy-preserving analytics
+%ref data-sharing
+
+@@ sap-p-044 | sap | 1.1.6 | ecs, fargate | Medium | multi | containers
+%problem A company runs 40 ECS services on Fargate. It wants lower cost for fault-tolerant background services and faster detection of failing deployments.
+%q Which TWO actions should it take? (Choose two.)
+%o
+* Use Fargate Spot capacity providers for fault-tolerant services
+* Enable the ECS deployment circuit breaker with rollback
+Move all services to Lambda
+Disable health checks
+Use a single AZ
+%why Fargate Spot cuts cost for interruptible tasks; the circuit breaker rolls back failing deployments.
+%wrong
+Moving to Lambda is a large redesign.
+Disabling health checks hides failures.
+A single AZ reduces availability.
+%kw Fargate Spot, circuit breaker
+%ref containers-mesh
+
+@@ sap-p-045 | sap | 1.4.1 | privatelink | Medium | single | service-exposure
+%problem A shared services team exposes an internal API to 150 consumer VPCs. Consumers must reach only that API, not the provider's network.
+%q What should be used?
+%o
+VPC peering to every consumer
+Transit Gateway with full routing
+* A PrivateLink endpoint service behind an NLB with consumer interface endpoints
+Public API Gateway with IP allow lists
+%why PrivateLink provides one-directional service access without network-level connectivity.
+%wrong
+Peering exposes the whole VPC network.
+Transit Gateway routes whole networks.
+Public endpoints are not private.
+%kw PrivateLink, service exposure
+%ref multi-vpc

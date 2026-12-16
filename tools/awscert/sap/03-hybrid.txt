@@ -1,0 +1,55 @@
+#page hybrid | Hybrid cloud integration | 1 | Hybrid
+#intro Redundant hybrid connectivity, data synchronisation, legacy integration, hybrid DNS and running AWS compute on premises.
+#link saa:network-performance | Associate: network performance and hybrid links
+
+@@ hybrid-connectivity | Redundant hybrid connectivity | 1.3, 1.3.1 | direct-connect, vpn, transit-gateway
+%what Enterprise hybrid networks combine Direct Connect, VPN and Transit Gateway so that no single device, location or provider failure cuts connectivity.
+%how Resiliency models: maximum resiliency (separate connections on separate devices at two or more Direct Connect locations), high resiliency (one connection at each of two locations), and development (one location). Terminate on a Direct Connect gateway associated with Transit Gateways in several Regions. Use BGP attributes (AS_PATH prepending, local preference communities) to prefer paths, and BFD for fast failure detection. VPN over the internet as a lower-cost backup.
+%flow
+Data centre A -> DX location 1 -> Direct Connect gateway -> Transit Gateways: Region 1 and Region 2
+Data centre B -> DX location 2 -> Direct Connect gateway
+Data centres -> Site-to-Site VPN backup -> Transit Gateway
+%resilience
+- Test failover by shutting BGP sessions; verify route propagation and asymmetric routing.
+%keywords maximum resiliency, Direct Connect gateway, BGP, BFD, VPN backup, transit VIF
+%tip "Critical workload, survive a Direct Connect location failure": connections at two separate locations, not two connections at one.
+%check A bank needs hybrid connectivity that survives the loss of a Direct Connect location and a device, for workloads in two Regions. What design meets this? || Two connections at one location ;; One connection plus a VPN ;; *Separate connections at two locations to a Direct Connect gateway associated with Transit Gateways in both Regions ;; VPC peering to on-premises || Location diversity plus a Direct Connect gateway gives multi-Region reach without a single point of failure.
+%doc https://docs.aws.amazon.com/directconnect/latest/UserGuide/resiliency_toolkit.html | AWS Direct Connect Resiliency Toolkit
+
+@@ hybrid-data | Hybrid data synchronisation and legacy integration | 1.3, 1.3.2, 1.3.3 | datasync, storage-gateway, transfer-family, mq, api-gateway, lambda
+%what Keep data in sync between data centres and AWS, and wrap legacy systems so new services can use them.
+%table
+Need | Choose
+Scheduled or one-off bulk sync of files and objects | DataSync
+On-premises apps keep NFS/SMB, data lands in S3 | S3 File Gateway
+Partners exchange files over SFTP or AS2 | Transfer Family
+Legacy app speaks JMS, AMQP, MQTT, STOMP | Amazon MQ as a bridge
+Expose a mainframe or SOAP service as REST with transformation | API Gateway plus Lambda
+%keywords DataSync, File Gateway, Transfer Family, Amazon MQ, protocol bridge, adapter
+%tip Amazon MQ is for compatibility with existing brokers; new cloud-native messaging uses SQS, SNS or EventBridge.
+%check A legacy ERP publishes messages over AMQP to an on-premises RabbitMQ broker. The company wants a managed broker in AWS with no code change. What should be used? || SQS ;; EventBridge ;; *Amazon MQ for RabbitMQ ;; Kinesis || Amazon MQ runs RabbitMQ and ActiveMQ brokers with the same protocols.
+%doc https://docs.aws.amazon.com/amazon-mq/latest/developer-guide/welcome.html | What is Amazon MQ?
+
+@@ hybrid-dns | Hybrid DNS | 1.3, 1.3.4 | route53
+%what Resources on both sides must resolve each other's private names. Route 53 Resolver endpoints connect VPC DNS with on-premises DNS.
+%how Inbound endpoints let on-premises DNS servers forward queries for AWS private hosted zones into the VPC. Outbound endpoints plus forwarding rules send queries for on-premises domains to corporate DNS. Share rules with RAM to all accounts; associate private hosted zones with many VPCs. Split-horizon: the same name in a public and a private hosted zone returns different answers inside and outside.
+%flow
+On-premises DNS -> forward aws.example.internal -> Resolver inbound endpoint -> Private hosted zone
+VPC resources -> Resolver rule corp.example.com -> outbound endpoint -> On-premises DNS
+%keywords Route 53 Resolver, inbound endpoint, outbound endpoint, forwarding rule, private hosted zone, split-horizon
+%tip On-premises resolving AWS names: inbound endpoint. AWS resolving on-premises names: outbound endpoint with a rule.
+%check EC2 instances in 40 accounts must resolve corp.example.com, hosted on on-premises DNS. What is the most manageable design? || Run DNS servers on EC2 in every VPC ;; *Outbound Resolver endpoints in a shared networking VPC with a forwarding rule shared through RAM ;; Public hosted zone for corp.example.com ;; Hosts files || Centralised outbound endpoints and shared rules apply to every associated VPC.
+%doc https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/resolver.html | What is Route 53 Resolver?
+
+@@ hybrid-compute | Hybrid and edge compute | 1.3, 1.3.5 | outposts, local-zones, ecs, eks
+%what Run AWS-managed compute where the data or users are: Outposts in your data centre, Local Zones in metro areas, ECS Anywhere and EKS Anywhere on your own servers.
+%table
+Need | Choose
+AWS services on premises for data residency or local processing, fully managed hardware | Outposts
+Single-digit millisecond latency to users in a metro area | Local Zones
+Run containers on existing servers with AWS control plane | ECS Anywhere
+Kubernetes on your own hardware with AWS-supported distribution | EKS Anywhere
+Ultra-low latency to 5G mobile devices | Wavelength Zones
+%keywords Outposts, Local Zones, ECS Anywhere, EKS Anywhere, data residency, low latency
+%check A hospital must process imaging data on premises for residency rules but wants the same AWS APIs and tooling as the cloud. What fits best? || Local Zones ;; *AWS Outposts ;; Snowball Edge permanently ;; EKS Anywhere on laptops || Outposts brings AWS infrastructure and APIs into the customer's site.
+%doc https://docs.aws.amazon.com/outposts/latest/userguide/what-is-outposts.html | What is AWS Outposts?

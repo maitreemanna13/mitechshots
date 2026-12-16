@@ -1,0 +1,77 @@
+#page compute-performance | High-performing and elastic compute | 3 | Compute
+#intro How to choose instance families and sizes, place instances for low latency, scale elastically, and tune serverless compute for performance.
+#revise
+- Families: general purpose (M, T), compute optimised (C), memory optimised (R, X), storage optimised (I, D), accelerated (P, G, Inf, Trn). Graviton (g suffix) gives better price performance where the software supports Arm.
+- Placement groups: cluster (lowest latency, one AZ), spread (separate hardware, max 7 per AZ), partition (separate racks for big distributed systems like HDFS, Cassandra, Kafka).
+- Enhanced networking (ENA) for high bandwidth; Elastic Fabric Adapter for HPC with tightly coupled MPI.
+- Lambda: more memory also gives more CPU; provisioned concurrency removes cold starts.
+- Decouple and scale each component on its own metric.
+#link svc:ec2 | Amazon EC2 service guide
+
+@@ instance-selection | Choosing instance types | 3.2 | ec2, compute-optimizer
+%what EC2 instance types combine CPU, memory, storage and networking in fixed ratios. The family letter says what it is optimised for; the size sets how much.
+%why Questions describe a workload's bottleneck (memory-hungry cache, CPU-bound encoding, GPU training) and ask for the family.
+%table
+Workload | Family
+Web servers, small databases, mixed | General purpose (M, T burstable)
+Batch processing, video encoding, high-performance web | Compute optimised (C)
+In-memory databases, caches, real-time analytics | Memory optimised (R, X, z)
+High random I/O on local NVMe, NoSQL, data warehousing | Storage optimised (I, D)
+ML training and inference, graphics | Accelerated computing (P, G, Trn, Inf)
+%how T instances earn CPU credits while idle and spend them in bursts; unlimited mode avoids throttling at extra cost. Compute Optimizer analyses CloudWatch metrics and recommends right-sized types.
+%keywords instance family, memory optimised, compute optimised, burstable, Graviton, right sizing
+%tip "Sustained high CPU on a T instance becomes slow": burst credits exhausted, move to M or C, or enable unlimited.
+%check An in-memory analytics engine needs 1 TB of RAM per node with moderate CPU. Which family? || C ;; T ;; *R or X (memory optimised) ;; I || Memory optimised families give the most memory per vCPU.
+%doc https://docs.aws.amazon.com/ec2/latest/instancetypes/instance-type-names.html | Amazon EC2 instance type naming conventions
+
+@@ placement-networking | Placement groups and networking performance | 3.2, 3.4 | ec2
+%what Placement groups control where instances are placed in relation to each other, trading latency against fault isolation.
+%why HPC and distributed database questions test which placement strategy to use.
+%table
+Strategy | Placement | Use
+Cluster | Close together in one AZ | Lowest latency, highest throughput between nodes (HPC)
+Spread | Each instance on distinct hardware, max 7 per AZ | Small number of critical instances
+Partition | Groups on separate racks | Large distributed, replicated systems (HDFS, HBase, Cassandra, Kafka)
+%how Use enhanced networking (ENA) on supported instances, and Elastic Fabric Adapter (EFA) for MPI and NCCL workloads that need OS-bypass networking.
+%keywords cluster placement group, spread, partition, ENA, EFA, HPC, low latency
+%tip "Tightly coupled HPC, lowest node-to-node latency": cluster placement group plus EFA.
+%check A Cassandra cluster of 60 nodes must limit the impact of a rack failure, and nodes must know which rack they are on. Which placement group? || Cluster ;; Spread ;; *Partition ;; None, use Auto Scaling || Partition placement groups expose partition numbers so the database can place replicas on different racks.
+%doc https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/placement-strategies.html | Placement strategies
+
+@@ elastic-scaling | Elastic scaling patterns | 3.2 | auto-scaling, ec2, lambda, sqs
+%what Match capacity to demand automatically. Auto Scaling groups add and remove instances; serverless services scale per request; decoupling lets each tier scale on its own signal.
+%why "Performance degrades at peak and costs are high at night" is solved by elastic scaling, not a bigger fixed fleet.
+%how Use launch templates; mix On-Demand and Spot with a mixed instances policy; use warm pools to have pre-initialised instances ready when start-up is slow; set instance warm-up so new instances do not trigger further scaling before they are ready.
+%table
+Signal | Scale on
+Web tier | ALB request count per target or CPU
+Queue workers | Backlog per instance (queue depth divided by instances)
+Known pattern | Scheduled or predictive scaling
+Slow start-up | Warm pool
+%keywords elasticity, launch template, warm pool, mixed instances, scale out, scale in
+%tip "Instances take 10 minutes to boot and the app is slow during sudden spikes": warm pools or predictive scaling.
+%check Workers process jobs from SQS. Each worker handles 10 jobs a minute and the target is to clear the backlog within 5 minutes. What is the best scaling metric? || Average CPU ;; Number of messages sent per minute ;; *Backlog per instance with target tracking ;; ALB request count || Backlog per instance (visible messages / running instances) with a target of 50 keeps the backlog cleared in about 5 minutes.
+%doc https://docs.aws.amazon.com/autoscaling/ec2/userguide/as-using-sqs-queue.html | Scaling policy based on Amazon SQS
+
+@@ serverless-performance | Lambda and container performance | 3.2 | lambda, ecs, fargate
+%what Serverless still needs tuning: memory size, concurrency, cold starts and connection reuse decide Lambda performance; task size and service auto scaling decide container performance.
+%why Questions mention slow first requests, throttling or database connection exhaustion from Lambda.
+%table
+Symptom | Fix
+Slow first request after idle | Provisioned concurrency (or SnapStart for supported runtimes)
+CPU-bound function is slow | Increase memory (CPU scales with it)
+Function throttled | Raise concurrency quota, or reserved concurrency for important functions
+Too many database connections from Lambda | RDS Proxy
+Other functions starved by one busy function | Reserved concurrency to cap it
+%keywords cold start, provisioned concurrency, reserved concurrency, memory, RDS Proxy, SnapStart
+%tip "Lambda exhausts database connections during spikes": RDS Proxy.
+%check A Lambda API calls Aurora and fails at peaks with "too many connections". What should be added? || Increase Lambda memory ;; *Amazon RDS Proxy between Lambda and Aurora ;; A larger Aurora instance only ;; Provisioned concurrency || RDS Proxy pools and shares connections across many function instances.
+%doc https://docs.aws.amazon.com/lambda/latest/dg/configuration-memory.html | Configure Lambda function memory
+
+@@ batch-hpc | Batch and high-performance computing | 3.2 | batch, ec2, fsx-lustre
+%what AWS Batch runs batch jobs at any scale: it queues jobs, provisions EC2, Spot or Fargate capacity and removes it when done.
+%why "Run thousands of independent jobs overnight with the least management" points to Batch.
+%how Jobs go into a job queue linked to compute environments. Use Spot for fault-tolerant jobs with retries, array jobs for many similar tasks, and FSx for Lustre for shared high-speed data.
+%keywords batch, job queue, array job, Spot, HPC
+%check A research team submits 10,000 independent simulations each night and wants capacity to scale to zero when idle, with no scheduler to manage. What should they use? || A self-managed Slurm cluster on EC2 ;; *AWS Batch with a Spot compute environment ;; Lambda with Step Functions ;; ECS service with fixed desired count || Batch manages queues and capacity and scales to zero; Spot lowers cost for retryable jobs.
+%doc https://docs.aws.amazon.com/batch/latest/userguide/what-is-batch.html | What is AWS Batch?

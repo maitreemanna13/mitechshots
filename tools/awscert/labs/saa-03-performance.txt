@@ -1,0 +1,217 @@
+@@ s3-multipart | Fast uploads with multipart and Transfer Acceleration | saa | 25 | low | 3.1
+%objective Compare single and multipart uploads of a large file and see how the CLI parallelises parts.
+%flow
+Laptop -> AWS CLI: multipart, parallel parts -> S3 (optionally accelerate endpoint)
+%prereq
+- Sandbox bucket; a 1 GB test file you create locally.
+%cost
+- Storage and requests for one test file; delete after.
+%steps
+- Set CLI multipart threshold and chunk size.
+- Upload the file and time it.
+- Enable Transfer Acceleration and upload with --endpoint-url for the accelerate endpoint.
+- Add a lifecycle rule to abort incomplete multipart uploads after 1 day.
+%cli bash Tune multipart settings
+aws configure set default.s3.multipart_chunksize 64MB
+aws configure set default.s3.max_concurrent_requests 20
+%expect
+- Multipart uploads in parallel; acceleration helps more the farther you are from the Region.
+%validate
+- The object ETag contains a dash and part count (multipart).
+%trouble
+Symptom | Cause | Fix
+Storage grows from failed uploads | Incomplete parts kept | Abort incomplete multipart uploads rule
+%cleanup
+- Delete the object and bucket; disable acceleration.
+%check Why add an abort-incomplete rule? || Faster uploads ;; *Incomplete parts are billed until removed ;; Required for acceleration ;; For encryption || Parts of failed uploads remain and cost money.
+
+@@ ebs-gp3 | Tune an EBS gp3 volume | saa | 30 | low | 3.1
+%objective Change a gp2 volume to gp3 and set IOPS and throughput without downtime.
+%flow
+Instance -> EBS gp2 -> Modify volume -> gp3: IOPS and throughput set
+%prereq
+- Sandbox instance with an extra small gp2 volume; fio installed for testing (optional).
+%cost
+- Small volume charges; delete after.
+%steps
+- Measure baseline with fio (random 4k reads).
+- Modify to gp3 with 6,000 IOPS and 250 MiB/s.
+- Wait for optimising state and measure again.
+%cli bash Modify a volume
+aws ec2 modify-volume --volume-id vol-0123456789abcdef0 --volume-type gp3 --iops 6000 --throughput 250
+%expect
+- The volume stays attached; performance rises after optimisation.
+%validate
+- describe-volumes-modifications shows completed.
+%trouble
+Symptom | Cause | Fix
+No improvement | Instance EBS bandwidth limit | Use a larger or EBS-optimised instance
+%cleanup
+- Detach and delete the volume; terminate the instance.
+%check Can gp3 IOPS be increased without increasing size? || No ;; *Yes, IOPS and throughput are independent of size ;; Only for boot volumes ;; Only with io2 || gp3 decouples performance from capacity.
+
+@@ efs-shared | Shared EFS across instances in two AZs | saa | 35 | low | 3.1
+%objective Mount one EFS file system on instances in two AZs and share files.
+%flow
+Instance AZ a -> mount target AZ a -> EFS <- mount target AZ b <- Instance AZ b
+%prereq
+- VPC with two subnets; two small instances.
+%cost
+- EFS storage for a few MB and instance hours.
+%steps
+- Create an EFS file system with mount targets in both AZs.
+- Allow NFS (2049) from the instances' security group.
+- Mount with the EFS mount helper and TLS on both instances.
+- Write a file on one, read on the other.
+%expect
+- Both instances see the same file immediately.
+%validate
+- df shows the EFS mount on both.
+%trouble
+Symptom | Cause | Fix
+Mount hangs | Port 2049 blocked | Allow NFS from the instance security group
+%cleanup
+- Unmount, delete file system and instances.
+%check Which protocol does EFS use? || SMB ;; iSCSI ;; *NFS ;; FTP || EFS is an NFS file system for Linux.
+
+@@ dynamodb-design | Model a DynamoDB table for access patterns | saa | 40 | free | 3.3
+%objective Design keys and a GSI for given queries, then test with on-demand capacity.
+%flow
+Access patterns -> partition and sort keys -> GSI -> queries
+%prereq
+- Sandbox account.
+%cost
+- On-demand requests for a few hundred items fit the free tier.
+%steps
+- Patterns: get order by ID; list a customer's orders by date; list orders by status for a day.
+- Design: PK customerId, SK orderDate#orderId; GSI on status + orderDate.
+- Create the table, load sample items and run queries.
+- Enable TTL on an expiresAt attribute.
+%expect
+- All three queries use Query, not Scan.
+%validate
+- ConsumedCapacity is small per query.
+%trouble
+Symptom | Cause | Fix
+Throttling on one key | Hot partition (status as PK) | Add date or shard suffix to the GSI key
+%cleanup
+- Delete the table.
+%check Why avoid Scan for routine queries? || Not supported ;; *Scans read the whole table and consume capacity ;; Scans are eventually consistent ;; Scans need DAX || Query reads only matching partitions.
+
+@@ cache-aside | Cache-aside with ElastiCache | saa | 45 | paid | 3.3
+%objective Implement lazy loading with TTL in front of a database and measure the hit ratio.
+%flow
+App -> ElastiCache: get -> miss -> Database -> set with TTL
+%prereq
+- Sandbox account. Chargeable: ElastiCache node hours. Simulation alternative: run a local Valkey or Redis container to practise the code path.
+%cost
+- Smallest cache node for an hour or ElastiCache Serverless minimum usage.
+%steps
+- Create an ElastiCache Serverless cache (Valkey).
+- Write code: read key; on miss read from the database and set with a 60-second TTL.
+- Generate repeated requests and record hits and misses.
+%expect
+- After warm-up most reads are hits; latency drops.
+%validate
+- CacheHits and CacheMisses metrics in CloudWatch.
+%trouble
+Symptom | Cause | Fix
+Cannot connect | Security group or TLS | Allow port from app, use TLS client
+%cleanup
+- Delete the cache.
+%check What is a downside of lazy loading? || Writes are slower ;; *Data can be stale until TTL expires and first reads miss ;; It needs DAX ;; It needs Multi-AZ || Data is cached only after a miss and can age.
+
+@@ cloudfront-cache | Improve CloudFront cache hit ratio | saa | 30 | low | 3.4
+%objective Compare cache behaviour with different cache policies.
+%flow
+Viewer -> CloudFront: cache policy -> origin
+%prereq
+- The distribution from the OAC lab, or a new one.
+%cost
+- CloudFront requests for tests cost cents or less.
+%steps
+- Request an object several times and check the X-Cache header.
+- Create a cache policy that forwards all query strings; request with random query strings.
+- Change to a policy that ignores query strings.
+%expect
+- With all query strings in the key, most requests miss; ignoring them gives hits.
+%validate
+- CloudFront metrics show CacheHitRate rise.
+%trouble
+Symptom | Cause | Fix
+Always Miss | Cookies or headers in cache key | Include only required values
+%cleanup
+- Revert or delete the distribution.
+%check What lowers the hit ratio most? || Long TTL ;; *Including unneeded headers, cookies or query strings in the cache key ;; Origin Shield ;; Compression || Each distinct key value creates separate cache entries.
+
+@@ firehose-s3 | Stream data to S3 with Data Firehose | saa | 30 | low | 3.5
+%objective Send JSON records to Firehose, buffer them and land files in S3.
+%flow
+Producer -> Data Firehose: buffer, compress -> S3: dated prefixes
+%prereq
+- Sandbox account and bucket.
+%cost
+- Per GB ingested; a few MB costs cents or less.
+%steps
+- Create a Firehose stream with Direct PUT source and S3 destination, buffer 1 MB or 60 seconds, GZIP.
+- Put 100 records with the CLI or SDK.
+- Inspect the S3 prefix structure.
+%cli bash Put a record
+aws firehose put-record --delivery-stream-name lab-stream --record '{"Data":"eyJ1c2VyIjoxfQo="}'
+%expect
+- Compressed files appear under year/month/day/hour prefixes after the buffer interval.
+%validate
+- Object count and size grow; DeliveryToS3.Success metric.
+%trouble
+Symptom | Cause | Fix
+No files | Buffer not reached yet | Wait for the interval
+%cleanup
+- Delete the stream and bucket.
+%check Why are files delayed? || Errors ;; *Firehose buffers by size or time before delivery ;; S3 is eventually consistent ;; Encryption || Buffering makes Firehose near real time.
+
+@@ athena-parquet | Cut Athena cost with Parquet and partitions | saa | 40 | low | 3.5
+%objective Query CSV and Parquet versions of the same data and compare data scanned.
+%flow
+S3 CSV -> Athena CTAS -> S3 Parquet partitioned -> Athena queries
+%prereq
+- Sandbox bucket with a sample CSV (a few hundred MB).
+%cost
+- Athena per TB scanned; this lab scans less than a GB.
+%steps
+- Create an external table on the CSV.
+- Run a filtered query and note "Data scanned".
+- Use CTAS to write Parquet partitioned by date.
+- Run the same query on the Parquet table.
+%expect
+- Parquet with partition filtering scans far less data.
+%validate
+- Compare scanned bytes in query history.
+%trouble
+Symptom | Cause | Fix
+No partitions found | Partitions not loaded | MSCK REPAIR TABLE or partition projection
+%cleanup
+- Drop tables and delete the output prefixes.
+%check What two changes reduce Athena cost most? || More workgroups and tags ;; *Columnar format and partitioning ;; Larger result bucket ;; Using Glacier || Less data is read per query.
+
+@@ cidr-planning | Plan VPC CIDRs for growth | saa | 25 | sim | 3.4
+%objective Plan non-overlapping address ranges for three environments and on-premises using the CIDR tool.
+%flow
+Requirements -> CIDR tool -> VPC and subnet plan
+%prereq
+- None. Use the CIDR calculator tool on this site.
+%cost
+- No AWS account needed.
+%steps
+- On-premises uses 10.0.0.0/12. Plan prod, staging and dev VPCs in a non-overlapping range.
+- Each VPC: 3 AZs x (public, private, data) subnets, private subnets need 1,000 IPs.
+- Compute usable addresses per subnet (5 reserved).
+%expect
+- Example: VPCs from 10.32.0.0/16, 10.33.0.0/16, 10.34.0.0/16; private /22 subnets give 1,019 usable.
+%validate
+- No overlap with 10.0.0.0/12 (10.0.0.0 to 10.15.255.255).
+%trouble
+Symptom | Cause | Fix
+Overlap | Range inside 10.0.0.0/12 | Choose outside it
+%cleanup
+- Nothing to clean up.
+%check How many usable addresses does a /22 subnet give in a VPC? || 1,024 ;; *1,019 ;; 1,022 ;; 1,020 || 1,024 minus 5 reserved.

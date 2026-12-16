@@ -1469,6 +1469,8 @@ CPAGES, CH_CATALOG = build_challenges.build(globals(), CHALLENGES, _sections, _t
 QPAGES = QPAGES + CPAGES
 # quiz centre: one reusable question bank (existing practice sets + new questions), see tools/quizbank.py
 import quizbank, build_quizzes
+import build_awscert                             # AWS Solutions Architect courses (tools/awscert/, tools/build_awscert.py)
+AWS_SITE = build_awscert.prepare(globals())
 from quizbank_pyspark import QUESTIONS as _QB_PYSPARK
 from quizbank_streaming import KAFKA as _QB_KAFKA, AIRFLOW as _QB_AIRFLOW
 from quizbank_design import ARCHITECTURE as _QB_ARCH, GENAI as _QB_GENAI
@@ -1477,7 +1479,8 @@ _QB_SRC = {'sql-fundamentals': 'tools/quiz_sql.py', 'databricks-data-engineer-as
            'aws-data-engineer-associate': 'tools/cert_practice.py'}
 QBANK = quizbank.build_bank([SQL_QUIZ] + PYTHON_SETS + CERT_SETS,
                             {'sql': _QB_SQL, 'pyspark': _QB_PYSPARK, 'databricks': _QB_DBX, 'kafka': _QB_KAFKA,
-                             'airflow': _QB_AIRFLOW, 'data-architecture': _QB_ARCH, 'generative-ai': _QB_GENAI},
+                             'airflow': _QB_AIRFLOW, 'data-architecture': _QB_ARCH, 'generative-ai': _QB_GENAI,
+                             'aws': build_awscert.bank_records(AWS_SITE)},
                             lambda z: git_date(_QB_SRC.get(z['slug'], z.get('source') or 'tools/certs.py')))
 _qb_err = quizbank.validate(QBANK, _sections, {g[0] for g in GUIDES})
 if _qb_err:
@@ -1499,6 +1502,9 @@ QPAGES = QPAGES + QZPAGES
 import build_certs
 XPAGES, CX_CATALOG = build_certs.build(globals(), CERT_EXAMS, _sections, CERT_PREP_SETS, ASSOC_CERT_SETS)
 QPAGES = QPAGES + XPAGES
+AWPAGES, _awsearch = build_awscert.build(globals())
+QPAGES = QPAGES + AWPAGES
+QSEARCH += _awsearch
 # Daily Tech Shot: data file, archive, day and article pages (tools/techshots.py, tools/build_techshots.py)
 import build_techshots
 TSPAGES, TS_SCHEDULED, TS_HOME, TS_RECENT = build_techshots.build(globals(), QBANK, _sections, {g[0]: g[1] for g in GUIDES},

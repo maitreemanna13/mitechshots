@@ -1,0 +1,51 @@
+#page ai-integration | Integrating AI and ML services | 1 | AI integration
+#intro How to add generative AI, agents, retrieval-augmented generation and ML inference to enterprise architectures: model access across accounts, tool use, vector stores and endpoint types.
+
+@@ genai-integration | Generative AI integration across accounts | 1.2, 1.2.1 | bedrock, organizations, privatelink
+%what Amazon Bedrock gives API access to foundation models from several providers. Enterprises usually centralise model access, guardrails and logging, while many workload accounts call models.
+%how Patterns: each workload account calls Bedrock with its own quotas and SCP-controlled model access; or a central AI platform account exposes an internal API (API Gateway plus Lambda) that adds guardrails, logging and chargeback by tenant. Use interface endpoints (PrivateLink) so calls stay private, model invocation logging to S3 or CloudWatch, and cross-Region inference profiles to spread load across Regions.
+%flow
+Workload accounts -> PrivateLink -> Central AI gateway: API Gateway, Lambda, guardrails, usage metering -> Amazon Bedrock models
+%table
+Requirement | Design
+Restrict which models teams can use | SCP or IAM conditions on model IDs
+Higher throughput across Regions | Cross-Region inference profiles
+Predictable high throughput | Provisioned throughput
+Chargeback per team | Application inference profiles with tags, or central gateway metering
+%keywords foundation model, inference profile, model access, central AI gateway, invocation logging
+%tip "Only approved models in any account": an SCP denying bedrock:InvokeModel except on approved model ARNs.
+%check A company with 200 accounts must allow only two approved foundation models anywhere in the organization. What is the most scalable control? || IAM policies in each account ;; *An SCP that denies Bedrock invocation for all other model ARNs ;; Guardrails in each application ;; A Config rule || SCPs apply to all accounts, including new ones, and cannot be bypassed by account admins.
+%doc https://docs.aws.amazon.com/bedrock/latest/userguide/cross-region-inference.html | Increase throughput with cross-Region inference
+
+@@ agents-rag | AI agents and retrieval-augmented generation | 1.2, 1.2.2, 1.2.4 | bedrock, opensearch, s3, lambda, aurora
+%what RAG grounds model answers in your documents: content is split into chunks, embedded as vectors, stored in a vector store and retrieved at query time. Agents let models call tools (APIs, databases) to complete tasks.
+%how Bedrock Knowledge Bases manage ingestion from S3 and other sources, chunking (fixed, semantic, hierarchical), embeddings and a vector store (OpenSearch Serverless, Aurora PostgreSQL with pgvector, S3 Vectors and others). Retrieval can add metadata filters and reranking. Amazon Bedrock AgentCore provides a runtime, gateway to turn APIs into tools, memory, identity and observability for agents built with any framework.
+%flow
+Documents in S3 -> Knowledge base: chunk and embed -> Vector store -> Retrieve relevant chunks -> Model with prompt and context -> Answer with citations
+%table
+Need | Choose
+Managed RAG over documents | Bedrock Knowledge Bases
+Lowest-cost vector storage at large scale, less frequent queries | S3 Vectors
+Low-latency hybrid search with filters | OpenSearch Serverless vector collection
+Vectors next to relational data | Aurora PostgreSQL pgvector
+Production agent runtime, tools, memory, identity | Bedrock AgentCore
+%mistakes
+- Fine-tuning a model to teach it frequently changing facts; RAG is cheaper and updates instantly.
+%keywords RAG, embeddings, vector store, chunking, knowledge base, agent, tool use, AgentCore
+%tip Facts change often or answers need citations: RAG. Style or task format: fine-tuning or prompt design.
+%check A support assistant must answer from 50,000 policy documents that change weekly and show sources. What is the best approach? || Fine-tune a model weekly ;; Put all documents in each prompt ;; *Bedrock Knowledge Bases with a vector store and citations ;; Train a SageMaker model from scratch || RAG retrieves current documents at query time and returns citations.
+%doc https://docs.aws.amazon.com/bedrock/latest/userguide/knowledge-base.html | Retrieve data and generate responses with knowledge bases
+
+@@ ml-inference | ML inference architectures | 1.2, 1.2.3 | sagemaker, lambda, api-gateway
+%what SageMaker AI hosts models in several inference modes; the right one depends on latency, payload size, traffic shape and cost.
+%table
+Traffic | SageMaker inference option
+Steady, low latency | Real-time endpoint (with auto scaling)
+Intermittent, tolerates cold starts | Serverless inference
+Large payloads or long processing (minutes) | Asynchronous inference (queue, scale to zero)
+Whole data sets offline | Batch transform
+Many models, low traffic each | Multi-model endpoints or inference components
+%keywords real-time endpoint, serverless inference, asynchronous inference, batch transform, multi-model
+%tip "Payloads up to 1 GB, processing several minutes, scale to zero when idle": asynchronous inference.
+%check A model scores 200 million records once a week; no real-time need. What is most cost-effective? || Real-time endpoint ;; Serverless inference ;; *Batch transform ;; Lambda with the model in a layer || Batch transform runs on the whole data set and releases compute when finished.
+%doc https://docs.aws.amazon.com/sagemaker/latest/dg/deploy-model.html | Deploy models for inference

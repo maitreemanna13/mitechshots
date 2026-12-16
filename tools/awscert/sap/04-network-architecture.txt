@@ -1,0 +1,56 @@
+#page network-architecture | Enterprise network architectures | 1 | Network design
+#intro Multi-VPC and multi-account networks, IP address management, segmentation, centralised inspection, IPv6 adoption and global traffic routing.
+#link saa:network-performance | Associate: network performance
+#link saa:secure-workloads | Associate: VPC security basics
+
+@@ multi-vpc | Multi-VPC and multi-account connectivity | 1.4, 1.4.1 | transit-gateway, privatelink, ram, cloud-wan, vpc
+%what Large estates connect hundreds of VPCs across accounts and Regions. The building blocks are Transit Gateway (regional hub), Cloud WAN (global network with policy), PrivateLink (service-level access), peering and shared VPCs through RAM.
+%table
+Situation | Pattern
+Hundreds of VPCs in one or a few Regions | Transit Gateway with route tables for segmentation
+Global network across many Regions and sites, central policy | Cloud WAN
+Teams deploy into central network-managed subnets | Shared VPC (RAM subnet sharing)
+Provider exposes one service to many consumers | PrivateLink endpoint service
+High-volume pair of VPCs | Peering alongside Transit Gateway
+%how Segment with Transit Gateway route tables (production, non-production, shared services, inspection). Shared VPCs let the network team own routing while workload accounts own resources.
+%keywords Transit Gateway, Cloud WAN, shared VPC, RAM, segmentation, hub and spoke
+%tip "Network team controls routing, app teams launch resources in their own accounts into the same VPC": RAM subnet sharing.
+%check A company wants one global network across 8 Regions and 30 branch offices, with segments defined centrally as policy. What should it use? || Transit Gateways peered manually ;; VPC peering mesh ;; *AWS Cloud WAN with a core network policy ;; Direct Connect only || Cloud WAN builds a global network from a policy document with segments and attachments.
+%doc https://docs.aws.amazon.com/network-manager/latest/cloudwan/what-is-cloudwan.html | What is AWS Cloud WAN?
+
+@@ ipam-segmentation | IP address management and segmentation | 1.4, 1.4.2 | vpc, organizations
+%what Amazon VPC IP Address Manager (IPAM) plans, allocates and audits CIDRs across accounts and Regions so new VPCs never overlap.
+%how Create a top-level pool, Regional pools and per-environment pools; allocation rules (allowed netmask, tags) and RAM sharing let account teams create VPCs only from approved ranges. IPAM monitors usage and overlapping CIDRs. Segment by environment and data sensitivity with separate subnets, route tables and security groups.
+%keywords IPAM, CIDR pool, overlapping, allocation rules, segmentation
+%check New VPCs in 500 accounts keep overlapping with on-premises ranges. How can this be prevented centrally? || A spreadsheet of CIDRs ;; *VPC IPAM pools shared through RAM with allocation rules, and policies requiring IPAM allocation ;; Config rule that alerts after creation ;; Use /16 for every VPC || IPAM hands out non-overlapping ranges from managed pools at creation time.
+%doc https://docs.aws.amazon.com/vpc/latest/ipam/what-it-is-ipam.html | What is IPAM?
+
+@@ inspection | Centralised traffic inspection | 1.4, 1.4.3 | network-firewall, firewall-manager, waf, transit-gateway, elb
+%what Regulated estates inspect east-west and north-south traffic. AWS Network Firewall provides stateful inspection, IDS/IPS and domain filtering; Gateway Load Balancer inserts third-party appliances; WAF protects layer 7; Firewall Manager applies these across accounts.
+%how Centralised model: spoke VPCs route through a Transit Gateway to an inspection VPC with Network Firewall endpoints in each AZ (enable appliance mode on that attachment for symmetric routing). Distributed model: firewall endpoints in each VPC. Egress through a central NAT in the inspection VPC.
+%flow
+Spoke VPCs -> Transit Gateway: spoke route table -> Inspection VPC: Network Firewall -> Transit Gateway: firewall route table -> Egress VPC or other spokes
+%keywords Network Firewall, inspection VPC, appliance mode, GWLB, IDS/IPS, Firewall Manager
+%tip Missing "appliance mode" on the inspection attachment causes asymmetric routing and dropped stateful flows.
+%check All traffic between 60 spoke VPCs must pass a stateful firewall managed centrally. What is the recommended design? || Security groups only ;; NACLs in every subnet ;; *Transit Gateway routing all spoke traffic through an inspection VPC with AWS Network Firewall, appliance mode enabled ;; VPC peering with WAF || Centralised inspection through the hub enforces one policy for east-west traffic.
+%doc https://docs.aws.amazon.com/network-firewall/latest/developerguide/what-is-aws-network-firewall.html | What is AWS Network Firewall?
+
+@@ ipv6 | IPv6 adoption and dual stack | 1.4, 1.4.4 | vpc, elb, cloudfront
+%what Dual-stack VPCs give resources both IPv4 and IPv6 addresses; IPv6-only subnets avoid IPv4 exhaustion and public IPv4 charges.
+%how Add an Amazon-provided or BYOIP IPv6 /56 to the VPC, /64 per subnet. Egress-only internet gateway for outbound-only IPv6. DNS64 and NAT64 on the NAT gateway let IPv6-only workloads reach IPv4-only services. ALB, NLB and CloudFront support dual stack at the edge so clients can use either.
+%keywords IPv6, dual stack, egress-only internet gateway, DNS64, NAT64, IPv4 exhaustion
+%tip Migrate outside-in: dual-stack edge first (CloudFront, ALB), then subnets, then IPv6-only for new workloads.
+%check IPv6-only containers must call a partner API that has only IPv4. What enables this? || Egress-only internet gateway ;; *DNS64 on the subnet with NAT64 on a NAT gateway ;; A Transit Gateway ;; VPC peering || DNS64 synthesises IPv6 addresses and the NAT gateway translates to IPv4.
+%doc https://docs.aws.amazon.com/vpc/latest/userguide/nat-gateway-nat64-dns64.html | DNS64 and NAT64
+
+@@ global-routing | Global traffic routing for multi-Region apps | 1.4, 1.4.5 | route53, global-accelerator, cloudfront, arc
+%what Multi-Region applications steer users with Route 53 routing policies or Global Accelerator, and control failover with Application Recovery Controller.
+%table
+Need | Choose
+Lowest latency Region per user, DNS based | Route 53 latency routing with health checks
+Data sovereignty per country | Route 53 geolocation
+Static IPs, failover in seconds without DNS caching | Global Accelerator with endpoint weights
+Controlled, manual-approved Region failover | ARC routing controls (or Region switch plans)
+%keywords latency routing, geolocation, Global Accelerator, traffic dial, Application Recovery Controller
+%check An active-passive multi-Region app needs operator-controlled failover that works even if the primary Region's control plane is impaired. What should be used? || Route 53 failover with health checks only ;; *Route 53 Application Recovery Controller routing controls ;; CloudFront origin groups ;; Manual DNS edits in the console || ARC routing controls use a highly available data plane designed for failover during Regional impairment.
+%doc https://docs.aws.amazon.com/r53recovery/latest/dg/what-is-route53-recovery.html | What is Amazon Application Recovery Controller?

@@ -1,0 +1,722 @@
+@@ saa-p-003 | saa | 1.1 | iam | Easy | single | security, root
+%problem A new company has created its AWS account and the founders share the root user's email and password to manage everything.
+%q What should they do first to follow AWS best practice?
+%o
+Create access keys for the root user so scripts can use it
+Share the root password in a password manager and keep using it
+Delete the root user
+* Enable MFA on the root user, stop using it for daily work and give each person their own identity through IAM Identity Center
+%why The root user has unrestricted access; protect it with MFA and use it only for the few tasks that require it, giving people individual identities.
+%wrong
+Root access keys are a serious risk and should not exist.
+A password manager does not fix shared, unrestricted daily use.
+The root user cannot be deleted.
+%kw root user, MFA, individual identities
+%ref root-and-users
+
+@@ saa-p-004 | saa | 1.1 | iam, sts | Medium | single | security, cross-account
+%problem Application servers in account A must read objects from an S3 bucket in account B. Security forbids sharing long-term credentials between accounts.
+%q Which solution meets the requirement?
+%o
+Create an IAM user in account B and store its keys on the servers
+Make the bucket public for the IP addresses of account A's servers
+Copy the objects into account A every hour with a cron job
+* Create a role in account B that trusts account A, allow the servers' role in account A to assume it, and grant the account B role read access to the bucket
+%why Cross-account role assumption gives temporary credentials with no shared keys.
+%wrong
+IAM user keys are long-term credentials.
+Public buckets expose data and IP restrictions are fragile.
+Copying adds cost, delay and duplicate data without solving access properly.
+%kw cross-account, assume role, temporary credentials
+%ref roles-temp
+
+@@ saa-p-005 | saa | 1.1 | iam | Medium | single | security, policy
+%problem A developer's IAM role has a policy that allows s3:* on all resources. A second policy attached to the same role denies s3:DeleteBucket. The developer tries to delete a bucket.
+%q What happens?
+%o
+* The delete is denied because an explicit deny overrides any allow
+The delete succeeds because s3:* includes DeleteBucket
+The delete succeeds if the bucket is empty
+The result depends on which policy was attached first
+%why IAM evaluation: an explicit deny in any applicable policy always wins.
+%wrong
+Allow never overrides an explicit deny.
+Emptiness matters for S3 but not for the IAM decision.
+Policy order has no effect on evaluation.
+%kw explicit deny, policy evaluation
+%ref policy-evaluation
+
+@@ saa-p-006 | saa | 1.1 | identity-center, organizations | Easy | single | security, federation
+%problem A company with 40 AWS accounts uses Microsoft Entra ID for employees. Employees should sign in once and reach the accounts they need with the right permissions.
+%q What should a solutions architect recommend?
+%o
+* Use IAM Identity Center with Entra ID as the identity source and assign permission sets to groups
+Create IAM users in every account and sync passwords nightly
+Use Amazon Cognito user pools for employees
+Share one administrator role across all accounts
+%why Identity Center provides workforce single sign-on to many accounts using an external identity provider and permission sets.
+%wrong
+IAM users per account do not scale and create long-term credentials.
+Cognito is for customer identities in applications.
+Shared admin access breaks least privilege and traceability.
+%kw single sign-on, workforce, permission sets
+%ref federation
+
+@@ saa-p-007 | saa | 1.1 | organizations | Medium | single | governance
+%problem A company wants to prevent anyone in its member accounts, including account administrators, from leaving the organization or disabling GuardDuty.
+%q What is the most effective control?
+%o
+* A service control policy attached to the root or OUs that denies these actions
+IAM policies attached to every administrator
+An AWS Config rule that alerts when GuardDuty is disabled
+Enabling MFA for all administrators
+%why SCPs set the maximum permissions for every principal in member accounts and cannot be overridden by account administrators.
+%wrong
+Administrators can change or detach their own IAM policies.
+Config detects but does not prevent the action.
+MFA authenticates; it does not restrict actions.
+%kw SCP, guardrail, prevent
+%ref multi-account
+
+@@ saa-p-008 | saa | 1.1 | s3, iam | Medium | single | security, resource-policy
+%problem An S3 bucket must be readable by a partner's AWS account. The partner manages its own IAM users and roles.
+%q What is required for a partner role to read objects?
+%o
+Only a bucket policy granting the partner account
+* A bucket policy granting the partner account and an IAM policy in the partner account allowing the role to read the bucket
+Only an IAM policy in the partner account
+A VPC peering connection between the accounts
+%why Cross-account access needs both sides: the resource policy must trust the other account and the caller's identity policy must allow the action.
+%wrong
+The bucket policy alone does not grant permissions to principals in another account.
+An identity policy alone cannot grant access to another account's bucket.
+S3 access is not network-based in this way.
+%kw cross-account, bucket policy, both sides
+%ref resource-policies
+
+@@ saa-p-009 | saa | 1.1 | iam | Hard | multi | security, least-privilege
+%problem Developers need to create IAM roles for their Lambda functions, but security must ensure no developer can create a role with more permissions than an approved set.
+%q Which TWO actions meet the requirement? (Choose two.)
+%o
+* Create a managed policy that defines the maximum permissions to use as a permissions boundary
+* Allow iam:CreateRole only when the iam:PermissionsBoundary condition equals that policy
+Give developers AdministratorAccess and review CloudTrail weekly
+Require MFA for iam:CreateRole
+Use an S3 bucket policy to restrict role creation
+%why Permissions boundaries cap any role created; the condition forces developers to attach the boundary.
+%wrong
+Reviewing logs is detective and allows escalation.
+MFA verifies identity but does not limit the role's permissions.
+Bucket policies do not control IAM actions.
+%kw permissions boundary, delegation, privilege escalation
+%ref policy-evaluation
+
+@@ saa-p-010 | saa | 1.1 | cognito | Easy | single | security, app-identity
+%problem A mobile app needs user sign-up, sign-in with Google and email, and MFA. The team wants a managed service.
+%q Which service fits?
+%o
+IAM users for each customer
+IAM Identity Center
+* Amazon Cognito user pools
+AWS Directory Service
+%why Cognito user pools provide customer sign-up, sign-in, social federation and MFA.
+%wrong
+IAM users are for AWS access, not app customers.
+Identity Center is for the workforce.
+Directory Service provides Microsoft AD, not app customer identity.
+%kw customer identity, social sign-in
+%ref federation
+
+@@ saa-p-011 | saa | 1.1 | iam, ec2 | Medium | single | security, metadata
+%problem An application on EC2 uses the instance role. A security review warns that server-side request forgery could expose credentials from the instance metadata service.
+%q What reduces this risk?
+%o
+Disable the instance role
+Store access keys in environment variables instead
+* Require IMDSv2 (session tokens) on the instances
+Move the instance to a public subnet
+%why IMDSv2 requires a session token obtained by a PUT request, which blocks most SSRF attempts to read credentials.
+%wrong
+Removing the role breaks the application and pushes teams toward keys.
+Environment variable keys are long-term and easier to leak.
+Subnet type does not affect metadata access.
+%kw IMDSv2, SSRF, instance metadata
+%ref roles-temp
+
+@@ saa-p-012 | saa | 1.1 | organizations, control-tower | Medium | single | governance
+%problem A company is creating its first multi-account environment and wants a ready-made baseline with central logging, guardrails and automated account creation, with the least effort.
+%q What should it use?
+%o
+Organizations with custom scripts written from scratch
+IAM Identity Center only
+AWS Config in one account
+* AWS Control Tower
+%why Control Tower sets up a landing zone with log archive and audit accounts, controls and Account Factory.
+%wrong
+Custom scripts need much more effort to build and maintain.
+Identity Center handles access, not the full baseline.
+Config alone does not create accounts or guardrails.
+%kw landing zone, guardrails, account factory
+%ref multi-account
+
+@@ saa-p-013 | saa | 1.1 | iam | Hard | single | security, abac
+%problem A company has 60 project teams. Each team must manage only EC2 instances tagged with its project name. New projects start every week.
+%q Which approach needs the least ongoing policy maintenance?
+%o
+One IAM policy per team listing instance IDs
+One IAM group per project with instance ARNs updated weekly
+* One policy using ABAC that allows actions when the resource's project tag matches the principal's project tag
+A separate AWS account for each instance
+%why ABAC matches tags, so new projects and instances need no policy changes.
+%wrong
+Instance ID lists change constantly.
+Updating ARNs weekly is manual and error-prone.
+An account per instance is unmanageable.
+%kw ABAC, tags, scale
+%ref roles-temp
+
+@@ saa-p-014 | saa | 1.2 | vpc, elb | Easy | single | network, tiers
+%problem A web application has an ALB, application servers and a MySQL database. Only HTTPS from the internet should reach the application.
+%q Where should each component be placed?
+%o
+* ALB in public subnets, application servers in private subnets, database in private (isolated) subnets
+All three in public subnets with security groups
+ALB and application servers in public subnets, database in a private subnet
+All in private subnets with an internet gateway route
+%why Only the internet-facing ALB needs to be public; servers and database stay private.
+%wrong
+Public subnets expose instances unnecessarily.
+Application servers do not need public addresses behind an ALB.
+A route to an internet gateway makes subnets public by definition.
+%kw public subnet, private subnet, three-tier
+%ref subnet-tiers
+
+@@ saa-p-015 | saa | 1.2 | vpc | Medium | single | network, nacl
+%problem Security has identified an IP range 203.0.113.0/24 sending malicious traffic to web servers in a public subnet.
+%q How can this range be blocked at the subnet level?
+%o
+Add a deny rule to the web servers' security group
+Remove the internet gateway
+Use a VPC endpoint policy
+* Add a network ACL deny rule for the range with a lower number than the allow rules
+%why NACLs support deny rules and are evaluated in number order; security groups support only allows.
+%wrong
+Security groups cannot contain deny rules.
+Removing the gateway blocks all users.
+Endpoint policies apply to traffic to AWS services, not inbound internet traffic.
+%kw NACL, deny, IP block
+%ref sg-nacl
+
+@@ saa-p-016 | saa | 1.2 | vpc, s3 | Medium | single | network, endpoints
+%problem EC2 instances in private subnets upload large files to S3 through a NAT gateway. The company wants traffic to stay on the AWS network and to cut NAT charges.
+%q What should be done?
+%o
+* Create an S3 gateway VPC endpoint and add it to the private subnets' route tables
+Add an internet gateway to the private subnets
+Use S3 Transfer Acceleration
+Move the instances to public subnets
+%why Gateway endpoints route S3 traffic privately with no endpoint or processing charge.
+%wrong
+An internet gateway makes subnets public and still uses the internet.
+Transfer Acceleration speeds long-distance uploads; it does not avoid NAT.
+Public subnets expose instances.
+%kw gateway endpoint, NAT cost, private
+%ref endpoints
+
+@@ saa-p-017 | saa | 1.2 | waf, cloudfront, elb | Medium | single | security, edge
+%problem A public e-commerce site behind CloudFront and an ALB is hit by bots attempting thousands of login requests per minute from a few IP addresses.
+%q What should be implemented?
+%o
+A larger ALB
+Network ACL rules on the ALB subnets for every bot IP manually
+Amazon GuardDuty
+* AWS WAF on the CloudFront distribution with a rate-based rule and managed bot control rules
+%why WAF rate-based rules automatically block IPs exceeding a request rate; managed rules address bots.
+%wrong
+ALBs scale automatically; size does not stop abuse.
+Manual NACL rules cannot keep up with changing IPs.
+GuardDuty detects threats but does not block HTTP requests.
+%kw WAF, rate limiting, bots
+%ref edge-protection
+
+@@ saa-p-018 | saa | 1.2 | secrets-manager, lambda | Easy | single | security, secrets
+%problem A Lambda function connects to an RDS database with a password stored in its code. The password must be rotated every 30 days without code changes.
+%q What should be used?
+%o
+An environment variable updated by hand
+An S3 object with the password
+KMS key rotation
+* AWS Secrets Manager with automatic rotation, read by the function at runtime
+%why Secrets Manager stores and rotates database credentials; the function reads the current value.
+%wrong
+Manual updates are error-prone and need redeployment.
+S3 is not designed for secret rotation.
+KMS key rotation rotates encryption keys, not database passwords.
+%kw secrets rotation, no hardcoded credentials
+%ref secrets-config
+
+@@ saa-p-019 | saa | 1.2 | guardduty, eventbridge, lambda | Medium | single | security, detection
+%problem The security team wants to be alerted when an EC2 instance communicates with known cryptocurrency mining pools, and to isolate the instance automatically.
+%q Which solution meets these needs?
+%o
+* Amazon GuardDuty findings sent through EventBridge to a Lambda function that replaces the instance's security group with an isolation group
+Amazon Inspector with a scheduled scan
+Amazon Macie on all buckets
+AWS Trusted Advisor checks
+%why GuardDuty detects crypto-mining communication; EventBridge and Lambda automate the response.
+%wrong
+Inspector finds vulnerabilities, not live malicious traffic.
+Macie finds sensitive data in S3.
+Trusted Advisor checks best practices, not threats.
+%kw GuardDuty, automated response, isolation
+%ref threat-services
+
+@@ saa-p-020 | saa | 1.2 | inspector, ecr | Easy | single | security, vulnerabilities
+%problem A company wants continuous scanning of its EC2 instances and container images in ECR for known software vulnerabilities.
+%q Which service should be enabled?
+%o
+Amazon GuardDuty
+* Amazon Inspector
+Amazon Macie
+AWS Shield
+%why Inspector scans EC2, ECR images and Lambda functions for CVEs continuously.
+%wrong
+GuardDuty detects threats from logs.
+Macie classifies data in S3.
+Shield protects against DDoS.
+%kw CVE, vulnerability scanning
+%ref threat-services
+
+@@ saa-p-021 | saa | 1.2 | vpn, direct-connect | Medium | single | network, hybrid-security
+%problem A company uses a Direct Connect connection to AWS. A new regulation requires all traffic between the data centre and AWS to be encrypted.
+%q What is the simplest compliant change?
+%o
+* Run a Site-to-Site VPN over the Direct Connect connection (or use MACsec where supported)
+Nothing, Direct Connect is encrypted by default
+Replace Direct Connect with VPC peering
+Enable S3 default encryption
+%why Direct Connect is private but not encrypted; IPsec VPN over it or MACsec adds encryption.
+%wrong
+Direct Connect does not encrypt traffic by default.
+Peering does not connect on-premises networks.
+Encryption at rest does not encrypt data in transit.
+%kw encryption in transit, Direct Connect, IPsec
+%ref hybrid-secure
+
+@@ saa-p-022 | saa | 1.2 | systems-manager, ec2 | Medium | single | security, access
+%problem Administrators connect to private EC2 instances through a bastion host with SSH open to the office IP. Security wants to close all inbound ports and log every session.
+%q What should replace the bastion?
+%o
+A larger bastion in a private subnet
+* AWS Systems Manager Session Manager with session logging to S3 or CloudWatch Logs
+EC2 Instance Connect with port 22 open to the internet
+A Site-to-Site VPN per administrator
+%why Session Manager needs no inbound ports, uses IAM for access and can log sessions.
+%wrong
+A bastion still needs inbound SSH.
+Opening port 22 to the internet increases exposure.
+Per-admin VPNs add complexity and still need SSH.
+%kw Session Manager, no inbound ports, audit
+%ref subnet-tiers
+
+@@ saa-p-023 | saa | 1.2 | shield, cloudfront, route53 | Medium | single | security, ddos
+%problem A media company's public site is business-critical. It needs protection against large DDoS attacks, access to AWS DDoS experts during an attack and protection from scaling charges caused by attacks.
+%q What should it use?
+%o
+Shield Standard only
+* AWS Shield Advanced on CloudFront, Route 53 and the ALB
+Network ACLs
+Amazon Inspector
+%why Shield Advanced adds enhanced detection, the Shield Response Team and cost protection for scaling during attacks.
+%wrong
+Shield Standard protects against common attacks but has no response team or cost protection.
+NACLs cannot absorb large DDoS attacks.
+Inspector scans for vulnerabilities.
+%kw DDoS, Shield Advanced, cost protection
+%ref edge-protection
+
+@@ saa-p-024 | saa | 1.2 | vpc | Hard | multi | network, security-groups
+%problem A three-tier app has security groups sg-alb, sg-app and sg-db. Only the ALB should reach the app on port 8080, and only the app should reach MySQL on port 3306.
+%q Which TWO rules should be configured? (Choose two.)
+%o
+* sg-app inbound: TCP 8080 from source sg-alb
+sg-app inbound: TCP 8080 from 0.0.0.0/0
+* sg-db inbound: TCP 3306 from source sg-app
+sg-db inbound: TCP 3306 from the VPC CIDR
+sg-alb outbound: deny all except 8080
+%why Referencing security groups allows exactly the intended tier regardless of IP changes.
+%wrong
+0.0.0.0/0 opens the app to everything that can route to it.
+The VPC CIDR allows any resource in the VPC, not just the app tier.
+Security groups cannot contain deny rules.
+%kw security group referencing, least privilege
+%ref sg-nacl
+
+@@ saa-p-025 | saa | 1.2 | macie, s3 | Easy | single | security, data-discovery
+%problem A company stores millions of documents in S3 and needs to find which buckets contain credit card numbers and personal data.
+%q Which service should it use?
+%o
+* Amazon Macie
+Amazon Inspector
+Amazon GuardDuty
+AWS Config
+%why Macie uses managed and custom data identifiers to discover sensitive data in S3.
+%wrong
+Inspector scans for software vulnerabilities.
+GuardDuty detects threats.
+Config tracks configuration, not object contents.
+%kw PII, sensitive data, S3
+%ref threat-services
+
+@@ saa-p-026 | saa | 1.3 | kms, s3 | Medium | single | encryption
+%problem A bank must encrypt S3 data with keys it controls, rotate keys automatically and see every key use in an audit log.
+%q Which encryption option meets all requirements?
+%o
+SSE-S3
+SSE-KMS with the AWS managed key aws/s3
+* SSE-KMS with a customer managed key and automatic rotation enabled
+Client-side encryption with a key stored in the application
+%why Customer managed keys give policy control, configurable automatic rotation and CloudTrail records of each use.
+%wrong
+SSE-S3 keys are managed by S3 with no key policy or per-use audit.
+AWS managed keys cannot have their policy changed.
+A key in application code is hard to control and audit.
+%kw customer managed key, rotation, audit
+%ref encryption-rest
+
+@@ saa-p-027 | saa | 1.3 | s3 | Easy | single | encryption-transit
+%problem Security requires that all requests to a bucket use HTTPS.
+%q How can this be enforced?
+%o
+* Add a bucket policy that denies requests where aws:SecureTransport is false
+Enable default encryption
+Enable versioning
+Use a gateway endpoint
+%why The SecureTransport condition key identifies requests not using TLS.
+%wrong
+Default encryption is for data at rest.
+Versioning keeps object versions.
+Endpoints affect network path, not protocol.
+%kw HTTPS only, SecureTransport
+%ref encryption-transit
+
+@@ saa-p-028 | saa | 1.3 | rds, kms | Medium | single | encryption, existing
+%problem An existing RDS for PostgreSQL instance was created without encryption. Compliance now requires encryption at rest.
+%q What is the correct approach?
+%o
+Modify the instance and turn on encryption
+Enable encryption on its read replica and promote it
+Turn on EBS encryption by default
+* Take a snapshot, copy it with encryption enabled using a KMS key, restore a new instance from the copy and switch the application
+%why Encryption cannot be enabled in place; an encrypted snapshot copy is restored to a new instance.
+%wrong
+RDS does not allow enabling encryption on an existing instance.
+An unencrypted primary cannot have an encrypted replica.
+EBS default encryption does not apply to existing RDS storage.
+%kw encrypt existing database, snapshot copy
+%ref encrypt-existing
+
+@@ saa-p-029 | saa | 1.3 | s3 | Medium | single | retention
+%problem A financial firm must keep trade records unchangeable for 7 years. Not even administrators or the root user may delete them early.
+%q Which configuration meets this?
+%o
+* S3 Object Lock in compliance mode with a 7-year retention period
+Versioning with MFA Delete
+An IAM policy that denies s3:DeleteObject
+Object Lock in governance mode
+%why Compliance mode retention cannot be shortened or removed by any user.
+%wrong
+MFA Delete still lets the root user delete with MFA.
+IAM policies can be changed by administrators.
+Governance mode allows users with special permission to override.
+%kw WORM, compliance mode, immutable
+%ref retention-backup
+
+@@ saa-p-030 | saa | 1.3 | cloudfront, s3 | Medium | single | data-access
+%problem A company serves paid video files from S3 through CloudFront. Only subscribers should download them, and only through CloudFront.
+%q Which approach should be used?
+%o
+Make the bucket public and use CloudFront signed URLs
+Use S3 presigned URLs and disable CloudFront
+Use a gateway endpoint
+* Use origin access control with a bucket policy for the distribution, and CloudFront signed URLs or signed cookies for subscribers
+%why OAC prevents direct S3 access; signed URLs or cookies restrict CloudFront access to subscribers.
+%wrong
+A public bucket allows bypassing CloudFront.
+Disabling CloudFront loses caching and the requirement to serve through it.
+Gateway endpoints are for VPC traffic.
+%kw signed URLs, OAC, private content
+%ref s3-data-access
+
+@@ saa-p-031 | saa | 1.3 | backup | Medium | single | backup
+%problem A company has EBS volumes, RDS databases, DynamoDB tables and EFS file systems across several accounts. Backups are inconsistent.
+%q What provides consistent, central backup policies with the least effort?
+%o
+Lambda functions that take snapshots in each account
+* AWS Backup with backup plans assigned by tags, managed through Organizations backup policies
+Manual snapshots weekly
+S3 replication
+%why AWS Backup centralises schedules, retention and copies for many services and accounts.
+%wrong
+Custom Lambda scripts need maintenance per service.
+Manual snapshots are inconsistent.
+S3 replication applies to S3 only.
+%kw central backup, backup policy
+%ref retention-backup
+
+@@ saa-p-032 | saa | 1.3 | kms, ebs | Medium | single | encryption, sharing
+%problem A team wants to share an encrypted EBS snapshot with another AWS account. The snapshot was encrypted with the default AWS managed key aws/ebs.
+%q What must be done?
+%o
+* Copy the snapshot using a customer managed key, grant the other account access to that key, then share the copy
+Share the snapshot directly
+Make the snapshot public
+Disable encryption on the snapshot
+%why AWS managed key policies cannot grant other accounts, so a customer managed key is required.
+%wrong
+Snapshots encrypted with AWS managed keys cannot be shared.
+Encrypted snapshots cannot be made public, and public sharing is unsafe.
+Encryption cannot simply be removed from a snapshot.
+%kw snapshot sharing, customer managed key
+%ref encryption-rest
+
+@@ saa-p-033 | saa | 1.3 | acm, elb | Easy | single | encryption-transit
+%problem A team needs HTTPS on an ALB with free certificates that renew automatically.
+%q What should it use?
+%o
+A self-signed certificate on each instance
+* A public certificate from AWS Certificate Manager attached to the ALB listener
+A certificate stored in S3
+CloudHSM
+%why ACM public certificates integrate with ALB and renew automatically.
+%wrong
+Self-signed certificates are not trusted by browsers.
+S3 cannot attach certificates to listeners.
+CloudHSM is for key storage, not issuing public certificates.
+%kw ACM, HTTPS, auto renewal
+%ref encryption-transit
+
+@@ saa-p-034 | saa | 1.3 | config | Medium | single | compliance
+%problem Auditors want continuous evidence that every S3 bucket has encryption and versioning enabled, with automatic fixing where possible.
+%q What should be implemented?
+%o
+CloudTrail with a weekly report
+* AWS Config managed rules with automatic remediation through Systems Manager
+Amazon Inspector
+Amazon Macie
+%why Config evaluates resource configuration continuously and can run remediation runbooks.
+%wrong
+CloudTrail logs API calls but does not evaluate compliance.
+Inspector scans vulnerabilities.
+Macie finds sensitive data.
+%kw compliance, Config rules, remediation
+%ref data-compliance
+
+@@ saa-p-035 | saa | 1.3 | artifact | Easy | single | compliance
+%problem A customer's auditor requests AWS's SOC 2 report.
+%q Where can the company download it?
+%o
+AWS Audit Manager
+* AWS Artifact
+AWS Security Hub
+AWS Trusted Advisor
+%why Artifact provides AWS's compliance reports and agreements on demand.
+%wrong
+Audit Manager collects your own evidence.
+Security Hub shows your findings.
+Trusted Advisor checks best practices.
+%kw SOC report, compliance documents
+%ref data-compliance
+
+@@ saa-p-036 | saa | 1.3 | s3, kms | Hard | multi | encryption
+%problem A data lake bucket uses SSE-KMS. KMS request costs are high because millions of small objects are written each day. Security still requires a customer managed key.
+%q Which TWO actions reduce cost while meeting the requirement? (Choose two.)
+%o
+* Enable S3 Bucket Keys on the bucket
+Switch to SSE-S3
+* Batch small objects into larger files before upload where possible
+Disable encryption for small objects
+Use the AWS managed key instead
+%why Bucket Keys reduce KMS calls; fewer, larger objects also mean fewer encryption requests.
+%wrong
+SSE-S3 does not use the customer managed key.
+Disabling encryption breaks the requirement.
+AWS managed keys do not meet the customer managed key requirement.
+%kw Bucket Keys, KMS cost
+%ref encryption-rest
+
+@@ saa-p-037 | saa | 1.3 | s3 | Medium | single | data-protection
+%problem Users sometimes overwrite or delete important files in a bucket by mistake. The company needs to recover previous versions easily.
+%q What should be enabled?
+%o
+Object Lock compliance mode
+* S3 Versioning (with lifecycle rules to expire old versions)
+Transfer Acceleration
+Cross-Region Replication only
+%why Versioning keeps prior versions so overwrites and deletes can be undone.
+%wrong
+Compliance mode prevents deletion entirely, which is stricter than needed.
+Transfer Acceleration affects upload speed.
+Replication without versioning is not possible and copies deletes of current versions.
+%kw versioning, accidental deletion
+%ref retention-backup
+
+@@ saa-p-038 | saa | 1.1 | iam | Medium | single | security, service-roles
+%problem An application running on ECS tasks needs to write to a DynamoDB table.
+%q How should credentials be provided?
+%o
+Store access keys in the container image
+* Assign an IAM task role to the task definition with access to the table
+Use the EC2 instance role for all tasks on the host
+Pass the root user's keys as environment variables
+%why Task roles give each task its own temporary credentials with least privilege.
+%wrong
+Keys in images leak easily.
+Sharing the host role gives every task the same permissions.
+Root keys must never be used.
+%kw task role, ECS, least privilege
+%ref roles-temp
+
+@@ saa-p-039 | saa | 1.1 | iam | Medium | single | security, mfa
+%problem A company wants to require MFA before users can stop or terminate production EC2 instances.
+%q How can this be enforced?
+%o
+Enable MFA on the root user only
+Use a security group rule
+Use an S3 bucket policy
+* Use an IAM policy condition on aws:MultiFactorAuthPresent for those actions
+%why IAM conditions can require MFA-authenticated sessions for sensitive actions.
+%wrong
+Root MFA does not affect other users.
+Security groups control network traffic, not API calls.
+Bucket policies apply to S3.
+%kw MFA condition, sensitive actions
+%ref policy-evaluation
+
+@@ saa-p-040 | saa | 1.2 | vpc | Medium | single | network, flow-logs
+%problem A security team needs to investigate which IP addresses connected to instances in a VPC over the past week, including rejected attempts.
+%q What should have been enabled?
+%o
+* VPC Flow Logs
+CloudTrail data events
+AWS Config
+Route 53 query logging only
+%why Flow Logs record accepted and rejected IP traffic metadata.
+%wrong
+CloudTrail records API calls, not network flows.
+Config records configuration.
+DNS logs show queries, not connections.
+%kw flow logs, network investigation
+%ref sg-nacl
+
+@@ saa-p-041 | saa | 1.2 | network-firewall, vpc | Hard | single | network, egress
+%problem Instances in private subnets must reach only approved software repositories by domain name. All other internet destinations must be blocked and logged.
+%q Which solution meets the requirement?
+%o
+* AWS Network Firewall with a stateful domain allow list in the egress path
+Security groups with domain names
+Network ACLs with domain names
+AWS WAF on the NAT gateway
+%why Network Firewall filters by domain (SNI/host header) and logs flows.
+%wrong
+Security groups accept IPs and groups, not domains.
+NACLs accept CIDRs only.
+WAF cannot attach to a NAT gateway.
+%kw egress filtering, domain allow list
+%ref edge-protection
+
+@@ saa-p-042 | saa | 1.2 | cognito, api-gateway | Medium | single | security, api-auth
+%problem A REST API on API Gateway must accept requests only from users signed in to the company's Cognito user pool.
+%q What is the simplest way to enforce this?
+%o
+Check tokens in every Lambda function manually
+Use API keys only
+Use a resource policy with the users' IP addresses
+* Configure a Cognito user pool authorizer on the API
+%why A Cognito authorizer validates tokens before requests reach the backend.
+%wrong
+Manual validation repeats code and is error-prone.
+API keys identify clients but do not authenticate users.
+IP lists do not identify users.
+%kw Cognito authorizer, JWT
+%ref api-frontdoor
+
+@@ saa-p-043 | saa | 1.3 | kms | Hard | single | encryption, key-policy
+%problem A developer has an IAM policy allowing kms:Decrypt on all keys, but decrypting with a customer managed key fails with AccessDenied.
+%q What is the most likely cause?
+%o
+The key is in a different AZ
+* The key policy does not allow the account's IAM policies (or the developer) to use the key
+The developer needs MFA
+KMS keys cannot be used by IAM users
+%why Key policies are the primary control; IAM permissions only work when the key policy allows them.
+%wrong
+KMS keys are Regional, not zonal.
+MFA is not required unless a condition says so.
+IAM principals can use keys when allowed.
+%kw key policy, KMS access
+%ref encryption-rest
+
+@@ saa-p-044 | saa | 1.3 | s3 | Medium | single | data-access
+%problem A company wants to make sure no bucket in any of its accounts can ever be made public by mistake.
+%q What is the best control?
+%o
+Weekly manual reviews
+* Enable S3 Block Public Access at the account level in every account and prevent changes with an SCP
+Use only presigned URLs
+Encrypt all buckets
+%why Account-level Block Public Access overrides public policies and ACLs; an SCP stops it being disabled.
+%wrong
+Manual reviews are slow and miss changes.
+Presigned URLs do not stop someone making a bucket public.
+Encryption does not prevent public access.
+%kw Block Public Access, prevent public buckets
+%ref s3-data-access
+
+@@ saa-p-045 | saa | 1.1 | iam | Easy | single | security, best-practice
+%problem An auditor finds IAM users with access keys older than two years that are still used by scripts on a server in AWS.
+%q What is the best long-term fix?
+%o
+Rotate the keys every 90 days
+Encrypt the keys on disk
+Store the keys in a Git repository
+* Replace the keys with an IAM role attached to the server
+%why Roles provide automatically rotated temporary credentials and remove long-term keys.
+%wrong
+Rotation reduces but does not remove the risk of long-term keys.
+Encrypted keys are still long-term secrets on the server.
+Keys in Git are a well-known leak path.
+%kw access keys, roles, temporary credentials
+%ref roles-temp
+
+@@ saa-p-046 | saa | 1.2 | secrets-manager, systems-manager | Easy | single | configuration
+%problem An application needs a dozen configuration values (URLs, feature flags) and one database password that must rotate. The team wants low cost.
+%q What is the best combination?
+%o
+* Systems Manager Parameter Store for configuration and Secrets Manager for the rotating password
+Secrets Manager for everything
+Environment variables for everything
+S3 objects for everything
+%why Parameter Store standard parameters are free for configuration; Secrets Manager adds rotation for the password.
+%wrong
+Secrets Manager charges per secret, raising cost for plain configuration.
+Environment variables do not rotate secrets.
+S3 is not a configuration store with access patterns for this.
+%kw Parameter Store, Secrets Manager, cost
+%ref secrets-config
+
+@@ saa-p-047 | saa | 1.3 | s3, kms | Hard | multi | compliance
+%problem A healthcare company stores patient files in S3. Requirements: encryption with keys the company controls, protection against accidental deletion, and a record of every access to each file.
+%q Which THREE actions meet the requirements? (Choose three.)
+%o
+* Use SSE-KMS with a customer managed key
+* Enable S3 Versioning
+* Enable CloudTrail data events for the bucket
+Enable Transfer Acceleration
+Use One Zone-IA storage
+%why Customer managed keys give control; versioning protects against deletion; data events log object-level access.
+%wrong
+Transfer Acceleration affects speed only.
+One Zone-IA reduces resilience and does not meet any requirement.
+%kw data events, versioning, customer managed key
+%ref data-compliance
