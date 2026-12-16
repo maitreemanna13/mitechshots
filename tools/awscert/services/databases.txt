@@ -1,0 +1,256 @@
+@@ rds | Amazon RDS | Databases | A,P | 2.2, 3.3, 4.3
+%purpose Managed relational databases (MySQL, PostgreSQL, MariaDB, Oracle, SQL Server, Db2) with automated backups, patching, Multi-AZ and read replicas.
+%what Amazon RDS runs a relational database engine for you on managed instances and EBS storage. AWS handles provisioning, patching, backups and failover; you choose the engine, instance class and storage and manage schema and queries.
+%why RDS questions test high availability (Multi-AZ) versus read scaling (read replicas), backups and recovery, encryption and when to move to Aurora.
+%how A Multi-AZ DB instance keeps a synchronous standby in another AZ that takes over automatically (the endpoint's DNS name moves to it). A Multi-AZ DB cluster (MySQL and PostgreSQL) has two readable standbys. Read replicas use asynchronous replication and can be in other Regions.
+%features
+- Automated backups with point-in-time recovery (retention up to 35 days) and manual snapshots that you keep until you delete them.
+- Read replicas in the same or another Region; a replica can be promoted to a standalone database.
+- RDS Proxy pools connections for serverless and bursty clients and speeds failover.
+- Blue/green deployments for safer engine upgrades; storage autoscaling; Performance Insights.
+- IAM database authentication and Secrets Manager integration for credentials.
+%use Use it for relational workloads that need a supported commercial or open-source engine with managed operations.
+%avoid Avoid it when you need OS access or unsupported engine features (RDS Custom or EC2), or massive key-value scale (DynamoDB).
+%security
+- Encryption at rest with KMS must be chosen at creation; to encrypt an existing database, copy a snapshot with encryption and restore it.
+- Place databases in private subnets; allow access only from the application tier's security group; force TLS.
+%resilience
+- Multi-AZ for automatic failover (typically one to two minutes for a DB instance); cross-Region read replicas or snapshot copies for DR.
+%performance
+- Read replicas offload reads (they do not add HA by themselves in the same way Multi-AZ does); choose instance class and storage IOPS for the workload.
+%pricing
+- Per instance hour (On-Demand or Reserved Instances), storage, provisioned IOPS, backups beyond the free allowance and data transfer.
+%limits
+- Read replica counts differ by engine (up to 15 for MySQL, MariaDB and PostgreSQL); a Multi-AZ DB instance standby cannot serve reads.
+%mistakes
+- Using a read replica as the high-availability answer when automatic failover is needed: that is Multi-AZ.
+- Expecting to enable encryption on a running unencrypted instance.
+%keywords Multi-AZ, read replica, automated backup, point-in-time recovery, RDS Proxy, managed relational
+%tip "Automatic failover for a production MySQL database": Multi-AZ. "Reporting queries slow down the primary": read replica.
+%traps
+- Multi-AZ standby (DB instance) is not readable; Multi-AZ DB clusters and Aurora replicas are.
+- Snapshots are stored in the Region; copy them to another Region for DR.
+%flow
+App tier -> RDS primary: AZ a -> Standby: AZ b, synchronous -> Read replica: async, optional other Region
+%deep Multi-AZ instance, Multi-AZ cluster or Aurora
+A Multi-AZ DB instance is the classic HA setup: one hidden standby. A Multi-AZ DB cluster adds two readable standbys and faster failover for MySQL and PostgreSQL. Aurora separates compute from a shared, six-way replicated storage layer, so replicas are both readers and failover targets.
+%example An order database runs RDS for PostgreSQL Multi-AZ with RDS Proxy in front for a Lambda-based API, automated backups kept 14 days and a daily snapshot copied to a second Region.
+%related aurora, rds-proxy, dms, secrets-manager
+%card AWS RDS Aurora Reference.html
+%doc
+https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Welcome.html | What is Amazon RDS?
+https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Concepts.MultiAZ.html | Multi-AZ deployments
+
+@@ aurora | Amazon Aurora | Databases | A,P | 2.2, 3.3, 1.5
+%purpose MySQL- and PostgreSQL-compatible relational database with a distributed storage layer, fast failover, up to 15 readers and global replication.
+%what Aurora is AWS's cloud-built relational engine. Compute instances (one writer, up to 15 readers) share a cluster volume that stores six copies of data across three AZs and grows automatically.
+%why Aurora is the usual answer for high-performance, highly available relational workloads, cross-Region DR with low RPO (Global Database) and variable workloads (Serverless v2).
+%how Writes go to the writer instance and are persisted to the shared storage quorum; readers read the same volume, so replica lag is usually milliseconds. If the writer fails, a reader is promoted, typically in well under a minute. The cluster endpoint always points at the writer; the reader endpoint load-balances readers.
+%features
+- Aurora Replicas as readers and failover targets; custom endpoints for groups of readers.
+- Aurora Global Database: storage-level replication to secondary Regions, typically under a second of lag, with managed switchover and failover.
+- Aurora Serverless v2: capacity scales in fine increments with demand.
+- Fast cloning, Backtrack (MySQL), I/O-Optimized configuration for I/O-heavy workloads, zero-ETL integration with Redshift.
+%use Use it for demanding OLTP workloads, read-heavy apps, cross-Region DR with low RPO and RTO, and workloads with unpredictable load (Serverless v2).
+%avoid Avoid it when you need Oracle or SQL Server (RDS), key-value scale with single-digit millisecond latency at any size (DynamoDB), or analytics over large history (Redshift).
+%security
+- KMS encryption, IAM database authentication, private subnets, database activity streams for audit.
+%resilience
+- Storage survives the loss of an AZ (and more); readers in other AZs are failover targets; Global Database for Regional outages (RPO typically about a second, RTO in minutes).
+%performance
+- Up to 15 low-lag readers; parallel query (MySQL) for analytical queries on live data.
+%pricing
+- Per instance hour or Serverless v2 capacity units, storage per GB-month, and I/O (Standard) or a higher storage price with no I/O charges (I/O-Optimized).
+%limits
+- Engine compatibility is MySQL and PostgreSQL only.
+%mistakes
+- Using cross-Region read replicas of RDS when the requirement is an RPO of about a second and fast Regional failover: Aurora Global Database fits better.
+%keywords cluster endpoint, reader endpoint, Aurora Replica, Global Database, Serverless v2, six copies, three AZs
+%tip "Relational database, Regional DR with RPO of seconds and RTO of minutes": Aurora Global Database.
+%traps
+- An Aurora Replica in another AZ already gives HA; you do not need a separate Multi-AZ standby.
+%flow
+App -> Cluster endpoint: writer -> Shared storage: 6 copies, 3 AZs -> Reader endpoint: up to 15 replicas -> Secondary Region: Global Database
+%example A payments platform uses Aurora PostgreSQL with two readers in other AZs and a Global Database secondary in another Region; a managed failover promotes the secondary during a Regional event.
+%related rds, rds-proxy, dms, redshift
+%card AWS RDS Aurora Reference.html
+%doc
+https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/CHAP_AuroraOverview.html | What is Amazon Aurora?
+https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-global-database.html | Using Amazon Aurora Global Database
+
+@@ dynamodb | Amazon DynamoDB | Databases | A,P | 2.2, 3.3, 4.3
+%purpose Serverless key-value and document database with single-digit millisecond performance at any scale, global tables and built-in backups.
+%what DynamoDB stores items in tables addressed by a partition key (and optional sort key). There are no servers or instances: you choose on-demand or provisioned capacity and DynamoDB spreads data across partitions automatically.
+%why It is the answer for massive scale, unpredictable traffic, serverless back ends, session stores and multi-Region active-active data with known access patterns.
+%how Items are hashed by partition key to partitions replicated across three AZs. Queries use the key (and sort key ranges); secondary indexes (global and local) support other access patterns. Writes can trigger DynamoDB Streams for event-driven processing.
+%features
+- On-demand capacity (pay per request) or provisioned capacity with auto scaling; Standard and Standard-IA table classes.
+- Global secondary indexes (any time) and local secondary indexes (at table creation).
+- Global tables for multi-Region, multi-active replication.
+- DynamoDB Accelerator (DAX) in-memory cache for microsecond reads.
+- Point-in-time recovery (up to 35 days), on-demand backups, TTL expiry, transactions, export to S3 and zero-ETL to other services.
+%use Use it for high-scale OLTP with known access patterns: carts, sessions, user profiles, IoT data, gaming state, serverless APIs.
+%avoid Avoid it for ad hoc relational queries with joins, complex reporting or when access patterns are unknown (use a relational database or an analytics store).
+%security
+- Encrypted at rest by default (AWS owned, AWS managed or customer managed key); fine-grained access with IAM conditions on keys and attributes; gateway VPC endpoint.
+%resilience
+- Data replicated across three AZs; global tables for Regional resilience; PITR against accidental writes.
+%performance
+- Design partition keys with high cardinality to avoid hot partitions; DAX for read-heavy microsecond needs.
+%pricing
+- On-demand per million read and write request units, or provisioned capacity per hour (with reserved capacity); storage per GB-month; backups, global table replication and streams reads charged.
+%limits
+- Maximum item size 400 KB; store larger payloads in S3 with a pointer in the item.
+%mistakes
+- Using a low-cardinality partition key such as a status value, creating hot partitions.
+- Choosing provisioned capacity for spiky, unknown traffic without auto scaling.
+%keywords key-value, NoSQL, serverless, partition key, global tables, DAX, single-digit millisecond, on-demand
+%tip Unpredictable traffic with sudden spikes and no capacity planning: DynamoDB on-demand. Microsecond reads: add DAX.
+%traps
+- Global tables replicate across Regions; the default is eventually consistent last-writer-wins between Regions.
+- DynamoDB Streams keep records for 24 hours.
+%flow
+App or Lambda -> DynamoDB table: partitions over 3 AZs -> DynamoDB Streams -> Lambda: react to changes -> Global table replica: other Region
+%example A gaming back end stores player state keyed by player ID in an on-demand table, uses a GSI on guild ID for guild views, DAX for leaderboard reads and a global table in two Regions.
+%related dax, lambda, api-gateway, elasticache
+%card AWS DynamoDB Reference.html
+%doc
+https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Introduction.html | What is Amazon DynamoDB?
+https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/GlobalTables.html | Global tables
+
+@@ elasticache | Amazon ElastiCache | Databases | A,P | 2.1, 3.3
+%purpose Managed in-memory caching with Valkey, Redis OSS or Memcached, as serverless caches or node-based clusters.
+%what ElastiCache keeps hot data in memory so applications read it in microseconds and the database does less work. It is also used for sessions, leaderboards, rate limiting and pub/sub.
+%why Caching strategy (lazy loading, write-through, TTL) and choosing Valkey or Redis OSS versus Memcached appear in performance and cost questions.
+%how The application checks the cache first. With lazy loading it reads the database on a miss and writes the result to the cache; with write-through it updates the cache whenever it writes the database. TTLs keep stale data bounded.
+%features
+- Valkey and Redis OSS: replication, Multi-AZ automatic failover, persistence options, data structures (sorted sets, hashes, streams), cluster mode for sharding, global datastore across Regions.
+- Memcached: simple multi-threaded cache, no replication.
+- ElastiCache Serverless scales capacity automatically.
+%use Use it to cut database read load and latency, store web sessions off the instances, and build leaderboards or counters.
+%avoid Avoid Memcached when you need high availability or persistence; avoid caching data that must always be strongly consistent with the database without a strategy for invalidation.
+%security
+- Runs in your VPC; encryption at rest and in transit; AUTH tokens or IAM authentication (Valkey and Redis OSS).
+%resilience
+- Valkey or Redis OSS with replicas in other AZs and automatic failover.
+%performance
+- Sub-millisecond reads; scale out with shards and read replicas.
+%pricing
+- Per node hour (reserved nodes available) or, for serverless, per GB stored and per request processing unit.
+%limits
+- Memory is the constraint: plan eviction policies and TTLs.
+%mistakes
+- Storing sessions on EC2 instances behind a load balancer instead of in a shared cache, so users lose sessions when instances scale in.
+%keywords in-memory cache, session store, Redis, Valkey, Memcached, leaderboard, lazy loading
+%tip "Reduce read load on RDS for frequently read, rarely changed data": ElastiCache with lazy loading and a TTL.
+%traps
+- DAX caches only DynamoDB; ElastiCache caches anything.
+%flow
+App -> ElastiCache: hit returns in microseconds -> Miss: read database -> Write result to cache with TTL
+%example A retail site keeps product pages in Valkey with a five-minute TTL and stores shopping sessions there, so web instances stay stateless.
+%related dynamodb, dax, rds, memorydb
+%doc
+https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/WhatIs.html | What is Amazon ElastiCache?
+https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/Strategies.html | Caching strategies
+
+@@ rds-proxy | Amazon RDS Proxy | Databases | A,P | 3.3
+%purpose Fully managed database proxy that pools and shares connections to RDS and Aurora, and speeds up failover.
+%use Use it when many short-lived clients (Lambda, bursty apps) would exhaust database connections, or to reduce failover time.
+%avoid Not needed for a few long-lived application servers with their own pools.
+%security
+- Credentials from Secrets Manager; IAM authentication for clients.
+%resilience
+- Keeps client connections open during failover and reconnects to the new primary.
+%pricing
+- Per vCPU or ACU of the database per hour.
+%keywords connection pooling, Lambda to RDS, too many connections, faster failover
+%tip "Lambda functions exhaust RDS connections during peaks": RDS Proxy.
+%related rds, aurora, lambda
+%doc https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-proxy.html | Amazon RDS Proxy
+
+@@ dax | Amazon DynamoDB Accelerator (DAX) | Databases | A,P | 3.3
+%purpose In-memory, write-through cache for DynamoDB that serves eventually consistent reads in microseconds.
+%use Use it for read-heavy DynamoDB workloads that need microsecond latency with no application cache logic.
+%avoid It does not help write-heavy or strongly consistent read workloads; for other databases use ElastiCache.
+%security
+- Runs in your VPC; encryption at rest and in transit.
+%pricing
+- Per node hour.
+%keywords microsecond reads, DynamoDB cache, API-compatible
+%tip "Microsecond read latency for DynamoDB with minimal code change": DAX.
+%related dynamodb, elasticache
+%doc https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/DAX.html | In-memory acceleration with DAX
+
+@@ memorydb | Amazon MemoryDB | Databases | A,P | 3.3
+%purpose Durable, Valkey- and Redis OSS-compatible in-memory database with a Multi-AZ transaction log.
+%use Use it when in-memory speed is needed and the data must not be lost, so the cache is the primary database.
+%avoid For a cache in front of another database, ElastiCache costs less.
+%security
+- VPC, encryption, ACLs and IAM authentication.
+%resilience
+- Data persisted across AZs before acknowledging writes.
+%pricing
+- Per node hour plus data written.
+%keywords durable in-memory database, Redis compatible, primary database
+%tip "In-memory performance and durability for a primary data store": MemoryDB.
+%related elasticache, dynamodb
+%doc https://docs.aws.amazon.com/memorydb/latest/devguide/what-is-memorydb.html | What is MemoryDB?
+
+@@ documentdb | Amazon DocumentDB | Databases | A,P | 3.3, 1.5
+%purpose Managed document database compatible with MongoDB APIs, with storage replicated across three AZs.
+%use Use it to run MongoDB workloads without managing clusters, such as content catalogues and user profiles.
+%avoid For key-value at extreme scale with simple access, DynamoDB is cheaper to operate.
+%security
+- VPC only, KMS encryption, TLS.
+%resilience
+- Up to 15 replicas; global clusters across Regions.
+%pricing
+- Per instance hour (or elastic clusters), storage and I/O.
+%keywords MongoDB compatible, JSON documents
+%tip "Migrate a MongoDB application with minimal code change": DocumentDB.
+%related dynamodb, dms
+%card AWS Databases Reference.html#documentdb
+%doc https://docs.aws.amazon.com/documentdb/latest/developerguide/what-is.html | What is Amazon DocumentDB?
+
+@@ neptune | Amazon Neptune | Databases | A,P | 3.3
+%purpose Managed graph database for highly connected data, with property graph (Gremlin, openCypher) and RDF (SPARQL) support.
+%use Use it for fraud detection, recommendations, knowledge graphs and identity graphs.
+%avoid Avoid it for simple lookups or relational reporting.
+%security
+- VPC, KMS encryption, IAM authentication.
+%resilience
+- Up to 15 read replicas across AZs; global database.
+%pricing
+- Per instance hour or serverless capacity, storage and I/O.
+%keywords graph database, relationships, fraud rings, social network
+%tip "Find connections between accounts, devices and cards": Neptune.
+%related dynamodb
+%card AWS Databases Reference.html#neptune
+%doc https://docs.aws.amazon.com/neptune/latest/userguide/intro.html | What is Amazon Neptune?
+
+@@ keyspaces | Amazon Keyspaces | Databases | A,P | 3.3
+%purpose Serverless, Apache Cassandra-compatible database.
+%use Use it to run Cassandra (CQL) workloads without managing nodes.
+%avoid For new designs without a Cassandra dependency, DynamoDB is usually simpler.
+%security
+- Encryption by default; IAM authentication; VPC endpoints.
+%pricing
+- On-demand or provisioned throughput plus storage.
+%keywords Cassandra, CQL, wide column
+%tip "Move a Cassandra cluster to a managed service with CQL compatibility": Keyspaces.
+%related dynamodb
+%doc https://docs.aws.amazon.com/keyspaces/latest/devguide/what-is-keyspaces.html | What is Amazon Keyspaces?
+
+@@ timestream | Amazon Timestream | Databases | A,P | 3.3
+%purpose Managed time-series databases: Timestream for LiveAnalytics and Timestream for InfluxDB.
+%use Use it for IoT telemetry, application metrics and other time-stamped data with time-based queries and retention tiers.
+%avoid For general OLTP or documents choose another database.
+%security
+- Encryption by default; IAM.
+%pricing
+- Writes, storage by tier and queries (LiveAnalytics), or instance hours (InfluxDB).
+%keywords time series, IoT telemetry, metrics
+%tip "Store and query trillions of sensor readings by time": Timestream.
+%related iot-core, kinesis-streams
+%card AWS Databases Reference.html#timeseries
+%doc https://docs.aws.amazon.com/timestream/latest/developerguide/what-is-timestream.html | What is Amazon Timestream?

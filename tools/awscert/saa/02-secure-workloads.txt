@@ -1,0 +1,134 @@
+#page secure-workloads | Secure workloads: VPC design, traffic control and application protection | 1 | Secure workloads
+#intro How to build networks and applications that are secure by design: public and private subnets, security groups and network ACLs, NAT and VPC endpoints, protecting web apps at the edge, managing secrets, threat detection and secure connections to on-premises.
+#revise
+- Public subnet = route to an internet gateway. Put only load balancers, NAT gateways and bastions (better: none) there.
+- Security groups: stateful, allow only, reference other groups. NACLs: stateless, allow and deny, numbered.
+- S3 and DynamoDB from private subnets: gateway endpoints (free). Other AWS APIs: interface endpoints.
+- Layer 7 attacks: WAF. DDoS: Shield (Advanced for response team and cost protection). Secrets: Secrets Manager.
+- GuardDuty detects threats; Inspector finds vulnerabilities; Macie finds sensitive data in S3.
+#link svc:vpc | Amazon VPC service guide
+
+@@ subnet-tiers | Public and private subnets: network segmentation | 1.2 | vpc, elb
+%what Split a VPC into tiers by what must be reachable from the internet. Public subnets hold internet-facing load balancers and NAT gateways; private subnets hold application servers; isolated (data) subnets hold databases with no route to the internet at all.
+%why "Design a secure VPC for a three-tier web application" is one of the most common Associate scenarios.
+%how A subnet is public only because its route table has a route to an internet gateway. Instances in private subnets can start outbound connections through a NAT gateway; nothing on the internet can start a connection to them. Each tier spans at least two AZs.
+%flow
+Internet -> Internet gateway -> Public subnets: ALB, NAT gateway -> Private subnets: app servers -> Isolated subnets: database
+%use Use three tiers in every production VPC and keep only what must be public in public subnets.
+%avoid Avoid public IP addresses on application and database instances.
+%security
+- Administer instances with Systems Manager Session Manager instead of a bastion host and open port 22.
+%keywords public subnet, private subnet, internet gateway, NAT gateway, three-tier, segmentation
+%tip When an option places the database in a public subnet "with a security group", it is wrong: databases belong in private or isolated subnets.
+%traps
+- A NAT gateway must be in a public subnet; private subnets route `0.0.0.0/0` to it.
+%check Web servers in a private subnet need to download OS patches from the internet. Users must not reach the servers directly. What is needed? || An internet gateway route in the private subnet ;; *A NAT gateway in a public subnet and a default route to it from the private subnet ;; Elastic IP addresses on each web server ;; A gateway VPC endpoint || NAT allows outbound connections only; nothing inbound from the internet can reach the private instances.
+%scenario A three-tier app must be reachable on HTTPS only, servers must never be directly exposed, and the database must have no internet path. || ALB in public subnets (security group 443 from anywhere); app servers in private subnets (security group allows only the ALB's group); database in isolated subnets (security group allows only the app tier's group, no route to NAT or an internet gateway).
+%doc https://docs.aws.amazon.com/vpc/latest/userguide/configure-subnets.html | Subnets for your VPC
+
+@@ sg-nacl | Security groups and network ACLs | 1.2 | vpc
+%what Security groups are stateful firewalls on network interfaces with allow rules only. Network ACLs are stateless filters on subnets with numbered allow and deny rules.
+%why Questions test which control can deny a specific IP, why return traffic is blocked, and how to chain tiers by security group reference.
+%how A security group evaluates all its rules together; return traffic for an allowed connection is allowed automatically. A NACL evaluates rules from the lowest number and stops at the first match; it needs outbound rules for return traffic on ephemeral ports (1024 to 65535).
+%table
+Feature | Security group | Network ACL
+Level | Network interface | Subnet
+Rules | Allow only | Allow and deny
+State | Stateful | Stateless
+Evaluation | All rules | In number order, first match
+Reference other groups | Yes | No (CIDR only)
+%use Use security groups as the main control and reference groups between tiers; use NACLs to block known bad ranges at the subnet edge.
+%avoid Avoid managing hundreds of IP rules in security groups when a group reference expresses the intent.
+%mistakes
+- NACL allows inbound 443 but forgets outbound ephemeral ports, so responses never leave.
+%keywords stateful, stateless, ephemeral ports, deny rule, security group reference
+%tip "Block one malicious IP address from reaching the subnet": network ACL deny rule (security groups cannot deny).
+%check A NACL has rule 100 ALLOW TCP 443 from 0.0.0.0/0 and rule 90 DENY all traffic from 203.0.113.0/24. What happens to HTTPS traffic from 203.0.113.10? || It is allowed by rule 100 ;; *It is denied by rule 90 because lower numbers are evaluated first ;; It is allowed because NACLs are stateful ;; It depends on the security group only || NACL rules are evaluated in ascending order and the first match applies.
+%doc https://docs.aws.amazon.com/vpc/latest/userguide/vpc-network-acls.html | Control subnet traffic with network ACLs
+
+@@ endpoints | NAT gateways and VPC endpoints: private access to AWS services | 1.2, 4.4 | vpc, privatelink, s3, dynamodb
+%what VPC endpoints let resources in private subnets reach AWS services without the internet. Gateway endpoints (S3 and DynamoDB) are route table targets with no charge. Interface endpoints (AWS PrivateLink) are network interfaces with private IPs for most other services and for your own services.
+%why Security questions ("traffic must not traverse the internet") and cost questions ("NAT gateway data processing charges are high") both point here.
+%how A gateway endpoint adds a prefix-list route to the route tables you choose. An interface endpoint creates an ENI per AZ, and private DNS makes the service's normal hostname resolve to it. Endpoint policies restrict which resources can be reached, and bucket policies can require a specific endpoint with `aws:SourceVpce`.
+%code json Bucket policy: allow access only through one VPC endpoint
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Sid": "OnlyThroughEndpoint",
+    "Effect": "Deny",
+    "Principal": "*",
+    "Action": "s3:*",
+    "Resource": ["arn:aws:s3:::amzn-s3-demo-bucket", "arn:aws:s3:::amzn-s3-demo-bucket/*"],
+    "Condition": {"StringNotEquals": {"aws:SourceVpce": "vpce-1a2b3c4d"}}
+  }]
+}
+%use Use gateway endpoints for S3 and DynamoDB in every VPC; interface endpoints where private subnets call services such as Secrets Manager, KMS, SQS or ECR.
+%avoid Avoid interface endpoints for S3 from inside the same Region unless on-premises or cross-Region access needs them: the gateway endpoint is free.
+%keywords gateway endpoint, interface endpoint, PrivateLink, aws:SourceVpce, no internet
+%tip "Access S3 from private subnets without traversing the internet, at the lowest cost": S3 gateway endpoint.
+%traps
+- A gateway endpoint cannot be reached from on-premises over VPN or Direct Connect; an S3 interface endpoint can.
+%check Lambda functions in private subnets must read secrets from Secrets Manager. There is no NAT gateway. What should be added? || An internet gateway ;; An S3 gateway endpoint ;; *An interface VPC endpoint for Secrets Manager ;; A VPC peering connection to Secrets Manager || Secrets Manager is reached privately through an interface endpoint (PrivateLink); gateway endpoints exist only for S3 and DynamoDB.
+%doc https://docs.aws.amazon.com/vpc/latest/privatelink/gateway-endpoints.html | Gateway endpoints
+
+@@ edge-protection | Protect web applications: WAF, Shield and CloudFront | 1.2 | waf, shield, cloudfront, elb
+%what Internet-facing applications face application attacks (SQL injection, cross-site scripting, bots) and DDoS. AWS WAF filters HTTP requests by rules; AWS Shield protects against DDoS (Standard for everyone, Advanced for critical apps); CloudFront absorbs traffic at the edge and hides the origin.
+%why Threat vectors external to AWS (DDoS, SQL injection) are named in the exam outline.
+%how Attach a WAF web ACL to CloudFront, an ALB, API Gateway or AppSync. Use AWS managed rule groups, rate-based rules and geo match. Put CloudFront in front so attacks are absorbed across edge locations, and restrict the origin so it accepts only CloudFront.
+%flow
+Users and attackers -> CloudFront: Shield, WAF web ACL -> ALB: accepts only CloudFront -> App servers: private subnets
+%use Use WAF on every public web endpoint; Shield Advanced for high-value public apps.
+%avoid WAF does not inspect non-HTTP protocols.
+%keywords SQL injection, XSS, DDoS, rate limiting, web ACL, Shield Advanced
+%tip "Block requests from a country and limit each IP to 2,000 requests in 5 minutes": WAF geo match and rate-based rule.
+%traps
+- Security groups and NACLs cannot inspect HTTP content, so they cannot stop SQL injection.
+%check A public API behind an ALB receives SQL injection attempts. What protects it with the least effort? || A network ACL deny rule ;; Amazon GuardDuty ;; *AWS WAF with the AWS managed SQL database rule group on the ALB ;; Amazon Inspector || WAF inspects HTTP requests; GuardDuty and Inspector detect but do not filter requests.
+%doc https://docs.aws.amazon.com/waf/latest/developerguide/what-is-aws-waf.html | AWS WAF
+
+@@ secrets-config | Application credentials and configuration | 1.2 | secrets-manager, systems-manager, kms
+%what Applications need database passwords, API keys and configuration. Store secrets in AWS Secrets Manager (rotation, replication) or Systems Manager Parameter Store (SecureString, lower cost, no built-in rotation), fetched at runtime with an IAM role.
+%why "Remove hardcoded credentials" and "rotate the database password automatically" are frequent requirements.
+%how The application's role allows `secretsmanager:GetSecretValue` on its secret. Secrets Manager rotates credentials with managed rotation for RDS, Aurora, Redshift and DocumentDB (or a Lambda function for others). Caching clients reduce calls.
+%table
+Need | Choose
+Automatic rotation of database credentials | Secrets Manager
+Replicate a secret to another Region | Secrets Manager
+Plain configuration values, low cost | Parameter Store standard parameters
+Encrypted value, no rotation needed | Parameter Store SecureString
+%keywords hardcoded credentials, rotation, Secrets Manager, Parameter Store
+%tip Lambda environment variables are encrypted at rest but are not a secret store: fetch secrets at runtime.
+%check A team must rotate an Aurora database password every 30 days with no code change in the app, which reads the secret at startup and on connection errors. What should they use? || Parameter Store SecureString with a cron job ;; *Secrets Manager with managed rotation for Aurora ;; KMS key rotation ;; An environment variable updated by CodePipeline || Secrets Manager rotates Aurora credentials automatically; the app reads the new value when it reconnects.
+%doc https://docs.aws.amazon.com/secretsmanager/latest/userguide/rotating-secrets.html | Rotate Secrets Manager secrets
+
+@@ threat-services | Security services: GuardDuty, Inspector, Macie, Cognito and Security Hub | 1.2 | guardduty, inspector, macie, cognito, security-hub
+%what Purpose-built security services each answer one question: GuardDuty (is something malicious happening?), Inspector (what is vulnerable?), Macie (where is sensitive data in S3?), Security Hub (what is my overall posture?), Cognito (who are my app's users?).
+%why The outline names Cognito, GuardDuty and Macie; questions give a symptom and ask for the matching service.
+%table
+Requirement | Service
+Detect compromised instances, crypto mining, unusual API calls | GuardDuty
+Find CVEs in EC2, container images and Lambda | Inspector
+Find personal data in S3 buckets | Macie
+Aggregate findings and check best-practice standards | Security Hub
+Sign-up and sign-in for app users | Cognito
+Investigate a finding's root cause | Detective
+%how Enable them organization-wide with a delegated administrator, and send findings to EventBridge for automated response (for example isolate an instance by changing its security group).
+%keywords threat detection, vulnerability, PII, posture, user pool
+%tip Detection services do not block anything on their own: the remediation answer adds EventBridge and Lambda or Systems Manager Automation.
+%check A company needs to know if any EC2 instance is communicating with known command-and-control servers. Which service? || Macie ;; Inspector ;; *GuardDuty ;; AWS Config || GuardDuty analyses VPC Flow Logs and DNS logs against threat intelligence to find such traffic.
+%doc https://docs.aws.amazon.com/guardduty/latest/ug/what-is-guardduty.html | What is Amazon GuardDuty?
+
+@@ hybrid-secure | Secure connections to and from on-premises | 1.2 | vpn, direct-connect, transit-gateway
+%what Site-to-Site VPN gives encrypted IPsec tunnels over the internet, quickly. Direct Connect gives a private, dedicated connection with consistent performance but no encryption by default. Combine them when both are needed.
+%why "Securing external network connections" is a named skill: the exam tests encryption, speed of setup and resilience.
+%how For encryption over Direct Connect, use MACsec (on supported dedicated connections) or run a Site-to-Site VPN over a Direct Connect public or transit virtual interface. For resilience, use two connections at different locations, or a VPN as backup.
+%table
+Requirement | Option
+Encrypted, available within a day, low cost | Site-to-Site VPN
+Consistent bandwidth and latency, large steady transfers | Direct Connect
+Private and encrypted | VPN over Direct Connect, or MACsec
+Remote employees' laptops | Client VPN (or Verified Access for app-level access)
+%keywords IPsec, Direct Connect, MACsec, encryption in transit, hybrid
+%tip Direct Connect alone does not satisfy "all traffic must be encrypted in transit".
+%check A bank uses Direct Connect and now requires all traffic to AWS to be encrypted. What is the simplest compliant design? || Enable encryption on the Direct Connect virtual interface ;; *Create a Site-to-Site VPN that runs over the Direct Connect connection ;; Replace Direct Connect with CloudFront ;; Use a gateway VPC endpoint || An IPsec VPN over Direct Connect keeps the private path and adds encryption (MACsec is the alternative on supported connections).
+%doc https://docs.aws.amazon.com/whitepapers/latest/aws-vpc-connectivity-options/aws-direct-connect-site-to-site-vpn.html | AWS Direct Connect + Site-to-Site VPN

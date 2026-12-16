@@ -1,0 +1,216 @@
+@@ s3 | Amazon S3 | Storage | A,P | 1.3, 3.1, 4.1
+%purpose Object storage for any amount of data, with eleven nines of durability, storage classes for every access pattern and fine-grained access control.
+%what Amazon S3 stores objects (files with metadata) in buckets. You read and write over HTTPS; there is no file system or block device. It is the default landing zone for data lakes, backups, static websites and logs.
+%why S3 appears in a large share of exam scenarios: storage class choice, lifecycle, encryption, access control, replication and performance.
+%how Objects in general purpose buckets are stored redundantly across at least three Availability Zones (except One Zone classes and directory buckets). S3 gives strong read-after-write consistency for all operations. Request capacity scales automatically per prefix.
+%features
+- Storage classes from S3 Standard to Glacier Deep Archive, plus Intelligent-Tiering for unknown access patterns and S3 Express One Zone for single-digit millisecond access.
+- Lifecycle rules, versioning, Object Lock (write once, read many) and replication (same-Region and cross-Region).
+- Server-side encryption by default (SSE-S3), with SSE-KMS and DSSE-KMS options.
+- Block Public Access, bucket policies, access points and Object Ownership (ACLs disabled by default).
+- Event notifications to Lambda, SQS, SNS and EventBridge.
+%use Use it for unstructured data, data lakes, backups, static assets behind CloudFront and anything you need to keep durably at low cost.
+%avoid Avoid it when an application needs a POSIX file system (use EFS or FSx) or a block device with low-latency random writes (use EBS).
+%security
+- Keep Block Public Access on; serve public content through CloudFront with origin access control.
+- Use bucket policies with conditions such as `aws:SourceVpce` or `aws:PrincipalOrgID` to restrict access.
+- Use SSE-KMS when you need key-level access control and CloudTrail records of key use.
+%resilience
+- 99.999999999% (11 nines) designed durability; versioning protects against accidental deletes and overwrites.
+- Cross-Region Replication for DR and compliance; Replication Time Control replicates most objects within 15 minutes with an SLA.
+%performance
+- At least 3,500 write and 5,500 read requests per second per partitioned prefix; spread keys over prefixes for more.
+- Multipart upload for large objects; Transfer Acceleration for long-distance uploads; byte-range fetches for parallel reads.
+%pricing
+- Pay for storage per GB-month, requests, retrieval (infrequent and archive classes) and data transfer out. Minimum storage durations apply to IA and Glacier classes.
+%limits
+- A single PUT is limited to 5 GB, so large objects need multipart upload (recommended above 100 MB); check the S3 quotas page for the current maximum object size.
+%mistakes
+- Using One Zone-IA for data that cannot be recreated.
+- Putting objects in Glacier Flexible Retrieval when users need them in milliseconds.
+%keywords object storage, lifecycle, versioning, storage class, presigned URL, static website, data lake, Object Lock
+%tip Unknown or changing access pattern with no retrieval fees wanted: S3 Intelligent-Tiering.
+%traps
+- S3 is not a file system: "mount shared storage on many instances" usually points to EFS.
+- A presigned URL shares a private object for a limited time without changing the bucket policy.
+%flow
+Client or service -> S3 bucket: objects across 3+ AZs -> Lifecycle rule: transition or expire -> Glacier classes: archive
+%deep Storage classes at a glance
+S3 Standard for frequent access; Intelligent-Tiering when access is unknown; Standard-IA for monthly access with millisecond reads; One Zone-IA for re-creatable data; Glacier Instant Retrieval for quarterly access with millisecond reads; Glacier Flexible Retrieval for minutes to hours; Glacier Deep Archive for 12 to 48-hour retrieval at the lowest price.
+%example Logs land in S3 Standard, move to Standard-IA after 30 days and to Glacier Deep Archive after 180 days, then expire after seven years, all with one lifecycle configuration.
+%related cloudfront, kms, efs, ebs, storage-gateway
+%card AWS S3 Reference.html
+%doc
+https://docs.aws.amazon.com/AmazonS3/latest/userguide/Welcome.html | What is Amazon S3?
+https://docs.aws.amazon.com/AmazonS3/latest/userguide/storage-class-intro.html | Understanding and managing Amazon S3 storage classes
+
+@@ ebs | Amazon EBS | Storage | A,P | 3.1, 4.1
+%purpose Block storage volumes for EC2 instances in one Availability Zone, with point-in-time snapshots stored durably in the Region.
+%what An EBS volume is a network-attached block device: the instance sees a disk it can format with any file system. Volumes live in one AZ and persist independently of the instance.
+%why Choosing the right volume type (gp3, io2, st1, sc1) and understanding snapshots and AZ scope comes up in performance, cost and DR questions.
+%how Volumes are replicated within their AZ. Snapshots are incremental copies stored in the Region (backed by S3 that you do not see). You can copy snapshots across Regions and accounts, and create volumes from them in any AZ.
+%features
+- SSD types: gp3 (general purpose, IOPS and throughput set independently of size, baseline 3,000 IOPS and 125 MiB/s) and io2 Block Express (highest IOPS and durability, sub-millisecond latency).
+- HDD types: st1 (throughput-optimised, big sequential reads) and sc1 (cold, lowest cost); neither can be a boot volume.
+- Encryption with KMS for volumes, snapshots and data in transit to the instance; encryption by default per Region.
+- Elastic Volumes: change size, type and performance while attached.
+- Multi-Attach for io1 and io2 volumes to several instances in the same AZ (needs a cluster-aware file system).
+%use Use it for boot volumes, databases you run yourself on EC2, and any application that needs a low-latency block device on one instance.
+%avoid Avoid it when many instances must share files (EFS or FSx) or when data must survive the loss of an AZ without snapshots.
+%security
+- Turn on encryption by default; snapshots of encrypted volumes stay encrypted; share snapshots only with specific accounts.
+%resilience
+- A volume is lost if its AZ fails: protect it with snapshots (Data Lifecycle Manager or AWS Backup) and copy snapshots to another Region for DR.
+%performance
+- gp3 performance does not depend on size; io2 for sustained high IOPS; instance type caps EBS bandwidth, so a fast volume on a small instance is limited.
+- Volumes created from snapshots load lazily; Fast Snapshot Restore removes the first-read penalty.
+%pricing
+- Per GB-month provisioned (not used), plus provisioned IOPS and throughput above the gp3 baseline; snapshots per GB-month stored.
+%limits
+- One AZ per volume; size and performance maximums differ by type: check the volume types page.
+%mistakes
+- Moving from gp2 to gp3 is usually cheaper at the same or better performance; many designs forget it.
+- Instance store is not EBS: its data is lost when the instance stops.
+%keywords block storage, IOPS, gp3, io2, snapshot, single AZ, boot volume
+%tip "Lowest-cost storage for large sequential throughput, not a boot volume": st1. "Highest IOPS for a self-managed database": io2 Block Express.
+%traps
+- To move a volume to another AZ, snapshot it and create a new volume there.
+- EBS cannot be attached to instances in different AZs, even with Multi-Attach.
+%flow
+EC2 instance -> EBS volume: same AZ -> Snapshot: incremental, Regional -> Copy: other Region or account
+%deep Instance store compared
+Instance store is physically attached to the host: very high IOPS and no extra charge, but the data disappears when the instance stops, terminates or the host fails. Use it for caches, buffers and replicated data only.
+%example A self-managed PostgreSQL server uses an io2 volume for data, gp3 for the boot volume and a Data Lifecycle Manager policy that takes snapshots every hour and copies daily ones to a second Region.
+%related ec2, backup, s3, efs
+%doc
+https://docs.aws.amazon.com/ebs/latest/userguide/what-is-ebs.html | What is Amazon EBS?
+https://docs.aws.amazon.com/ebs/latest/userguide/ebs-volume-types.html | Amazon EBS volume types
+
+@@ efs | Amazon EFS | Storage | A,P | 3.1, 4.1
+%purpose Managed, elastic NFS file system that thousands of Linux instances, containers and Lambda functions can mount at once, across AZs.
+%what Amazon EFS is a serverless file system that grows and shrinks automatically. Clients mount it over NFSv4.1 through mount targets in each AZ.
+%why EFS is the answer whenever many Linux compute resources must share the same files, such as content management, home directories and container persistent storage.
+%how Regional file systems store data redundantly across multiple AZs; One Zone file systems store it in one AZ at lower cost. A mount target (an elastic network interface) in each AZ lets clients connect locally.
+%features
+- Storage classes: Standard, Infrequent Access and Archive, with lifecycle management between them.
+- Throughput modes: Elastic (scales with demand, the usual choice), Provisioned and Bursting.
+- Access points that enforce a user identity and root directory per application.
+- EFS Replication to another Region or AZ; integration with AWS Backup.
+%use Use it for shared Linux file storage, container and Lambda persistent volumes, and lift-and-shift apps that expect NFS.
+%avoid Avoid it for Windows SMB shares (FSx for Windows File Server), for HPC scratch at extreme throughput (FSx for Lustre) or for a single-instance database disk (EBS).
+%security
+- Encryption at rest with KMS and in transit with TLS (EFS mount helper); security groups on mount targets; IAM authorization and file system policies.
+%resilience
+- Regional file systems survive the loss of an AZ; replication gives a read-only copy in another Region for DR.
+%performance
+- Latency is higher than EBS but throughput scales to many GiB/s across clients; Elastic throughput avoids burst-credit exhaustion.
+%pricing
+- Pay per GB-month stored by class plus throughput charges in Elastic or Provisioned mode; IA and Archive have per-GB access charges.
+%limits
+- Linux (NFS) clients only; not supported on Windows instances.
+%mistakes
+- Leaving Bursting throughput on a small file system with heavy load: throughput collapses when credits run out.
+%keywords shared file system, NFS, multiple instances, Linux, elastic, POSIX
+%tip "Many EC2 instances across AZs need the same files": EFS. If the instances run Windows: FSx for Windows File Server.
+%traps
+- EFS is Linux-only; Windows needs FSx for Windows File Server.
+%flow
+EC2, ECS, EKS, Lambda -> Mount target: one per AZ -> EFS file system: Regional -> Lifecycle: IA and Archive classes
+%example A WordPress site on an Auto Scaling group stores uploads on EFS so every instance sees the same media; old files move to Infrequent Access automatically.
+%related ebs, s3, fsx-windows, fsx-lustre
+%doc
+https://docs.aws.amazon.com/efs/latest/ug/whatisefs.html | What is Amazon EFS?
+https://docs.aws.amazon.com/efs/latest/ug/performance.html | Amazon EFS performance
+
+@@ fsx-windows | Amazon FSx for Windows File Server | Storage | A,P | 3.1
+%purpose Fully managed Windows file shares over SMB with Active Directory integration, NTFS permissions and DFS namespaces.
+%use Use it for Windows applications, home directories and SQL Server file shares that need SMB and AD.
+%avoid Avoid it for Linux NFS workloads (EFS) or HPC (FSx for Lustre).
+%security
+- Joins your AD (AWS Managed Microsoft AD or self-managed); encryption at rest and in transit.
+%resilience
+- Multi-AZ deployment with automatic failover; daily backups.
+%performance
+- SSD or HDD storage with throughput you choose.
+%pricing
+- Per GB-month of storage and per MBps of throughput capacity, plus backups.
+%keywords SMB, Windows, Active Directory, NTFS, DFS
+%tip "Windows file shares that use existing AD permissions": FSx for Windows File Server.
+%related directory-service, efs, storage-gateway
+%doc https://docs.aws.amazon.com/fsx/latest/WindowsGuide/what-is.html | What is FSx for Windows File Server?
+
+@@ fsx-lustre | Amazon FSx for Lustre | Storage | A,P | 3.1
+%purpose High-performance parallel file system for HPC, machine learning and media processing, linkable to an S3 bucket.
+%use Use it when compute clusters need hundreds of GB/s and sub-millisecond latency, often reading and writing back to S3.
+%avoid Avoid it for general shared storage or Windows clients.
+%security
+- Encryption at rest and in transit; security groups.
+%resilience
+- Scratch file systems do not replicate data; persistent file systems replicate within an AZ.
+%performance
+- Throughput scales with storage; data repository association loads S3 objects lazily.
+%pricing
+- Per GB-month by deployment type and throughput tier.
+%keywords HPC, parallel file system, machine learning training, S3 integration
+%tip "HPC job needs a fast file system over data in S3, results written back": FSx for Lustre linked to S3.
+%related s3, efs
+%doc https://docs.aws.amazon.com/fsx/latest/LustreGuide/what-is.html | What is FSx for Lustre?
+
+@@ fsx-ontap | Amazon FSx for NetApp ONTAP | Storage | A,P | 1.5, 3.1
+%purpose Managed NetApp ONTAP file systems with NFS, SMB and iSCSI from the same data, snapshots, cloning and SnapMirror replication.
+%use Use it to migrate NetApp workloads, serve Linux and Windows clients from one file system, or replicate from on-premises ONTAP.
+%avoid For simple Linux shares EFS is simpler; for pure Windows shares FSx for Windows.
+%security
+- AD integration, encryption, ONTAP role-based access.
+%resilience
+- Multi-AZ or single-AZ; SnapMirror to another Region.
+%performance
+- SSD tier with automatic tiering to a capacity pool.
+%pricing
+- SSD storage, capacity pool usage, throughput and backups.
+%keywords multiprotocol, NetApp, SnapMirror, iSCSI, data tiering
+%tip "On-premises NetApp, keep the same tools, NFS and SMB on the same data": FSx for NetApp ONTAP.
+%related fsx-windows, efs, datasync
+%doc https://docs.aws.amazon.com/fsx/latest/ONTAPGuide/what-is-fsx-ontap.html | What is FSx for NetApp ONTAP?
+
+@@ fsx-openzfs | Amazon FSx for OpenZFS | Storage | P | 3.1
+%purpose Managed OpenZFS file systems over NFS with low latency, snapshots and clones.
+%use Use it to move ZFS or Linux NFS file servers that need very low latency and instant clones.
+%avoid For elastic, pay-for-use shared storage EFS is simpler.
+%security
+- Encryption, security groups, NFS export rules.
+%pricing
+- Per GB-month, throughput and backups.
+%keywords ZFS, NFS, snapshots, clones, low latency
+%tip "Migrate an on-premises ZFS file server with minimal change": FSx for OpenZFS.
+%related efs, fsx-ontap
+%doc https://docs.aws.amazon.com/fsx/latest/OpenZFSGuide/what-is-fsx.html | What is FSx for OpenZFS?
+
+@@ storage-gateway | AWS Storage Gateway | Storage | A,P | 1.3, 3.1
+%purpose Hybrid storage: on-premises applications use file, volume or tape interfaces while the data lives in AWS.
+%use Use S3 File Gateway for NFS or SMB access to S3 with a local cache, Volume Gateway for iSCSI block volumes backed up to AWS, Tape Gateway to replace physical tape.
+%avoid Avoid it for one-time bulk migration (DataSync or Snowball) or when applications can call S3 directly.
+%security
+- Encryption in transit and at rest; IAM roles for bucket access.
+%resilience
+- Data is stored durably in AWS; the local appliance is a cache.
+%pricing
+- Per GB stored in AWS, requests and data written; the appliance can run as a VM at no extra charge.
+%keywords hybrid storage, tape backup, iSCSI, NFS to S3, local cache
+%tip "Replace on-premises tape backups without changing the backup software": Tape Gateway.
+%related s3, datasync, backup
+%doc https://docs.aws.amazon.com/storagegateway/latest/userguide/WhatIsStorageGateway.html | What is Storage Gateway?
+
+@@ transfer-family | AWS Transfer Family | Storage | A,P | 2.1
+%purpose Managed SFTP, FTPS, FTP and AS2 endpoints that read and write S3 or EFS.
+%use Use it when partners exchange files over SFTP and you want the files in S3 without running servers.
+%avoid Avoid it for bulk data migration (DataSync, Snowball).
+%security
+- Identity from service-managed users, a custom identity provider or AD; VPC endpoints with security groups.
+%pricing
+- Per protocol endpoint hour and per GB transferred.
+%keywords SFTP, FTP, partner file exchange, AS2
+%tip "Partners upload over SFTP, files must land in S3, least management": Transfer Family.
+%related s3, efs
+%card AWS File Transfer Reference.html
+%doc https://docs.aws.amazon.com/transfer/latest/userguide/what-is-aws-transfer-family.html | What is AWS Transfer Family?

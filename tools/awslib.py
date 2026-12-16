@@ -191,13 +191,16 @@ def questions(path_glob, kind):
 # ---------------------------------------------------------------- shared material
 def services():
     out = []
-    for (sid, name, cat, levels, tasks), body in items(read('services.txt'), 5, 'services'):
+    text = read('services.txt') + ''.join('\n' + open(f, encoding='utf-8').read().replace('\r\n', '\n') for f in sorted(glob.glob(os.path.join(HERE, 'services', '*.txt'))))
+    for (sid, name, cat, levels, tasks), body in items(text, 5, 'services'):
         parts = parts_of(body, TOPIC_TAGS, sid)
         d = {'id': sid, 'name': name, 'cat': cat, 'levels': split_list(levels), 'tasks': split_list(tasks), 'parts': parts, 'x': as_dict(parts)}
         assert set(d['levels']) <= {'A', 'P'} and d['levels'], sid
         assert d['x'].get('purpose'), (sid, 'needs %purpose')
         assert d['x'].get('doc'), (sid, 'needs %doc')
         out.append(d)
+    ids = [d['id'] for d in out]
+    assert len(ids) == len(set(ids)), sorted({i for i in ids if ids.count(i) > 1})
     return out
 
 

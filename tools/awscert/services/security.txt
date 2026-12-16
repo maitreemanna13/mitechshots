@@ -1,0 +1,380 @@
+@@ iam | AWS Identity and Access Management (IAM) | Security | A,P | 1.1, 2.1
+%purpose Controls who can sign in to AWS and what each person, application and service may do, through users, groups, roles and policies.
+%what IAM is the global AWS service that authenticates principals (users, roles, federated identities) and authorises every API request against JSON policies. It is free to use and is the base of every other security control in AWS.
+%why Every request to AWS is allowed or denied by IAM. Most real breaches and most exam security questions come down to who has which permissions and how they got them.
+%how A request carries the caller's identity (long-term access keys or temporary credentials from AWS STS). IAM collects every policy that applies (identity-based, resource-based, permissions boundaries, service control policies, resource control policies and session policies) and evaluates them: an explicit Deny wins, then an Allow is needed, otherwise the default is deny.
+%features
+- Users, groups and roles; roles give temporary credentials through AWS STS and are the preferred way for workloads and people to get access.
+- Identity-based and resource-based policies, permissions boundaries and session policies.
+- Policy conditions on tags, source IP, VPC endpoint, MFA, time, organization ID and more (attribute-based access control).
+- IAM Access Analyzer finds resources shared outside your account or organization, unused access, and checks policies for errors.
+- Multi-factor authentication for the root user and IAM users.
+%use Use roles for EC2 instances, Lambda functions, containers and cross-account access; use IAM Identity Center for people; write policies with least privilege and conditions.
+%avoid Avoid long-term access keys in code or on instances, shared IAM users, using the root user for daily work and wildcard `*` actions on `*` resources.
+%security
+- Protect the root user with MFA and do not create access keys for it.
+- Prefer temporary credentials (roles, IAM Identity Center) over IAM users with access keys.
+- Grant least privilege and refine it with IAM Access Analyzer policy generation from CloudTrail activity.
+%resilience
+- IAM is a global service. Its control plane runs in one Region (us-east-1) and its data plane in every Region: authentication keeps working if the control plane is impaired, but creating or changing IAM resources may not. Do not make recovery depend on IAM changes.
+%performance
+- Policy evaluation adds no noticeable latency; IAM changes are eventually consistent, so allow a few seconds before relying on a new policy.
+%pricing
+- No charge for IAM itself. Some IAM Access Analyzer features (unused access, custom policy checks) are charged.
+%limits
+- Quotas exist for roles per account, managed policies per role and policy size; check the IAM quotas page before designing one role per user or per resource at scale.
+%mistakes
+- Attaching policies to individual users instead of groups or roles.
+- Forgetting that an explicit Deny in any applicable policy, including an SCP, overrides every Allow.
+- Expecting an SCP to grant permissions: SCPs only set the maximum.
+%keywords least privilege, role, temporary credentials, cross-account, policy evaluation, MFA, permissions boundary
+%tip When an option stores access keys on an instance, in code or in a container image, it is almost always wrong: the answer uses an IAM role.
+%traps
+- "Create an IAM user for the application" is a trap when a role could be used.
+- Cross-account access to S3, KMS or SQS can use a resource-based policy without assuming a role; identity policies alone cannot grant it.
+%flow
+Principal: user, role or federated session -> AWS STS: temporary credentials -> AWS API request -> Policy evaluation: explicit deny, then allow, else deny
+%deep Policy types side by side
+Identity-based policies say what a principal can do. Resource-based policies say who can use a resource, including principals in other accounts. Permissions boundaries, SCPs, RCPs and session policies never grant anything: they cap what the granting policies can allow.
+%internals Within one account, an Allow from either an identity-based or a resource-based policy is enough. For cross-account requests, both the caller's account (identity policy) and the resource's account (resource policy or role trust policy) must allow it.
+%example A data platform account holds the lake. Analysts in other accounts assume a read-only role there; the role's trust policy allows only principals from the organization (`aws:PrincipalOrgID`) and requires MFA.
+%related sts, identity-center, organizations, kms
+%card AWS Reference.html#iam
+%doc
+https://docs.aws.amazon.com/IAM/latest/UserGuide/introduction.html | What is IAM?
+https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic.html | Policy evaluation logic
+
+@@ kms | AWS Key Management Service (KMS) | Security | A,P | 1.3, 2.2
+%purpose Creates and controls encryption keys, enforces who may use them and logs every use in CloudTrail; integrated with most AWS services.
+%what AWS KMS manages encryption keys inside FIPS-validated hardware security modules. Keys never leave KMS unencrypted. Services such as S3, EBS, RDS and DynamoDB call KMS to encrypt the data keys that protect your data.
+%why Encryption questions are rarely about algorithms: they are about who controls the key, who can use it, how it rotates and how access is audited. KMS is the answer to most of them.
+%how KMS uses envelope encryption. A service asks KMS for a data key, encrypts your data with the plaintext data key, stores the encrypted data key next to the data and discards the plaintext copy. To decrypt, the service sends the encrypted data key to KMS, which checks the key policy and IAM before returning it.
+%features
+- AWS owned keys, AWS managed keys (aws/s3 and similar) and customer managed keys that you control.
+- Key policies (every KMS key has exactly one), grants for temporary delegated use, and IAM policies when the key policy allows them.
+- Automatic and on-demand rotation of customer managed symmetric keys; old key material stays available for decryption.
+- Multi-Region keys: related keys with the same key material in several Regions, for client-side encryption and DR.
+- Asymmetric keys and HMAC keys; imported key material; custom key stores backed by AWS CloudHSM or an external key manager.
+%use Use customer managed keys when you need your own key policy, cross-account use, audit of every decrypt, or control over rotation and deletion.
+%avoid Avoid encrypting large data directly with the Encrypt API (it accepts at most 4 KB); generate data keys instead. Avoid KMS when regulations require single-tenant HSMs under your sole control: use CloudHSM.
+%security
+- Separate key administrators from key users in the key policy.
+- Use condition keys such as `kms:ViaService` and `kms:CallerAccount` to limit how a key is used.
+- Deleting a key is irreversible after the 7 to 30-day waiting period: disable it first and alarm on use.
+%resilience
+- KMS keys are Regional. Data encrypted with a single-Region key cannot be decrypted in another Region; services re-encrypt with a destination key when they copy (for example snapshot copy or S3 replication).
+%performance
+- KMS has per-second request quotas per account and Region. High-volume S3 workloads with SSE-KMS should use S3 Bucket Keys to cut KMS calls.
+%pricing
+- A monthly charge per customer managed key and a charge per API request; AWS managed keys have no monthly charge.
+%limits
+- Encrypt API payload up to 4 KB; request quotas vary by operation and Region.
+%mistakes
+- Granting `kms:*` to everyone in the key policy.
+- Copying an encrypted snapshot to another account without sharing the customer managed key (AWS managed keys cannot be shared).
+%keywords envelope encryption, customer managed key, key policy, rotation, multi-Region key, audit
+%tip Need to share encrypted snapshots or AMIs with another account? Encrypt with a customer managed key and allow the other account in its key policy.
+%traps
+- AWS managed keys cannot be used cross-account.
+- Rotation does not re-encrypt existing data; it changes the key material used for new encryption.
+%flow
+Service: S3, EBS, RDS -> KMS: GenerateDataKey -> Data key: encrypts the object -> Encrypted data key: stored with the data
+%example An S3 bucket uses SSE-KMS with a customer managed key. The key policy allows only the analytics role to decrypt, so even an administrator with `s3:GetObject` gets AccessDenied on the data.
+%related cloudhsm, secrets-manager, s3, ebs
+%doc
+https://docs.aws.amazon.com/kms/latest/developerguide/overview.html | AWS KMS concepts
+https://docs.aws.amazon.com/kms/latest/developerguide/key-policies.html | Key policies in AWS KMS
+
+@@ sts | AWS Security Token Service (STS) | Security | A,P | 1.1
+%purpose Issues temporary, limited-privilege credentials when a principal assumes a role, federates or needs a session token.
+%use Use it (usually indirectly) for role switching, cross-account access, web identity federation and MFA-protected API access.
+%avoid Do not build your own token service; do not hand out long-term keys where AssumeRole fits.
+%security
+- Add an external ID for third-party access and MFA conditions for sensitive roles; set the shortest practical session duration.
+%pricing
+- No charge.
+%keywords AssumeRole, temporary credentials, external ID, session duration
+%tip "Confused deputy" in a question about a third party assuming a role: the answer is an external ID condition.
+%related iam, identity-center
+%doc https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_temp.html | Temporary security credentials in IAM
+
+@@ identity-center | AWS IAM Identity Center | Security | A,P | 1.1, 2.1
+%purpose Single sign-on for people across all accounts in an organization and to business applications, using its own directory, Active Directory or an external identity provider.
+%use Use it to give the workforce access to many AWS accounts with permission sets, groups from the corporate IdP and attribute-based access.
+%avoid Avoid it for customer (end-user) sign-in to your applications: that is Amazon Cognito.
+%security
+- Users get short-lived credentials per session; there are no IAM users to manage.
+- Permission sets become roles in each assigned account; changes apply everywhere.
+%pricing
+- No additional charge.
+%keywords single sign-on, permission set, workforce identity, SAML, SCIM, multiple accounts
+%tip Many accounts, one corporate directory, least operational overhead: IAM Identity Center with permission sets.
+%related iam, organizations, directory-service, cognito
+%doc https://docs.aws.amazon.com/singlesignon/latest/userguide/what-is.html | What is IAM Identity Center?
+
+@@ cognito | Amazon Cognito | Security | A,P | 1.2
+%purpose Sign-up, sign-in and access control for the users of your web and mobile applications, with federation to social and enterprise identity providers.
+%use Use user pools for customer authentication (JWTs for API Gateway and ALB) and identity pools to give app users temporary AWS credentials.
+%avoid Avoid it for employee access to the AWS console: use IAM Identity Center.
+%security
+- Supports MFA, adaptive authentication and compromised-credential checks (feature tiers apply).
+%pricing
+- Charged per monthly active user by feature tier, with a free allowance.
+%keywords user pool, identity pool, social sign-in, JWT, mobile app users
+%tip Mobile app users must upload directly to S3 with their own scoped permissions: Cognito identity pool giving temporary credentials.
+%related api-gateway, identity-center, iam
+%doc https://docs.aws.amazon.com/cognito/latest/developerguide/what-is-amazon-cognito.html | What is Amazon Cognito?
+
+@@ secrets-manager | AWS Secrets Manager | Security | A,P | 1.2, 1.3
+%purpose Stores, encrypts and automatically rotates secrets such as database credentials and API keys, retrieved by applications at runtime.
+%use Use it when secrets must rotate automatically (managed rotation for RDS, Aurora, Redshift and DocumentDB) or be replicated to other Regions.
+%avoid Avoid it for plain configuration values with no rotation need: Systems Manager Parameter Store is cheaper.
+%security
+- Encrypted with KMS; access controlled by IAM and resource policies; every retrieval is in CloudTrail.
+%resilience
+- Replicate secrets to other Regions for DR.
+%pricing
+- Monthly charge per secret plus API calls.
+%keywords rotate credentials, database password, no hardcoded secrets
+%tip "Rotate database credentials automatically every 30 days" points to Secrets Manager, not Parameter Store.
+%related kms, systems-manager, rds
+%doc https://docs.aws.amazon.com/secretsmanager/latest/userguide/intro.html | What is AWS Secrets Manager?
+
+@@ acm | AWS Certificate Manager (ACM) | Security | A,P | 1.3
+%purpose Provisions and renews public and private TLS certificates for AWS services such as ELB, CloudFront and API Gateway.
+%use Use public ACM certificates on load balancers, CloudFront and API Gateway; they renew automatically with DNS validation.
+%avoid Do not plan to install ACM public certificates on your own EC2 web servers unless you use exportable public certificates; integrated services are the normal use.
+%security
+- DNS validation keeps renewals automatic; ACM emits expiry events to EventBridge for imported certificates.
+%pricing
+- Public certificates used with integrated services have no charge; private certificates come from AWS Private CA (charged).
+%limits
+- Certificates for CloudFront must be requested in us-east-1.
+%keywords TLS, HTTPS, certificate renewal, encryption in transit
+%tip CloudFront custom domain with HTTPS: request the ACM certificate in us-east-1.
+%related cloudfront, elb, private-ca
+%doc https://docs.aws.amazon.com/acm/latest/userguide/acm-overview.html | What is AWS Certificate Manager?
+
+@@ private-ca | AWS Private Certificate Authority | Security | P | 2.2
+%purpose Managed private certificate authority for internal TLS, mutual TLS and device identity.
+%use Use it for internal services, mTLS between microservices and IoT device certificates.
+%avoid Do not use it for public websites: browsers do not trust private CAs.
+%security
+- CA keys are held in FIPS-validated HSMs; issuance controlled with IAM and templates.
+%pricing
+- Monthly charge per CA plus per certificate issued.
+%keywords private CA, mutual TLS, internal certificates
+%tip Internal certificates issued centrally and shared across accounts: Private CA shared with AWS RAM.
+%related acm, ram
+%doc https://docs.aws.amazon.com/privateca/latest/userguide/PcaWelcome.html | What is AWS Private CA?
+
+@@ cloudhsm | AWS CloudHSM | Security | P | 1.3, 2.2
+%purpose Dedicated, single-tenant hardware security modules in your VPC that you alone control.
+%use Use it when regulation demands keys in single-tenant HSMs that AWS cannot access, or for workloads such as Oracle TDE, PKCS#11 or SSL offload.
+%avoid Avoid it when KMS meets the requirement: you manage HSM clusters, high availability and backups yourself.
+%security
+- You manage HSM users; AWS cannot recover your keys if you lose credentials.
+%resilience
+- Run at least two HSMs in different AZs.
+%pricing
+- Hourly charge per HSM.
+%keywords single-tenant HSM, FIPS validated, customer controlled keys
+%tip "Keys must be in a dedicated HSM under the company's exclusive control": CloudHSM, optionally as a KMS custom key store.
+%related kms
+%doc https://docs.aws.amazon.com/cloudhsm/latest/userguide/introduction.html | What is AWS CloudHSM?
+
+@@ waf | AWS WAF | Security | A,P | 1.2
+%purpose Web application firewall that filters HTTP(S) requests to CloudFront, ALB, API Gateway, AppSync, Cognito and App Runner.
+%use Use it against SQL injection, cross-site scripting, bad bots and abusive IPs, with managed rule groups and rate-based rules.
+%avoid It does not filter non-HTTP traffic (use security groups, NACLs or Network Firewall) or absorb network-layer DDoS (Shield).
+%security
+- Rate-based rules throttle per-IP floods; geographic match blocks countries; managed rules cover common OWASP risks.
+%pricing
+- Per web ACL, per rule and per million requests.
+%keywords SQL injection, cross-site scripting, layer 7, rate limiting, geo block
+%tip SQL injection or XSS attack on a web app behind an ALB or CloudFront: attach AWS WAF.
+%related shield, cloudfront, elb, firewall-manager
+%card AWS Reference.html#waf
+%doc https://docs.aws.amazon.com/waf/latest/developerguide/waf-chapter.html | What is AWS WAF?
+
+@@ shield | AWS Shield | Security | A,P | 1.2
+%purpose DDoS protection: Shield Standard for every customer at no cost, Shield Advanced for enhanced detection, response team access and cost protection.
+%use Use Shield Advanced for business-critical, internet-facing apps that need DDoS response support and protection against scaling charges.
+%avoid Shield does not filter application exploits: pair it with WAF.
+%security
+- Shield Advanced includes the Shield Response Team and automatic application-layer mitigation with WAF.
+%pricing
+- Standard is free; Advanced has a monthly subscription per organization plus data transfer fees.
+%keywords DDoS, layer 3 and 4 attacks, cost protection, response team
+%tip "Protection against DDoS and credit for scaling costs during an attack": Shield Advanced.
+%related waf, cloudfront, route53
+%doc https://docs.aws.amazon.com/waf/latest/developerguide/shield-chapter.html | AWS Shield
+
+@@ firewall-manager | AWS Firewall Manager | Security | P | 2.3
+%purpose Centrally applies WAF rules, Shield Advanced, security groups, Network Firewall and DNS Firewall policies across accounts in an organization.
+%use Use it to enforce the same firewall rules on every account and on new resources automatically.
+%avoid Single account with a few resources: configure WAF directly.
+%security
+- Policies can auto-remediate non-compliant resources.
+%pricing
+- Per policy per Region, plus the underlying services.
+%keywords central firewall policy, organization-wide WAF, new accounts compliant
+%tip "Ensure every ALB in every account has the corporate WAF rules, including future ones": Firewall Manager.
+%related waf, shield, network-firewall, organizations
+%doc https://docs.aws.amazon.com/waf/latest/developerguide/fms-chapter.html | AWS Firewall Manager
+
+@@ network-firewall | AWS Network Firewall | Security | A,P | 1.2, 1.4
+%purpose Managed, stateful network firewall and intrusion prevention for VPCs, with domain filtering and Suricata-compatible rules.
+%use Use it to inspect and filter traffic between VPCs, to the internet and to on-premises, often in a central inspection VPC with Transit Gateway.
+%avoid Use security groups and NACLs for simple port rules, and WAF for HTTP application attacks.
+%security
+- Stateful rules, deep packet inspection, TLS inspection and domain allow lists for egress.
+%pricing
+- Per endpoint hour and per GB processed.
+%keywords egress filtering, intrusion prevention, centralized inspection, domain allow list
+%tip "Allow outbound traffic only to approved domains" for many VPCs: Network Firewall in an inspection VPC.
+%related vpc, transit-gateway, firewall-manager
+%doc https://docs.aws.amazon.com/network-firewall/latest/developerguide/what-is-aws-network-firewall.html | What is AWS Network Firewall?
+
+@@ guardduty | Amazon GuardDuty | Security | A,P | 1.2
+%purpose Threat detection that analyses CloudTrail, VPC Flow Logs, DNS logs and more to find compromised instances, credentials and accounts.
+%use Turn it on in every account and Region (delegated administrator in Organizations) and route findings to EventBridge for automated response.
+%avoid It detects; it does not block. Remediation needs EventBridge, Lambda or Security Hub automation.
+%security
+- Protection plans for S3, EKS, RDS logins, Lambda network activity, runtime monitoring and malware scanning.
+%pricing
+- Based on the volume of events and data analysed, with a 30-day free trial.
+%keywords threat detection, cryptocurrency mining, compromised credentials, anomalous API calls
+%tip "Detect unusual API activity or instances talking to known malicious IPs" with minimal effort: GuardDuty.
+%related security-hub, detective, eventbridge
+%doc https://docs.aws.amazon.com/guardduty/latest/ug/what-is-guardduty.html | What is Amazon GuardDuty?
+
+@@ macie | Amazon Macie | Security | A,P | 1.3, 2.4
+%purpose Discovers and classifies sensitive data such as personal data and credentials in S3, and reports buckets that are public or unencrypted.
+%use Use it to find personal data in S3 for compliance (GDPR, PCI DSS) and to monitor bucket security posture.
+%avoid It covers S3 only; it does not scan databases or EBS volumes.
+%security
+- Automated sensitive-data discovery samples objects continuously; custom data identifiers add your own patterns.
+%pricing
+- Per bucket monitored and per GB inspected.
+%keywords PII, sensitive data discovery, S3 classification
+%tip "Identify which S3 buckets contain personal data": Macie.
+%related s3, security-hub
+%doc https://docs.aws.amazon.com/macie/latest/user/what-is-macie.html | What is Amazon Macie?
+
+@@ inspector | Amazon Inspector | Security | A,P | 1.2, 5.2
+%purpose Continuous vulnerability scanning of EC2 instances, container images in ECR and Lambda functions for software vulnerabilities and network exposure.
+%use Use it to find unpatched CVEs and reachable ports across accounts, and to gate CI/CD on image scan results.
+%avoid It does not detect active attacks (GuardDuty) or misconfigured accounts (Security Hub, Config).
+%security
+- Agentless or SSM-agent scanning for EC2; findings prioritised with a risk score.
+%pricing
+- Per instance, image and function scanned per month.
+%keywords CVE, vulnerability scanning, container images, patch compliance
+%tip "Automatically scan new container images for vulnerabilities": Amazon Inspector with ECR enhanced scanning.
+%related ecr, systems-manager, security-hub
+%doc https://docs.aws.amazon.com/inspector/latest/user/what-is-inspector.html | What is Amazon Inspector?
+
+@@ security-hub | AWS Security Hub | Security | A,P | 2.3, 2.4
+%purpose Aggregates security findings from GuardDuty, Inspector, Macie and partners and checks accounts against standards such as the AWS Foundational Security Best Practices and CIS.
+%use Use it as the central view of security posture across an organization, with cross-Region aggregation and automated response rules.
+%avoid It is not a store for raw log events: use Security Lake or a SIEM for that.
+%security
+- Findings can trigger EventBridge rules for automated remediation.
+%pricing
+- Per security check and per finding ingested.
+%keywords central security findings, compliance standards, CIS benchmark, posture management
+%tip "Single view of security findings across all accounts": Security Hub with a delegated administrator.
+%related guardduty, inspector, macie, config, security-lake
+%doc https://docs.aws.amazon.com/securityhub/latest/userguide/what-is-securityhub.html | What is AWS Security Hub?
+
+@@ detective | Amazon Detective | Security | P | 2.3
+%purpose Investigates the root cause of security findings by building a behaviour graph from CloudTrail, VPC Flow Logs, GuardDuty and EKS audit logs.
+%use Use it after GuardDuty raises a finding to see what a principal or IP did over time.
+%avoid It does not detect threats on its own or remediate them.
+%pricing
+- Per GB of data ingested.
+%security
+- Read-only analysis; access managed with IAM in the administrator account.
+%keywords investigation, root cause, behaviour graph
+%tip "Investigate the scope of a GuardDuty finding": Detective.
+%related guardduty, security-hub
+%doc https://docs.aws.amazon.com/detective/latest/adminguide/what-is-detective.html | What is Amazon Detective?
+
+@@ security-lake | Amazon Security Lake | Security | P | 2.4, 5.3
+%purpose Centralises security logs from AWS, SaaS and on-premises sources into a data lake in your account in the open OCSF format.
+%use Use it to keep security logs from many accounts and Regions in one place for SIEM and analytics tools.
+%avoid For findings and posture checks only, Security Hub is enough.
+%security
+- Data stays in your S3 buckets; subscribers get scoped access through Lake Formation.
+%pricing
+- Per GB ingested and normalised, plus S3 storage.
+%keywords OCSF, central security logs, SIEM integration
+%tip "Normalise and centralise security logs from all accounts for third-party analytics": Security Lake.
+%related security-hub, cloudtrail, s3
+%doc https://docs.aws.amazon.com/security-lake/latest/userguide/what-is-security-lake.html | What is Amazon Security Lake?
+
+@@ directory-service | AWS Directory Service | Security | A,P | 1.1, 1.3
+%purpose Managed Microsoft Active Directory in AWS, or AD Connector to use your on-premises AD without syncing it.
+%use Use AWS Managed Microsoft AD for Windows workloads, FSx for Windows and trusts with on-premises AD; AD Connector to proxy sign-in to existing AD.
+%avoid Do not run your own domain controllers on EC2 unless you need full control of AD.
+%security
+- Domain controllers in two AZs; trusts with on-premises forests.
+%pricing
+- Hourly per directory by edition.
+%keywords Active Directory, Windows authentication, AD trust, AD Connector
+%tip "Use existing on-premises AD credentials for AWS apps without replicating the directory": AD Connector.
+%related identity-center, fsx-windows
+%doc https://docs.aws.amazon.com/directoryservice/latest/admin-guide/what_is.html | What is AWS Directory Service?
+
+@@ ram | AWS Resource Access Manager (RAM) | Security | A,P | 1.4, 2.3
+%purpose Shares resources such as subnets, Transit Gateways, Route 53 Resolver rules and Private CAs across accounts in an organization.
+%use Use it to share VPC subnets from a central network account (shared VPC) or a Transit Gateway with workload accounts.
+%avoid Not for data sharing in S3 (use bucket policies or access points) or for identity.
+%security
+- Sharing can be limited to your organization.
+%pricing
+- No charge for RAM.
+%keywords shared VPC, share Transit Gateway, cross-account resource sharing
+%tip "Workload accounts launch into subnets owned by a networking account": VPC sharing with RAM.
+%related vpc, transit-gateway, organizations
+%doc https://docs.aws.amazon.com/ram/latest/userguide/what-is.html | What is AWS RAM?
+
+@@ verified-access | AWS Verified Access | Security | P | 1.4, 2.1
+%purpose Gives employees secure access to internal applications without a VPN, checking identity and device posture on every request.
+%use Use it for zero-trust access to internal web applications and other resources.
+%avoid For whole-network access from a laptop, Client VPN remains the fit.
+%security
+- Policies combine identity provider claims and device posture signals.
+%pricing
+- Per application hour and per GB processed.
+%keywords zero trust, VPN-less access, device posture
+%tip "Remove the VPN and authorise each request by user and device": Verified Access.
+%related client-vpn, identity-center
+%doc https://docs.aws.amazon.com/verified-access/latest/ug/what-is-verified-access.html | What is AWS Verified Access?
+
+@@ audit-manager | AWS Audit Manager | Security | P | 2.4
+%purpose Continuously collects evidence from AWS usage to prepare for audits against frameworks such as SOC 2, PCI DSS and GDPR.
+%use Use it to automate evidence collection and produce assessment reports for auditors.
+%avoid It does not enforce controls; Config, Control Tower and SCPs do.
+%security
+- Evidence is stored in your account and can be exported to S3.
+%pricing
+- Per evidence item collected.
+%keywords audit evidence, compliance framework, assessment report
+%tip "Reduce the effort of collecting evidence for an upcoming audit": Audit Manager.
+%related config, security-hub, artifact
+%doc https://docs.aws.amazon.com/audit-manager/latest/userguide/what-is.html | What is AWS Audit Manager?
+
+@@ artifact | AWS Artifact | Security | A,P | 1.3, 2.4
+%purpose Self-service portal for AWS compliance reports (SOC, ISO, PCI) and agreements such as the BAA.
+%use Use it when an auditor asks for AWS's own compliance reports or when you must accept a business associate addendum.
+%avoid It does not check your own resources' compliance.
+%security
+- Access to reports is controlled with IAM.
+%pricing
+- No charge.
+%keywords compliance reports, SOC report, BAA, ISO certification
+%tip "Download AWS's PCI DSS attestation for the auditor": AWS Artifact.
+%related audit-manager
+%doc https://docs.aws.amazon.com/artifact/latest/ug/what-is-aws-artifact.html | What is AWS Artifact?
