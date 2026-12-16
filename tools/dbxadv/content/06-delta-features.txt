@@ -1,0 +1,100 @@
+#page delta-internals/features | Deletion vectors, CDF, statistics, retention, clones and UniForm | 1 | Features internals
+#intro What happens underneath deletion vectors, change data feed, column mapping and data-skipping statistics, and how retention, VACUUM, RESTORE, clones and UniForm work.
+#revise
+- Copy-on-write rewrites whole files on UPDATE/DELETE/MERGE; deletion vectors mark deleted rows instead (merge-on-read).
+- CDF writes `_change_data` files (or derives changes) with `_change_type`, `_commit_version`, `_commit_timestamp`.
+- Column mapping stores physical column names, so rename and drop do not rewrite data.
+- Stats (min, max, nulls) for the first 32 columns by default drive data skipping.
+- Log retention (30 days) limits time travel; deleted-file retention (7 days) limits VACUUM.
+- RESTORE writes a new commit; shallow clone references source files; deep clone copies them.
+#link delta-internals/concurrency | Previous: concurrency
+#link delta-internals/walkthrough | Next: watch the log change step by step
+@@ dv-cow | Deletion vectors vs copy-on-write | Advanced
+%what Without deletion vectors, deleting one row rewrites the whole file that holds it (**copy-on-write**). With deletion vectors, Delta writes a small bitmap of deleted row positions and the file stays (**merge-on-read**).
+%table
+ | Copy-on-write | Deletion vectors
+DELETE/UPDATE/MERGE cost | Rewrite every touched file | Write small bitmaps (+ new rows for UPDATE)
+Read cost | None extra | Readers filter out marked rows
+Clean-up | Not needed | `OPTIMIZE` or `REORG TABLE … APPLY (PURGE)` rewrites files; predictive optimization can do it
+Compatibility | All readers | Readers must support the deletionVectors feature
+%how The `add` action gets a `deletionVector` descriptor (inline or a separate `.bin` file). UPDATE = mark the old row deleted + write the new version of the row to a new file.
+%avail On Databricks, new tables get deletion vectors by default (workspace setting). Open-source Delta supports them (3.x) when enabled.
+%bad
+- Never compacting a table with many deletion vectors: reads slow down.
+%q
+- What are deletion vectors? || Bitmaps that mark deleted rows in an existing Parquet file, so DELETE, UPDATE and MERGE avoid rewriting whole files. Reads apply the bitmaps; OPTIMIZE or REORG PURGE later rewrites the files physically.
+%doc
+delta/deletion-vectors | Deletion vectors
+@@ cdf-internals | Change data feed internals | Advanced
+%what With `delta.enableChangeDataFeed = true`, each commit's row changes can be read later with metadata columns.
+%table
+Column | Values
+`_change_type` | `insert`, `update_preimage`, `update_postimage`, `delete`
+`_commit_version` | Table version of the change
+`_commit_timestamp` | Commit time
+%how For UPDATE, DELETE and MERGE, Delta writes extra change files under `_change_data/` referenced by `cdc` actions. Inserts-only commits need no extra files: the added data files are the changes.
+%code sql run
+CREATE TABLE acct_cdf (acct_id STRING, balance INT) USING DELTA TBLPROPERTIES ('delta.enableChangeDataFeed' = 'true');
+INSERT INTO acct_cdf VALUES ('A100', 100), ('A101', 200);
+UPDATE acct_cdf SET balance = 250 WHERE acct_id = 'A101';
+DELETE FROM acct_cdf WHERE acct_id = 'A100';
+SELECT acct_id, balance, _change_type, _commit_version FROM table_changes('acct_cdf', 1) ORDER BY _commit_version, acct_id, _change_type;
+%bad
+- Expecting CDF before it was enabled: changes are only recorded from that version on.
+- Treating CDF as history storage: change files are subject to VACUUM like other files.
+%q
+- How does change data feed work internally? || When enabled, UPDATE/DELETE/MERGE commits also write change files (`cdc` actions) with the pre- and post-images; inserts are read from the added files. `table_changes` or `readChangeFeed` returns rows with `_change_type`, `_commit_version` and `_commit_timestamp`.
+%doc
+delta/delta-change-data-feed | Change data feed
+@@ column-mapping-stats | Column mapping and data-skipping statistics | Advanced
+%what **Column mapping** gives each column a stable physical name (or id), so `RENAME COLUMN` and `DROP COLUMN` only change metadata. **Statistics** in each `add` action (min, max, null count, row count) let queries skip files.
+%table
+Setting | Default | Effect
+`delta.columnMapping.mode` | none | `name` enables rename/drop without rewrite
+`delta.dataSkippingNumIndexedCols` | 32 | Stats for the first N columns
+`delta.dataSkippingStatsColumns` | (unset) | Explicit list of columns to collect stats on
+%how A query filter `balance > 100000` reads only files whose `maxValues.balance` is above 100000. Stats on long strings are truncated, and columns without stats are never skipped.
+%bad
+- Wide tables where the filter column is column 80: no stats, no skipping.
+%best
+- Put filter and join columns early, or list them in `delta.dataSkippingStatsColumns`; liquid clustering keeps value ranges tight per file.
+%q
+- How does Delta data skipping work? || Each added file has min/max/null-count stats for indexed columns in the log. The planner compares query predicates with those ranges and reads only files that can contain matches. Clustering keeps ranges narrow, so more files are skipped.
+%doc
+delta/data-skipping | Data skipping
+delta/column-mapping | Column mapping
+@@ retention-vacuum | Retention, time travel limits and VACUUM internals | Advanced
+%what Time travel needs both the log entries and the data files of an old version. Log cleanup and VACUUM each remove one of them.
+%table
+Mechanism | Removes | Default
+Log cleanup at checkpoint | JSON commits older than `delta.logRetentionDuration` | 30 days
+VACUUM | Data files not referenced by the current version and older than `delta.deletedFileRetentionDuration` | 7 days; minimum enforced unless the safety check is disabled
+%how VACUUM lists the table directory, subtracts files referenced by the current snapshot (and recent removes within the retention window), and deletes the rest. On Databricks, VACUUM can use the log instead of a full listing (`VACUUM … LITE`).
+%bad
+- `VACUUM RETAIN 0 HOURS` while a streaming job or a long query still reads old files: they fail with missing files.
+- Setting file retention longer than log retention: time travel still stops at the log.
+%q
+- What happens when VACUUM removes historical files? || Versions that needed those files can no longer be read or restored; time travel to them fails with a missing file error, and RESTORE to them is impossible. The current version is unaffected. Only backups or clones can recover older states.
+%doc
+sql/language-manual/delta-vacuum | VACUUM
+@@ restore-clone-uniform | RESTORE, clone internals and UniForm | Advanced
+%what **RESTORE** adds a commit that re-adds the old version's files and removes the current ones (history is kept). **Shallow clone** copies only metadata, pointing to source files. **Deep clone** copies data files too and can be refreshed incrementally. **UniForm** writes Iceberg metadata beside the Delta log.
+%table
+Operation | Copies data | New table independent of source VACUUM | Typical use
+RESTORE | No | n/a | Undo a bad write
+Shallow clone | No | No: source VACUUM can break it | Short-lived tests
+Deep clone | Yes | Yes | Backups, DR copies, migrations
+UniForm (Iceberg reads) | No | n/a | Iceberg clients read the Delta table
+%code python run
+spark.sql("CREATE TABLE src_c (id INT) USING DELTA")
+spark.sql("INSERT INTO src_c VALUES (1), (2), (3)")
+spark.sql("DELETE FROM src_c WHERE id = 3")
+spark.sql("RESTORE TABLE src_c TO VERSION AS OF 1")
+DeltaTable.forName(spark, "src_c").history().select("version", "operation").orderBy("version").show()
+print(spark.table("src_c").count(), "rows after restore")
+%avail DEEP CLONE is Databricks-only (open-source Delta supports shallow clone). UniForm needs Unity Catalog and DBR 14.3 LTS or above.
+%q
+- What does RESTORE do internally? || It writes a new commit that adds back the files of the target version and removes the files added since, so history is preserved and the restore itself can be undone. It needs those old files to still exist (not vacuumed).
+%doc
+delta/clone | Clone a table
+delta/uniform | UniForm

@@ -1,0 +1,150 @@
+#page compute | Compute types and access modes | 1 | Compute types
+#intro Which compute to use for what: serverless, all-purpose and job clusters, SQL warehouses and pools; access modes; runtimes; autoscaling and auto-termination.
+#revise
+- Serverless first: notebooks, jobs, pipelines and SQL start in seconds, no sizing.
+- Job compute for scheduled classic workloads; all-purpose only for interactive work.
+- SQL warehouses (serverless, pro, classic) run SQL and BI with Photon.
+- Access modes: Standard (shared, isolated; formerly Shared) and Dedicated (one user or group; formerly Single user).
+- Use LTS Databricks Runtime versions in production.
+#link workspace | Previous: workspace tools
+#link compute/configuration | Next: configuring and sizing compute
+#link spark:cluster-sizing | Spark cluster sizing (generic, Spark guide)
+@@ compute-types | Compute types | Beginner
+%what Databricks offers several kinds of compute. They differ in who manages the machines, how fast they start, and how they are billed.
+%table
+Compute | Use for | Billing | Notes
+Serverless (notebooks, jobs, pipelines) | Most new work | Serverless DBUs, infra included | Starts in seconds, autoscaling, limited configuration
+All-purpose cluster | Interactive development, shared exploration | All-purpose DBU rate (highest) + VMs | Keep running only while people use it
+Job cluster (job compute) | Scheduled classic jobs | Jobs DBU rate (lower) + VMs | Created for the run, terminated after
+SQL warehouse | SQL queries, dashboards, BI tools, dbt | SQL DBU rate; serverless includes infra | Serverless, Pro or Classic types
+Instance pool | Faster classic starts | VMs while idle in the pool | Keeps warm VMs ready
+%use A bank runs analyst SQL on a serverless SQL warehouse, nightly ETL as serverless jobs, and a few GPU or custom-library jobs on classic job clusters.
+%bad
+- Running scheduled jobs on an all-purpose cluster: higher DBU rate and noisy neighbours.
+- One huge shared cluster for all teams.
+%best
+- Serverless by default; job clusters when you need custom images, instance types, init scripts or GPUs.
+- Separate SQL warehouses for BI and for ELT so one does not starve the other.
+%q
+- All-purpose vs job compute? || All-purpose clusters are for interactive work, shared and long-running, at a higher DBU rate. Job compute is created for one job run and terminated after, at a lower rate and isolated from other workloads. Production schedules should use job compute or serverless.
+%doc
+compute/ | Compute
+compute/serverless/ | Serverless compute
+@@ access-modes | Access modes | Intermediate
+%what The access mode decides who can use a classic cluster and how Unity Catalog security is enforced on it.
+%table
+Access mode | Formerly | Who | Languages | Notes
+Standard | Shared (`USER_ISOLATION`) | Many users, isolated from each other | Python, SQL, Scala | Unity Catalog row filters and masks enforced; some low-level APIs (RDDs, sparkContext) restricted
+Dedicated | Single user (`SINGLE_USER`) | One user or one group | All, including R, RDD API, ML runtimes | Needed for ML runtimes, GPUs and some libraries
+No isolation shared | (legacy) | Anyone | All | No Unity Catalog; avoid
+%how If you choose **Auto**, Databricks picks Standard unless the runtime is an ML runtime, uses GPUs or is older than DBR 14.3, in which case it picks Dedicated.
+%alias Shared access mode, single user access mode, USER_ISOLATION, SINGLE_USER, data_security_mode
+%bad
+- Using no-isolation clusters with Unity Catalog data: they cannot read it.
+- Expecting `spark.sparkContext` or RDD code to work on Standard mode.
+%best
+- Standard for shared development and most jobs; Dedicated for ML, R, GPUs or libraries that need full JVM access.
+%q
+- Standard vs Dedicated access mode? || Standard (formerly Shared) lets many users share a cluster with isolation and full Unity Catalog enforcement, but restricts low-level APIs. Dedicated (formerly Single user) is assigned to one user or group and supports everything, including ML runtimes and RDDs.
+%doc
+compute/access-mode-limitations | Access mode limitations
+compute/configure | Compute configuration reference
+@@ runtimes | Databricks Runtime versions | Beginner
+%what A Databricks Runtime (DBR) is the image on classic compute: a Spark version plus Delta, Photon, libraries and fixes. **LTS** versions get about three years of support. ML runtimes add ML libraries.
+%table
+Runtime | Contains | Use
+Databricks Runtime x.y LTS | Spark, Delta, Photon option, common libraries | Production jobs
+Databricks Runtime x.y ML | Above + ML libraries (and GPU variant) | ML training
+Serverless environment version | A managed set of Python and library versions | Serverless notebooks and jobs
+%avail Databricks Runtime 18 LTS (released 10 June 2026) is based on Apache Spark 4.1.0, supported until 10 June 2029. Check the release notes for the current list.
+%bad
+- Pinning a non-LTS runtime in production: short support window.
+- Upgrading runtime and code in one change: you cannot tell which broke the job.
+%best
+- Pin an LTS version in job definitions; test upgrades in dev with the same data volume.
+%q
+- How do you choose a Databricks Runtime for production? || The latest LTS version your libraries support, pinned in the job definition, upgraded deliberately after testing in a lower environment. ML runtimes only for ML workloads.
+%doc
+release-notes/runtime/ | Databricks Runtime release notes
+@@ autoscaling | Autoscaling and auto-termination | Beginner
+%what **Autoscaling** adds and removes workers between a minimum and maximum based on load. **Auto-termination** stops an idle all-purpose cluster after N minutes.
+%code json
+{
+  "cluster_name": "cards-dev",
+  "spark_version": "<LTS runtime key>",
+  "node_type_id": "m6gd.xlarge",
+  "autoscale": { "min_workers": 1, "max_workers": 6 },
+  "autotermination_minutes": 30,
+  "data_security_mode": "USER_ISOLATION",
+  "custom_tags": { "team": "cards", "env": "dev" }
+}
+%bad
+- Autoscaling for streaming jobs on classic compute: scale-down can be slow and disruptive.
+- Auto-termination off on all-purpose clusters: idle clusters are the most common waste.
+%best
+- Autoscaling for interactive and batch; fixed size (or serverless) for streaming.
+- Set auto-termination on every all-purpose cluster (cluster policies can enforce it).
+%q
+- How do you control compute cost on Databricks? || Serverless or job compute instead of all-purpose for schedules; auto-termination; autoscaling with sensible maximums; cluster policies to limit sizes and force tags; spot instances for workers; and monitoring `system.billing.usage` by tag.
+%doc
+compute/configure | Autoscaling and auto termination
+@@ photon | Photon | Intermediate
+%what Photon is Databricks' native, vectorized query engine (C++). It runs SQL and DataFrame operations faster without code changes, and falls back to Spark for operations it does not support.
+%table
+Good for | Less benefit
+Scans, joins, aggregations on Delta and Parquet | Python UDFs, RDD code
+SQL warehouses (always on) and ETL with heavy SQL | Very short queries dominated by start-up
+MERGE, writes to Delta | Workloads limited by external calls
+%avail On by default for SQL warehouses and serverless compute; a checkbox on classic clusters, which uses a higher DBU rate.
+%bad
+- Turning Photon on for a UDF-heavy job and paying more for no speed-up.
+%best
+- Measure: run the same job with and without Photon and compare cost per run, not only time.
+%q
+- What is Photon and when would you not use it? || A native vectorized engine that speeds up SQL and DataFrame workloads on Delta and Parquet. Skip it on classic compute when the job is dominated by Python UDFs or external calls, because the higher DBU rate may not pay off.
+%doc
+compute/photon | Photon
+@@ pools-policies | Pools and cluster policies | Intermediate
+%what An **instance pool** keeps idle VMs ready so classic clusters start faster. A **cluster policy** is a JSON rule set that limits what users can configure (node types, sizes, tags, runtime) and sets defaults.
+%code json
+{
+  "spark_version": { "type": "regex", "pattern": ".*LTS.*" },
+  "autotermination_minutes": { "type": "range", "maxValue": 60, "defaultValue": 30 },
+  "autoscale.max_workers": { "type": "range", "maxValue": 10 },
+  "custom_tags.team": { "type": "fixed", "value": "cards" },
+  "node_type_id": { "type": "allowlist", "values": ["m6gd.xlarge", "m6gd.2xlarge"] }
+}
+%bad
+- Pools with a large minimum idle count: you pay for idle VMs.
+%best
+- Give users policies, not unrestricted cluster creation; use budget policies for serverless attribution.
+%q
+- What are cluster policies used for? || To control cost and standards: limit node types, sizes and runtimes, force auto-termination and cost tags, and hide complex settings. Users create compute only through policies they are granted.
+%doc
+admin/clusters/policies | Compute policies
+compute/pool-index | Pools
+@@ choose-compute | Choosing compute: comparisons and workload guide | Intermediate
+%what Side-by-side comparisons, then which compute to pick for each common workload.
+%table
+Comparison | Option A | Option B
+Jobs vs all-purpose | Jobs: one run, isolated, lower DBU rate | All-purpose: shared, interactive, higher DBU rate
+Serverless vs classic | Serverless: seconds to start, no tuning, infra in the DBU price | Classic: your VMs and VPC, full control (instances, init scripts, GPUs)
+Standard vs dedicated access | Standard: many users, isolated, full UC fine-grained control | Dedicated: one user/group, all APIs, ML runtimes, GPUs
+Single-node vs multi-node | Single node: driver only, small data, libraries like pandas | Multi-node: driver + workers, distributed Spark
+Photon vs non-Photon | Photon: faster SQL/DataFrame on Delta, higher DBU rate on classic | Non-Photon: UDF/RDD-heavy jobs where Photon cannot help
+SQL warehouse vs general compute | SQL warehouse: SQL and BI only, concurrency scaling, Photon always | All-purpose/job: Python, Scala, streaming, any Spark code
+%table
+Workload | Recommended | Why
+Development | Serverless notebooks, or a small all-purpose cluster with auto-termination | Fast start, low idle cost
+Production batch | Serverless jobs, or job compute with an LTS runtime | Isolated, cheaper rate, reproducible
+Streaming pipelines | Lakeflow pipelines or job compute with fixed size (or serverless) | Steady resources, no disruptive scale-down
+Interactive analytics | Serverless SQL warehouse | Instant start, result caching, concurrency
+BI dashboards | Serverless or Pro SQL warehouse | Scales clusters for many concurrent users
+Heavy transformations | Job compute, memory or storage-optimised workers, Photon | Throughput and spill headroom
+Scheduled ETL | Serverless jobs or job compute from a policy | Nothing left running between runs
+Short-running jobs | Serverless jobs (or a pool for classic) | Start-up would dominate on classic
+%q
+- Which compute would you use for a 10-minute hourly job? || Serverless jobs: it starts in seconds, so you do not pay for several minutes of cluster start on every run. On classic, use job compute backed by an instance pool.
+%doc
+compute/choose-compute | Compute configuration recommendations
+compute/sql-warehouse/warehouse-types | SQL warehouse types

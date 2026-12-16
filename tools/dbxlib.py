@@ -187,7 +187,14 @@ class Guide:
 
 def data_sql(name, schema, rows):
     """CREATE TABLE ... AS VALUES for a small sample table (Delta)."""
-    cols = [c.strip() for c in re.split(r',\s*(?![^<]*>)', schema)]
+    cols, depth, cur = [], 0, ''
+    for ch in schema:                                    # split on commas outside <...> and (...), e.g. DECIMAL(8,2)
+        depth += ch in '<(' and 1 or ch in '>)' and -1 or 0
+        if ch == ',' and depth == 0:
+            cols.append(cur.strip()); cur = ''
+        else:
+            cur += ch
+    cols.append(cur.strip())
     vals = ',\n  '.join('(' + r + ')' for r in rows)
     names = ', '.join(c.split()[0] for c in cols)
     casts = ', '.join(f'CAST({c.split()[0]} AS {c.split(None, 1)[1]}) AS {c.split()[0]}' for c in cols)

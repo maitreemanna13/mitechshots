@@ -1,0 +1,144 @@
+#page sql/engineering | SQL for data engineers | 7 | SQL engineering
+#intro The SQL you use for pipelines on Databricks: window functions, PIVOT and grouping sets, parameters and IDENTIFIER, SQL user-defined functions, and materialized views and streaming tables in Databricks SQL.
+#revise
+- Window functions: running totals, ranks, latest-per-key.
+- `GROUP BY ALL`, `QUALIFY`, PIVOT and GROUPING SETS shorten common queries.
+- Named parameter markers (`:run_date`) and `IDENTIFIER(:table)` make safe, reusable SQL.
+- SQL UDFs live in Unity Catalog and are shared like tables.
+- `CREATE MATERIALIZED VIEW` / `CREATE STREAMING TABLE` work in Databricks SQL too.
+#link sql | Previous: SQL warehouses
+#link databricks/practice/ | Next: hands-on practice
+@@ windows | Window functions | Intermediate
+%what Compute values across related rows without collapsing them: running balances, ranks, previous values.
+%code sql run
+SELECT acct_id, txn_ts, amount,
+       sum(amount) OVER (PARTITION BY acct_id ORDER BY txn_ts) AS running_total,
+       lag(amount) OVER (PARTITION BY acct_id ORDER BY txn_ts) AS previous_amount,
+       rank() OVER (ORDER BY abs(amount) DESC) AS size_rank
+FROM transactions
+WHERE status = 'SUCCESS'
+ORDER BY acct_id, txn_ts;
+%code python run
+from pyspark.sql import Window
+by_acct = Window.partitionBy("acct_id").orderBy("txn_ts")
+(spark.table("transactions").where("status = 'SUCCESS'")
+   .select("acct_id", "txn_ts", "amount",
+           F.sum("amount").over(by_acct).alias("running_total"),
+           F.lag("amount").over(by_acct).alias("previous_amount"),
+           F.rank().over(Window.orderBy(F.abs("amount").desc())).alias("size_rank"))
+   .orderBy("acct_id", "txn_ts").show())
+%bad
+- A window with no PARTITION BY on a big table: all rows go to one task.
+%best
+- Always partition windows by a key unless the data is small.
+%q
+- How do you compute a running balance per account? || `sum(amount) OVER (PARTITION BY acct_id ORDER BY txn_ts)`: the default frame runs from the first row to the current row within each account.
+%doc
+https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-window-functions | Window functions
+@@ pivot-grouping | PIVOT, GROUP BY ALL and grouping sets | Intermediate
+%what PIVOT turns row values into columns; GROUPING SETS / ROLLUP / CUBE produce several aggregation levels in one query; `GROUP BY ALL` groups by every non-aggregated select column.
+%code sql run
+SELECT * FROM (
+  SELECT acct_id, channel, -amount AS spend FROM transactions WHERE amount < 0 AND status = 'SUCCESS'
+) PIVOT (sum(spend) FOR channel IN ('UPI', 'CARD', 'RTGS'))
+ORDER BY acct_id;
+
+SELECT channel, status, count(*) AS txns
+FROM transactions
+GROUP BY ROLLUP (channel, status)
+ORDER BY channel NULLS LAST, status NULLS LAST;
+%code python run
+debits = spark.table("transactions").where("amount < 0 AND status = 'SUCCESS'").withColumn("spend", -F.col("amount"))
+debits.groupBy("acct_id").pivot("channel", ["UPI", "CARD", "RTGS"]).sum("spend").orderBy("acct_id").show()
+spark.table("transactions").rollup("channel", "status").count() \
+     .orderBy(F.col("channel").asc_nulls_last(), F.col("status").asc_nulls_last()).show()
+%how ROLLUP adds subtotal rows (status null) per channel and a grand total (both null).
+%bad
+- PIVOT without an IN list: Spark must first scan for the distinct values, and new values change the schema.
+%best
+- Always list pivot values for stable schemas in pipelines.
+%q
+- How do you get totals and subtotals in one query? || GROUP BY ROLLUP (a, b) gives (a, b), (a) and grand total rows; CUBE gives every combination; GROUPING SETS lists exactly the combinations you want. `grouping()` tells subtotal rows apart from real nulls.
+%doc
+https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-syntax-qry-select-groupby | GROUP BY
+@@ parameters-identifier | Parameters and IDENTIFIER | Intermediate
+%what Named parameter markers (`:name`) pass values into SQL safely, without string building. `IDENTIFIER()` turns a string (or parameter) into a table or column name.
+%code python run
+spark.sql("SELECT acct_id, amount FROM transactions WHERE amount < :limit ORDER BY amount",
+          args={"limit": -1000}).show()
+tbl = "accounts"
+spark.sql("SELECT count(*) AS n FROM IDENTIFIER(:t)", args={"t": tbl}).show()
+%code sql local needs the Databricks SQL editor or a SQL task (parameters are filled in by the UI or job)
+SELECT * FROM IDENTIFIER(:catalog || '.gold.daily_channel_spend')
+WHERE day = :run_date;
+%bad
+- f-strings with user input in SQL: injection risk and plan cache misses.
+%best
+- Parameters for values, IDENTIFIER for names, both validated against allowed lists where needed.
+%q
+- How do you write reusable SQL that runs against dev and prod catalogs? || Parameterise the catalog and use `IDENTIFIER(:catalog || '.schema.table')`; pass values with named parameter markers from the job or the SQL editor instead of string concatenation.
+%doc
+https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-parameter-marker | Parameter markers
+https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-names-identifier-clause | IDENTIFIER clause
+@@ sql-udfs | SQL user-defined functions | Intermediate
+%what SQL UDFs are functions written in SQL and stored in Unity Catalog. They are inlined into queries, so they are fast, and they are governed with EXECUTE grants.
+%code sql local the local Spark 3.5 engine rejects SQL UDF syntax; it runs on Databricks
+CREATE OR REPLACE TEMPORARY FUNCTION mask_acct(acct STRING)
+RETURNS STRING
+RETURN concat(repeat('*', length(acct) - 2), right(acct, 2));
+SELECT acct_id, mask_acct(acct_id) AS masked FROM accounts ORDER BY acct_id;
+%code sql local needs Unity Catalog (a permanent, shared function)
+CREATE OR REPLACE FUNCTION bank.gov.mask_acct(acct STRING)
+RETURNS STRING
+COMMENT 'Show only the last two characters'
+RETURN concat(repeat('*', length(acct) - 2), right(acct, 2));
+GRANT EXECUTE ON FUNCTION bank.gov.mask_acct TO `analysts`;
+%bad
+- Python UDFs for simple string or date logic: slower and harder to optimise.
+%best
+- SQL UDFs for shared business rules (masking, categorisation) so every team uses the same logic.
+%q
+- SQL UDF vs Python UDF on Databricks? || SQL UDFs are inlined into the query plan and optimised like built-ins; Python UDFs run in Python workers and move data between engines. Use SQL UDFs (or built-ins) when the logic can be expressed in SQL.
+%doc
+https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-syntax-ddl-create-sql-function | CREATE FUNCTION (SQL)
+@@ mv-st-dbsql | Materialized views and streaming tables in Databricks SQL | Advanced
+%what Without writing a pipeline, you can create materialized views and streaming tables directly in Databricks SQL; Databricks creates a serverless pipeline behind each and refreshes it on a schedule or on demand.
+%code sql local needs Databricks SQL (serverless)
+CREATE OR REPLACE MATERIALIZED VIEW bank.gold.customer_balance
+SCHEDULE EVERY 1 HOUR
+AS SELECT c.cust_id, c.name, sum(a.balance) AS total_balance
+FROM bank.core.customers c JOIN bank.core.accounts a USING (cust_id)
+WHERE a.status = 'ACTIVE'
+GROUP BY ALL;
+
+REFRESH MATERIALIZED VIEW bank.gold.customer_balance;
+%bad
+- Scheduling a full-recompute materialized view every minute: check in the refresh history whether refreshes are incremental.
+%best
+- Use them for gold tables owned by SQL teams; move to a pipeline when you need many related datasets and expectations.
+%q
+- When would you use a materialized view in Databricks SQL instead of a pipeline? || For a few gold tables maintained by SQL users: one statement with a schedule, refreshed incrementally when possible. Use a full pipeline when there are many related datasets, expectations, CDC or streaming sources.
+%doc
+views/materialized | Materialized views in Databricks SQL
+@@ sql-procedures | SQL procedures and SQL scripting | Intermediate
+%what A SQL procedure is a named, governed block of SQL statements stored in Unity Catalog and run with `CALL`. SQL scripting adds variables, IF, loops and exception handlers.
+%avail Databricks SQL and Databricks Runtime 17.0+, Unity Catalog only. Creating one needs USE CATALOG, USE SCHEMA and CREATE FUNCTION on the schema.
+%code sql local needs Databricks Runtime 17.0+ or Databricks SQL
+CREATE OR REPLACE PROCEDURE bank.ops.close_dormant(IN cutoff DATE)
+LANGUAGE SQL
+SQL SECURITY INVOKER
+AS BEGIN
+  UPDATE bank.core.accounts SET status = 'CLOSED'
+  WHERE status = 'DORMANT' AND opened < cutoff;
+END;
+
+CALL bank.ops.close_dormant(DATE'2026-06-30');
+%bad
+- Porting large stored-procedure codebases one-to-one: set-based SQL or a pipeline is often simpler.
+%best
+- Use procedures for small, reusable operational steps called from jobs; keep business transformations in pipelines.
+%q
+- Does Databricks support stored procedures? || Yes, since Databricks Runtime 17.0 and in Databricks SQL: `CREATE PROCEDURE` stores the procedure in Unity Catalog, `CALL` runs it, and SQL scripting gives variables, control flow and error handling.
+%doc
+sql/language-manual/sql-ref-syntax-ddl-create-procedure | CREATE PROCEDURE
+sql/language-manual/sql-ref-scripting | SQL scripting

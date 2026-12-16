@@ -1,0 +1,619 @@
+@@ why-databricks-s3 | Why Databricks when S3 already provides storage? | Databricks architecture | Intermediate | Senior Data Engineer | enterprise-view
+%a S3 only stores objects. Databricks adds compute (Spark, Photon), a transactional table format on those objects (Delta: ACID, MERGE, time travel, schema enforcement), governance (Unity Catalog permissions, lineage, audit), orchestration (Lakeflow) and SQL serving, all reading the data where it is in S3.
+%more The architectural argument: keep one copy of data in open formats in your own account and bring multiple engines to it, instead of copying data into a proprietary warehouse. Databricks is the managed engine and governance layer; S3 stays the system of record. The cost argument should include engineering time saved on cluster management, table maintenance (predictive optimization) and governance.
+
+@@ why-not-emr-glue | Why Databricks instead of EMR or Glue? | Databricks architecture | Intermediate | Data Architect | other:quick-reference#platform-compare
+%a EMR and Glue give you Spark on AWS; Databricks gives an optimised runtime (Photon), Delta features, Unity Catalog governance, collaborative notebooks, Lakeflow jobs and pipelines, serverless compute and SQL warehouses as one platform. EMR suits teams needing full control or other Hadoop engines; Glue suits small serverless AWS-native ETL.
+%more Compare total cost of ownership, not DBU vs EC2 rates: platform engineering effort, idle compute, governance tooling, time to production. A hybrid is common: Glue Data Catalog or EMR for legacy workloads, Databricks for the lakehouse, with Unity Catalog federation or Delta Sharing between them.
+
+@@ control-compute-plane | Explain the control plane and compute plane, classic vs serverless. | Databricks architecture | Intermediate | Senior Data Engineer | other:architecture#planes
+%a The control plane in Databricks' account runs the UI, APIs, job scheduler and Unity Catalog services. Classic compute runs in your AWS account's VPC; serverless compute runs in Databricks' account in the same region. Data stays in your S3 and is accessed through Unity Catalog credentials.
+%more Security implications: classic needs customer-managed VPC, secure cluster connectivity and PrivateLink for regulated setups; serverless needs network connectivity configurations and egress policies. Cost: classic bills EC2 separately; serverless includes infrastructure in the DBU price.
+
+@@ multi-workspace | How do you design workspaces and environments for a large bank? | Databricks architecture | Advanced | Data Architect | workspaces-envs
+%a Separate workspaces (and AWS accounts) for dev, test and prod, sometimes per business unit; one Unity Catalog metastore per region; catalogs per environment and domain bound to the matching workspace; deployments only through CI/CD as service principals.
+%more Avoid metastore per environment in one region (breaks lineage and sharing). Bind prod catalogs only to prod workspaces; give developers read access to prod data through masked views if needed. Use Terraform for workspaces and governance objects, bundles for data projects.
+
+@@ lambda-kappa-q | Lambda or Kappa architecture on Databricks? | Databricks architecture | Advanced | Data Architect | lambda-kappa
+%a Usually Kappa: one streaming code path, run with availableNow for batch-like schedules or continuously for low latency, with bronze Delta as the replayable log. Lambda only when batch logic genuinely differs, for example month-end restatements.
+%more Delta removes the classic reason for Lambda (no transactional batch layer in streaming systems). The remaining batch need is usually corrections and late data, handled by batch reconciliation jobs on the same tables, not a second implementation of the logic.
+
+@@ data-mesh-uc | How does Unity Catalog support a data mesh? | Governance | Advanced | Data Architect | data-products-mesh
+%a One metastore per region provides global policies, tags, lineage and audit; catalogs per domain give autonomy; domains publish data products (certified gold tables with owners and contracts) that others read through grants or Delta Sharing.
+%more Mesh decentralises ownership, not tooling. The platform team owns Unity Catalog, policies, CI/CD templates and observability; domain teams own pipelines and product quality. Federated governance: global rules (PII tags, ABAC policies, naming) plus local decisions.
+
+@@ medallion-why | Why bronze, silver and gold? Can you skip a layer? | Databricks architecture | Intermediate | Senior Data Engineer | layers
+%a Bronze keeps raw data for replay and audit, silver holds clean conformed entities, gold holds consumer-ready products. Skipping silver duplicates cleaning logic in every gold table; skipping bronze loses the replay source. Landing can be skipped if the source can resend.
+%more Layers are about contracts, not physical copies: bronze contract = as received; silver = clean, keyed, deduplicated; gold = business semantics and SLAs. Small, simple sources can use views for gold, but the separation of raw and trusted data stays.
+
+@@ dr-design-q | How do you design disaster recovery for Databricks? | Databricks architecture | Advanced | Data Architect | ha-dr
+%a Agree RPO/RTO per product. Keep code and config as code (bundles, Terraform) to deploy a DR workspace; replicate tables with incremental deep clone or consistent storage replication; plan stream restarts and secret replication; rehearse failover.
+%more Delta tables must be replicated consistently (log + files). Streaming checkpoints are not portable across regions, so streams restart from source offsets with idempotent writes. Unity Catalog metastores are regional: DR needs its own metastore with the same catalog names and grants (Terraform).
+
+@@ retention-7-years | How do you keep 7 years of history in Delta? | Delta internals | Intermediate | Senior Data Engineer | lifecycle-retention
+%a Not with time travel. Keep history as data: append-only or SCD2 tables, or periodic deep-clone snapshots to an archive catalog. Time travel and file retention stay short for operational recovery.
+%more Long log retention makes snapshot reconstruction and storage expensive and still breaks with VACUUM. Archive tables can use cheaper storage classes through lifecycle rules on separate prefixes, never on live table paths.
+
+@@ delta-update-internals | What happens internally when a Delta table is updated? | Delta internals | Advanced | Senior Data Engineer | log-walkthrough
+%a Delta finds files that may contain matching rows (using stats), rewrites them with updated rows (or, with deletion vectors, marks old rows deleted and writes new rows), and commits a new version with `remove` actions for old files and `add` for new ones. Old files stay until VACUUM.
+%more The commit is atomic: the new JSON log file appears or not. Readers on older snapshots keep reading old files. Conflict detection checks whether concurrent commits touched the same files. `numTargetRowsCopied` in history shows rewrite amplification.
+
+@@ delta-log-contents | What is in the Delta transaction log? | Delta internals | Advanced | Senior Data Engineer | log-actions
+%a One JSON commit per version with actions (protocol, metaData, add, remove, commitInfo, and optionally cdc, txn, domainMetadata), plus periodic Parquet checkpoints of the full state and a `_last_checkpoint` pointer.
+%more `add` carries file path, size, partition values and per-column statistics used for data skipping. `txn` records application transaction ids for idempotent writes. V2 checkpoints with sidecars keep large tables fast to load.
+
+@@ snapshot-reconstruction | How does Delta reconstruct a snapshot? | Delta internals | Advanced | Senior Data Engineer | snapshots
+%a Load the latest checkpoint at or before the target version, replay later JSON commits, and apply adds and removes; the remaining adds are the live files with their statistics.
+%more This is why checkpoint frequency matters for tables with many small commits, and why log retention bounds time travel. Databricks caches snapshot state and writes checksums to speed this up.
+
+@@ occ-q | How does optimistic concurrency control work in Delta? | Delta internals | Advanced | Senior Data Engineer | occ
+%a Writers read a snapshot, write new files, then at commit check whether commits since their snapshot conflict with what they read or changed. No conflict: commit at the next version. Conflict: throw a concurrent modification exception.
+%more Mutual exclusion comes from atomic put-if-absent of the next log file (on S3 via conditional writes or a commit coordinator). Conflict checks are per file (or per row with row-level concurrency); explicit predicates help Delta prove disjointness.
+
+@@ concurrent-merge-q | How do you handle concurrent MERGE operations? | Delta internals | Advanced | Senior Data Engineer | conflicts
+%a Make writers touch disjoint data and state it in the MERGE condition (partition or region predicates); use row-level concurrency with deletion vectors where available; otherwise serialise writers or retry with backoff.
+%more Design-level fix: one writer per table, or route all changes through a queue/bronze table processed by one MERGE job. Monitor `ConcurrentAppendException` rates; frequent conflicts mean the design, not retries, must change.
+
+@@ isolation-levels-q | WriteSerializable vs Serializable? | Delta internals | Advanced | Senior Data Engineer | isolation
+%a WriteSerializable (default) guarantees serializable writes, allowing reads that may not match any serial order; blind appends do not conflict. Serializable also serialises reads with writes, causing more conflicts.
+%more Choose Serializable only when a transaction's reads must be fully consistent with concurrent appends (rare in ETL). Readers always get snapshot isolation in both.
+
+@@ deletion-vectors-q | What are deletion vectors and their trade-offs? | Delta internals | Advanced | Senior Data Engineer | dv-cow
+%a Bitmaps marking deleted rows in existing files, avoiding full file rewrites on DELETE/UPDATE/MERGE (merge-on-read). Writes get faster; reads must apply the bitmaps until OPTIMIZE or REORG PURGE rewrites files. Readers must support the feature.
+%more DVs enable row-level concurrency. For tables read by external engines, check DV support first. For erasure (GDPR), remember that rows marked by DVs still exist physically until purge + VACUUM.
+
+@@ cdf-q | How does change data feed work and what are its limits? | Delta internals | Advanced | Senior Data Engineer | cdf-internals
+%a When enabled, commits record row changes (change files for updates/deletes, add files for inserts); `table_changes` or `readChangeFeed` returns rows with `_change_type`, `_commit_version`, `_commit_timestamp`. Changes exist only from enablement and until files are vacuumed.
+%more Use it for incremental gold, CDC to downstream systems and audit of changes within retention. Not a permanent history store. Update pre/post images double row volume for updates.
+
+@@ column-mapping-q | What is column mapping and why does it matter? | Delta internals | Advanced | Senior Data Engineer | column-mapping-stats
+%a It stores a physical name/id per column so rename and drop are metadata-only and column names can contain special characters. It upgrades the protocol, so older readers may not read the table.
+%more Streaming reads across a rename/drop need schema tracking. Check external consumers before enabling.
+
+@@ protocol-q | What are reader/writer protocol versions and table features? | Delta internals | Advanced | Data Architect | protocol-features
+%a They define what a client must support. Modern tables list features explicitly (deletionVectors, columnMapping, rowTracking...). Enabling one can block older engines; some can be dropped later with DROP FEATURE.
+%more Govern feature enablement on shared tables; keep a consumer inventory per table; use UniForm or Delta Sharing to serve external engines independently of internal features.
+
+@@ data-skipping-q | How does data skipping work and when does it fail? | Performance tuning | Advanced | Senior Data Engineer | column-mapping-stats
+%a Per-file min/max/null stats in the log let the planner skip files outside the predicate range. It fails when the column has no stats (beyond indexed columns), files are not clustered (wide ranges), or predicates wrap the column in functions.
+%more Fix with clustering, `delta.dataSkippingStatsColumns`, and range predicates. Verify with files pruned in the query profile.
+
+@@ vacuum-q | What happens when VACUUM removes historical files? | Delta internals | Intermediate | Senior Data Engineer | retention-vacuum
+%a Versions that needed those files can no longer be read or restored; time travel fails with missing files. The current version is unaffected. Recovery needs a backup, clone or replay.
+%more Retention minimum (7 days default) protects concurrent readers and streams. Never disable the check in production. VACUUM LITE on Databricks uses the log instead of listing for speed.
+
+@@ restore-internals-q | How would you recover accidentally deleted records? | Delta internals | Intermediate | Senior Data Engineer | restore-clone-uniform
+%a Find the version before the delete in DESCRIBE HISTORY, then RESTORE the table to it (if nothing good was written since), or MERGE the deleted rows back from `VERSION AS OF` into the current table. Only possible if files are not vacuumed.
+%more RESTORE is a new commit (re-add old files, remove newer ones), so it is itself reversible. If later valid writes exist, prefer selective re-insert via MERGE from the old version to avoid losing them.
+
+@@ clones-q | Shallow vs deep clone internals and uses? | Delta internals | Intermediate | Senior Data Engineer | restore-clone-uniform
+%a Shallow clone copies only metadata pointing at source files: instant, for tests, but depends on source retention. Deep clone copies files and metadata: independent, incremental on re-run; used for backups, DR and migrations.
+%more Deep clone is Databricks-only (open source supports shallow). Deep clone preserves stream metadata so a clone can be a consistent DR copy.
+
+@@ uniform-q | How do you let Iceberg engines read Delta tables? | Delta internals | Advanced | Data Architect | restore-clone-uniform
+%a Enable UniForm so Delta writes Iceberg metadata alongside the log (Unity Catalog tables, DBR 14.3 LTS+), and expose them via the Unity Catalog Iceberg REST catalog; or create managed Iceberg tables in Unity Catalog.
+%more UniForm adds metadata generation on write; some Delta features may be incompatible with it. Choose the format by who writes: Databricks-written tables with external readers → UniForm; multi-engine writers → managed Iceberg.
+
+@@ idempotent-txn-q | How do you make Delta writes idempotent? | Delta internals | Advanced | Senior Data Engineer | idempotent-writes
+%a MERGE on business keys for upserts; `replaceWhere` for partition-level overwrites; `txnAppId` + `txnVersion` for appends so repeated writes with the same version are skipped.
+%more In foreachBatch, use batch_id as txnVersion per target table. Store sequences in targets so stale or replayed events are ignored.
+
+@@ zorder-vs-liquid-q | How do you choose between ZORDER and liquid clustering? | Performance tuning | Advanced | Senior Data Engineer | clustering-choices
+%a New tables: liquid clustering (incremental, keys changeable without rewrite, AUTO on managed tables). ZORDER only for existing partitioned tables not yet migrated. Never both on a table.
+%more Liquid clustering clusters only new or unclustered data on OPTIMIZE; ZORDER re-sorts whole partitions each run. Changing keys: ALTER TABLE CLUSTER BY, then OPTIMIZE FULL if old data must be reclustered.
+
+@@ predictive-optimization-q | How does predictive optimization work? | Performance tuning | Advanced | Senior Data Engineer | predictive-optimization
+%a For Unity Catalog managed tables, Databricks monitors usage and runs OPTIMIZE, VACUUM and ANALYZE when worthwhile, on serverless compute, and with CLUSTER BY AUTO chooses clustering keys. It is enabled at account, catalog or schema level and audited in a system table.
+%more It replaces hand-written maintenance jobs and their scheduling conflicts. Cost appears in billing tables. External tables are not covered.
+
+@@ partitioning-q | When should you partition a Delta table? | Performance tuning | Intermediate | Senior Data Engineer | bloom-partitions
+%a Rarely: only very large tables (roughly over 1 TB) with a low-cardinality filter column like date and at least ~1 GB per partition. Otherwise use liquid clustering.
+%more Over-partitioning creates small files and slow metadata operations. Partitioning remains useful for lifecycle (dropping old dates) and some concurrency patterns, but clustering covers most query needs.
+
+@@ photon-avoid-q | When would you avoid Photon? | Performance tuning | Advanced | Senior Data Engineer | photon-internals
+%a On classic compute when the job is dominated by Python UDFs, RDD code, external calls or tiny queries: Photon's higher DBU rate may not pay back. Measure cost per run with and without.
+%more Photon falls back per operator; many transitions add overhead. Rewriting UDFs to built-in functions often unlocks both Photon and general speed-ups.
+
+@@ caches-q | Disk cache vs Spark cache vs result cache? | Performance tuning | Intermediate | Senior Data Engineer | caches
+%a Disk cache: automatic SSD copies of remote Parquet on workers. Spark cache: explicit in-memory DataFrame reuse within a job. Result cache: SQL warehouse reuse of identical query results until tables change.
+%more For shared repeated results across users use materialized views, not Spark cache. Disk cache needs instance types with local SSD on classic compute.
+
+@@ aqe-q | What does AQE do and when is it not enough? | Performance tuning | Intermediate | Senior Data Engineer | aqe-cbo
+%a AQE re-plans at stage boundaries using runtime statistics: coalesces small shuffle partitions, switches to broadcast joins, splits skewed partitions. It cannot fix bad data layout, duplicate-key explosions or UDF-heavy code.
+%more Combine with CBO statistics (ANALYZE or predictive optimization) for better initial plans, and with clustering to reduce I/O.
+
+@@ slow-merge-q | How do you improve a slow MERGE? | Performance tuning | Advanced | Senior Data Engineer | example-slow-merge
+%a Reduce target files touched: selective predicate in ON (date range), cluster by merge keys, enable deletion vectors; shrink and deduplicate the source; check `numTargetRowsCopied` and the query profile.
+%more Architecturally, append changes to bronze and MERGE in larger, less frequent batches; or use AUTO CDC. For hot recent data, consider a separate recent table merged periodically.
+
+@@ optimize-5tb-q | How do you optimise a 5 TB Delta table? | Performance tuning | Advanced | Senior Data Engineer | example-5tb
+%a Measure files and pruning; cluster by main filter/join keys (liquid, AUTO if managed); compact; ensure stats on those columns; automate maintenance; compare files read before and after.
+%more Also check query patterns: maybe gold aggregates or materialized views serve the hot queries better than tuning the base table.
+
+@@ small-files-q | How do you handle millions of small files? | Performance tuning | Intermediate | Senior Data Engineer | example-small-files
+%a Stop creating them (longer triggers, optimized writes, auto compaction, no over-partitioning), compact existing files with OPTIMIZE (by ranges for huge tables), VACUUM after retention, and keep predictive optimization on.
+%more Monitor average file size per table from DESCRIBE DETAIL or system tables and alert on regressions.
+
+@@ choose-clustering-q | How do you choose clustering columns? | Performance tuning | Advanced | Senior Data Engineer | example-clustering-keys
+%a From query history: the columns most used in filters and joins of expensive frequent queries, up to four, ordered by importance. On managed tables prefer CLUSTER BY AUTO.
+%more Validate with files pruned. High-cardinality columns are fine for clustering (unlike partitioning).
+
+@@ reduce-scans-q | How do you reduce unnecessary file scans? | Performance tuning | Intermediate | Senior Data Engineer | example-scans
+%a Process incrementally (streaming, CDF), select fewer columns, filter early with range predicates, keep tables clustered and compacted, and precompute shared heavy results as materialized views.
+%more The query profile's bytes read and files pruned are the KPIs to watch.
+
+@@ query-profile-q | How do you debug a slow query? | Performance tuning | Intermediate | Senior Data Engineer | query-profile
+%a Open the query profile: most expensive operator, files read vs pruned, join row counts, spill, Photon fallbacks. Fix the cause: layout, predicates, statistics, join keys, UDFs, or size.
+%more Compare with a previous fast run in query history to see what changed (data volume, plan, warehouse load).
+
+@@ size-cluster-q | How do you size a cluster for a new job? | Compute sizing | Advanced | Senior Data Engineer | sizing-method
+%a Run a representative slice on a known cluster, compute throughput per core-minute, scale to full volume and SLA with 30–50% headroom, choose the instance family from CPU, memory and spill metrics, validate at full size. Or start on serverless and read the cost.
+%more Shuffle-heavy work scales sub-linearly; re-test at target size. Revisit sizing when data grows; automate a cost-per-run and duration dashboard per job.
+
+@@ dbx-vs-submit-q | How is Databricks sizing different from spark-submit sizing? | Compute sizing | Intermediate | Senior Data Engineer | databricks-vs-submit
+%a spark-submit sizes executors (count, cores, memory, overhead). Databricks classic sizes instances: one executor per worker using the whole VM; you pick worker type and count. Serverless sizes nothing.
+%more Copying YARN executor settings into Databricks Spark config usually hurts. Tuning knobs on Databricks are instance type, worker count, autoscaling, Photon and shuffle partitions (often left to AQE).
+
+@@ one-tb-hour-q | How would you size compute for 1 TB in one hour? | Compute sizing | Advanced | Senior Data Engineer | scenario-table
+%a Measure throughput on a sample (say 0.05–0.1 GB per core-minute for join-heavy ETL), giving roughly 170–330 cores plus headroom, for example 12–20 × 16-vCPU workers with Photon, then validate. Cluster input data and make the job incremental if possible.
+%more Say clearly that the numbers are assumptions to validate. Mention spill (memory-optimised instances), skew handling and parallel tasks.
+
+@@ five-tb-three-hours-q | How would you process 5 TB within three hours? | Compute sizing | Advanced | Data Architect | cases#five-tb-sla
+%a Size from measured throughput for about two hours to keep headroom, cluster data on join/filter keys, split into parallel tasks by date or key, use Photon and memory-optimised workers for heavy shuffles, and make the pipeline incremental.
+%more Plan for reruns within the SLA (repair runs of failed tasks only) and track throughput trends to resize before the SLA is breached.
+
+@@ driver-size-q | When does the driver need to be large? | Compute sizing | Intermediate | Senior Data Engineer | driver-worker-sizing
+%a When code collects or broadcasts large data, many concurrent notebooks or streams share the cluster, or the job has very many tasks/files to plan. Otherwise one size smaller than workers is fine.
+%more Driver memory issues show as GC pauses and "driver not responsive". Removing collect/toPandas is usually better than a bigger driver.
+
+@@ spot-q | How do you use spot instances safely? | Cost optimization | Intermediate | Senior Data Engineer | autoscale-spot-pools
+%a Driver on-demand, workers spot with fallback to on-demand, multiple instance types or fleets, auto AZ selection, and jobs that tolerate executor loss. Critical SLA jobs on on-demand or serverless.
+%more Measure interruption rates per instance type and time window from cluster events; enable decommissioning so shuffle data migrates before reclamation.
+
+@@ reduce-cost-q | How do you reduce Databricks costs? | Cost optimization | Advanced | Engineering Manager | attribution-governance
+%a Make cost visible (billing system tables by tag), move scheduled work off all-purpose compute to job or serverless compute, enforce auto-termination and size limits with policies, right-size SQL warehouses with auto-stop, use spot for flexible work, fix data layout to read less, and remove idle and duplicate pipelines.
+%more Organise it as a programme: owners per budget, monthly top-10 reviews, cost per data product and per run as KPIs, and guardrails by default so savings stick.
+
+@@ dbu-explain-q | Explain DBUs and the components of Databricks cost. | Cost optimization | Beginner | Data Engineer | cost-model
+%a A DBU is normalised processing per hour; price depends on product (jobs, all-purpose, SQL, serverless) and tier. Total cost = DBUs × rate + EC2 for classic + S3 storage (including old versions) + network (NAT, cross-AZ, egress).
+%more Serverless prices include infrastructure, so compare serverless against classic DBU + EC2 combined, plus idle time saved.
+
+@@ cost-attribution-q | How do you attribute cost to teams and products? | Cost optimization | Intermediate | Engineering Manager | attribution-governance
+%a Enforce tags with compute and budget policies, query `system.billing.usage` joined with `list_prices` by tag, product and identity, and publish dashboards and budgets per team.
+%more Untagged usage should trend to zero; serverless needs budget policies for attribution. Chargeback or showback motivates teams to optimise.
+
+@@ warehouse-sizing-q | How do you size a SQL warehouse? | Compute sizing | Intermediate | Senior Data Engineer | sql-warehouse-sizing
+%a Size (T-shirt) for the heaviest typical query; max clusters for peak concurrency (queue time); serverless with short auto-stop for spiky usage; separate warehouses for BI and ELT.
+%more Use query history: high queue time → more clusters; high execution with spill → bigger size. Materialized views reduce load from repeated heavy dashboard queries.
+
+@@ serverless-vs-classic-q | When choose serverless over classic compute? | Compute sizing | Intermediate | Data Architect | other:compute#choose-compute
+%a Serverless by default: fast start, no tuning, no idle cost. Classic when you need custom images or init scripts, specific instance types or GPUs, full network control in your VPC, or features not yet on serverless.
+%more Consider governance and networking (NCC, egress policies) and cost attribution (budget policies) before moving regulated workloads to serverless.
+
+@@ uc-metastore-design-q | How do you design catalogs for an enterprise? | Unity Catalog | Advanced | Data Architect | metastore-catalog-design
+%a One metastore per region; catalogs per environment × domain; schemas per layer or source; managed storage per catalog in your buckets; prod catalogs bound to prod workspaces; grants to groups; catalog name as a deployment parameter.
+%more Naming conventions and templates (Terraform modules) keep it consistent. Avoid per-team copies; share across domains with grants or views.
+
+@@ least-privilege-q | How do you implement least privilege in Unity Catalog? | Unity Catalog | Advanced | Data Architect | least-privilege
+%a Account groups from the IdP, grants at schema/catalog level to groups only, service principals for pipelines, group ownership, no path access for users, ABAC for sensitive data, periodic access reviews from audit logs.
+%more Use privilege inheritance deliberately: grant at the highest correct level, never ALL PRIVILEGES in prod for humans.
+
+@@ abac-q | What is ABAC in Unity Catalog and why use it? | Governance | Advanced | Data Architect | abac
+%a Policies on catalogs or schemas that apply row filters or column masks to every table/column with a governed tag. Tagging data protects it automatically, replacing many per-table masks.
+%more Combine with data classification to tag PII; keep policy functions in a governance catalog; review policies as code. Check feature status (GA vs Beta) per capability.
+
+@@ rls-cls-q | How do you implement row- and column-level security? | Governance | Intermediate | Senior Data Engineer | row-column-security
+%a Row filter: SQL UDF returning boolean (often `is_account_group_member`) attached to the table or applied via ABAC. Column security: column masks or views; UC has no column-level GRANT.
+%more Filters and masks are enforced on all supporting compute; non-UC compute cannot read such tables. Test policies with representative users.
+
+@@ tokenisation-q | Masking or tokenisation for PII? | Governance | Advanced | Data Architect | masking-tokenisation
+%a Masking for data authorised users may see in clear; data is stored in clear and protected by policy. Tokenisation when values must never be stored in the platform (PCI); only a vault reverses tokens. Hashing for irreversible pseudonymous joins.
+%more Combine: tokenise card numbers at ingestion, mask names and emails by policy, hash for analytics joins across domains.
+
+@@ uc-lineage-q | Can Unity Catalog provide complete source-to-report lineage? | Governance | Advanced | Data Architect | uc-lineage
+%a Not alone. It captures table and column lineage for work on Databricks against UC objects, plus notebooks, jobs and dashboards, but not transformations in source systems, other ETL tools or BI tools unless reported as external lineage. An enterprise catalogue with OpenLineage and connectors completes the picture.
+%more Path-based writes, non-UC compute and some UDF/RDD code reduce coverage. Lineage is retained for a limited time in system tables; archive if regulation needs longer.
+
+@@ enterprise-metadata-q | How do you implement enterprise metadata management? | Governance | Advanced | Data Architect | enterprise-metadata
+%a Unity Catalog is the technical source of truth for Databricks; an enterprise catalogue (Collibra or DataHub) harvests it plus other platforms, adds glossary, CDE register, ownership and stewardship workflows, and stitches cross-platform lineage via connectors and OpenLineage.
+%more Define which system owns which metadata (technical in UC, business in the catalogue), keep identifiers consistent, and sync tags (e.g. certified, CDE) both ways where supported.
+
+@@ openlineage-q | How do Airflow and dbt lineage reach a central catalogue? | Governance | Intermediate | Data Architect | openlineage
+%a Enable OpenLineage in Airflow (provider) and dbt (`dbt-ol`), send events to the catalogue (DataHub, Marquez...), and harvest Unity Catalog lineage for Databricks steps; datasets are stitched by consistent naming.
+%more Spark outside UC can use the OpenLineage Spark listener. Naming conventions (namespace + table) decide whether graphs connect.
+
+@@ data-contracts-q | What is a data contract and how do you enforce it? | Governance | Advanced | Data Architect | ownership-contracts
+%a An agreement on schema, semantics, freshness and quality between producer and consumer. Store it as code, validate schema changes in CI, enforce at run time with constraints and expectations, and alert on breaches.
+%more Version contracts; breaking changes need a new version and migration period. Owners are accountable for breaches.
+
+@@ bcbs239-q | How do you design a banking regulatory reporting platform? | Data Architect scenarios | Advanced | Data Architect | bcbs-design
+%a Register sources and CDEs with definitions and owners; standardise transformations in one silver/gold model; quality rules in pipelines; certified gold for all reports; reconciliation with finance before publishing; lineage and audit end to end; controlled changes.
+%more Map to BCBS 239 principles: governance (owners, policies), architecture (single model), accuracy (reconciliation), completeness (coverage checks), timeliness (SLAs), adaptability (ad-hoc queries on governed data).
+
+@@ different-numbers-q | Different teams report different values for the same risk metric. What do you do? | Data Architect scenarios | Advanced | Data Architect | bcbs-problem
+%a Treat it as governance, not a bug: agree one business definition and owner, build one certified calculation in gold, move reports onto it, reconcile against the ledger, and show lineage so differences can be explained. Decommission team copies.
+%more Short term, reconcile the existing numbers to explain differences (filters, timing, scope). Long term, the CDE register and certified datasets prevent recurrence.
+
+@@ uc-vs-collibra-q | What does Unity Catalog provide vs Collibra/DataHub? | Governance | Advanced | Data Architect | bcbs-split
+%a UC: enforcement (grants, masks, filters), tags, Databricks lineage, audit, quality monitoring. Enterprise catalogue: glossary, CDE register, stewardship and attestation workflows, cross-platform lineage, issue management.
+%more Position UC as the control plane for data access on Databricks and the catalogue as the business governance layer across platforms.
+
+@@ audit-access-q | How do you prove who accessed sensitive data? | Governance | Intermediate | Senior Data Engineer | audit-quality
+%a Query `system.access.audit` for Unity Catalog events on the object (by action, user, time), join with group membership, and keep audit logs delivered to a security account/SIEM for retention.
+%more Combine with query history to see the statements, and with lineage to see where the data flowed afterwards.
+
+@@ storage-design-q | Managed vs external tables in enterprise design? | Unity Catalog | Intermediate | Data Architect | storage-hierarchy
+%a Managed by default (catalog-level managed locations in your buckets) for predictive optimization and simpler governance; external only for landing data and tables other systems write. External locations created and granted by admins only.
+%more Managed tables can still be read by external engines through Delta Sharing, UniForm/Iceberg REST, or credential vending.
+
+@@ classification-q | How do you find PII across hundreds of tables? | Governance | Intermediate | Data Architect | classification
+%a Automated data classification to tag likely PII, steward confirmation, ABAC policies on the tags so masks apply automatically, and onboarding checks so new tables are classified.
+%more Track classification coverage as a governance KPI.
+
+@@ delta-sharing-q | How do you share data with another account or a partner? | Governance | Intermediate | Data Architect | cases#cross-account-sharing
+%a Delta Sharing: Databricks-to-Databricks shares for other Databricks accounts (identity-based), open sharing with tokens for others; share views to filter rows and columns; audit and revoke without copying data.
+%more Cross-region sharing incurs egress; for heavy use replicate. Use recipient properties to parameterise filters.
+
+@@ multi-tenant-q | How do you design a multi-tenant lakehouse? | Data Architect scenarios | Advanced | Data Architect | cases#multi-tenant
+%a Isolate tenants by catalog, storage bucket and KMS key, bind catalogs to tenant workspaces, grant only to tenant groups, share reference data read-only, and attribute cost with tags and budgets.
+%more Row filters on shared tables are acceptable for internal units but riskier for external tenants; isolation should be provable in audits.
+
+@@ federation-q | When use Lakehouse Federation vs ingestion? | Unity Catalog | Intermediate | Data Architect | other:unity-catalog/lineage-sharing#federation
+%a Federation queries external databases in place through Unity Catalog (governed, no copy) for occasional or exploratory access and migrations. Ingest when queries are frequent, heavy, or need history and performance.
+%more Federated queries push down filters but still load the source system; protect OLTP sources.
+
+@@ late-cdc-q | How do you handle late-arriving CDC events? | CDC and SCD | Advanced | Senior Data Engineer | merge-ordering
+%a Order by the source sequence (LSN), store the last applied sequence in the target, and apply an event only if its sequence is newer; for SCD2, re-split history for back-dated changes or use AUTO CDC with SEQUENCE BY, which reorders automatically.
+%more Keep bronze append-only so the full event history can be replayed if logic changes. Monitor the share of late events to size watermarks and reconciliation.
+
+@@ exactly-once-business-q | How do you ensure exactly-once business outcomes? | Streaming | Advanced | Senior Data Engineer | idempotency-replay
+%a Exactly-once sink writes (checkpoints, transactional Delta commits, txnAppId/txnVersion for multi-table writes) plus idempotent business logic: dedupe on business keys, MERGE with stored sequences, deterministic keys, and reconciliation.
+%more Distinguish delivery guarantees (engine) from outcome guarantees (design). External sinks need idempotent upserts; side effects need dedupe tables keyed by event id.
+
+@@ scd2-merge-q | How do you implement SCD Type 2 with Delta MERGE? | CDC and SCD | Advanced | Senior Data Engineer | scd2
+%a Stage changed keys twice: once with the business key to close the current row (end date, current = false), once with a NULL merge key so it inserts as the new current version; new keys insert directly. Null-safe comparisons; deterministic or identity surrogate keys.
+%more Several changes per key in a batch need versions built with LEAD before merging; late corrections need history re-splitting. AUTO CDC handles both declaratively.
+
+@@ scd-types-q | Explain SCD Types 0, 1, 2, 3, 4 and 6. | CDC and SCD | Intermediate | Data Engineer | scd-types
+%a 0: never change; 1: overwrite; 2: new row per change with effective dates; 3: previous value column; 4: current table + history table; 6: SCD2 rows plus a current-value column on all rows (1+2+3).
+%more Choose per attribute: some attributes need history (segment, address for risk), others overwrite (typos). Mixed handling is common (track history on some columns only, e.g. AUTO CDC TRACK HISTORY ON).
+
+@@ auto-cdc-vs-merge-q | AUTO CDC or hand-written MERGE? | CDC and SCD | Advanced | Senior Data Engineer | auto-cdc-adv
+%a AUTO CDC for standard SCD1/SCD2 from change feeds or snapshots: less code, correct ordering, deletes and late data. MERGE for custom rules, work outside pipelines, or precise control of corrections.
+%more AUTO CDC needs Lakeflow pipelines (serverless or Pro/Advanced). Mixed approaches are common: AUTO CDC for most tables, MERGE for complex dimensions.
+
+@@ multiple-updates-q | How do you handle multiple changes to the same key in one batch? | CDC and SCD | Advanced | Senior Data Engineer | scd2-multi
+%a SCD1: keep only the latest per key by sequence before MERGE. SCD2: order changes, compute each version's end with LEAD, close the existing current row once, insert all versions with the last as current.
+%more MERGE fails with multiple source rows matching one target row, so batches must be prepared first.
+
+@@ late-dim-q | How do you handle late-arriving dimensions? | CDC and SCD | Advanced | Senior Data Engineer | late-dims-facts
+%a Insert an inferred member when a fact references an unknown key, so facts load with valid surrogate keys; fill it in when the real row arrives. Late facts join to the dimension version valid at their event time.
+%more Mark inferred members and monitor how long they stay inferred; reprocess facts only if they store attributes, not just keys.
+
+@@ soft-hard-delete-q | Soft deletes vs hard deletes in a lakehouse? | CDC and SCD | Intermediate | Senior Data Engineer | deletes-dupes
+%a Soft delete keeps the row flagged (history, audit, easy undo); hard delete removes it (erasure requests, storage). Propagate either through CDF; for erasure, delete, then VACUUM after retention (and purge deletion vectors).
+%more Document per table which is used; regulators may require both: soft delete for business, hard for personal data on request.
+
+@@ duplicate-cdc-q | How do you handle duplicate CDC events? | CDC and SCD | Intermediate | Senior Data Engineer | deletes-dupes
+%a Deduplicate by key and sequence within the batch and keep the last applied sequence in the target so repeats or older events match no update clause.
+%more CDC connectors are at-least-once; duplicates are expected after restarts. Uniqueness checks on silver keys after each run catch regressions.
+
+@@ cdc-500-q | How would you implement CDC for 500 tables? | Data Architect scenarios | Advanced | Data Architect | cases#cdc-500-tables
+%a Log-based CDC (Lakeflow Connect or Debezium) into bronze per table, then AUTO CDC flows generated from a config table, grouped into several pipelines by source and volume, with lag monitoring and periodic reconciliation.
+%more Plan initial snapshots, schema changes, re-sync procedures when log positions are lost, and source impact (CDC users, log retention).
+
+@@ watermark-load-q | Timestamp-based incremental load: pitfalls? | CDC and SCD | Intermediate | Data Engineer | load-patterns
+%a Misses hard deletes, relies on reliable update timestamps (late commits with earlier timestamps are missed), and boundary rows can duplicate. Use an overlap window plus MERGE, and advance the watermark only after commit.
+%more Prefer log-based CDC for OLTP sources; use watermarks for append-only or well-behaved sources.
+
+@@ cdf-gold-q | How do you make gold tables incremental? | CDC and SCD | Advanced | Senior Data Engineer | cdf-downstream
+%a Stream silver's change data feed (or read version ranges), recompute only affected keys or partitions, and MERGE into gold; or use materialized views that refresh incrementally when the query allows.
+%more Aggregations need recomputation of affected groups, not just applying row deltas, unless the aggregation is additive.
+
+@@ replay-recovery-q | How do you replay or backfill safely? | CDC and SCD | Advanced | Senior Data Engineer | idempotency-replay
+%a Replay from append-only bronze through idempotent logic (MERGE by key with sequences, replaceWhere by date) in bounded ranges, then reconcile. Never rely on source systems still having the data.
+%more Run backfills as separate parameterised jobs with lower priority compute; pause conflicting writers or design disjoint predicates.
+
+@@ kafka-to-delta-q | Describe a Kafka to Delta streaming design. | Streaming | Advanced | Senior Data Engineer | sources-sinks
+%a Kafka → append-only bronze with value, key, topic, partition, offset, timestamp; checkpoint per query; parsing and dedupe into silver via foreachBatch MERGE or a pipeline; maxOffsetsPerTrigger for control; Kafka retention longer than worst outage.
+%more Secrets for Kafka auth in scopes; monitor offsets behind latest; quarantine unparseable records; schema registry for Avro.
+
+@@ foreachbatch-q | Why and how do you use foreachBatch? | Streaming | Intermediate | Senior Data Engineer | foreachbatch-merge
+%a To apply batch operations to each micro-batch: MERGE, writing to several sinks, or external systems. Dedupe inside the batch, MERGE with sequence conditions, and use txnAppId/txnVersion for idempotent multi-table writes.
+%more A failed batch is retried with the same batch_id, so all writes must be idempotent.
+
+@@ checkpoint-q | What is in a streaming checkpoint and when must it be reset? | Streaming | Advanced | Senior Data Engineer | checkpoints-state
+%a Offsets, commits, metadata and state. Reset (new checkpoint) when stateful logic, sources or sinks change incompatibly or it is corrupted; restart from a known offset/version with idempotent writes.
+%more Never share checkpoints between queries; store them in a governed volume path per query; back up before risky changes.
+
+@@ watermark-q | What does a watermark do and how do you size it? | Streaming | Intermediate | Senior Data Engineer | watermarks-joins
+%a It bounds how late events can be relative to max event time, letting Spark finalise aggregates and drop state. Size it from measured lateness (e.g. 99.9th percentile) and monitor rows dropped by watermark.
+%more Very late data goes through a batch correction job instead of a huge watermark that inflates state.
+
+@@ stream-joins-q | Stream-static vs stream-stream joins? | Streaming | Advanced | Senior Data Engineer | watermarks-joins
+%a Stream-static joins read the latest Delta dimension each micro-batch, without state. Stream-stream joins buffer both sides and need watermarks and time-range conditions to bound state; outer joins emit after the watermark passes.
+%more For slowly changing dimensions, stream-static joins give "current at processing time", not "as of event time"; for event-time correctness join to SCD2 in a batch step.
+
+@@ state-store-q | How do you manage large streaming state? | Streaming | Advanced | Senior Data Engineer | checkpoints-state
+%a RocksDB state store with changelog checkpointing, watermarks to evict state, fewer and narrower keys, and monitoring of state rows and memory per operator.
+%more State growth is the main cause of slowly degrading streams; alert on state size trends.
+
+@@ stream-recovery-q | A stream's checkpoint is lost. How do you recover? | Streaming | Advanced | Senior Data Engineer | troubleshooting#checkpoint-corruption
+%a New checkpoint from a safe starting point slightly before the last processed data (offset, version or timestamp), idempotent writes to absorb overlap, then reconcile against the source.
+%more Document starting points per stream in the runbook; keep Kafka retention long enough to make this possible.
+
+@@ continuous-vs-triggered-q | Continuous or triggered pipelines? | Streaming | Intermediate | Senior Data Engineer | exactly-once-modes
+%a Triggered (availableNow on a schedule) when minutes of latency are fine: cheapest. Continuous when the business needs seconds. Real-time mode where available for sub-second needs.
+%more The same code supports both, so start triggered and move to continuous only for products that justify always-on compute.
+
+@@ kafka-mongo-q | Design Kafka CDC → Bronze → Silver → Gold → MongoDB. | Streaming | Advanced | Data Architect | e2e-design
+%a Kafka into append-only bronze; foreachBatch dedupes by key and LSN and MERGEs into silver; gold aggregates from silver; a CDF stream upserts MongoDB by deterministic `_id`. Separate checkpoints, quarantine for bad records, reconciliation of counts and sums.
+%more Handle deletes in Mongo explicitly (delete by _id or soft delete), size Kafka retention for recovery, and rebuild Mongo from silver if needed.
+
+@@ stream-schema-evolution-q | How do you handle schema evolution in streams? | Streaming | Intermediate | Senior Data Engineer | exactly-once-modes
+%a Auto Loader `addNewColumns` stops once and resumes with the new schema (needs retries); `rescue` mode captures unknown fields without stopping; Delta sinks need mergeSchema. Downstream silver changes go through contracts.
+%more Kafka with a schema registry gives explicit compatibility rules; breaking changes need a new topic or version.
+
+@@ iam-cross-account-q | How does Databricks access S3 in another AWS account? | Security | Advanced | Data Architect | s3-access
+%a An IAM role in the data account trusts the Unity Catalog principal with the storage credential's external ID; bucket and KMS key policies allow it; register it as a storage credential and create external locations or managed storage. Users get table grants, never the role.
+%more Bucket owner enforced (ACLs disabled) avoids object ownership issues. CloudTrail in the data account shows denies.
+
+@@ service-principal-q | How should production jobs authenticate? | Security | Intermediate | Senior Data Engineer | identity
+%a As service principals with OAuth (M2M or workload identity federation from CI), granted through groups; no personal tokens; jobs run_as the principal.
+%more Rotate secrets or avoid them with federation; disable PATs for integrations; audit token use.
+
+@@ secrets-q | How do you manage secrets on Databricks? | Security | Intermediate | Data Engineer | secrets
+%a Secret scopes with ACLs, AWS Secrets Manager via a Unity Catalog service credential, UC connections for external databases; never in code, parameters or Git; rotation process.
+%more Secrets are redacted in notebook output but can still be exfiltrated by code; restrict who can run code with access to sensitive scopes.
+
+@@ privatelink-q | What does PrivateLink give you on Databricks AWS? | Security | Advanced | Data Architect | vpc
+%a Front-end PrivateLink keeps user and API traffic to the workspace private; back-end PrivateLink keeps classic compute's connection to the control plane (relay and REST APIs) private. Combined with disabling public access, the workspace is reachable only from your network.
+%more DNS is the usual failure point. Serverless compute uses NCC private endpoints for its own access to your resources.
+
+@@ scc-q | What is secure cluster connectivity? | Security | Intermediate | Senior Data Engineer | vpc
+%a Classic compute nodes have no public IPs and no open inbound ports; they initiate outbound connections to a relay in the control plane. It is the default for new workspaces.
+%more Pair with a customer-managed VPC, VPC endpoints for S3/STS/Kinesis and a firewall for egress.
+
+@@ encryption-q | What encryption options exist on Databricks AWS? | Security | Intermediate | Data Architect | encryption
+%a TLS in transit; S3 data with SSE-KMS keys you own; customer-managed keys for managed services and workspace storage (including EBS); optional encryption between cluster nodes.
+%more Key revocation is a kill switch for data access; plan key rotation and DR (multi-region keys).
+
+@@ exfiltration-q | How do you prevent data exfiltration? | Security | Advanced | Data Architect | exfiltration
+%a Private connectivity with IP access lists, restricted egress for classic and serverless compute, Unity Catalog controls on writable locations, disabled downloads and exports, and audit alerts on unusual access.
+%more No single control suffices; layer network, identity, data and monitoring controls.
+
+@@ scim-sso-q | How are users and groups managed at scale? | Security | Beginner | Data Engineer | identity
+%a SSO through the IdP for authentication; SCIM (or automatic identity management) syncs users and groups to the Databricks account; grants use those account groups.
+%more Avoid workspace-local groups; offboarding in the IdP removes access everywhere.
+
+@@ serverless-security-q | How do you secure serverless compute? | Security | Advanced | Data Architect | serverless-network
+%a Network connectivity configurations for private access to your resources, serverless egress policies restricting outbound destinations, Unity Catalog for data access, budget policies, and the same audit.
+%more Check feature availability per region; document which workloads may run serverless under your risk policy.
+
+@@ cicd-pipeline-q | Describe a CI/CD pipeline for Databricks. | CI/CD | Advanced | Senior Data Engineer | ci-tools
+%a PR: lint, unit tests, `bundle validate`. Merge: deploy to test as a service principal and run integration tests. Release: approval gate, `bundle deploy -t prod`. OAuth/OIDC authentication; rollback by redeploying the previous tag.
+%more Platform infrastructure via Terraform in a separate pipeline. Data migrations (schema changes) run as idempotent deployment tasks.
+
+@@ bundles-q | What are Declarative Automation Bundles? | CI/CD | Intermediate | Data Engineer | bundles-adv
+%a The renamed Databricks Asset Bundles (March 2026): a project defined in `databricks.yml` with resources (jobs, pipelines, dashboards...) and targets per environment, deployed with `databricks bundle` commands.
+%more Development mode prefixes names and pauses schedules; production mode checks service-principal run_as and clean Git state. Variables parameterise catalogs and settings per target.
+
+@@ terraform-vs-bundles-q | Terraform or bundles? | CI/CD | Intermediate | Data Architect | terraform
+%a Terraform for platform infrastructure (workspaces, networking, metastores, catalogs, groups, policies) owned by the platform team; bundles for project code, jobs and pipelines owned by data teams. Never manage the same resource in both.
+%more Bundles use Terraform under the hood for some resources but are designed for project lifecycle; Terraform state belongs to the platform.
+
+@@ unit-test-q | How do you unit test PySpark code? | CI/CD | Intermediate | Data Engineer | testing-levels
+%a Pure transformation functions tested with pytest on tiny DataFrames using local Spark or Databricks Connect; I/O in thin entry points; integration tests run the deployed job on test data in a test workspace.
+%more Add data quality tests at run time (expectations) and contract tests in CI for schemas.
+
+@@ env-params-q | How do you handle environment-specific parameters? | CI/CD | Intermediate | Senior Data Engineer | bundles-adv
+%a Bundle variables per target (catalog, warehouse id, alert emails, run_as), job parameters passed to code, and `IDENTIFIER()` or three-level names built from the catalog parameter. Code is identical across environments.
+%more Secrets differ per workspace but keep the same scope/key names.
+
+@@ rollback-q | How do you roll back a bad release that wrote bad data? | CI/CD | Advanced | Senior Data Engineer | approvals-rollback
+%a Redeploy the previous tag for code; find affected table versions in DESCRIBE HISTORY and RESTORE them (or MERGE corrections if newer good data exists); rerun jobs; reconcile.
+%more Tag job runs with release versions so affected writes are easy to find; keep VACUUM retention longer than your detection time.
+
+@@ branching-q | Which branching strategy for data projects? | CI/CD | Intermediate | Engineering Manager | git-branching
+%a Trunk-based with short-lived feature branches and PR checks; main auto-deploys to dev/test; tagged releases with approval deploy to prod. Avoid long-lived environment branches.
+%more Feature flags or parameters for incomplete features; small PRs reduce risk of large data reprocessing.
+
+@@ deploy-pipelines-q | How do you deploy a Lakeflow pipeline across environments? | CI/CD | Intermediate | Senior Data Engineer | bundles-adv
+%a Define it in a bundle resource with catalog/schema variables per target, deploy with `bundle deploy`, and trigger from a job task; production target uses a service principal.
+%more Protect bronze tables from full refresh (`pipelines.reset.allowed=false`) and test schema changes in test with production-like data.
+
+@@ infra-as-code-q | What should be infrastructure as code in a Databricks platform? | CI/CD | Advanced | Data Architect | terraform
+%a Workspaces, networking, PrivateLink, metastores, storage credentials, external locations, catalogs and grants, groups (or SCIM), cluster and budget policies, SQL warehouses, secret scopes. Data projects via bundles.
+%more Drift detection: periodic `terraform plan` in CI; no console changes in prod.
+
+@@ deploy-approval-q | How do you control production deployments? | CI/CD | Intermediate | Engineering Manager | approvals-rollback
+%a Protected CI environments with required reviewers, deploy only from tags, service principals only, change records linked to releases, and automated tests as gates.
+%more Separate duties: authors cannot approve their own prod deployments in regulated environments.
+
+@@ incident-slow-job-q | A job suddenly runs twice as long. How do you investigate? | Production incidents | Production | Senior Data Engineer | troubleshooting#job-slow-suddenly
+%a Compare the slow run with a normal one: input size, files read, shuffle, worker count, runtime version; open the query profile for the changed stage. Usually data growth, skew, small files, duplicate keys or capacity.
+%more Keep run metrics history (system tables) to make this comparison instant; alert on duration and input-size anomalies.
+
+@@ incident-conflict-q | Jobs fail with ConcurrentAppendException. What do you do? | Production incidents | Production | Senior Data Engineer | troubleshooting#concurrent-modification
+%a Identify the concurrent commit in history, make each writer's slice explicit in its condition, rely on row-level concurrency where possible, or serialise writers; retry with backoff as a stopgap.
+%more Frequent conflicts point to a design with multiple writers on one table; consolidate writes.
+
+@@ incident-missing-files-q | Queries fail with FileNotFoundException on a Delta table. Why? | Production incidents | Production | Senior Data Engineer | troubleshooting#missing-delta-files
+%a Files were deleted outside Delta (S3 lifecycle rule, manual delete) or by VACUUM with too short retention while readers used them. Restore from S3 versioning or backup, or repair the table and reload lost data.
+%more Prevent with bucket policies denying deletes except for Databricks roles, no lifecycle rules on table paths, and S3 versioning for critical tables.
+
+@@ incident-autoloader-missing-q | Auto Loader missed some files. How do you find and fix it? | Production incidents | Production | Senior Data Engineer | troubleshooting#autoloader-missing-files
+%a Compare `cloud_files_state(checkpoint)` with the bucket listing; causes are overwritten file names, notification gaps or path filters. Backfill (backfillInterval or a one-off load) and enable managed file events.
+%more Daily reconciliation against a source manifest detects misses early.
+
+@@ incident-permission-q | A user gets PERMISSION_DENIED on a table they have SELECT on. Why? | Production incidents | Production | Data Engineer | troubleshooting#uc-permission-denied
+%a SELECT also needs USE CATALOG and USE SCHEMA on parents, the user must be in the granted group, and the workspace must be bound to the catalog. Row filters or masks may also apply.
+%more Check with SHOW GRANTS and group membership; fix at group level.
+
+@@ incident-kafka-lag-q | Kafka lag keeps growing. What do you check? | Production incidents | Production | Senior Data Engineer | troubleshooting#kafka-lag
+%a Query progress: input vs processing rate and batch duration breakdown. Scale cores to partitions, raise maxOffsetsPerTrigger, move heavy MERGE out of the ingestion stream, fix small files in the sink.
+%more Alert when lag approaches Kafka retention, before data loss.
+
+@@ incident-dbu-spike-q | Databricks costs spiked this month. How do you investigate? | Production incidents | Production | Engineering Manager | troubleshooting#dbu-spike
+%a Billing system tables by SKU, tag, workload and day to find what changed; stop waste (idle clusters, oversized warehouses, runaway retries); add policies and budgets so it does not recur.
+%more Report cost per data product to owners; make cost a design review item.
+
+@@ incident-retry-dup-q | A retried job doubled the data. How do you fix and prevent it? | Production incidents | Production | Senior Data Engineer | troubleshooting#retry-duplication
+%a Remove the duplicate append (or RESTORE and rerun); make writes idempotent with replaceWhere per date, MERGE on keys, or txnAppId/txnVersion.
+%more Test retries deliberately in integration tests.
+
+@@ incident-scd2-q | SCD2 has overlapping history. What went wrong? | Production incidents | Production | Senior Data Engineer | troubleshooting#scd2-wrong-history
+%a Multiple changes per key in a batch, late events applied out of order, concurrent writers or NULL comparisons. Rebuild affected keys from bronze in sequence order and fix the logic or switch to AUTO CDC.
+%more Add quality checks: one current row per key, no overlaps, contiguous ranges.
+
+@@ incident-checkpoint-q | A stream won't restart after a code change. Why? | Production incidents | Production | Senior Data Engineer | troubleshooting#checkpoint-corruption
+%a The change is incompatible with the checkpoint's state (keys, aggregations, sources). Start a new checkpoint from a safe point with idempotent writes, or revert the change.
+%more Treat stateful changes as migrations with a replay plan.
+
+@@ incident-vacuum-q | VACUUM deleted files we needed to restore. What now? | Production incidents | Production | Senior Data Engineer | troubleshooting#vacuum-data-loss
+%a Recover from replay (bronze or source), S3 versioning or backups; RESTORE is impossible for vacuumed versions. Prevent with retention checks on, ≥ 7 days retention and backups for critical tables.
+%more Audit who ran VACUUM with the check disabled and remove that ability.
+
+@@ incident-external-reader-q | Athena stopped reading a Delta table. Why? | Production incidents | Production | Data Architect | troubleshooting#external-reader-broken
+%a A table feature (deletion vectors, column mapping) raised the protocol beyond Athena's support. Drop the feature if possible or serve via UniForm/Iceberg REST or Delta Sharing; govern feature changes on shared tables.
+%more Keep a consumer inventory per table.
+
+@@ incident-full-refresh-q | A pipeline full refresh lost historical data. How? | Production incidents | Production | Senior Data Engineer | troubleshooting#full-refresh-data-loss
+%a Full refresh re-reads sources from scratch; data older than source retention is gone. Restore from time travel and set `pipelines.reset.allowed=false` on bronze tables.
+%more Restrict who can run full refreshes and document it in runbooks.
+
+@@ incident-recon-q | Gold doesn't reconcile with the source. How do you find the cause? | Production incidents | Production | Senior Data Engineer | troubleshooting#recon-failure
+%a Reconcile layer by layer (source, bronze, silver, gold) by date and key to see where the difference appears; check missing files, duplicates, filters, late data and timezones; fix and reprocess the window.
+%more Hold publication until within tolerance.
+
+@@ incident-serverless-network-q | A job works on classic but fails on serverless. Why? | Production incidents | Production | Senior Data Engineer | troubleshooting#serverless-cannot-reach
+%a Serverless runs outside your VPC; private sources need an NCC with private endpoints or allow-listed stable IPs. Also check unsupported features (init scripts, some libraries) on serverless.
+%more Plan network paths before migrating workloads to serverless.
+
+@@ arch-100-sources-q | How do you design a platform for 100 source systems? | Data Architect scenarios | Advanced | Data Architect | cases#lakehouse-100-sources
+%a Group sources by ingestion pattern (CDC, files, APIs, streams) and run them through a metadata-driven framework into bronze; conform per domain in silver; publish governed gold products; Unity Catalog for security and lineage; standard quality and reconciliation.
+%more Onboarding becomes config; domains own products; the platform team owns frameworks, policies and observability.
+
+@@ arch-30-sources-q | How many pipelines would you create for 30 sources? | Data Architect scenarios | Advanced | Data Architect | cases#thirty-sources
+%a Usually three to five: one generic pipeline per ingestion pattern driven by config and mapping tables, plus small plug-ins for exceptions. Not thirty.
+%more Use a for-each task for per-source parallelism and isolated retries.
+
+@@ arch-realtime-risk-q | Design a real-time banking risk platform. | Data Architect scenarios | Advanced | Data Architect | cases#realtime-risk
+%a Kafka events into a continuous pipeline maintaining positions with idempotent MERGE, gold exposure aggregates and limit checks emitting alerts; dashboards on SQL warehouses; end-of-day batch recompute and reconciliation from the same Delta tables.
+%more Cover latency budget, exactly-once, late trades, DR for Kafka and pipelines, and governance of the exposure metric.
+
+@@ arch-migration-q | How would you migrate Hadoop to Databricks? | Data Architect scenarios | Advanced | Data Architect | cases#hadoop-migration-case
+%a Assess, move data to S3 and convert to Delta under Unity Catalog, port jobs (Spark mostly as is, Hive SQL to Databricks SQL, Oozie to Lakeflow Jobs), run in parallel with automated reconciliation, cut over by domain, decommission.
+%more Map Ranger policies to UC grants; budget for double running; fix small-file and partition problems during conversion.
+
+@@ arch-dr-q | Design multi-region DR for critical data products. | Data Architect scenarios | Advanced | Data Architect | cases#multi-region-dr
+%a Tier products by RPO/RTO; everything as code; incremental deep clones at RPO frequency; DR metastore with same names and grants; stream restart plan; secrets and keys replicated; rehearsed runbook.
+%more Cost of pilot light vs active-active; data residency constraints.
+
+@@ arch-lineage-q | Implement centralised enterprise lineage. | Data Architect scenarios | Advanced | Data Architect | cases#enterprise-lineage
+%a UC lineage for Databricks, OpenLineage for Airflow/dbt/Spark elsewhere, connectors for sources and BI, all into an enterprise catalogue stitched by consistent names; prioritise CDEs; measure coverage.
+%more Manual lineage for legacy steps where no automation exists, owned by stewards.
+
+@@ arch-pii-q | Design a secure PII processing platform. | Data Architect scenarios | Advanced | Data Architect | cases#pii-platform
+%a Minimise and tokenise sensitive fields at ingestion, tag PII with governed tags, ABAC masks and row filters, restricted bronze, CMK encryption, private networking, exfiltration controls, audit, and erasure propagated with deletes, CDF and VACUUM.
+%more Policy tests in CI and periodic access reviews.
+
+@@ arch-fraud-q | Design near-real-time fraud monitoring. | Data Architect scenarios | Advanced | Data Architect | cases#fraud-monitoring
+%a Kafka → dedupe → stream-static enrichment with precomputed features → model serving → scores in Delta and alerts to Kafka; rule fallback if scoring fails; monitoring of score distribution and feature freshness.
+%more Latency budget per step; model versioning logged per score for audit.
+
+@@ arch-customer360-q | Design a customer 360 platform. | Data Architect scenarios | Advanced | Data Architect | cases#customer-360-case
+%a Standardise attributes, match deterministically then fuzzily with blocking, assign master ids with evidence and survivorship rules, keep SCD2 master, publish governed 360 tables to apps (MongoDB) and BI with consent and PII policies.
+%more Allow unmerge; measure match precision by sampling.
+
+@@ arch-dq-framework-q | Design a data quality and reconciliation framework. | Data Architect scenarios | Advanced | Data Architect | cases#dq-recon-framework
+%a Rules as config with severity and owner; expectations in pipelines for record rules; a checks job for table rules and stage reconciliation; results in Delta driving alerts and dashboards.
+%more Severity decides warn/drop/fail; reconciliation localises data loss by stage.
+
+@@ arch-self-service-q | Design a self-service analytics platform. | Data Architect scenarios | Advanced | Data Architect | cases#self-service
+%a Certified gold and metric views exposed via serverless SQL warehouses, dashboards and Genie; governed sandboxes for exploration; promotion path for proven assets; budgets per department.
+%more Only certified data in Genie spaces to keep answers trustworthy.
+
+@@ arch-observability-q | How do you build platform observability? | Data Architect scenarios | Advanced | Data Architect | cases#observability
+%a Curated tables from system tables (jobs, billing, audit, query history), pipeline event logs and quality results; SLOs per product; alerts routed by owner tags; dashboards and monthly reviews.
+%more Alert on missing telemetry too; observability itself must be monitored.
+
+@@ arch-mongo-q | Build a MongoDB serving layer from the lakehouse. | Data Architect scenarios | Advanced | Data Architect | cases#mongodb-serving
+%a Stream silver's change feed, rebuild documents for affected keys, upsert by deterministic `_id`, reconcile counts and checksums, and rebuild from Delta when needed.
+%more Document design follows app access patterns; Delta remains the system of record.
+
+@@ arch-cost-platform-q | Build a cost-optimised Databricks platform. | Data Architect scenarios | Advanced | Engineering Manager | cases#cost-optimised-platform
+%a Visibility from billing tables, guardrail policies, serverless or job compute for schedules, data layout fixes, spot for flexible work, budgets and monthly reviews of top spenders.
+%more Track cost per data product and per run as KPIs.
+
+@@ em-team-structure-q | How would you structure a data engineering team on Databricks? | Engineering Manager scenarios | Advanced | Engineering Manager | data-products-mesh
+%a A platform team (infrastructure, Unity Catalog, CI/CD templates, observability, cost) and domain teams owning pipelines and data products, with a governance function for standards, stewards in domains, and an on-call rotation.
+%more Clear interfaces: platform provides paved roads (templates, frameworks); domains deliver products with SLAs. Avoid a central team bottleneck.
+
+@@ em-onboarding-q | How do you make new engineers productive quickly? | Engineering Manager scenarios | Intermediate | Engineering Manager | sample-project
+%a Standard project template (bundle), local tests with Databricks Connect, dev workspace with sample data, documented paved road for ingestion and pipelines, and a first ticket that ships to prod in week one.
+%more Measure lead time for first change; keep templates current.
+
+@@ em-incident-process-q | How do you run production incident management for data platforms? | Engineering Manager scenarios | Production | Engineering Manager | troubleshooting
+%a Severity levels tied to data products and SLAs, on-call rotation, runbooks per common incident, alerting on freshness and quality (not just job failures), blameless post-mortems with tracked actions.
+%more Communicate data incidents to consumers like service incidents: what is affected, from when, expected fix.
+
+@@ em-prioritise-q | How do you prioritise platform work vs feature work? | Engineering Manager scenarios | Intermediate | Engineering Manager | attribution-governance
+%a Use data: incident trends, cost, lead time and SLA breaches. Reserve capacity (e.g. 20–30%) for platform and debt; tie platform work to measurable outcomes (cost saved, incidents avoided, onboarding time).
+%more Make trade-offs visible to stakeholders in quarterly planning.
+
+@@ em-cost-accountability-q | How do you create cost accountability across teams? | Engineering Manager scenarios | Intermediate | Engineering Manager | attribution-governance
+%a Tags enforced by policy, showback dashboards per team and product, budgets with owners, and cost reviewed in design and quarterly reviews.
+%more Celebrate savings; make cost per run visible in pipeline dashboards.
+
+@@ em-quality-sla-q | How do you set and track SLAs for data products? | Engineering Manager scenarios | Intermediate | Engineering Manager | audit-quality
+%a Define freshness, completeness and accuracy targets per product with consumers; measure from system tables and quality results; publish dashboards; review breaches.
+%more SLAs drive design (streaming vs batch, DR tier) and priorities.
+
+@@ em-migration-risk-q | How do you de-risk a large platform migration? | Engineering Manager scenarios | Advanced | Engineering Manager | hadoop-migration
+%a Phase by domain, automate reconciliation, run in parallel, define exit criteria per domain, keep rollback until sign-off, communicate early with consumers, and budget for double running.
+%more Track progress by tables and jobs migrated and decommissioned, not by code written.
+
+@@ em-governance-adoption-q | How do you get teams to adopt governance standards? | Engineering Manager scenarios | Intermediate | Engineering Manager | ownership-contracts
+%a Make the governed path the easiest: templates with tags and grants built in, automated checks in CI, certification that unlocks wider use, and visible ownership. Enforce minimum rules (PII tags, groups) by policy.
+%more Stewards in domains, not a central police team.
+
+@@ em-vendor-choice-q | How would you decide between Databricks and another platform? | Engineering Manager scenarios | Advanced | Engineering Manager | other:quick-reference#platform-compare
+%a Define workloads and requirements (engineering, streaming, ML, BI, governance), run a proof of concept on your own data, compare total cost (licences, compute, people, migration), skills and lock-in; decide with evidence and an exit strategy.
+%more Open formats (Delta, Iceberg) reduce lock-in regardless of choice.
+
+@@ em-on-call-q | What runbooks would you insist on for a Databricks platform? | Engineering Manager scenarios | Production | Engineering Manager | troubleshooting
+%a Job failure triage, slow job, streaming lag and checkpoint recovery, permission issues, cost spike, data reconciliation break, restore of a table, DR failover, credential rotation.
+%more Each with owner, steps, queries and escalation; tested in game days.
+
+@@ uc-ownership-q | Who should own Unity Catalog objects? | Unity Catalog | Intermediate | Senior Data Engineer | least-privilege
+%a Groups, never individuals: domain owner groups for catalogs and schemas, pipeline service principals or their groups for tables they write. Owners can grant and change objects, so keep the owner set small.
+%more Ownership transfers become trivial when owners are groups; audit ownership changes via system tables.
+
+@@ uc-workspace-binding-q | What are workspace bindings and why use them? | Unity Catalog | Intermediate | Data Architect | workspaces-envs
+%a They limit which workspaces can access a catalog (or external location/credential). Prod catalogs bound only to prod workspaces stop accidental access from dev, even for users with grants.
+%more Combine with read-only bindings for controlled cross-environment reads.
+
+@@ uc-hms-migration-q | How do you migrate from Hive metastore to Unity Catalog? | Unity Catalog | Advanced | Data Architect | other:unity-catalog#hms-migration
+%a Inventory tables, jobs and permissions; create catalogs and storage; upgrade external tables (SYNC) and copy managed ones (CTAS or deep clone); translate ACLs to UC grants; switch code to three-level names; move jobs to UC-enabled compute; retire HMS access.
+%more Tools such as Databricks Labs UCX automate assessment and migration steps; run domains in waves with validation.
+
+@@ uc-system-tables-q | Which system tables do you use most in operations? | Unity Catalog | Intermediate | Senior Data Engineer | audit-quality
+%a `system.billing.usage` (cost), `system.lakeflow.*` (jobs and runs), `system.query.history` (queries), `system.access.audit` (who did what), `system.access.table_lineage`/`column_lineage` (lineage), and the predictive optimization history.
+%more Build curated observability tables on top and keep longer history if regulation needs it.
+
+@@ cost-photon-q | How do you decide whether Photon is worth it? | Cost optimization | Intermediate | Senior Data Engineer | photon-internals
+%a Run the job with and without Photon and compare cost per run (DBUs × rate + VMs), not only duration. SQL-heavy work usually wins; UDF-heavy work often does not.
+%more On serverless and SQL warehouses Photon is built in; the decision mainly applies to classic compute.
+
+@@ cost-storage-q | How do you control storage and network costs? | Cost optimization | Intermediate | Senior Data Engineer | cost-model
+%a VACUUM old files (predictive optimization), sensible retention, lifecycle rules for landing archives (not table paths), S3 gateway endpoints instead of NAT for S3 traffic, avoid cross-region reads, compress and compact.
+%more NAT gateway data processing is a frequent hidden cost; check VPC endpoint coverage.
+
+@@ cost-serverless-q | Is serverless cheaper than classic compute? | Cost optimization | Advanced | Engineering Manager | autoscale-spot-pools
+%a It depends: serverless removes idle time, start-up time and tuning effort, but its DBU price includes infrastructure. Spiky and short workloads usually cost less on serverless; long steady well-tuned workloads may be cheaper on classic with spot.
+%more Compare with real measurements from billing tables over a representative period, including engineering time.
+
+@@ cost-governance-q | What guardrails stop cost from growing unnoticed? | Cost optimization | Intermediate | Engineering Manager | attribution-governance
+%a Compute policies (sizes, auto-termination, tags, LTS runtimes), serverless budget policies, account budgets with alerts, warehouse auto-stop, and a dashboard of top consumers reviewed regularly.
+%more Default-deny for unrestricted cluster creation; exceptions through requests.

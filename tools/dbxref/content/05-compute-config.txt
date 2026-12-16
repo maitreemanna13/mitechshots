@@ -1,0 +1,121 @@
+#page compute/configuration | Configuring and sizing compute | 1 | Configuration and sizing
+#intro Libraries, Spark settings, init scripts and environment variables; spot instances; and how sizing on Databricks differs from sizing a spark-submit job.
+#revise
+- Libraries: notebook-scoped `%pip`, cluster libraries, or serverless environments.
+- Spark settings go in the cluster's Spark config or `spark.conf.set` for session settings.
+- Init scripts live in workspace files or volumes, never on DBFS.
+- Spot workers with an on-demand driver cut cost for batch jobs.
+- On Databricks you pick node type and worker count; executors and memory follow from the node.
+#link compute | Previous: compute types
+#link delta-lake | Next tab: Delta Lake
+@@ libraries | Installing libraries | Beginner
+%what Three scopes: **notebook-scoped** (`%pip install` in the notebook), **compute-scoped** (cluster libraries for everyone on the cluster), and **serverless environments** (dependencies declared for serverless notebooks and jobs).
+%table
+Need | Use
+Try a package in one notebook | `%pip install pkg==1.2.3`
+Same packages for a job | Job task libraries or a serverless environment
+Your own code | A wheel in a volume, or a bundle that builds and uploads it
+Pin everything | `requirements.txt` in a workspace file: `%pip install -r /Workspace/.../requirements.txt`
+%code python local needs a Databricks notebook
+%pip install -r /Workspace/Shared/bank-etl/requirements.txt
+%bad
+- Unpinned versions: a new release breaks the job overnight.
+- Installing from public PyPI in a locked-down network: mirror packages or use a private index.
+%best
+- Pin versions; ship your own code as a wheel built in CI.
+%q
+- How do you manage Python dependencies for Databricks jobs? || Pin versions in a requirements file or the job's environment spec, build internal code as a wheel in CI and deploy it with a bundle, and use notebook-scoped `%pip` only for exploration.
+%doc
+libraries/ | Libraries
+@@ spark-config | Spark settings, environment variables and init scripts | Intermediate
+%what Cluster-wide Spark settings go in the compute's **Spark config**; session settings can be changed with `spark.conf.set`. **Environment variables** reference secrets with `{{secrets/scope/key}}`. **Init scripts** run shell commands on each node at start.
+%code text
+# Spark config (cluster), one per line
+spark.sql.shuffle.partitions auto
+spark.databricks.delta.optimizeWrite.enabled true
+
+# Environment variables (cluster)
+FRAUD_API_KEY={{secrets/bank-prod/fraud-api-key}}
+
+# Init script (cluster-scoped), stored in a volume or workspace files
+/Volumes/bank/ops/init/install-certs.sh
+%code python local needs Databricks
+spark.conf.set("spark.sql.shuffle.partitions", "64")   # session setting, this notebook or job only
+print(spark.conf.get("spark.sql.adaptive.enabled"))
+%avail Serverless compute supports only a small set of Spark settings; most tuning is automatic there.
+%bad
+- Copying tuning settings from old Spark jobs: Databricks defaults (AQE, auto shuffle partitions, optimized writes) are often better.
+- Init scripts on DBFS: no longer supported for new setups.
+%best
+- Change settings only with a measured reason; keep them in the job definition in Git.
+%q
+- Where do you set Spark configuration on Databricks? || Cluster-wide in the compute's Spark config (or a policy), per session with `spark.conf.set`, and for jobs in the job or bundle definition. Serverless accepts only a few settings because it tunes itself.
+%doc
+compute/configure | Spark configuration
+init-scripts/ | Init scripts
+@@ spot | Spot instances and fleets | Intermediate
+%what Spot (preemptible) VMs are much cheaper but can be reclaimed. Databricks can run workers on spot and fall back to on-demand, keeping the driver on-demand.
+%code json
+"aws_attributes": {
+  "first_on_demand": 1,
+  "availability": "SPOT_WITH_FALLBACK",
+  "zone_id": "auto"
+}
+%table
+Workload | Spot?
+Batch ETL that can retry | Yes for workers
+Streaming with tight latency | On-demand (or serverless)
+Driver | Always on-demand (`first_on_demand: 1`)
+%bad
+- Spot for the driver: losing it kills the whole job.
+%best
+- Spot workers with fallback, fleet instance types (AWS) for availability, retries on the job.
+%q
+- How do you use spot instances safely on Databricks? || Keep the driver on-demand (`first_on_demand = 1`), use spot with fallback for workers, choose fleet or several instance types for availability, and make jobs retryable and idempotent.
+%doc
+compute/configure | Spot instances (AWS attributes)
+@@ dbx-vs-spark-submit | Sizing on Databricks vs spark-submit | Advanced
+%what With `spark-submit` you set executors, cores and memory yourself. On Databricks classic compute you choose a **node type** and **number of workers**; each worker is normally one executor using the whole node, and memory settings follow from the node type. On serverless you size nothing.
+%table
+Decision | spark-submit (YARN, Kubernetes, standalone) | Databricks classic | Databricks serverless
+Executors | `--num-executors` or dynamic allocation | One per worker node | Automatic
+Cores per executor | `--executor-cores` | All vCPUs of the node | Automatic
+Executor memory | `--executor-memory`, overhead | Derived from node type | Automatic
+Scaling | Dynamic allocation | Autoscaling min–max workers | Automatic
+Shuffle partitions | Set by hand | `auto` with AQE | Automatic
+Main lever | Executor layout | Node family (memory vs compute vs storage optimised) and worker count | Budget and environment
+%how So the Spark guide's executor-layout calculation (cores and memory per executor) mostly becomes a node-type choice here: memory-optimised (r-family) for big joins and caching, compute-optimised (c-family) for CPU-heavy transforms, storage-optimised with local NVMe (i-family or `d` variants) for heavy shuffle and Delta cache.
+%use Nightly 500 GB transform: start with 8 workers of a memory-optimised 8-vCPU node, check the Spark UI for spill and idle cores, then change node family or worker count; or run it on serverless jobs and compare cost per run.
+%bad
+- Setting `spark.executor.memory` on Databricks classic clusters: usually ignored or harmful.
+- Sizing for peak data without autoscaling or serverless.
+%best
+- Start small, measure (Spark UI, query profile, system tables), then resize. Keep the layout guide for non-Databricks Spark.
+%q
+- How is sizing a cluster on Databricks different from tuning spark-submit? || On Databricks classic you pick node type and worker count; each worker is one executor using the whole node, so you do not tune executor cores and memory. You choose memory-, compute- or storage-optimised nodes from the job profile and let autoscaling and AQE handle the rest. On serverless there is nothing to size. spark-submit needs explicit executor count, cores and memory.
+%doc
+compute/cluster-config-best-practices | Compute configuration recommendations
+@@ compute-logs | Logs and monitoring for compute | Intermediate
+%what Each compute has an event log (start, resize, termination reasons), driver logs (stdout, stderr, log4j), the Spark UI, and metrics. Cluster log delivery copies logs to a volume. System tables hold history across clusters.
+%code sql local needs Databricks system tables
+SELECT cluster_id, cluster_name, owned_by, dbr_version, change_time
+FROM system.compute.clusters
+WHERE delete_time IS NULL
+ORDER BY change_time DESC LIMIT 20;
+
+SELECT cluster_id, avg(cpu_user_percent + cpu_system_percent) AS avg_cpu, max(mem_used_percent) AS max_mem
+FROM system.compute.node_timeline
+WHERE start_time >= current_date() - INTERVAL 1 DAY
+GROUP BY cluster_id;
+%table
+Question | Look at
+Why did the cluster stop? | Event log: termination reason
+Out of memory? | Driver logs, Spark UI executors tab, node_timeline memory
+Idle and expensive? | node_timeline CPU, billing usage by cluster
+%best
+- Deliver cluster logs to a volume for jobs, so you can debug after the job cluster is gone.
+%q
+- A job cluster failed overnight and is gone. Where do you look? || The job run page (task output, error), the cluster's event log and Spark UI from the run page, cluster logs delivered to a volume, and system tables such as `system.compute.node_timeline` and `system.lakeflow.job_task_run_timeline`.
+%doc
+compute/clusters-manage | Manage compute (logs, event log)
+admin/system-tables/compute | Compute system tables

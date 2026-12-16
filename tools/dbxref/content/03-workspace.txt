@@ -1,0 +1,127 @@
+#page workspace | Notebooks, dbutils, Git, CLI and local development | 0 | Workspace tools
+#intro The tools you use every day: notebooks and magic commands, dbutils, widgets and secrets, Git folders, the CLI and SDK, and developing from your IDE with Databricks Connect.
+#revise
+- Magics: `%sql`, `%python`, `%md`, `%run`, `%pip`; one notebook can mix languages.
+- `dbutils.fs` for files, `dbutils.widgets` for parameters, `dbutils.secrets` for credentials.
+- Git folders (formerly Repos) put notebooks and code under version control.
+- The Databricks CLI and SDK automate everything the UI does.
+- Databricks Connect runs Spark code from your IDE on remote Databricks compute.
+#link architecture | Previous: architecture
+#link compute | Next: compute
+@@ notebooks | Notebooks and magic commands | Beginner
+%what A notebook is a list of cells with a default language. Magic commands switch a cell's language or run special actions.
+%table
+Magic | Does
+`%sql`, `%python`, `%scala`, `%r` | Run this cell in another language
+`%md` | Markdown text
+`%run ./path` | Run another notebook inline (shares variables)
+`%pip install pkg` | Install a library for this notebook only
+`%sh` | Shell on the driver
+`%fs ls /Volumes/...` | Shortcut for `dbutils.fs`
+%code python local needs a Databricks notebook
+# cell 1
+%pip install great-expectations==1.*
+# cell 2 (restart Python after installing)
+dbutils.library.restartPython()
+# cell 3: SQL result into Python
+df = spark.sql("SELECT acct_id, balance FROM bank.core.accounts")
+display(df)          # table and chart output in the notebook
+%bad
+- Long chains of `%run` notebooks: hidden dependencies and slow starts. Put shared code in Python files (workspace files) and import them.
+- Putting `%pip install` in the middle of a notebook: it resets the Python state.
+%best
+- Keep notebooks thin: orchestration and exploration. Put logic in `.py` modules with unit tests.
+%q
+- `%run` vs importing a Python module in Databricks? || `%run` executes another notebook in the same context, sharing its variables: easy but implicit. Importing a module from workspace files or a Git folder is explicit, testable and versioned; prefer it for shared logic.
+%doc
+notebooks/ | Notebooks
+notebooks/notebooks-code | Develop code in notebooks
+@@ dbutils | dbutils: files, widgets, secrets | Beginner
+%what `dbutils` is the notebook utility library: `fs` (files), `widgets` (parameters), `secrets` (credentials), `jobs.taskValues` (pass values between tasks), `notebook` (run and exit).
+%code python local needs a Databricks notebook
+dbutils.widgets.text("run_date", "2026-12-05", "Run date")      # parameter (job parameters fill it)
+run_date = dbutils.widgets.get("run_date")
+
+api_key = dbutils.secrets.get(scope="bank-prod", key="fraud-api-key")   # value is redacted if printed
+
+files = dbutils.fs.ls(f"/Volumes/bank/raw/landing/cards/{run_date}/")
+dbutils.jobs.taskValues.set(key="file_count", value=len(files))        # read by a later task
+
+dbutils.notebook.exit(str(len(files)))                                 # return value of this notebook
+%table
+Utility | Common calls
+`dbutils.fs` | `ls`, `cp`, `mv`, `rm`, `head`, `mkdirs`
+`dbutils.widgets` | `text`, `dropdown`, `get`, `removeAll`
+`dbutils.secrets` | `get`, `list`, `listScopes`
+`dbutils.jobs.taskValues` | `set`, `get`
+`dbutils.notebook` | `run`, `exit`
+%bad
+- Hardcoding keys in notebooks or job parameters. Use secret scopes (or Unity Catalog service credentials for cloud services).
+- Using `dbutils` in library code you want to test locally: pass values in as arguments.
+%best
+- Create secret scopes with the CLI (`databricks secrets create-scope bank-prod`) and grant READ to the job's service principal only.
+%q
+- How do you handle credentials in Databricks notebooks and jobs? || Store them in a secret scope (Databricks-backed or a cloud key vault) and read with `dbutils.secrets.get`; values are redacted in output. Grant scope access to the service principal that runs the job. For cloud storage use Unity Catalog storage credentials instead of keys.
+%doc
+dev-tools/databricks-utils | Databricks Utilities (dbutils)
+security/secrets/ | Secret management
+@@ git-folders | Git folders | Beginner
+%what A Git folder clones a remote repository (GitHub, GitLab, Azure DevOps, Bitbucket) into the workspace. You branch, commit, pull and push from the UI; jobs can run code straight from a Git branch or tag.
+%alias Repos, Databricks Repos
+%code bash
+# CI deploy step: point the prod Git folder at the release tag
+databricks repos update /Workspace/Repos/prod/bank-etl --tag v1.4.0
+%bad
+- Editing production notebooks by hand in the workspace. Changes are lost and unreviewed.
+%best
+- Jobs run from Git (a tag or a deployed bundle), not from a personal folder.
+- Use bundles (next tab) for jobs, pipelines and code together.
+%q
+- How do you version-control Databricks notebooks? || Keep them in a Git repository and work in a Git folder in the workspace; review changes through pull requests; deploy with bundles or point jobs at a Git tag. Notebooks are stored as source files (`.py` or `.sql`), so diffs are readable.
+%doc
+repos/ | Git integration (Git folders)
+@@ cli-sdk | Databricks CLI, SDK and REST API | Intermediate
+%what Everything in the UI is a REST API. The **Databricks CLI** (`databricks`) and the **SDKs** (Python, Java, Go) wrap it. Authenticate with OAuth (user or service principal), not personal access tokens where possible.
+%code bash
+databricks auth login --host https://dbc-1234.cloud.databricks.com     # OAuth, opens the browser
+databricks clusters list
+databricks jobs run-now 123456
+databricks fs cp ./ref/branches.csv dbfs:/Volumes/bank/shared/ref/branches.csv
+databricks bundle deploy -t prod                                        # see Workflows tab
+%code python local needs a Databricks workspace and credentials
+from databricks.sdk import WorkspaceClient
+w = WorkspaceClient()                       # reads ~/.databrickscfg or environment variables
+for job in w.jobs.list(name="cards-daily"):
+    run = w.jobs.run_now(job_id=job.job_id).result()      # waits for the run to finish
+    print(job.settings.name, run.state.result_state)
+%bad
+- Personal access tokens in CI pipelines: use OAuth machine-to-machine with a service principal.
+%best
+- One CLI profile per workspace in `~/.databrickscfg`; never commit that file.
+%q
+- How do you automate Databricks from CI/CD? || Use the Databricks CLI (bundles) or the SDK, authenticated as a service principal with OAuth machine-to-machine credentials stored in the CI secret store. Deploy with `databricks bundle deploy -t <target>`.
+%doc
+dev-tools/cli/ | Databricks CLI
+dev-tools/sdk-python | Databricks SDK for Python
+@@ databricks-connect | Databricks Connect and IDEs | Intermediate
+%what Databricks Connect lets code in your IDE (VS Code, PyCharm) build Spark DataFrames locally and run them on Databricks compute (a cluster or serverless). It uses Spark Connect.
+%code python local needs a Databricks workspace (databricks-connect matching your runtime version)
+from databricks.connect import DatabricksSession
+spark = DatabricksSession.builder.serverless().getOrCreate()   # or .clusterId("...")
+df = spark.table("bank.core.transactions").groupBy("channel").count()
+df.show()                                                    # runs remotely, prints locally
+%table
+Tool | Use
+VS Code extension | Sync files, run on a cluster, debug with Databricks Connect
+Databricks Connect | Run DataFrame code from any Python process
+Bundles | Deploy jobs and pipelines from the repo
+%bad
+- Installing a `databricks-connect` version that does not match the cluster's runtime.
+- Expecting RDD APIs or `sparkContext` to work: Spark Connect supports DataFrames and SQL.
+%best
+- Unit-test transformations with local PySpark; use Databricks Connect for integration tests against real tables.
+%q
+- How do you develop Databricks code locally? || Keep logic in Python modules, unit-test with local PySpark, run integration code from the IDE with Databricks Connect against a dev workspace, and deploy with bundles. The VS Code extension ties these together.
+%doc
+dev-tools/databricks-connect/ | Databricks Connect
+dev-tools/vscode-ext/ | VS Code extension

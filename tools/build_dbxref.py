@@ -242,7 +242,9 @@ class Guide:
         cols = [c.split()[0] for c in re.split(r',\s*(?![^<]*>)', schema)]
         vals = []
         for r in rows:
-            v = ast.literal_eval('(' + re.sub(r"\b(DATE|TIMESTAMP)'", "'", r) + ',)')
+            py = re.sub(r"\b(DATE|TIMESTAMP)'", "'", r)
+            py = re.sub(r"\bNULL\b", 'None', re.sub(r"\bTRUE\b", 'True', re.sub(r"\bFALSE\b", 'False', py)))
+            v = ast.literal_eval('(' + py + ',)')
             vals.append(['null' if x is None else (str(x).lower() if isinstance(x, bool) else str(x)) for x in v])
         return (f'<div class="sp-data"><div class="sp-dname"><code>{esc(name)}</code> <small>{esc(schema)}</small></div>'
                 + pr.table([cols] + [[esc(x).replace('|', '&#124;') for x in r] for r in vals]) + '</div>')
@@ -397,11 +399,11 @@ class Guide:
         for grp in c.get('legacy', []):
             import legacy_guides
             path = f'{c["legacy_base"]}{grp[0]}/'
-            body, toc, _ = legacy_guides.body(ns, grp, html.unescape(c['name']), GUIDE_URL)
+            body, toc, _ = legacy_guides.body(ns, grp, html.unescape(c['name']), GUIDE_URL, c.get('legacy_file', legacy_guides.OLD))
             desc = f'{grp[1]}: {grp[4]}'
             page(path, f'{grp[1]} · {html.unescape(c["name"])} · {SITE}', desc, grp[2], body, [(self.TABS[grp[2]][0], self.TABS[grp[2]][1]), (grp[1], path)],
                  toc=toc, ld_obj=resource(grp[1], desc, path, 'TechArticle', headline=grp[1], image=BASE_URL + 'assets/og-image.png', datePublished=c['date']))
-            pages.append((path, 'tools/guides/' + legacy_guides.OLD))
+            pages.append((path, 'tools/guides/' + c.get('legacy_file', legacy_guides.OLD)))
             search.append(dict(title=f'{c["short"]} in depth: {grp[1]}', desc=grp[4], topics=[c['short'], self.TABS[grp[2]][0]], url=path, track=html.unescape(c['name']), key='de', q=1))
 
         # practice
@@ -632,7 +634,7 @@ class Guide:
         if self.c.get('legacy') is None:
             return {}
         import legacy_guides
-        return legacy_guides.REDIRECTS
+        return legacy_guides.WANT[self.c.get('legacy_file', legacy_guides.OLD)]
 
     def hub_headings(self):
         s = next(x for x in self.PAGES if x['slug'] == self.c['hub_slug'])
@@ -641,7 +643,7 @@ class Guide:
         if self.c.get('legacy') is not None:
             import legacy_guides
             have = {h for _, h in heads}
-            heads += [(t, i) for t, i in legacy_guides.old_headings(legacy_guides.NS) if i not in have]
+            heads += [(t, i) for t, i in legacy_guides.old_headings(legacy_guides.NS, self.c.get('legacy_file', legacy_guides.OLD)) if i not in have]
         return heads
 
     def hub_minutes(self):

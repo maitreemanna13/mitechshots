@@ -1,0 +1,154 @@
+#page lakeflow/medallion | A medallion pipeline end to end | 5 | Medallion pipeline
+#intro One complete banking pipeline: raw transaction files to bronze, cleaned silver, and gold daily spend, written in SQL and Python, with the logic checked locally and deployed with a bundle.
+#revise
+- Bronze: streaming table from Auto Loader, raw columns + source file + ingest time.
+- Silver: typed, validated (expectations), deduplicated, joined to accounts.
+- Gold: materialized views for business questions.
+- Test transformations as plain functions locally; run the pipeline on Databricks.
+- Deploy pipelines and the job that triggers them with a bundle.
+#link lakeflow | Previous: declarative pipelines
+#link workflows | Next tab: Workflows and orchestration
+@@ design | Layer design for the bank | Intermediate
+%what Decide each layer's contract before writing code: grain, keys, quality rules, and who reads it.
+%table
+Table | Type | Grain | Key rules
+`bronze.txn` | Streaming table | One row per file record | Raw strings, `source_file`, `ingested_at`; never updated
+`silver.txn` | Streaming table | One row per transaction | Typed; drop rows without account; dedupe by `txn_id`
+`silver.accounts` | Streaming table (AUTO CDC) | One row per account | Current state from the CDC feed
+`gold.daily_channel_spend` | Materialized view | Day × channel | Successful debits only
+`gold.customer_balance` | Materialized view | Customer | Sum of active account balances
+%flow
+Landing files: /Volumes/bank/raw/txn -> bronze.txn: Auto Loader -> silver.txn: types, rules, dedupe -> gold.daily_channel_spend
+CDC feed: accounts -> silver.accounts: AUTO CDC -> gold.customer_balance
+%best
+- Write the table contracts in the pipeline's README and as table comments.
+%q
+- How do you design bronze, silver and gold for a new source? || Bronze: raw, append-only, with load metadata. Silver: one row per business entity or event, typed, validated, deduplicated and conformed keys. Gold: tables shaped for specific consumers (reports, features). Write each table's grain, keys and quality rules first.
+%doc
+lakehouse/medallion | Medallion architecture
+@@ pipeline-sql | The pipeline in SQL | Intermediate
+%what One SQL file in the pipeline's source folder defines all datasets. The pipeline orders them by their dependencies.
+%code sql local needs Databricks (Lakeflow pipeline)
+CREATE OR REFRESH STREAMING TABLE bronze_txn
+COMMENT 'Raw card and UPI transactions'
+AS SELECT *, _metadata.file_path AS source_file, current_timestamp() AS ingested_at
+FROM STREAM read_files('/Volumes/bank/raw/txn/', format => 'json');
+
+CREATE OR REFRESH STREAMING TABLE silver_txn (
+  CONSTRAINT has_account EXPECT (acct_id IS NOT NULL) ON VIOLATION DROP ROW,
+  CONSTRAINT known_status EXPECT (status IN ('SUCCESS', 'FAILED'))
+)
+AS SELECT CAST(txn_id AS BIGINT) AS txn_id, acct_id, CAST(txn_ts AS TIMESTAMP) AS txn_ts,
+          CAST(amount AS DECIMAL(12,2)) AS amount, channel, merchant, status
+FROM STREAM(bronze_txn);
+
+CREATE OR REFRESH MATERIALIZED VIEW gold_daily_channel_spend
+AS SELECT CAST(txn_ts AS DATE) AS day, channel, -sum(amount) AS spend, count(*) AS txns
+FROM silver_txn
+WHERE amount < 0 AND status = 'SUCCESS'
+GROUP BY ALL;
+%how Unqualified names go to the pipeline's default catalog and schema. Streaming reads of another dataset use `STREAM(name)`.
+%bad
+- Deduplicating a streaming table without a watermark: state grows forever. Dedupe in a MERGE or with `dropDuplicatesWithinWatermark`.
+%best
+- Keep one file per layer for readability; the pipeline treats them as one graph.
+%q
+- How does a pipeline know the order to build tables? || It parses every dataset's query, builds a dependency graph from the tables each one reads, and runs them in topological order, in parallel where possible.
+%doc
+ldp/developer/sql-ref | Pipeline SQL reference
+@@ pipeline-python | The pipeline in Python | Intermediate
+%what The same graph with the Python API. Useful when you need loops (one table per source), shared functions or complex logic.
+%code python local needs Databricks (Lakeflow pipeline)
+from pyspark import pipelines as dp
+from pyspark.sql import functions as F
+
+@dp.table(comment="Raw card and UPI transactions")
+def bronze_txn():
+    return (spark.readStream.format("cloudFiles").option("cloudFiles.format", "json")
+            .option("cloudFiles.inferColumnTypes", "false")
+            .load("/Volumes/bank/raw/txn/")
+            .select("*", F.col("_metadata.file_path").alias("source_file"), F.current_timestamp().alias("ingested_at")))
+
+@dp.table
+@dp.expect_or_drop("has_account", "acct_id IS NOT NULL")
+@dp.expect("known_status", "status IN ('SUCCESS', 'FAILED')")
+def silver_txn():
+    return clean_txn(spark.readStream.table("bronze_txn"))
+
+@dp.materialized_view
+def gold_daily_channel_spend():
+    return daily_channel_spend(spark.read.table("silver_txn"))
+
+# transformations live in a module (bank_etl/transforms.py) so they can be unit-tested
+def clean_txn(df):
+    return df.selectExpr("CAST(txn_id AS BIGINT) AS txn_id", "acct_id", "CAST(txn_ts AS TIMESTAMP) AS txn_ts",
+                         "CAST(amount AS DECIMAL(12,2)) AS amount", "channel", "merchant", "status")
+
+def daily_channel_spend(df):
+    return (df.where("amount < 0 AND status = 'SUCCESS'")
+              .groupBy(F.to_date("txn_ts").alias("day"), "channel")
+              .agg((-F.sum("amount")).alias("spend"), F.count("*").alias("txns")))
+%bad
+- Putting all logic inside decorated functions: it cannot be tested without a pipeline.
+%best
+- Decorated functions only wire inputs to tested transformation functions.
+%q
+- How do you unit-test pipeline code? || Keep transformations as plain functions taking and returning DataFrames, test them with local PySpark and small inputs, and let the decorated pipeline functions only call them.
+%doc
+ldp/developer/python-ref | Pipeline Python reference
+@@ local-check | Checking the logic locally | Intermediate
+%what The transformation functions from the Python pipeline, run as an ordinary batch on the sample data. This is what a unit test does.
+%code python run
+def clean_txn(df):
+    return df.selectExpr("CAST(txn_id AS BIGINT) AS txn_id", "acct_id", "CAST(txn_ts AS TIMESTAMP) AS txn_ts",
+                         "CAST(amount AS DECIMAL(12,2)) AS amount", "channel", "merchant", "status")
+
+def daily_channel_spend(df):
+    return (df.where("amount < 0 AND status = 'SUCCESS'")
+              .groupBy(F.to_date("txn_ts").alias("day"), "channel")
+              .agg((-F.sum("amount")).alias("spend"), F.count("*").alias("txns")))
+
+silver = clean_txn(spark.table("transactions")).where("acct_id IS NOT NULL")   # expectation: has_account
+gold = daily_channel_spend(silver)
+gold.orderBy("day", "channel").show()
+assert gold.where("spend <= 0").count() == 0, "spend must be positive"
+%how The FAILED UPI payment on 3 December is excluded, so 3 December has no UPI row.
+%best
+- Put a few such checks in pytest with a SparkSession fixture; run them in CI before `bundle deploy`.
+%q
+- What do you test locally vs on Databricks? || Locally: transformation logic with small DataFrames (types, filters, edge cases). On Databricks: integration (permissions, Auto Loader, pipeline wiring, performance) in a dev or test workspace deployed by the same bundle.
+%doc
+notebooks/testing | Test notebooks and code
+@@ deploy | Deploying the pipeline with a bundle | Intermediate
+%what A bundle describes the pipeline (source files, catalog, schema, serverless) and the job that triggers it, per environment.
+%code yaml
+# resources/bank_txn.pipeline.yml
+resources:
+  pipelines:
+    bank_txn:
+      name: bank-txn-${bundle.target}
+      catalog: ${var.catalog}
+      schema: txn
+      serverless: true
+      libraries:
+        - glob:
+            include: ../src/pipelines/bank_txn/**
+  jobs:
+    bank_txn_daily:
+      name: bank-txn-daily-${bundle.target}
+      schedule:
+        quartz_cron_expression: "0 30 2 * * ?"
+        timezone_id: Asia/Kolkata
+      tasks:
+        - task_key: refresh
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.bank_txn.id}
+%how `databricks bundle deploy -t prod` creates or updates both; the job runs the pipeline every day at 02:30 IST. Details on the Workflows tab.
+%bad
+- Creating production pipelines by hand in the UI: no review, no reproducibility.
+%best
+- Same bundle for dev, test and prod; only variables (catalog, schedule, permissions) differ.
+%q
+- How do you promote a pipeline from dev to prod? || Define it in a bundle with targets for each environment, deploy to dev from a branch, then CI deploys the reviewed commit to test and prod with `databricks bundle deploy -t <target>` as a service principal; only catalog names and schedules differ.
+%doc
+dev-tools/bundles/ | Declarative Automation Bundles

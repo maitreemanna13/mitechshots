@@ -1,0 +1,86 @@
+#page performance | Data layout: skipping, pruning, files and clustering | 2 | Data layout
+#intro Most Databricks performance problems are data layout problems: too many small files, poor clustering, or filters that cannot skip files. This page covers the layout tools and when to use each.
+#revise
+- Read less: partition pruning, data skipping, dynamic file pruning.
+- File size target: roughly 100 MB to 1 GB; Databricks tunes it automatically on managed tables.
+- New tables: liquid clustering (`CLUSTER BY`), ideally `CLUSTER BY AUTO` with predictive optimization.
+- Partition only very large tables by a low-cardinality column (date) with at least ~1 GB per partition.
+- Optimized writes and auto compaction prevent small files at write time.
+#link other:delta-lake/maintenance | OPTIMIZE and VACUUM basics (Databricks & Delta Lake guide)
+#link spark:performance | Spark performance tuning (Spark guide)
+#link performance/engine | Next: engine, caching and query profile
+@@ skipping-pruning | Partition pruning, data skipping and dynamic file pruning | Advanced
+%what Three ways to avoid reading files.
+%table
+Technique | Works on | Needs
+Partition pruning | Partitioned tables | Filter on the partition column
+Data skipping | All Delta tables | Filter on a column with stats; narrow min/max per file (clustering)
+Dynamic file pruning (DFP) | Joins and MERGE | A selective filter on the other side of the join; Databricks (Photon or DBR)
+%how DFP collects the join keys from the small, filtered side at run time and skips files of the large table whose min/max cannot match.
+%bad
+- Wrapping the filter column in a function (`date(txn_ts) = …`) on a table partitioned by `txn_ts`: no pruning unless the column is generated.
+%q
+- How does Databricks avoid reading unnecessary files? || Partition pruning on partition filters, data skipping using per-file min/max stats from the Delta log, and dynamic file pruning for joins and MERGE using keys from the selective side. Clustering keeps per-file ranges narrow so skipping is effective.
+%doc
+optimizations/dynamic-file-pruning | Dynamic file pruning
+@@ small-files | The small file problem and compaction | Advanced
+%what Thousands of tiny files mean slow listing, more log entries, and per-file overhead on every read.
+%table
+Cause | Fix
+Streaming with frequent micro-batches | Optimized writes, auto compaction, longer trigger interval
+Over-partitioning (high-cardinality partition column) | Liquid clustering instead of partitions
+Many small appends from many jobs | Auto compaction; batch the writes
+MERGE touching many files | Clustering on merge keys; deletion vectors
+%code sql local needs Databricks (auto compaction and optimized writes are Databricks table properties; OPTIMIZE also runs on open source)
+ALTER TABLE bank.bronze.card_auth SET TBLPROPERTIES (
+  'delta.autoOptimize.optimizeWrite' = 'true',
+  'delta.autoOptimize.autoCompact'   = 'auto');
+OPTIMIZE bank.bronze.card_auth;
+%q
+- How do you fix millions of small files? || Stop creating them (optimized writes, auto compaction, fewer partitions, longer triggers), compact existing data with OPTIMIZE (on clustered tables it also re-clusters), and let predictive optimization keep it compacted. Check `numFiles` and average size in `DESCRIBE DETAIL`.
+@@ clustering-choices | ZORDER, liquid clustering and automatic liquid clustering | Advanced
+%what Ways to co-locate related rows so files have narrow value ranges.
+%table
+ | Partitioning | ZORDER | Liquid clustering | Automatic liquid clustering
+Set with | `PARTITIONED BY` | `OPTIMIZE … ZORDER BY` | `CLUSTER BY (cols)` | `CLUSTER BY AUTO`
+Change keys | Rewrite table | Next OPTIMIZE | `ALTER TABLE … CLUSTER BY` (new data; OPTIMIZE FULL rewrites) | Databricks picks and changes keys from query history
+Incremental | n/a | No: re-sorts whole partitions | Yes: only unclustered data | Yes
+Works with | Any | Partitions | Not with partitioning or ZORDER | Unity Catalog managed tables, predictive optimization
+Open source | Yes | Yes | Yes (Delta 3.1+) | No (Databricks, DBR 15.4 LTS+)
+%bad
+- ZORDER on more than 3–4 columns: each column clusters less well.
+- Partitioning by a high-cardinality column such as `customer_id`.
+%best
+- New tables: liquid clustering; managed tables: `CLUSTER BY AUTO`.
+- Choose keys from the columns most often in filters and join keys, ordered by importance (up to 4).
+%q
+- How do you choose between ZORDER and liquid clustering? || For new tables, liquid clustering: incremental, keys can change without rewriting, and Databricks can choose them automatically. ZORDER remains for existing partitioned tables that cannot migrate yet. Never both on one table.
+%doc
+delta/clustering | Liquid clustering
+@@ predictive-optimization | Predictive optimization | Advanced
+%what Databricks runs OPTIMIZE, VACUUM and ANALYZE (statistics) on Unity Catalog managed tables automatically, choosing tables and timing from usage.
+%how It uses telemetry (query patterns, file sizes, write activity) to decide when maintenance pays off and runs it on serverless compute billed to the account. With `CLUSTER BY AUTO` it also chooses clustering keys.
+%avail Unity Catalog managed tables only; enabled at account, catalog or schema level (enabled by default for many newer accounts). Costs appear in `system.billing.usage`; operations in `system.storage.predictive_optimization_operations_history`.
+%code sql local needs Databricks
+ALTER CATALOG bank ENABLE PREDICTIVE OPTIMIZATION;
+SELECT operation_type, table_name, start_time, usage_quantity
+FROM system.storage.predictive_optimization_operations_history
+ORDER BY start_time DESC LIMIT 20;
+%bad
+- Keeping custom OPTIMIZE/VACUUM jobs on tables that predictive optimization also maintains.
+%q
+- How does predictive optimization work? || For Unity Catalog managed tables, Databricks monitors usage and runs OPTIMIZE, VACUUM and statistics collection when it judges them worthwhile, on serverless compute. You enable it per account, catalog or schema and audit it in a system table; it removes most hand-written maintenance jobs.
+%doc
+optimizations/predictive-optimization | Predictive optimization
+@@ bloom-partitions | Bloom filters and partition design | Advanced
+%what Bloom filter indexes help needle-in-haystack lookups on high-cardinality columns. Partitioning helps only large tables with a natural coarse filter.
+%table
+Tool | Current advice
+Bloom filter index | Legacy; Databricks recommends predictive I/O, liquid clustering and data skipping instead for most workloads
+Partition by date | Only tables over ~1 TB, with each partition over ~1 GB, filtered by that date
+Generated partition column | `txn_date DATE GENERATED ALWAYS AS (CAST(txn_ts AS DATE))` so filters on `txn_ts` prune
+%q
+- How should you partition a Delta table? || Usually not at all for tables under ~1 TB: use liquid clustering. For very large tables, a coarse column such as date where each partition holds at least a gigabyte, possibly as a generated column; never high-cardinality columns.
+%doc
+tables/partitions | When to partition tables
+optimizations/bloom-filters | Bloom filter indexes

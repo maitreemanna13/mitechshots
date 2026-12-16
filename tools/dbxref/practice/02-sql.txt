@@ -1,0 +1,346 @@
+@@ filter-success | Successful UPI payments | Beginner | sql, filter | sql/engineering#windows
+%ask Return txn_id and amount of successful UPI transactions, ordered by txn_id.
+%data txns | txn_id INT, channel STRING, amount DECIMAL(10,2), status STRING
+1, 'UPI', -120.00, 'SUCCESS'
+2, 'CARD', -300.00, 'SUCCESS'
+3, 'UPI', -50.00, 'FAILED'
+4, 'UPI', 2000.00, 'SUCCESS'
+%hint Two conditions joined with AND.
+%solution sql run
+SELECT txn_id, amount FROM txns WHERE channel = 'UPI' AND status = 'SUCCESS' ORDER BY txn_id;
+%alt python run
+out = spark.table("txns").where("channel = 'UPI' AND status = 'SUCCESS'").select("txn_id", "amount").orderBy("txn_id")
+%explain Both filters are pushed into the Delta scan, so with stats on channel and status whole files can be skipped.
+%prod Filter early in silver so gold tables never see failed transactions unless a report needs them.
+
+@@ spend-by-channel | Total spend per channel | Beginner | sql, aggregate | sql/engineering#pivot-grouping
+%ask Debits are negative amounts. Return channel and total spend (as a positive number, column `spend`) for successful debits, ordered by spend descending.
+%data txns | txn_id INT, channel STRING, amount DECIMAL(10,2), status STRING
+1, 'UPI', -120.00, 'SUCCESS'
+2, 'CARD', -300.00, 'SUCCESS'
+3, 'UPI', -80.00, 'SUCCESS'
+4, 'UPI', -50.00, 'FAILED'
+5, 'NEFT', 2000.00, 'SUCCESS'
+%hint `-sum(amount)` with `WHERE amount < 0`.
+%solution sql run
+SELECT channel, -sum(amount) AS spend FROM txns
+WHERE amount < 0 AND status = 'SUCCESS'
+GROUP BY channel ORDER BY spend DESC;
+%alt python run
+out = (spark.table("txns").where("amount < 0 AND status = 'SUCCESS'")
+       .groupBy("channel").agg((-F.sum("amount")).alias("spend")).orderBy(F.desc("spend")))
+%explain NEFT is a credit and the failed UPI row is excluded, so UPI spend is 200.00 and CARD 300.00.
+%prod Keep sign conventions documented in table comments; mixing signed and unsigned amounts is a classic reporting bug.
+
+@@ join-customers | Join accounts to customers | Beginner | sql, join | sql/engineering#windows
+%ask Return customer name, acct_id and balance for every account, ordered by acct_id.
+%data customers | cust_id STRING, name STRING
+'C1', 'Asha Rao'
+'C2', 'Ravi Kumar'
+%data accounts | acct_id STRING, cust_id STRING, balance DECIMAL(12,2)
+'A100', 'C1', 52000.00
+'A101', 'C1', 8000.00
+'A200', 'C2', 250000.00
+%hint Inner join on cust_id.
+%solution sql run
+SELECT c.name, a.acct_id, a.balance
+FROM accounts a JOIN customers c ON a.cust_id = c.cust_id
+ORDER BY a.acct_id;
+%alt python run
+out = (spark.table("accounts").join(spark.table("customers"), "cust_id")
+       .select("name", "acct_id", "balance").orderBy("acct_id"))
+%explain One row per account; customers with two accounts appear twice.
+%prod Small dimension tables like customers are broadcast automatically; check the plan if a join on a big dimension is slow.
+
+@@ customers-without-accounts | Customers with no account | Beginner | sql, join | sql/engineering#windows
+%ask Return cust_id and name of customers that have no account, ordered by cust_id.
+%data customers | cust_id STRING, name STRING
+'C1', 'Asha Rao'
+'C2', 'Ravi Kumar'
+'C3', 'Meera Iyer'
+%data accounts | acct_id STRING, cust_id STRING
+'A100', 'C1'
+'A200', 'C2'
+%hint A left anti join keeps rows with no match.
+%solution sql run
+SELECT c.cust_id, c.name FROM customers c
+LEFT ANTI JOIN accounts a ON c.cust_id = a.cust_id
+ORDER BY c.cust_id;
+%alt python run
+out = spark.table("customers").join(spark.table("accounts"), "cust_id", "left_anti").select("cust_id", "name").orderBy("cust_id")
+%explain LEFT ANTI JOIN returns left rows without a match; it is also safe when the right side has nulls, unlike NOT IN.
+%prod Onboarding teams use this to find KYC-complete customers who never opened an account.
+
+@@ monthly-balance-band | Bucket accounts by balance | Beginner | sql, case | sql/engineering#windows
+%ask Label each account: balance under 10,000 → 'LOW', under 100,000 → 'MEDIUM', else 'HIGH'. Return band and the number of accounts, ordered by band.
+%data accounts | acct_id STRING, balance DECIMAL(12,2)
+'A100', 52000.00
+'A101', 8000.00
+'A200', 250000.00
+'A300', 1200.00
+%hint `CASE WHEN ... THEN ... END`, then GROUP BY.
+%solution sql run
+SELECT CASE WHEN balance < 10000 THEN 'LOW' WHEN balance < 100000 THEN 'MEDIUM' ELSE 'HIGH' END AS band,
+       count(*) AS accounts
+FROM accounts GROUP BY ALL ORDER BY band;
+%alt python run
+band = F.when(F.col("balance") < 10000, "LOW").when(F.col("balance") < 100000, "MEDIUM").otherwise("HIGH")
+out = spark.table("accounts").groupBy(band.alias("band")).agg(F.count("*").alias("accounts")).orderBy("band")
+%explain CASE takes the first true branch, so order the conditions from lowest to highest.
+%prod Put shared bands in a SQL UDF or a reference table so every report uses the same thresholds.
+
+@@ null-emails | Fill missing emails | Beginner | sql, nulls | sql/engineering#sql-udfs
+%ask Return cust_id and email, showing 'not provided' where email is null, ordered by cust_id.
+%data customers | cust_id STRING, email STRING
+'C1', 'asha@example.com'
+'C2', NULL
+%hint `coalesce`.
+%solution sql run
+SELECT cust_id, coalesce(email, 'not provided') AS email FROM customers ORDER BY cust_id;
+%alt python run
+out = spark.table("customers").select("cust_id", F.coalesce("email", F.lit("not provided")).alias("email")).orderBy("cust_id")
+%explain coalesce returns the first non-null argument.
+%prod Keep nulls in silver and replace them only in presentation layers, or you lose the difference between "missing" and a real value.
+
+@@ daily-totals | Daily debit totals | Beginner | sql, dates | sql/engineering#windows
+%ask Return each day (as `day`, a DATE) and the total successful debit amount (positive, `spend`), ordered by day.
+%data txns | txn_id INT, txn_ts TIMESTAMP, amount DECIMAL(10,2), status STRING
+1, TIMESTAMP'2026-12-01 09:15:00', -1200.00, 'SUCCESS'
+2, TIMESTAMP'2026-12-01 18:40:00', -300.00, 'SUCCESS'
+3, TIMESTAMP'2026-12-02 11:05:00', -75.00, 'SUCCESS'
+4, TIMESTAMP'2026-12-02 12:00:00', -50.00, 'FAILED'
+%hint `CAST(txn_ts AS DATE)` or `to_date`.
+%solution sql run
+SELECT CAST(txn_ts AS DATE) AS day, -sum(amount) AS spend
+FROM txns WHERE amount < 0 AND status = 'SUCCESS'
+GROUP BY 1 ORDER BY day;
+%alt python run
+out = (spark.table("txns").where("amount < 0 AND status = 'SUCCESS'")
+       .groupBy(F.to_date("txn_ts").alias("day")).agg((-F.sum("amount")).alias("spend")).orderBy("day"))
+%explain Dates come from timestamps in the session time zone (UTC here). On Databricks set it explicitly when a business day is local time.
+%prod Store a `txn_date` column in silver (in the business time zone) and cluster by it.
+
+@@ running-balance | Running balance per account | Intermediate | sql, window | sql/engineering#windows
+%ask Return acct_id, txn_id, amount and a running total `running` per account in time order, ordered by acct_id and txn_ts.
+%data txns | txn_id INT, acct_id STRING, txn_ts TIMESTAMP, amount DECIMAL(10,2)
+1, 'A100', TIMESTAMP'2026-12-01 09:00:00', 1000.00
+2, 'A100', TIMESTAMP'2026-12-01 10:00:00', -200.00
+3, 'A200', TIMESTAMP'2026-12-01 09:30:00', 500.00
+4, 'A100', TIMESTAMP'2026-12-02 09:00:00', -100.00
+%hint `sum(amount) OVER (PARTITION BY acct_id ORDER BY txn_ts)`.
+%solution sql run
+SELECT acct_id, txn_id, amount, sum(amount) OVER (PARTITION BY acct_id ORDER BY txn_ts) AS running
+FROM txns ORDER BY acct_id, txn_ts;
+%alt python run
+from pyspark.sql import Window
+w = Window.partitionBy("acct_id").orderBy("txn_ts")
+out = spark.table("txns").select("acct_id", "txn_id", "amount", F.sum("amount").over(w).alias("running")).orderBy("acct_id", "txn_ts")
+%explain With ORDER BY the default frame is from the first row to the current row (ties included).
+%prod For millions of rows per account, compute daily balances incrementally instead of recomputing all history.
+
+@@ top-merchant-per-acct | Top merchant per account | Intermediate | sql, window, rank | sql/engineering#windows
+%ask For each account, return the merchant with the highest total spend (positive `spend`). Order by acct_id.
+%data txns | acct_id STRING, merchant STRING, amount DECIMAL(10,2)
+'A100', 'Grocer', -1200.00
+'A100', 'Cafe', -300.00
+'A100', 'Grocer', -100.00
+'A200', 'Metro', -150.00
+'A200', 'Property', -75000.00
+%hint Aggregate first, then rank within each account.
+%solution sql run
+SELECT acct_id, merchant, spend FROM (
+  SELECT acct_id, merchant, -sum(amount) AS spend,
+         row_number() OVER (PARTITION BY acct_id ORDER BY -sum(amount) DESC) AS rn
+  FROM txns GROUP BY acct_id, merchant)
+WHERE rn = 1 ORDER BY acct_id;
+%alt python run
+from pyspark.sql import Window
+agg = spark.table("txns").groupBy("acct_id", "merchant").agg((-F.sum("amount")).alias("spend"))
+w = Window.partitionBy("acct_id").orderBy(F.desc("spend"))
+out = agg.withColumn("rn", F.row_number().over(w)).where("rn = 1").drop("rn").orderBy("acct_id")
+%explain Window functions run after GROUP BY, so you can rank aggregates in the same SELECT.
+%prod On Databricks SQL, `QUALIFY rn = 1` removes the outer query.
+
+@@ previous-txn-gap | Time since previous transaction | Intermediate | sql, window, lag | sql/engineering#windows
+%ask For each transaction return acct_id, txn_id and the minutes since the account's previous transaction (`gap_min`, null for the first), ordered by acct_id and txn_id.
+%data txns | txn_id INT, acct_id STRING, txn_ts TIMESTAMP
+1, 'A100', TIMESTAMP'2026-12-01 09:00:00'
+2, 'A100', TIMESTAMP'2026-12-01 09:02:00'
+3, 'A100', TIMESTAMP'2026-12-01 10:00:00'
+4, 'A200', TIMESTAMP'2026-12-01 09:30:00'
+%hint `lag(txn_ts)` over the account, then subtract seconds.
+%solution sql run
+SELECT acct_id, txn_id,
+       CAST((unix_timestamp(txn_ts) - unix_timestamp(lag(txn_ts) OVER (PARTITION BY acct_id ORDER BY txn_ts))) / 60 AS INT) AS gap_min
+FROM txns ORDER BY acct_id, txn_id;
+%alt python run
+from pyspark.sql import Window
+w = Window.partitionBy("acct_id").orderBy("txn_ts")
+gap = ((F.unix_timestamp("txn_ts") - F.unix_timestamp(F.lag("txn_ts").over(w))) / 60).cast("int")
+out = spark.table("txns").select("acct_id", "txn_id", gap.alias("gap_min")).orderBy("acct_id", "txn_id")
+%explain Two transactions two minutes apart are a common fraud-velocity signal.
+%prod Velocity features like this feed fraud models; compute them in a streaming job with state if decisions must be real time.
+
+@@ pivot-channel-spend | Spend per account by channel (pivot) | Intermediate | sql, pivot | sql/engineering#pivot-grouping
+%ask Return one row per account with columns UPI and CARD holding total positive spend (null when none), ordered by acct_id.
+%data txns | acct_id STRING, channel STRING, amount DECIMAL(10,2)
+'A100', 'UPI', -100.00
+'A100', 'CARD', -40.00
+'A100', 'UPI', -60.00
+'A200', 'CARD', -500.00
+%hint `PIVOT (sum(spend) FOR channel IN ('UPI', 'CARD'))`.
+%solution sql run
+SELECT * FROM (SELECT acct_id, channel, -amount AS spend FROM txns)
+PIVOT (sum(spend) FOR channel IN ('UPI', 'CARD'))
+ORDER BY acct_id;
+%alt python run
+out = (spark.table("txns").withColumn("spend", -F.col("amount"))
+       .groupBy("acct_id").pivot("channel", ["UPI", "CARD"]).sum("spend").orderBy("acct_id"))
+%explain Listing the values makes the output schema fixed and avoids an extra pass to find distinct channels.
+%prod Wide feature tables for ML are often built this way; keep the channel list in config.
+
+@@ rollup-subtotals | Totals and subtotals | Intermediate | sql, rollup | sql/engineering#pivot-grouping
+%ask Count transactions by channel and status with subtotals per channel and a grand total. Return channel, status and n, ordered with nulls last.
+%data txns | txn_id INT, channel STRING, status STRING
+1, 'UPI', 'SUCCESS'
+2, 'UPI', 'FAILED'
+3, 'CARD', 'SUCCESS'
+%hint `GROUP BY ROLLUP (channel, status)`.
+%solution sql run
+SELECT channel, status, count(*) AS n FROM txns
+GROUP BY ROLLUP (channel, status)
+ORDER BY channel NULLS LAST, status NULLS LAST;
+%alt python run
+out = (spark.table("txns").rollup("channel", "status").agg(F.count("*").alias("n"))
+       .orderBy(F.col("channel").asc_nulls_last(), F.col("status").asc_nulls_last()))
+%explain Rows with a null status are channel subtotals; the row with both null is the grand total.
+%prod Use `grouping(status)` to label subtotal rows when real data can also contain nulls.
+
+@@ dedupe-latest | Keep the latest version of each record | Intermediate | sql, dedupe | ingestion/recipes#dedupe
+%ask `raw` has duplicate and updated records. Keep one row per txn_id: the one with the latest updated_at. Return txn_id and status ordered by txn_id.
+%data raw | txn_id INT, status STRING, updated_at TIMESTAMP
+1, 'PENDING', TIMESTAMP'2026-12-01 09:00:00'
+1, 'SUCCESS', TIMESTAMP'2026-12-01 09:01:00'
+2, 'FAILED', TIMESTAMP'2026-12-01 10:00:00'
+2, 'FAILED', TIMESTAMP'2026-12-01 10:00:00'
+%hint row_number over txn_id ordered by updated_at descending.
+%solution sql run
+SELECT txn_id, status FROM (
+  SELECT *, row_number() OVER (PARTITION BY txn_id ORDER BY updated_at DESC) AS rn FROM raw)
+WHERE rn = 1 ORDER BY txn_id;
+%alt python run
+from pyspark.sql import Window
+w = Window.partitionBy("txn_id").orderBy(F.desc("updated_at"))
+out = spark.table("raw").withColumn("rn", F.row_number().over(w)).where("rn = 1").select("txn_id", "status").orderBy("txn_id")
+%explain Exact duplicates (txn 2) tie; either row is fine because they are identical.
+%prod Add a deterministic tie-breaker (source file, offset) so reruns always pick the same row.
+
+@@ explode-items | Flatten fee items | Intermediate | sql, json, explode | ingestion/recipes#nested-json
+%ask Each row has an array of fee items. Return txn_id, sku and amt, one row per item, ordered by txn_id and sku.
+%data bills | txn_id INT, items STRING
+10, '[{"sku":"FEE","amt":25.0},{"sku":"GST","amt":4.5}]'
+11, '[{"sku":"FEE","amt":10.0}]'
+%hint Parse with `from_json(items, 'ARRAY<STRUCT<sku STRING, amt DOUBLE>>')`, then `explode`.
+%solution sql run
+SELECT txn_id, item.sku, item.amt
+FROM bills LATERAL VIEW explode(from_json(items, 'ARRAY<STRUCT<sku STRING, amt DOUBLE>>')) AS item
+ORDER BY txn_id, sku;
+%alt python run
+parsed = spark.table("bills").select("txn_id", F.explode(F.from_json("items", "ARRAY<STRUCT<sku STRING, amt DOUBLE>>")).alias("item"))
+out = parsed.select("txn_id", "item.sku", "item.amt").orderBy("txn_id", "sku")
+%explain explode produces one output row per array element; struct fields are read with dot paths.
+%prod Parse with an explicit schema in silver; keep the raw string in bronze.
+
+@@ masked-account | Mask account numbers | Intermediate | sql, udf | sql/engineering#sql-udfs
+%ask Create a SQL function `mask_acct` that keeps only the last 2 characters (stars for the rest) and return acct_id and masked, ordered by acct_id.
+%data accounts | acct_id STRING
+'A100'
+'A2001'
+%hint `concat(repeat('*', length(x) - 2), right(x, 2))`.
+%solution sql local the local Spark 3.5 engine rejects SQL UDF syntax; it runs on Databricks
+CREATE OR REPLACE TEMPORARY FUNCTION mask_acct(x STRING) RETURNS STRING
+RETURN concat(repeat('*', length(x) - 2), right(x, 2));
+SELECT acct_id, mask_acct(acct_id) AS masked FROM accounts ORDER BY acct_id;
+%alt python local shown for comparison; same result as the SQL function
+masked = F.concat(F.expr("repeat('*', length(acct_id) - 2)"), F.expr("right(acct_id, 2)"))
+out = spark.table("accounts").select("acct_id", masked.alias("masked")).orderBy("acct_id")
+%expect
+acct_id | masked
+A100 | **00
+A2001 | ***01
+%explain SQL functions are inlined into the plan, so they cost no more than writing the expression directly.
+%prod On Unity Catalog make it a permanent function in a governance schema and use it as a column mask.
+
+@@ parameterized-query | Query with a named parameter | Intermediate | sql, parameters | sql/engineering#parameters-identifier
+%ask Using a named parameter `min_amt` = 1000, return txn_id and amount of transactions whose absolute amount is at least min_amt, ordered by txn_id. Build no SQL strings.
+%data txns | txn_id INT, amount DECIMAL(10,2)
+1, -1200.00
+2, 45000.00
+3, -300.00
+%hint `spark.sql("... :min_amt ...", args={"min_amt": 1000})`.
+%solution python run
+out = spark.sql("SELECT txn_id, amount FROM txns WHERE abs(amount) >= :min_amt ORDER BY txn_id", args={"min_amt": 1000})
+%explain The value is bound as a literal, so there is no injection risk and the query text stays the same between runs.
+%prod Job parameters map naturally to SQL parameters in SQL tasks (`:run_date`).
+
+@@ cohort-first-txn | First transaction date per account | Intermediate | sql, aggregate | sql/engineering#windows
+%ask Return each account's first transaction date (`first_day`) and number of transactions (`txns`), ordered by acct_id.
+%data txns | acct_id STRING, txn_ts TIMESTAMP
+'A100', TIMESTAMP'2026-12-03 09:00:00'
+'A100', TIMESTAMP'2026-12-01 09:00:00'
+'A200', TIMESTAMP'2026-12-02 12:00:00'
+%hint `min(CAST(txn_ts AS DATE))` and `count(*)`.
+%solution sql run
+SELECT acct_id, min(CAST(txn_ts AS DATE)) AS first_day, count(*) AS txns
+FROM txns GROUP BY acct_id ORDER BY acct_id;
+%alt python run
+out = (spark.table("txns").groupBy("acct_id")
+       .agg(F.min(F.to_date("txn_ts")).alias("first_day"), F.count("*").alias("txns")).orderBy("acct_id"))
+%explain Simple aggregate; the basis for activation and cohort reports.
+%prod Maintain such aggregates incrementally with a materialized view rather than full recomputation.
+
+@@ large-txn-flag | Flag transactions above 3x the account average | Advanced | sql, window | sql/engineering#windows
+%ask Return txn_id, acct_id, amount for debits whose absolute amount is more than 3 times the account's average absolute debit, ordered by txn_id.
+%data txns | txn_id INT, acct_id STRING, amount DECIMAL(10,2)
+1, 'A100', -100.00
+2, 'A100', -120.00
+3, 'A100', -90.00
+4, 'A100', -2000.00
+5, 'A200', -500.00
+6, 'A200', -450.00
+%hint `avg(abs(amount)) OVER (PARTITION BY acct_id)`.
+%solution sql run
+SELECT txn_id, acct_id, amount FROM (
+  SELECT *, avg(abs(amount)) OVER (PARTITION BY acct_id) AS avg_abs FROM txns WHERE amount < 0)
+WHERE abs(amount) > 3 * avg_abs ORDER BY txn_id;
+%alt python run
+from pyspark.sql import Window
+w = Window.partitionBy("acct_id")
+out = (spark.table("txns").where("amount < 0").withColumn("avg_abs", F.avg(F.abs("amount")).over(w))
+       .where(F.abs("amount") > 3 * F.col("avg_abs")).select("txn_id", "acct_id", "amount").orderBy("txn_id"))
+%explain The average for A100 is 577.50 (including the outlier), so 2000 is about 3.5 times it and is flagged.
+%prod Real rules compare with history excluding the current transaction (a window frame ending one row before) to avoid the outlier diluting its own baseline.
+
+@@ gaps-islands | Consecutive active days | Advanced | sql, window, gaps-and-islands | sql/engineering#windows
+%ask For each account, find runs of consecutive days with at least one transaction. Return acct_id, start_day, end_day and days, ordered by acct_id and start_day.
+%data activity | acct_id STRING, day DATE
+'A100', DATE'2026-12-01'
+'A100', DATE'2026-12-02'
+'A100', DATE'2026-12-03'
+'A100', DATE'2026-12-05'
+'A200', DATE'2026-12-02'
+'A200', DATE'2026-12-03'
+%hint `date_sub(day, row_number() OVER (...))` is constant within a run of consecutive days.
+%solution sql run
+SELECT acct_id, min(day) AS start_day, max(day) AS end_day, count(*) AS days FROM (
+  SELECT acct_id, day, date_sub(day, CAST(row_number() OVER (PARTITION BY acct_id ORDER BY day) AS INT)) AS grp
+  FROM activity)
+GROUP BY acct_id, grp ORDER BY acct_id, start_day;
+%alt python run
+from pyspark.sql import Window
+w = Window.partitionBy("acct_id").orderBy("day")
+g = spark.table("activity").withColumn("grp", F.expr("date_sub(day, CAST(row_number() OVER (PARTITION BY acct_id ORDER BY day) AS INT))"))
+out = (g.groupBy("acct_id", "grp").agg(F.min("day").alias("start_day"), F.max("day").alias("end_day"), F.count("*").alias("days"))
+        .drop("grp").orderBy("acct_id", "start_day"))
+%explain Subtracting the row number from consecutive dates gives the same value for each run (the gaps-and-islands trick).
+%prod Deduplicate to one row per account and day first, or the row numbers no longer line up with dates.

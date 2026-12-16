@@ -1,0 +1,80 @@
+#page cdc | Incremental loads and CDC sources | 5 | CDC sources
+#intro Ways to capture change: full loads, timestamp watermarks, log-based CDC through Debezium/Kafka or AWS DMS, and Delta change data feed, and how each lands in Delta with MERGE.
+#revise
+- Full load: simple, expensive, detects deletes by comparison.
+- Watermark (timestamp/sequence): cheap, misses hard deletes and unreliable timestamps.
+- Log-based CDC (Debezium, DMS, Lakeflow Connect): every insert/update/delete with order; the best source of truth.
+- CDF: change feed between Delta tables (silver → gold) for incremental downstream processing.
+- Apply changes with MERGE ordered by a sequence column, or AUTO CDC in a pipeline.
+#link other:ingestion/recipes#watermark-load | Watermark load example (Databricks & Delta Lake guide)
+#link cdc/scd | Next: SCD types with full implementations
+@@ load-patterns | Full, watermark and log-based CDC | Advanced
+%what Three ways to find what changed in a source.
+%table
+Pattern | How | Catches deletes | Source load | Use when
+Full load + compare | Extract all, diff against target | Yes (by absence) | High | Small tables, no CDC available
+Timestamp / high-watermark | `WHERE updated_at > :last` | No (unless soft-deleted) | Low | Reliable update timestamps, deletes rare
+Log-based CDC | Read the database transaction log | Yes | Very low | OLTP sources, many tables, audit needs
+%bad
+- Watermark on a timestamp set by the application clock: late commits with earlier timestamps are missed.
+%q
+- Full load vs incremental vs CDC? || Full loads are simple but costly and detect deletes only by comparison; watermark loads are cheap but miss hard deletes and depend on trustworthy timestamps; log-based CDC captures every change including deletes in order with minimal source impact, so it is preferred for OLTP sources.
+@@ debezium-dms | Kafka CDC with Debezium, and AWS DMS | Advanced
+%what Debezium reads database logs and publishes change events to Kafka; AWS DMS writes change files (Parquet/CSV) to S3 or streams to Kinesis.
+%table
+ | Debezium + Kafka | AWS DMS | Lakeflow Connect (database connectors)
+Output | JSON/Avro events per row: before, after, op (c/u/d/r), source.lsn, ts_ms | Files in S3 with `Op` column (I/U/D) and timestamps | Delta tables managed by Databricks
+Ordering column | LSN / log position (`source.lsn`, `source.pos`) | Transaction sequence / timestamp column | Managed
+Databricks ingestion | Structured Streaming from Kafka → bronze | Auto Loader on the S3 folder → bronze | Managed ingestion pipeline
+%code python local needs Databricks and Kafka
+from pyspark.sql import functions as F
+schema = "before STRUCT<acct_id STRING, balance DECIMAL(12,2), status STRING>, after STRUCT<acct_id STRING, balance DECIMAL(12,2), status STRING>, op STRING, ts_ms BIGINT, source STRUCT<lsn BIGINT>"
+bronze = (spark.readStream.format("kafka")
+          .option("kafka.bootstrap.servers", dbutils.secrets.get("kafka", "bootstrap"))
+          .option("subscribe", "corebank.public.accounts")
+          .option("startingOffsets", "earliest").load()
+          .select(F.from_json(F.col("value").cast("string"), schema).alias("e"), "topic", "partition", "offset", "timestamp")
+          .select("e.*", "topic", "partition", "offset", "timestamp"))
+(bronze.writeStream.option("checkpointLocation", "/Volumes/prod_cards/ops/checkpoints/accounts_cdc")
+       .trigger(availableNow=True).toTable("prod_cards.bronze.accounts_cdc"))
+%best
+- Keep the raw CDC events in bronze (append-only) and apply them to silver separately, so silver can be rebuilt.
+- Carry the log sequence (LSN) through to silver for ordering.
+%q
+- How do you ingest Debezium CDC into Delta? || Stream the Kafka topic into an append-only bronze table with the parsed before/after images, op and LSN, then apply to silver with a MERGE (in foreachBatch) or AUTO CDC ordered by LSN, handling `d` as delete and deduplicating replays.
+%doc
+connect/streaming/kafka | Kafka with Structured Streaming
+ingestion/lakeflow-connect/ | Lakeflow Connect
+@@ cdf-downstream | Change data feed for incremental downstream processing | Advanced
+%what Gold tables can process only rows that changed in silver by reading silver's change feed instead of the whole table.
+%code python local needs Databricks tables with change data feed enabled
+changes = (spark.readStream.option("readChangeFeed", "true")
+           .table("prod_cards.silver.accounts")
+           .where("_change_type IN ('insert', 'update_postimage', 'delete')"))
+%how Stream the feed with a checkpoint, or read a version range in batch (`startingVersion`, `endingVersion`) and store the last processed version.
+%bad
+- Reading `update_preimage` rows as new values.
+%q
+- How do you make gold incremental? || Enable change data feed on silver and stream it (or read version ranges) into gold with MERGE; recompute only the affected keys or partitions. Materialized views on Databricks can also refresh incrementally when the query allows.
+@@ merge-ordering | Applying changes with MERGE: ordering and deletes | Advanced
+%what Apply only the latest change per key in each batch, use the sequence column for ordering, and handle deletes explicitly.
+%code sql run
+CREATE OR REPLACE TABLE accounts_s (acct_id STRING, balance DECIMAL(12,2), status STRING, seq BIGINT) USING DELTA;
+INSERT INTO accounts_s VALUES ('A100', 52000.00, 'ACTIVE', 10), ('A101', 8000.00, 'ACTIVE', 11), ('A300', 1200.00, 'DORMANT', 12);
+CREATE OR REPLACE TEMP VIEW cdc_batch AS SELECT * FROM VALUES
+  ('A100', 51000.00, 'ACTIVE', 'u', 20),
+  ('A100', 50500.00, 'ACTIVE', 'u', 21),
+  ('A300', NULL, NULL, 'd', 22),
+  ('A400', 98000.00, 'ACTIVE', 'c', 23),
+  ('A101', 7000.00, 'ACTIVE', 'u', 9)
+AS t(acct_id, balance, status, op, seq);
+MERGE INTO accounts_s t
+USING (SELECT * FROM (SELECT *, row_number() OVER (PARTITION BY acct_id ORDER BY seq DESC) AS rn FROM cdc_batch) WHERE rn = 1) s
+ON t.acct_id = s.acct_id
+WHEN MATCHED AND s.seq > t.seq AND s.op = 'd' THEN DELETE
+WHEN MATCHED AND s.seq > t.seq THEN UPDATE SET balance = s.balance, status = s.status, seq = s.seq
+WHEN NOT MATCHED AND s.op <> 'd' THEN INSERT (acct_id, balance, status, seq) VALUES (s.acct_id, s.balance, s.status, s.seq);
+SELECT * FROM accounts_s ORDER BY acct_id;
+%how A100 had two updates: only seq 21 applies. A300 is deleted. A400 is inserted. A101's change (seq 9) is older than the stored seq 11, so neither MATCHED clause applies and the row stays unchanged: out-of-order events cannot overwrite newer data.
+%q
+- How do you apply CDC events with MERGE correctly? || Keep the latest event per key in the batch by the source sequence, compare with the target's stored sequence to ignore stale events, delete on delete events, update or insert otherwise. Store the sequence in the target so replays and out-of-order events are harmless.

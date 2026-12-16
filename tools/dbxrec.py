@@ -65,9 +65,12 @@ QUIET = re.compile(r'^\s*(CREATE|ALTER|DROP|SET|USE|INSERT\s+OVERWRITE|COMMENT|R
 def statements(sql):
     out, cur = [], []
     for line in sql.split('\n'):
-        cur.append(line)
-        if line.rstrip().endswith(';'):
-            out.append('\n'.join(cur).strip().rstrip(';')); cur = []
+        code = re.sub(r"\s*--[^'\"]*$", '', line).rstrip()       # a statement can end with ';  -- comment'
+        if code.endswith(';'):
+            cur.append(code[:-1])
+            out.append('\n'.join(cur).strip()); cur = []
+        else:
+            cur.append(line)
     rest = '\n'.join(cur).strip()
     if rest:
         out.append(rest.rstrip(';'))
@@ -87,6 +90,10 @@ def run_py(code, ns):
     with contextlib.redirect_stdout(buf):
         exec(compile(code, 'example', 'exec'), ns)
     return '\n'.join(l.rstrip() for l in buf.getvalue().split('\n')).strip('\n')
+
+def nomagic(code):
+    """notebook magics (%pip, %sql) are not Python: comment them out before the syntax check"""
+    return re.sub(r'(?m)^(\s*)%', r'\1#%', code)
 
 def setup_for(g, code):
     """the CREATE statements of setup.sql for the sample tables the code uses"""
@@ -114,12 +121,12 @@ def main(here, only):
                     if kind == 'run':
                         want(dbxlib.key('run', lang + '\n' + b), f'{s["file"]}:{t["id"]}', ('run', lang, b))
                     elif lang == 'python':
-                        compile(b, t['id'], 'exec')
+                        compile(nomagic(b), t['id'], 'exec')
     for q in g.practice():
         if q['solution_arg'][1] == 'run':
             want(q['key'], 'practice:' + q['slug'], ('practice', q))
         elif q['solution_arg'][0] == 'python':
-            compile(q['solution'], q['slug'], 'exec')
+            compile(nomagic(q['solution']), q['slug'], 'exec')
     if not todo:
         print('nothing to run'); json.dump(new, open(os.path.join(g.here, 'outputs.json'), 'w', encoding='utf-8', newline='\n'), ensure_ascii=False, indent=0, sort_keys=True); return
     shutil.rmtree(ROOT, ignore_errors=True)

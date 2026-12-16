@@ -1,0 +1,106 @@
+#page cdc/scd | SCD types with complete implementations | 5 | SCD types
+#intro Slowly changing dimension types 0 to 6, then complete, runnable SCD Type 1 and Type 2 implementations with Delta MERGE, including surrogate keys, several changes per key and late corrections.
+#revise
+- Type 0 keep original; 1 overwrite; 2 new row per change (history); 3 previous value column; 4 history table; 6 = 1 + 2 + 3.
+- SCD2 columns: surrogate key, business key, attributes, effective start, effective end, current flag.
+- One MERGE handles SCD2 by staging each changed key twice (once to close, once to insert).
+- Several changes per key in one batch: build versions with LEAD, close once, insert all.
+- Late corrections need re-splitting history; AUTO CDC with SEQUENCE BY handles out-of-order automatically.
+#link cdc | Previous: CDC sources
+#link cdc/patterns | Next: AUTO CDC, late data and recovery
+@@ scd-types | SCD Types 0, 1, 2, 3, 4 and 6 | Intermediate
+%what How a dimension reacts when an attribute changes, for example a customer's city.
+%table
+Type | Behaviour | Example after Pune → Mumbai
+0 | Never change | City stays Pune
+1 | Overwrite | One row, city Mumbai
+2 | Add a new row; close the old | Two rows: Pune (closed), Mumbai (current)
+3 | Keep previous value in a column | city = Mumbai, previous_city = Pune
+4 | Current table + separate history table | dim: Mumbai; dim_history: Pune, Mumbai
+6 | 1 + 2 + 3: SCD2 rows plus a current-value column overwritten on all rows | Both rows carry current_city = Mumbai
+%q
+- Explain SCD types 1, 2 and 3. || Type 1 overwrites and keeps no history. Type 2 closes the current row and inserts a new one with effective dates and a current flag, keeping full history. Type 3 keeps only the previous value in an extra column.
+@@ scd1 | SCD Type 1 implementation | Intermediate
+%what Overwrite changed attributes, insert new keys. Idempotent: re-running the same batch changes nothing.
+%code sql run
+CREATE OR REPLACE TABLE dim_cust_t1 (cust_id STRING, city STRING, segment STRING, updated_at TIMESTAMP) USING DELTA;
+INSERT INTO dim_cust_t1 VALUES ('C1', 'Pune', 'RETAIL', TIMESTAMP'2026-01-01 00:00:00'), ('C2', 'Delhi', 'PREMIUM', TIMESTAMP'2026-01-01 00:00:00');
+CREATE OR REPLACE TEMP VIEW cust_changes AS SELECT * FROM VALUES
+  ('C1', 'Mumbai', 'RETAIL', TIMESTAMP'2026-12-01 10:00:00'),
+  ('C3', 'Chennai', 'RETAIL', TIMESTAMP'2026-12-01 11:00:00')
+AS t(cust_id, city, segment, changed_at);
+MERGE INTO dim_cust_t1 t USING cust_changes s ON t.cust_id = s.cust_id
+WHEN MATCHED AND (t.city <> s.city OR t.segment <> s.segment) THEN UPDATE SET city = s.city, segment = s.segment, updated_at = s.changed_at
+WHEN NOT MATCHED THEN INSERT (cust_id, city, segment, updated_at) VALUES (s.cust_id, s.city, s.segment, s.changed_at);
+SELECT * FROM dim_cust_t1 ORDER BY cust_id;
+%q
+- How do you implement SCD1 on Delta? || A MERGE on the business key: update attributes when they differ, insert new keys. Comparing attributes avoids rewriting unchanged rows, and the MERGE is idempotent.
+@@ scd2 | SCD Type 2 implementation | Advanced
+%what Initial target, incoming changes, one MERGE, final table. C1 moves city (new version), C2 is unchanged (ignored), C4 is new.
+%code sql run
+CREATE OR REPLACE TABLE dim_customer (customer_sk BIGINT, cust_id STRING, city STRING, segment STRING,
+                                      eff_start TIMESTAMP, eff_end TIMESTAMP, is_current BOOLEAN) USING DELTA;
+INSERT INTO dim_customer
+SELECT xxhash64(cust_id, ts), cust_id, city, segment, ts, CAST(NULL AS TIMESTAMP), true
+FROM VALUES ('C1', 'Pune', 'RETAIL'), ('C2', 'Delhi', 'PREMIUM'), ('C3', 'Chennai', 'RETAIL') AS v(cust_id, city, segment)
+CROSS JOIN (SELECT TIMESTAMP'2026-01-01 00:00:00' AS ts);
+
+CREATE OR REPLACE TEMP VIEW changes AS SELECT * FROM VALUES
+  ('C1', 'Mumbai', 'RETAIL', TIMESTAMP'2026-12-01 10:00:00'),
+  ('C2', 'Delhi', 'PREMIUM', TIMESTAMP'2026-12-01 11:00:00'),
+  ('C4', 'Kochi', 'SME', TIMESTAMP'2026-12-01 12:00:00')
+AS t(cust_id, city, segment, changed_at);
+
+MERGE INTO dim_customer t
+USING (
+  SELECT c.cust_id AS merge_key, c.* FROM changes c                       -- closes the old version, inserts new keys
+  UNION ALL
+  SELECT NULL AS merge_key, c.* FROM changes c                            -- inserts the new version of changed keys
+  JOIN dim_customer d ON d.cust_id = c.cust_id AND d.is_current
+  WHERE d.city <> c.city OR d.segment <> c.segment
+) s
+ON t.cust_id = s.merge_key AND t.is_current
+WHEN MATCHED AND (t.city <> s.city OR t.segment <> s.segment) THEN
+  UPDATE SET is_current = false, eff_end = s.changed_at
+WHEN NOT MATCHED THEN
+  INSERT (customer_sk, cust_id, city, segment, eff_start, eff_end, is_current)
+  VALUES (xxhash64(s.cust_id, s.changed_at), s.cust_id, s.city, s.segment, s.changed_at, NULL, true);
+
+SELECT cust_id, city, segment, eff_start, eff_end, is_current FROM dim_customer ORDER BY cust_id, eff_start;
+%how Each changed key appears twice in the source: with its key (matches and closes the current row) and with a NULL key (never matches, so it is inserted as the new current row). Unchanged keys match but fail the change condition, so nothing happens.
+%table
+Surrogate key option | Notes
+Identity column (`GENERATED ALWAYS AS IDENTITY`) | Databricks SQL DDL; unique, not consecutive; MERGE inserts get values automatically
+Hash of business key + effective start (used above) | Deterministic and replay-safe; collisions extremely unlikely with 64-bit hashes but possible
+`max + row_number()` | Avoid: concurrent writers create duplicates
+%bad
+- Comparing nullable attributes with `<>`: NULL to value is not detected. Use `NOT (t.city <=> s.city)`.
+- Several rows for one key in the batch: the MERGE fails (multiple matches). See the next topic.
+%q
+- How do you implement SCD2 with one Delta MERGE? || Stage changed keys twice: once with the business key as merge key to close the current row (set end date and current flag false), once with a NULL merge key so it is inserted as the new current version; new keys insert directly. Use null-safe comparisons and a deterministic or identity surrogate key.
+%doc
+delta/merge#slowly-changing-data-scd-type-2-operation-into-delta-tables | SCD Type 2 with MERGE
+@@ scd2-multi | SCD2 with several changes per key and late corrections | Advanced
+%what When a batch holds several changes for the same key, build all versions first (LEAD gives each version's end), close the current row once, then insert the versions.
+%code sql run
+CREATE OR REPLACE TABLE dim_cust2 (cust_id STRING, city STRING, eff_start TIMESTAMP, eff_end TIMESTAMP, is_current BOOLEAN) USING DELTA;
+INSERT INTO dim_cust2 VALUES ('C1', 'Pune', TIMESTAMP'2026-01-01 00:00:00', NULL, true);
+CREATE OR REPLACE TEMP VIEW batch AS SELECT * FROM VALUES
+  ('C1', 'Mumbai', TIMESTAMP'2026-12-01 10:00:00'),
+  ('C1', 'Nagpur', TIMESTAMP'2026-12-01 15:00:00')
+AS t(cust_id, city, changed_at);
+CREATE OR REPLACE TEMP VIEW versions AS
+SELECT cust_id, city, changed_at AS eff_start,
+       lead(changed_at) OVER (PARTITION BY cust_id ORDER BY changed_at) AS eff_end
+FROM batch;
+MERGE INTO dim_cust2 t
+USING (SELECT cust_id, min(eff_start) AS first_change FROM versions GROUP BY cust_id) f
+ON t.cust_id = f.cust_id AND t.is_current
+WHEN MATCHED THEN UPDATE SET is_current = false, eff_end = f.first_change;
+INSERT INTO dim_cust2 SELECT cust_id, city, eff_start, eff_end, eff_end IS NULL FROM versions;
+SELECT * FROM dim_cust2 ORDER BY eff_start;
+%how Late correction: if a change arrives with `changed_at` earlier than the current row's `eff_start`, the history must be re-split: find the version whose range contains the late time, end it at the late time, insert the late version ending where the next version starts. Write this as a separate MERGE for late keys, or use AUTO CDC with `SEQUENCE BY`, which reorders history automatically.
+%bad
+- Assuming batches never contain the same key twice: CDC batches often do.
+%q
+- How do you handle multiple updates to one key in one SCD2 batch? || Order the batch by the sequence column, compute each version's end with LEAD, close the existing current row at the first change, and insert all versions with the last one current. Late corrections need the affected version split, or AUTO CDC with SEQUENCE BY handles it.

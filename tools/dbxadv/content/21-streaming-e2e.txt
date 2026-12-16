@@ -1,0 +1,98 @@
+#page streaming/end-to-end | Kafka CDC → Bronze → Silver → Gold → MongoDB | 6 | End to end
+#intro A complete streaming design: Debezium CDC events from Kafka into bronze Delta, deduplicated silver, aggregated gold, and a MongoDB serving layer, with retries, duplicates, late events, failed writes and reconciliation handled.
+#revise
+- Bronze: raw events + Kafka metadata, append-only.
+- Silver: latest state per key via foreachBatch MERGE ordered by LSN.
+- Gold: windowed aggregates with watermarks, or materialized views.
+- MongoDB: idempotent upserts by `_id`; replays are harmless.
+- Reconcile Kafka offsets → bronze → silver → MongoDB counts per run.
+#link streaming | Previous: streaming patterns
+#link security | Next tab: security and networking
+@@ e2e-design | The design | Advanced
+%what Each stage has its own checkpoint and can be restarted or replayed alone.
+%flow
+Core banking DB -> Debezium -> Kafka topic accounts (key = acct_id)
+Kafka topic accounts (key = acct_id) -> Bronze: bank.bronze.accounts_cdc (append, raw) -> Silver: bank.silver.accounts (MERGE by LSN)
+Silver: bank.silver.accounts (MERGE by LSN) -> CDF -> Gold: balance by branch (aggregates)
+Silver: bank.silver.accounts (MERGE by LSN) -> CDF -> MongoDB: accounts collection (upsert by _id)
+%table
+Stage | Failure | Handling
+Kafka → bronze | Job crash | Restart from checkpoint; Kafka retention ≥ 7 days
+Bronze → silver | Duplicate or out-of-order events | Dedupe by (acct_id, lsn); MERGE only if lsn > stored lsn
+Silver → gold | Late events | Watermark + reconciliation batch for corrections older than the watermark
+Silver → MongoDB | Write failure mid-batch | foreachBatch retries the batch; upserts by `_id` make the retry safe
+All | Bad records | Quarantine table with reason; alert on rate
+@@ e2e-code | The code | Advanced
+%what Four streaming queries in one job (one task each, or one pipeline). Credentials come from secret scopes.
+%code python local needs Databricks, Kafka and MongoDB
+from pyspark.sql import functions as F, Window
+from delta.tables import DeltaTable
+
+CHK = "/Volumes/bank/ops/checkpoints"
+cdc_schema = ("before STRUCT<acct_id STRING, branch STRING, balance DECIMAL(14,2), status STRING>, "
+              "after STRUCT<acct_id STRING, branch STRING, balance DECIMAL(14,2), status STRING>, "
+              "op STRING, ts_ms BIGINT, source STRUCT<lsn BIGINT>")
+
+# 1. Kafka -> bronze (raw, append-only)
+(spark.readStream.format("kafka")
+   .option("kafka.bootstrap.servers", dbutils.secrets.get("kafka", "bootstrap"))
+   .option("subscribe", "corebank.public.accounts")
+   .option("startingOffsets", "earliest").option("maxOffsetsPerTrigger", 200000).load()
+   .select(F.col("value").cast("string").alias("raw"), "topic", "partition", "offset", "timestamp")
+   .withColumn("e", F.from_json("raw", cdc_schema))
+   .writeStream.option("checkpointLocation", f"{CHK}/bronze_accounts")
+   .trigger(processingTime="1 minute").toTable("bank.bronze.accounts_cdc"))
+
+# 2. bronze -> silver (latest state per key, ordered by LSN, deletes applied)
+def to_silver(batch, batch_id):
+    rows = (batch.where("e IS NOT NULL")
+                 .select(F.coalesce("e.after.acct_id", "e.before.acct_id").alias("acct_id"),
+                         "e.after.branch", "e.after.balance", "e.after.status",
+                         F.col("e.op").alias("op"), F.col("e.source.lsn").alias("lsn"))
+                 .withColumn("rn", F.row_number().over(Window.partitionBy("acct_id").orderBy(F.desc("lsn"))))
+                 .where("rn = 1").drop("rn"))
+    (DeltaTable.forName(batch.sparkSession, "bank.silver.accounts").alias("t")
+        .merge(rows.alias("s"), "t.acct_id = s.acct_id")
+        .whenMatchedDelete(condition="s.op = 'd' AND s.lsn > t.lsn")
+        .whenMatchedUpdate(condition="s.lsn > t.lsn", set={"branch": "s.branch", "balance": "s.balance", "status": "s.status", "lsn": "s.lsn"})
+        .whenNotMatchedInsert(condition="s.op <> 'd'", values={"acct_id": "s.acct_id", "branch": "s.branch", "balance": "s.balance", "status": "s.status", "lsn": "s.lsn"})
+        .execute())
+    batch.where("e IS NULL").select("raw", "topic", "partition", "offset", F.lit("unparseable").alias("reason")) \
+         .write.mode("append").option("txnAppId", "accounts_quarantine").option("txnVersion", batch_id).saveAsTable("bank.ops.quarantine")
+
+(spark.readStream.table("bank.bronze.accounts_cdc").writeStream.foreachBatch(to_silver)
+   .option("checkpointLocation", f"{CHK}/silver_accounts").trigger(processingTime="1 minute").start())
+
+# 3. silver -> gold (aggregate; small table, rebuilt per batch from the current silver state)
+def to_gold(batch, batch_id):
+    (batch.sparkSession.table("bank.silver.accounts").groupBy("branch")
+        .agg(F.count("*").alias("accounts"), F.sum("balance").alias("total_balance"))
+        .write.mode("overwrite").option("txnAppId", "gold_branch").option("txnVersion", batch_id)
+        .saveAsTable("bank.gold.balance_by_branch"))
+
+(spark.readStream.option("readChangeFeed", "true").table("bank.silver.accounts")
+   .writeStream.foreachBatch(to_gold).option("checkpointLocation", f"{CHK}/gold_branch").trigger(processingTime="5 minutes").start())
+
+# 4. silver -> MongoDB (idempotent upserts by _id)
+def to_mongo(batch, batch_id):
+    latest = (batch.where("_change_type IN ('insert', 'update_postimage')")
+                   .withColumn("rn", F.row_number().over(Window.partitionBy("acct_id").orderBy(F.desc("_commit_version"))))
+                   .where("rn = 1").select(F.col("acct_id").alias("_id"), "branch", "balance", "status", "lsn"))
+    (latest.write.format("mongodb").mode("append")
+        .option("connection.uri", dbutils.secrets.get("mongo", "uri"))
+        .option("database", "serving").option("collection", "accounts")
+        .option("operationType", "replace").option("idFieldList", "_id").save())
+    # deletes: collect the keys and delete by _id with pymongo (small batches), or a soft-delete flag
+
+(spark.readStream.option("readChangeFeed", "true").table("bank.silver.accounts")
+   .writeStream.foreachBatch(to_mongo).option("checkpointLocation", f"{CHK}/mongo_accounts").trigger(processingTime="1 minute").start())
+%how The MongoDB Spark connector (`mongodb` format, v10+) with `operationType=replace` and `idFieldList=_id` upserts by key, so a retried batch writes the same documents again without duplicates.
+%bad
+- Writing to MongoDB from the bronze stream: duplicates and out-of-order updates reach the app.
+- One checkpoint for several queries.
+%best
+- Reconciliation job every hour: Kafka end offsets vs bronze rows, silver key counts vs MongoDB document count, sums of balances; breaks to a table and an alert.
+%q
+- Walk me through Kafka CDC to MongoDB on Databricks. || Kafka into an append-only bronze Delta table with checkpoints; foreachBatch dedupes by key and LSN and MERGEs into silver, applying deletes and ignoring stale events; gold aggregates from silver; a CDF stream from silver upserts MongoDB by `_id` so retries are idempotent. Each step has its own checkpoint, bad records go to quarantine, and a reconciliation job compares counts and totals across stages.
+%doc
+https://www.mongodb.com/docs/spark-connector/current/ | MongoDB Spark connector

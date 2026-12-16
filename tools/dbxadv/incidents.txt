@@ -1,0 +1,719 @@
+@@ job-slow-suddenly | Job suddenly runs much slower | Performance | slow job regression duration doubled | query-profile
+%incident A nightly job that took 40 minutes now takes 2 hours with no code change.
+%see Duration jumped on one day; same cluster configuration.
+%error No error; job duration alert fired.
+%cause Data volume or skew grew; small files accumulated; a runtime upgrade changed plans; spot capacity shortage reduced workers; a join started exploding on duplicate keys.
+%check Compare runs in the job run timeline: input rows, files read, shuffle size, worker count; open the query profile of the slowest stage.
+%where Jobs UI run comparison, `system.lakeflow.job_run_timeline`, query profile, Spark UI.
+%now Rerun on a larger or on-demand cluster if the SLA is at risk.
+%fix Fix the root cause: compact or cluster the input, deduplicate the join key, pin the runtime, or resize.
+%prevent Duration and input-size alerts per run; predictive optimization; pinned LTS runtimes upgraded deliberately.
+%say I compare the slow run with a normal one on input size, files read, shuffle and workers, then use the query profile to find the stage that changed. It is usually data (growth, skew, small files, duplicate keys) or capacity, not code.
+
+@@ compute-start-failure | Compute fails to start | Compute | cluster start failed cloud provider launch failure instance | autoscale-spot-pools
+%incident Job clusters fail at start-up for every run in the morning batch.
+%see Run fails before any task starts.
+%error `CLOUD_PROVIDER_LAUNCH_FAILURE` or `INSTANCE_UNREACHABLE` / `Insufficient capacity`.
+%cause EC2 capacity shortage for the instance type in the AZ; subnet out of IP addresses; IAM or security group changes; account vCPU quota reached.
+%check Read the termination reason and the cloud error message on the cluster event log; check subnet free IPs and EC2 service quotas.
+%where Compute event log, job run details, AWS console (EC2 quotas, subnets).
+%now Switch to another instance type or let Databricks choose the AZ (`auto`); retry.
+%fix Fleet instance types or several types in the policy, larger subnets, quota increase, or serverless jobs.
+%prevent Monitor subnet IP usage and quotas; use pools or serverless for critical start-sensitive jobs.
+%say The termination reason tells me whether it is capacity, networking or permissions. Capacity issues I solve with flexible instance types, auto AZ or serverless; IP exhaustion with bigger subnets; quotas with AWS limit increases.
+
+@@ driver-unavailable | Driver is temporarily unavailable or unresponsive | Compute | driver not responding OOM GC collect | driver-worker-sizing
+%incident Notebook and job fail with the driver becoming unresponsive.
+%see Commands hang, then fail; cluster restarts the driver.
+%error `The spark driver has stopped unexpectedly and is restarting` / `Driver is up but is not responsive, likely due to GC`.
+%cause `collect()` or `toPandas()` on large data; huge broadcast; many concurrent notebooks; large job graphs; driver too small.
+%check Driver logs and metrics (memory, GC time); look for collect, toPandas, display of large results, broadcast hints.
+%where Compute driver logs, metrics tab, Spark UI.
+%now Restart, run on a larger driver.
+%fix Remove driver-side data collection; write results to tables; use job compute instead of a shared cluster; right-size the driver.
+%prevent Code review rules against collect/toPandas on big data; separate interactive and job compute.
+%say Driver failures are usually caused by pulling data to the driver or overloading a shared cluster. I check driver memory and GC, remove collect-style operations, and isolate jobs on their own compute with a suitably sized driver.
+
+@@ worker-lost | Executors lost during a job | Compute | executor lost worker lost node decommissioned FetchFailed | autoscale-spot-pools
+%incident Stages retry repeatedly with lost executors, then the job fails.
+%see Many task retries; FetchFailedException in shuffle stages.
+%error `ExecutorLostFailure (executor 7 exited caused by one of the running tasks) Reason: Remote RPC client disassociated` / `FetchFailedException`.
+%cause Out-of-memory on executors (skew, large partitions); spot reclamation; disk full from spill; node failures.
+%check Spark UI for the stage: task sizes (skew), spill, GC; cluster event log for spot terminations and node loss.
+%where Spark UI, compute event log, metrics.
+%now Retry with on-demand workers or more memory per core.
+%fix Fix skew (AQE skew join, salting), raise shuffle partitions, memory-optimised workers, enable decommissioning for spot.
+%prevent Monitor spill and task skew; fleets; graceful decommission.
+%say I separate infrastructure loss (spot, node failure in the event log) from memory loss (OOM, skewed tasks in the Spark UI). The first needs capacity strategy; the second needs data distribution or memory fixes.
+
+@@ autoscaling-issues | Autoscaling does not scale or scales too slowly | Compute | autoscaling not scaling up down idle workers | autoscale-spot-pools
+%incident A job with autoscaling 2–20 workers stays at 2 for most of the run; another keeps 20 workers idle.
+%see Long stages with few tasks running; or high cost with low CPU.
+%error No error.
+%cause Few partitions so no backlog to trigger scale-up; capacity shortage; streaming workloads (classic autoscaling is not designed for them); long tail tasks keeping workers.
+%check Spark UI task counts per stage; cluster event log for resize events; CPU metrics.
+%where Compute event log, metrics, Spark UI.
+%now Set a fixed size for this job.
+%fix Repartition or raise shuffle partitions; fixed sizes for streaming; serverless for variable loads.
+%prevent Size by measurement; use serverless where autoscaling behaviour matters.
+%say Autoscaling reacts to pending tasks, so a job with too few partitions never triggers it. I check task counts and resize events, then either increase parallelism, fix the size, or move to serverless.
+
+@@ spot-termination | Spot instance terminations break jobs | Compute | spot reclaimed interruption lost nodes | autoscale-spot-pools
+%incident During peak hours, jobs on spot workers fail or take three times longer.
+%see Repeated executor loss, stage recomputation.
+%error `Spot instance termination` in the event log; `ExecutorLostFailure`.
+%cause High spot demand for the chosen instance type and AZ.
+%check Cluster event log termination reasons; correlation with time of day.
+%where Compute event log, AWS spot interruption history.
+%now Rerun with `SPOT_WITH_FALLBACK` or on-demand.
+%fix Fleets / several instance types, on-demand driver, `first_on_demand` above 1 for critical jobs, decommissioning enabled.
+%prevent Critical SLA jobs on on-demand or serverless; spot for flexible workloads.
+%say I keep the driver on-demand, diversify worker instance types with fallback to on-demand, and reserve pure spot for jobs that can tolerate delays.
+
+@@ dbu-spike | DBU consumption spikes | Cost | high cost DBU spike bill increase idle cluster | attribution-governance
+%incident Monthly Databricks spend rose 60% without new projects.
+%see Budget alert; billing dashboard shows growth in all-purpose compute.
+%error No error.
+%cause All-purpose clusters left running; jobs on all-purpose compute; oversized SQL warehouses without auto-stop; runaway retries; new Photon or larger instances.
+%check Query `system.billing.usage` by sku, cluster and tag, day by day; find the top contributors and when they started.
+%where `system.billing.usage`, `system.billing.list_prices`, `system.compute.clusters`, account console usage.
+%now Terminate idle clusters; set auto-stop on warehouses.
+%fix Policies enforcing auto-termination and tags; move jobs to job or serverless compute; right-size warehouses.
+%prevent Budgets with alerts; weekly cost review of top 10 consumers.
+%say I attribute the increase with billing system tables by SKU, workload and tag, find what changed, stop the waste immediately, then add policies and budgets so it cannot recur.
+
+@@ photon-fallback | Photon gives no speed-up | Performance | Photon fallback not used UDF | photon-internals
+%incident Enabling Photon increased cost but not speed for a transformation job.
+%see Same duration, higher DBU cost.
+%error No error; query profile shows many non-Photon operators.
+%cause Python UDFs, RDD code or unsupported expressions force fallback; job dominated by I/O to external systems.
+%check Query profile: operators not marked Photon and the reason; time spent in UDF.
+%where Query profile, Spark UI SQL tab.
+%now Disable Photon for this job.
+%fix Replace UDFs with built-in functions or pandas UDFs where possible; restructure so heavy SQL runs in Photon.
+%prevent Measure cost per run before enabling Photon on classic compute.
+%say I look at the query profile for non-Photon operators. If UDFs or unsupported operations dominate, Photon cannot help, so either the code changes to native functions or Photon is turned off for that job.
+
+@@ slow-merge | Delta MERGE takes hours | Delta | slow merge rewriting many files full scan | example-slow-merge
+%incident A MERGE of a few million changed rows into a large table takes hours.
+%see Most of the time spent scanning and rewriting target files.
+%error No error.
+%cause No pruning predicate on the target; target not clustered on merge keys; no deletion vectors; duplicate source keys; skewed join.
+%check MERGE metrics in DESCRIBE HISTORY (`numTargetFilesAdded/Removed`, `numTargetRowsCopied`); query profile.
+%where `DESCRIBE HISTORY`, query profile.
+%now Run with a narrower date predicate.
+%fix Add target filter to ON, cluster by key/date, enable deletion vectors, deduplicate source.
+%prevent Track MERGE metrics per run; alert when rows copied far exceeds rows updated.
+%say `numTargetRowsCopied` tells me how much unchanged data the MERGE rewrote. I reduce it with pruning predicates, clustering on merge keys and deletion vectors so the cost follows the change size.
+
+@@ concurrent-modification | ConcurrentAppendException on MERGE | Delta | concurrent modification ConcurrentAppendException conflict | conflicts
+%incident Two jobs updating the same Delta table fail intermittently.
+%see One of two parallel jobs fails at commit.
+%error `ConcurrentAppendException: Files were added to the root of the table by a concurrent update.`
+%cause Both operations read overlapping data (no disjoint predicate) and one committed first.
+%check DESCRIBE HISTORY around the failure time: which operation committed between the failed job's read and commit.
+%where `DESCRIBE HISTORY`, job run timelines.
+%now Retry the failed job.
+%fix Make predicates disjoint and explicit in the MERGE condition (partition or region columns); serialise writers; row-level concurrency where available.
+%prevent Design one writer per table or per explicit slice; retries with backoff.
+%say Delta uses optimistic concurrency, so two writers touching the same files conflict. I make each writer's slice explicit in its condition, rely on row-level concurrency where possible, or serialise them.
+
+@@ concurrent-delete | ConcurrentDeleteReadException with OPTIMIZE running | Delta | ConcurrentDeleteReadException optimize conflict | conflicts
+%incident A MERGE fails while a maintenance OPTIMIZE runs on the same table.
+%see Failure coincides with maintenance window.
+%error `ConcurrentDeleteReadException: This transaction attempted to read one or more files that were deleted by a concurrent update.`
+%cause OPTIMIZE removed files the MERGE had read.
+%check History shows an OPTIMIZE committed during the MERGE.
+%where `DESCRIBE HISTORY`.
+%now Retry.
+%fix Schedule maintenance outside write windows, or rely on predictive optimization; use deletion vectors and row-level concurrency.
+%prevent Do not run custom OPTIMIZE jobs concurrently with heavy writers.
+%say OPTIMIZE rewrites files, so a concurrent MERGE that read those files must retry. I separate the schedules or let predictive optimization handle compaction.
+
+@@ schema-mismatch | Write fails with schema mismatch | Delta | schema mismatch AnalysisException mergeSchema | other:delta-lake/schema#enforcement
+%incident A daily load fails after the source added a column.
+%see Write step fails; nothing written.
+%error `[DELTA_METADATA_MISMATCH] A schema mismatch detected when writing to the Delta table.`
+%cause Schema enforcement: the incoming DataFrame has new or different-typed columns.
+%check Compare source schema with `DESCRIBE TABLE`; check the source's release notes.
+%where Job error, table schema in Catalog Explorer.
+%now If the new column is expected, rerun with `mergeSchema` (or `MERGE WITH SCHEMA EVOLUTION`).
+%fix Decide policy per layer: bronze accepts new columns (Auto Loader schema evolution), silver changes through reviewed contracts.
+%prevent Schema contracts in CI; alerts on schema drift in bronze.
+%say Schema enforcement is protecting the table. I check whether the change is legitimate; if yes, evolve the schema deliberately (mergeSchema or contract update); if not, fix or quarantine the source data.
+
+@@ missing-delta-files | FileNotFoundException reading a Delta table | Delta | missing files FileNotFound vacuum deleted manually | retention-vacuum
+%incident Queries fail with missing Parquet files.
+%see Reads of the current or an old version fail.
+%error `FileReadException: Error while reading file s3://.../part-...parquet. ... FileNotFoundException`.
+%cause Files deleted outside Delta (S3 lifecycle rule, manual delete); VACUUM with too-short retention while a long query or stream used them.
+%check S3 server access logs/CloudTrail for deletes; DESCRIBE HISTORY for VACUUM; lifecycle rules on the bucket.
+%where CloudTrail, S3 lifecycle configuration, `DESCRIBE HISTORY`.
+%now If the current version is broken: restore files from S3 versioning or backup; or `FSCK REPAIR TABLE` to remove references to missing files (data loss).
+%fix Remove lifecycle rules on table paths; no manual deletes; retention ≥ 7 days.
+%prevent S3 versioning on critical buckets; deny delete in bucket policy except for Databricks roles.
+%say Delta only deletes files via VACUUM. Missing current files mean something outside Delta deleted them, usually a lifecycle rule or a person. I restore from S3 versioning if possible, otherwise repair the table and reload the lost data.
+
+@@ time-travel-unavailable | Time travel to an older version fails | Delta | time travel unavailable version not available log retention | retention-vacuum
+%incident An analyst cannot query the table as of 45 days ago.
+%see VERSION AS OF fails.
+%error `[DELTA_VERSION_NOT_FOUND]` or `The provided timestamp ... is before the earliest version available`.
+%cause Log entries older than `logRetentionDuration` (30 days) were cleaned; or files vacuumed.
+%check `DESCRIBE HISTORY` earliest version; table properties.
+%where `DESCRIBE HISTORY`, `SHOW TBLPROPERTIES`.
+%now Use a backup or deep clone if one exists.
+%fix Keep needed history as data (SCD2, snapshots) rather than relying on time travel.
+%prevent Document retention per table; extend retention only where needed and paid for.
+%say Time travel is bounded by log and file retention. For long-term history I design history tables or snapshots instead of extending time travel indefinitely.
+
+@@ vacuum-data-loss | VACUUM removed files needed for a restore | Delta | vacuum retain 0 restore failed lost history | log-walkthrough
+%incident After a bad update, RESTORE fails because files were vacuumed with zero retention.
+%see RESTORE TO VERSION fails with missing files.
+%error `FileNotFoundException` during RESTORE; history shows `VACUUM` with `retentionCheckEnabled=false`.
+%cause Someone disabled the retention check and ran `VACUUM RETAIN 0 HOURS`.
+%check DESCRIBE HISTORY for VACUUM START/END operations and their parameters.
+%where `DESCRIBE HISTORY`, audit logs for who ran it.
+%now Rebuild from bronze or source; restore from S3 versioning if enabled.
+%fix Forbid disabling the retention check (policies, code review); use predictive optimization for VACUUM.
+%prevent Retention ≥ 7 days; S3 versioning or deep clone backups for critical tables.
+%say VACUUM physically deletes files older than the retention window, so recovery has to come from a replay or a backup. I make sure the safety check stays on and critical tables have backups.
+
+@@ small-file-explosion | Small file explosion slows every query | Delta | small files thousands numFiles streaming | example-small-files
+%incident A table's queries slow down week by week; it has 3 million files.
+%see Listing and planning dominate; many tiny tasks.
+%error No error.
+%cause Streaming with short triggers; over-partitioning; many small appends; no compaction.
+%check `DESCRIBE DETAIL`: numFiles and sizeInBytes; partition count.
+%where `DESCRIBE DETAIL`, query profile (files read).
+%now OPTIMIZE (by ranges if huge).
+%fix Optimized writes + auto compaction, longer triggers, clustering instead of fine partitions, predictive optimization.
+%prevent Alert on average file size; review partition strategies.
+%say I measure numFiles and average size, compact with OPTIMIZE, and stop the cause: write-time optimization, fewer partitions, longer triggers and automatic maintenance.
+
+@@ wrong-clustering | Clustering on the wrong columns | Performance | clustering wrong columns no skipping zorder | example-clustering-keys
+%incident After OPTIMIZE with ZORDER, queries are not faster.
+%see Files pruned stays near zero.
+%error No error.
+%cause Clustered on columns not used in filters; too many ZORDER columns; filters on columns without stats.
+%check Query history for actual filter columns; query profile pruning; stats columns setting.
+%where `system.query.history`, query profile.
+%now Nothing urgent.
+%fix Re-cluster with liquid clustering on the real filter/join columns (or AUTO).
+%prevent Choose keys from query history; review quarterly.
+%say Clustering only helps if it matches the filters. I check query history for the real predicates, recluster on those columns, and verify the pruning metric improves.
+
+@@ optimize-slow | OPTIMIZE runs for hours | Delta | optimize long running expensive | clustering-choices
+%incident A nightly OPTIMIZE on a 20 TB table takes six hours and overlaps with loads.
+%see Long maintenance, conflicts with writers.
+%error Occasional `ConcurrentDeleteReadException` in writers.
+%cause Full ZORDER on all partitions each night; OPTIMIZE FULL instead of incremental; cluster too small.
+%check OPTIMIZE metrics in history (files added/removed, bytes); which partitions it rewrote.
+%where `DESCRIBE HISTORY`, job run.
+%now Restrict OPTIMIZE to recent partitions (`WHERE date >= …`).
+%fix Liquid clustering (incremental) or predictive optimization; run on adequately sized compute outside write windows.
+%prevent Avoid OPTIMIZE FULL except after changing clustering keys.
+%say ZORDER rewrites whole partitions every time. Liquid clustering and predictive optimization cluster incrementally, so maintenance cost follows new data instead of the table size.
+
+@@ autoloader-missing-files | Auto Loader misses files | Auto Loader | auto loader missing files not picked up notifications | other:ingestion/auto-loader#file-discovery
+%incident Some files landed in S3 but never reached bronze.
+%see Counts lower than source manifest.
+%error No error.
+%cause Files overwritten with the same name (ignored by default); file notification setup lost events or queue permissions; path glob excludes them; files arrived in a different prefix.
+%check `cloud_files_state('<checkpoint>')` to list files seen; compare with S3 listing; check notification queue/permissions.
+%where `SELECT * FROM cloud_files_state('/Volumes/.../checkpoint')`, S3 inventory, SQS console.
+%now Backfill with `cloudFiles.backfillInterval` or a one-time directory listing run; or COPY INTO the missing files.
+%fix Unique file names from producers; managed file events; periodic backfill interval.
+%prevent Reconcile file counts against a source manifest daily.
+%say I compare what the checkpoint has seen with the bucket listing. Missed files usually come from overwrites or notification gaps; I backfill them and enable periodic backfill or managed file events.
+
+@@ autoloader-duplicates | Auto Loader ingests the same data twice | Auto Loader | duplicate ingestion reprocessed allowOverwrites new checkpoint | other:ingestion/recipes#dedupe
+%incident Bronze has duplicate rows for one day.
+%see Counts double for some files.
+%error No error.
+%cause New checkpoint location (lost state); `cloudFiles.allowOverwrites` with producers rewriting files; producer resent the same data in new files.
+%check `_metadata.file_path` and modification times of duplicate rows; checkpoint history.
+%where Bronze table with file metadata columns, `cloud_files_state`.
+%now Deduplicate downstream (silver MERGE on keys).
+%fix Never reset checkpoints casually; idempotent silver; producers write once with unique names.
+%prevent Store file path and load time in bronze; dedupe in silver by business key.
+%say Auto Loader is exactly-once per file per checkpoint, so duplicates mean a reset checkpoint, overwritten files or resent data. Silver must be idempotent anyway, deduplicating on business keys.
+
+@@ schema-evolution-failure | Auto Loader stream stops on new columns | Auto Loader | UnknownFieldException schema evolution stream stopped | other:ingestion/auto-loader
+%incident The bronze stream fails every time the source adds a field.
+%see Stream stops; restarts succeed.
+%error `[UNKNOWN_FIELD_EXCEPTION.NEW_FIELDS_IN_FILE] Encountered unknown fields during parsing`.
+%cause Default `addNewColumns` mode stops the stream once so the new schema can be picked up; the job has no retry.
+%check Stream error; schema location contents (new schema version written).
+%where Job run errors, schema location folder.
+%now Restart the stream (it continues with the new schema).
+%fix Job task retries (the stop is by design); or `rescue` mode to capture new fields in `_rescued_data` without stopping.
+%prevent Retries on streaming tasks; schema change notifications from producers.
+%say With addNewColumns, Auto Loader deliberately fails once on a new column after updating the schema; a retry resumes with it. Production jobs therefore need automatic retries, or rescue mode when schema changes must not interrupt ingestion.
+
+@@ rescued-data | Data lands in _rescued_data unexpectedly | Auto Loader | rescued data column type mismatch | other:ingestion/auto-loader#rescued-data
+%incident Silver shows NULL amounts; bronze `_rescued_data` holds the real values.
+%see Nulls in typed columns; JSON in `_rescued_data`.
+%error No error.
+%cause Type mismatch (string "1,200.50" into DOUBLE), case-mismatched column names, or fields not in the schema.
+%check Query rows where `_rescued_data IS NOT NULL` and inspect keys.
+%where Bronze table.
+%now Reprocess from bronze with corrected parsing.
+%fix Schema hints for the problem columns; normalise formats in silver; contract with the producer.
+%prevent Alert when the rescued-data rate exceeds a threshold.
+%say `_rescued_data` captures what did not fit the schema rather than losing it. I monitor its rate, fix parsing with schema hints or silver logic, and reprocess from bronze.
+
+@@ checkpoint-corruption | Streaming checkpoint corrupted or incompatible | Streaming | checkpoint corrupt incompatible state schema | checkpoints-state
+%incident A stream fails to restart after a code change.
+%see Immediate failure on start.
+%error `StateSchemaNotCompatible` / `Provided schema doesn't match to the schema for existing state` / `Checkpoint ... is corrupted`.
+%cause Stateful logic changed (keys, aggregations); checkpoint shared between queries; files deleted by hand.
+%check Compare code change with the checkpoint's metadata; check if two queries share the path.
+%where Stream error, checkpoint folder (`offsets`, `commits`, `state`).
+%now Start with a new checkpoint from a safe starting point (offset/version/timestamp) and rely on idempotent writes.
+%fix One checkpoint per query; treat stateful changes as migrations with replay.
+%prevent Review streaming changes against the list of checkpoint-compatible changes.
+%say Stateful changes are not compatible with old state. I restart with a new checkpoint from a known point, let idempotent MERGE absorb overlap, and reconcile.
+
+@@ stream-terminated | Streaming query terminates repeatedly | Streaming | stream terminated StreamingQueryException retries | exactly-once-modes
+%incident A continuous job stops several times a day.
+%see Job retries, sometimes exhausts retries.
+%error `StreamingQueryException: ...` wrapping the root cause (OOM, source error, schema).
+%cause State growing without watermark; source errors (Kafka auth expiry, deleted offsets); schema changes; driver memory.
+%check Root cause in the exception; state metrics (`stateOperators.numRowsTotal`) in progress events.
+%where Streaming tab in Spark UI, query progress events, job logs.
+%now Restart with retries.
+%fix Add watermarks, increase state store capacity (RocksDB), fix credentials, tune trigger and batch size.
+%prevent Continuous jobs with unlimited retries and alerting; StreamingQueryListener metrics to monitoring.
+%say I read the root cause inside the exception and the state metrics. Unbounded state, expired credentials and schema changes are the usual culprits; each has a specific fix, plus retries and monitoring.
+
+@@ kafka-lag | Kafka consumer lag keeps growing | Streaming | kafka lag behind offsets backlog | sources-sinks
+%incident The bronze stream is hours behind the topic.
+%see Processing time per batch exceeds the trigger interval.
+%error No error; lag metric alert.
+%cause Too few partitions or cores; slow foreachBatch (MERGE) per batch; `maxOffsetsPerTrigger` too low; small files in the sink slowing merges.
+%check Streaming query progress: input rows/s vs processed rows/s, batch duration breakdown.
+%where Spark UI streaming tab, query progress, Kafka consumer metrics (`avgOffsetsBehindLatest`).
+%now Scale compute; raise `maxOffsetsPerTrigger` temporarily.
+%fix Match cores to Kafka partitions; split bronze append from silver MERGE; optimise MERGE.
+%prevent Alert on offsets-behind and batch duration.
+%say Lag grows when processing rate is below input rate. Query progress shows which part of the batch is slow; I scale, increase parallelism, or move heavy MERGE logic out of the ingestion stream.
+
+@@ watermark-issues | Late events silently dropped | Streaming | watermark late data dropped missing aggregates | watermarks-joins
+%incident Daily totals from the stream are lower than the batch reconciliation.
+%see Missing events that arrived late.
+%error No error; `numRowsDroppedByWatermark` > 0 in progress.
+%cause Watermark shorter than real source lateness.
+%check Progress metrics for dropped rows; distribution of `arrival_ts - event_ts`.
+%where Query progress (`stateOperators.numRowsDroppedByWatermark`).
+%now Correct totals with a batch job over the affected period.
+%fix Longer watermark based on measured lateness; batch correction job for very late data.
+%prevent Monitor dropped-by-watermark rows; reconcile streaming results with batch.
+%say Events later than the watermark are dropped by design. I size the watermark from measured lateness, monitor dropped rows, and run a batch correction for stragglers.
+
+@@ cdc-duplicates | CDC events create duplicates in silver | CDC | cdc duplicates replay multiple rows per key | deletes-dupes
+%incident Silver accounts table has two rows for some account ids.
+%see Duplicate keys after a connector restart.
+%error Sometimes MERGE fails: `[DELTA_MULTIPLE_SOURCE_ROW_MATCHING_TARGET_ROW_IN_MERGE]`.
+%cause Connector replayed events; batch had several events per key; inserts done with INSERT instead of MERGE.
+%check Group bronze by key and sequence; check connector restart time.
+%where Bronze CDC table, connector logs.
+%now Deduplicate silver (keep latest by sequence) with a one-off MERGE/rewrite.
+%fix Latest-per-key by sequence before MERGE; store sequence in silver; MERGE only when newer.
+%prevent Uniqueness check on silver keys after each run.
+%say CDC connectors guarantee at-least-once, so duplicates are normal. Deduplicate per key by sequence, store the sequence, and only apply newer events.
+
+@@ scd2-wrong-history | SCD2 history is wrong or overlapping | CDC | scd2 overlapping ranges multiple current rows | scd2
+%incident Some customers have two current rows; ranges overlap.
+%see `is_current` true twice for one key.
+%error No error.
+%cause Several changes per key in one batch; late events applied out of order; concurrent runs; NULL comparisons missing changes.
+%check Query keys with more than one current row or overlapping ranges.
+%where Dimension table queries.
+%now Rebuild the affected keys' history from bronze ordered by sequence.
+%fix Build versions with LEAD within the batch; null-safe comparisons; one writer; or AUTO CDC with SEQUENCE BY.
+%prevent Data quality checks: one current row per key, no overlapping ranges.
+%say I detect overlaps and multiple current rows with simple queries, rebuild those keys from bronze, and fix the logic for multi-change batches and late events, or move to AUTO CDC.
+
+@@ uc-permission-denied | PERMISSION_DENIED on a table | Unity Catalog | permission denied USE CATALOG USE SCHEMA SELECT | least-privilege
+%incident A new analyst cannot query a gold table.
+%see Query fails immediately.
+%error `[INSUFFICIENT_PERMISSIONS] Insufficient privileges: User does not have USE SCHEMA on Schema 'prod_risk.gold_reporting'.`
+%cause Missing USE CATALOG/USE SCHEMA (needed in addition to SELECT); user not in the group; workspace not bound to the catalog.
+%check `SHOW GRANTS ON SCHEMA …`; user's group membership; catalog workspace bindings.
+%where Catalog Explorer permissions tab, account console groups.
+%now Add the user to the right group.
+%fix Grant USE CATALOG/USE SCHEMA with SELECT to the group.
+%prevent Access via groups only; standard grant templates per persona.
+%say SELECT alone is not enough: Unity Catalog needs USE CATALOG and USE SCHEMA on the parents. I check grants and group membership, and fix it for the group, not the individual.
+
+@@ external-location-denied | Access denied on external location | Unity Catalog | external location access denied READ FILES | storage-hierarchy
+%incident An ingestion job cannot read the landing path.
+%see Read fails.
+%error `PERMISSION_DENIED: User does not have READ FILES on External Location 'landing_cards'.`
+%cause No READ FILES grant; path not under any external location; the service principal differs from the developer.
+%check `SHOW GRANTS ON EXTERNAL LOCATION`; `DESCRIBE EXTERNAL LOCATION`; job run-as identity.
+%where Catalog Explorer > External data.
+%now Grant READ FILES to the job's service principal.
+%fix Volumes over landing paths with grants; standard ingestion principals.
+%prevent Test jobs as their run-as identity in test before prod.
+%say Path access goes through external locations and needs READ FILES for the identity actually running the job, usually a service principal, not the developer.
+
+@@ storage-credential-failure | Storage credential validation fails | Unity Catalog | storage credential AssumeRole access denied 403 | s3-access
+%incident Creating an external location fails validation.
+%see Validation shows failures for read/list/write.
+%error `AWS IAM role does not have READ permissions` / `AccessDenied: ... is not authorized to perform: sts:AssumeRole`.
+%cause Trust policy missing the Unity Catalog principal, external ID or self-assume; bucket policy denies; KMS key policy missing the role.
+%check Compare the role's trust policy with the one generated by Databricks; test S3 and KMS permissions; CloudTrail AccessDenied events.
+%where Storage credential page (validate), AWS IAM, CloudTrail.
+%now Fix the trust policy and KMS key policy.
+%fix Manage roles and policies in Terraform from the documented template.
+%prevent Validation step in IaC pipeline.
+%say Most failures are trust-policy or KMS issues. I compare with the generated policy, read CloudTrail for the denied action, and fix it in Terraform so it stays consistent.
+
+@@ cross-account-failure | Cross-account S3 read fails | Security | cross account 403 bucket policy kms | s3-access
+%incident A credential that works in the platform account fails for a bucket in the data account.
+%see 403 on list or get.
+%error `AccessDenied (Service: Amazon S3; Status Code: 403)`.
+%cause Bucket policy in the data account does not allow the role; objects owned by another account (ACLs); KMS key in the data account does not allow decrypt.
+%check Bucket policy, Object Ownership setting, KMS key policy; CloudTrail in the data account.
+%where AWS consoles in both accounts.
+%now Add the role ARN to the bucket and key policies.
+%fix Bucket owner enforced (ACLs disabled); role in the data account assumed by Unity Catalog.
+%prevent Cross-account patterns as Terraform modules.
+%say Cross-account access needs three permissions to agree: the role's policy, the bucket policy and the KMS key policy. CloudTrail in the data account shows which one denies.
+
+@@ missing-lineage | Lineage missing for a table | Governance | lineage missing not captured | uc-lineage
+%incident Catalog Explorer shows no upstream lineage for a gold table.
+%see Empty lineage graph.
+%error No error.
+%cause Table written via path instead of table name; job ran on non-UC compute; data loaded outside Databricks; lineage older than retention; UDF/RDD code losing column info.
+%check How the table is written (path vs name); compute access mode; `system.access.table_lineage` entries.
+%where Lineage tab, lineage system tables.
+%now Document manually or add external lineage.
+%fix Write via Unity Catalog table names on UC-enabled compute; report external lineage for outside steps.
+%prevent Code standards: no path-based writes.
+%say Unity Catalog captures lineage only for operations it sees on UC objects. Path writes, non-UC compute and external tools break the chain; fix the code or add external lineage.
+
+@@ workflow-dependency-failure | Downstream task runs on incomplete data | Jobs | dependency failure upstream partial run if condition | other:workflows#control-flow
+%incident Gold ran even though silver loaded only half the data.
+%see Gold totals wrong; silver task "succeeded".
+%error No error.
+%cause Silver task did not fail on quality problems; dependency only on success status; cross-job dependency by time, not by completion.
+%check Silver row counts and expectation metrics for that run.
+%where Job run graph, pipeline event log.
+%now Rerun silver, then repair the run for gold.
+%fix Fail tasks on quality thresholds; task values and if/else conditions; table-update triggers instead of time-based schedules.
+%prevent Reconciliation gates before publishing.
+%say A dependency only checks status, so tasks must fail when their output is wrong. I add quality gates and completion-based triggers, then repair the run.
+
+@@ retry-duplication | Job retry duplicates data | Jobs | retry duplicate append non idempotent | idempotency-replay
+%incident After an automatic retry, a daily table has double rows for one date.
+%see Counts doubled.
+%error No error.
+%cause Task appended data, then failed later; retry appended again.
+%check Table history: two appends for the same run date.
+%where `DESCRIBE HISTORY`, job run attempts.
+%now Delete the duplicate append (or RESTORE to before the retry and rerun).
+%fix Idempotent writes: `replaceWhere` for the date, MERGE on keys, or `txnAppId`/`txnVersion`.
+%prevent Every task safe to rerun; test retries.
+%say Retries are only safe when writes are idempotent. Appends become `replaceWhere` per date or MERGE on keys, so reruns give the same result.
+
+@@ failed-deployment | Bundle deployment fails or deploys the wrong thing | Deployment | bundle deploy failed permission terraform state | bundles-adv
+%incident `databricks bundle deploy -t prod` fails in CI after working in dev.
+%see CI job fails.
+%error `Error: cannot create job: ... does not have permission` / `Error: ... run_as service principal not found`.
+%cause Prod service principal lacks permissions; variables missing for the target; manual changes in prod conflicting with the bundle; wrong workspace host.
+%check CI logs; `bundle validate -t prod`; service principal's entitlements and grants.
+%where CI logs, workspace admin settings.
+%now Fix permissions and rerun; or redeploy the previous tag.
+%fix All prod changes through bundles; permissions defined in the bundle/Terraform.
+%prevent Validate against prod in PR; no manual edits in prod.
+%say I start with `bundle validate` for the target and the service principal's permissions. Most failures are identity or variable issues, or manual drift in prod.
+
+@@ warehouse-concurrency | SQL warehouse queues queries at peak | SQL warehouses | queued queries concurrency slow dashboards | sql-warehouse-sizing
+%incident Dashboards take minutes at 9 a.m.
+%see Queries wait in queue.
+%error No error; queue time high in query history.
+%cause Max clusters too low; heavy ELT running on the same warehouse; very heavy dashboard queries.
+%check Query history: queue time vs execution time; warehouse monitoring (running/queued).
+%where SQL warehouse monitoring, `system.query.history`.
+%now Increase max clusters temporarily.
+%fix Separate BI and ELT warehouses; materialized views for heavy dashboard queries; serverless.
+%prevent Monitor queue time; capacity review before month-end.
+%say Queue time points to concurrency: more clusters or separate warehouses. Long execution points to query or size issues. The query history separates the two.
+
+@@ mv-refresh | Materialized view refresh is slow or always full | SQL warehouses | materialized view full refresh slow incremental | other:sql/engineering#mv-st-dbsql
+%incident A materialized view refresh takes as long as rebuilding it.
+%see Refresh duration does not drop with small changes.
+%error No error; refresh plan shows full recompute.
+%cause Query uses constructs that cannot refresh incrementally; source without row tracking or CDF; non-deterministic functions.
+%check Refresh details in the pipeline event log (planning information explains why it was full).
+%where Event log for the MV, Catalog Explorer refresh history.
+%now Schedule outside peak hours.
+%fix Rewrite to supported incremental patterns; enable row tracking/CDF on sources; split complex logic.
+%prevent Check incremental eligibility when designing MVs.
+%say The event log says whether and why a refresh was full. I adjust the query or sources so incremental refresh applies.
+
+@@ expectation-failures | Pipeline fails on data quality expectations | Pipelines | expectation failed fail drop warn | other:lakeflow#expectations
+%incident The silver pipeline stops on an `expect_or_fail` rule after a source change.
+%see Update fails; downstream stale.
+%error `Flow 'silver_txn' failed: ... Expectation 'valid_amount' violated`.
+%cause Source started sending invalid values; rule too strict for a legitimate change.
+%check Event log expectation metrics; sample failing rows from bronze.
+%where Pipeline event log, data quality tab.
+%now If data is wrong: fix at source or quarantine and reprocess. If the rule is wrong: change it through review.
+%fix Use fail only for critical rules; drop + quarantine for record-level issues; warn for monitoring.
+%prevent Alert on rising warn rates before they become failures.
+%say I choose the action per rule: fail for business-critical invariants, drop with quarantine for record issues, warn for monitoring. The event log shows which rule failed and how many rows.
+
+@@ recon-failure | Source and target do not reconcile | Data quality | reconciliation mismatch counts totals | idempotency-replay
+%incident Gold totals differ from the source system by 0.3%.
+%see Reconciliation job raises a break.
+%error No error; breaks table populated.
+%cause Missing files/events, duplicates, late data after cut-off, filters dropping records, timezone boundaries.
+%check Reconcile stage by stage (source → bronze → silver → gold) by date and key to find where the difference appears.
+%where Reconciliation tables, bronze load metadata.
+%now Hold publication; reprocess the affected window once the cause is found.
+%fix Fix the stage that loses or duplicates data; document cut-off rules.
+%prevent Automated reconciliation per stage with tolerances and alerts.
+%say I reconcile layer by layer to localise the break, then fix that step and reprocess the window. Publication waits until totals match within tolerance.
+
+@@ library-conflict | Library conflict after a runtime or package change | Compute | library conflict ImportError version pip | other:compute/configuration#libraries
+%incident Jobs fail on import after a new library version was released.
+%see `ImportError` or incompatible version messages.
+%error `ModuleNotFoundError` / `ImportError: cannot import name ... ` / `pip ... dependency conflicts`.
+%cause Unpinned dependencies; library conflicting with runtime-provided versions; cluster-wide libraries shared by many jobs.
+%check Library status on the cluster; installed versions (`pip freeze` in a notebook); runtime release notes.
+%where Compute libraries tab, driver logs.
+%now Pin the last working version and rerun.
+%fix Pinned requirements per job (job environments or wheel dependencies); test runtime upgrades.
+%prevent Lock files in Git; no unpinned cluster libraries.
+%say Unpinned dependencies break silently when a new release appears. I pin versions per job, keep them in Git, and test runtime upgrades in lower environments.
+
+@@ init-script-failure | Cluster fails because an init script failed | Compute | init script failed exit code cluster terminated | other:compute/configuration#spark-config
+%incident All clusters using a policy fail to start after a change.
+%see Termination reason: init script failure.
+%error `INIT_SCRIPT_FAILURE: Cluster scoped init script ... failed: Script exit status is non-zero`.
+%cause Script downloads from an unreachable host; script stored on DBFS path that was removed; syntax error.
+%check Init script logs (cluster log delivery path); script location validity (workspace files or volumes).
+%where Cluster event log, init script logs.
+%now Remove the script from the policy temporarily.
+%fix Store scripts in volumes or workspace files; avoid internet downloads; test in dev policy first.
+%prevent Version and test init scripts like code; prefer job environments over init scripts.
+%say Init scripts run on every node at start, so one failure kills the cluster. I read their logs, roll back, and move dependencies to pinned libraries where possible.
+
+@@ skewed-join | One task runs for hours (skew) | Performance | skew straggler task long tail join | merge-join-tuning
+%incident A join stage finishes 199 of 200 tasks in minutes; the last runs for an hour.
+%see Long tail task; spill on one executor.
+%error Sometimes executor OOM.
+%cause One key (e.g. a default customer id or NULL) holds most rows.
+%check Spark UI task durations and input sizes; count rows per join key.
+%where Spark UI stage details, query profile.
+%now Filter or handle the hot key separately.
+%fix AQE skew join (on by default), salting the hot key, broadcasting the small side, cleaning NULL/default keys.
+%prevent Data profiling of join keys in silver.
+%say A long tail task is skew. I find the hot key, then rely on AQE skew handling, salt it, broadcast, or treat the default key separately.
+
+@@ broadcast-timeout | Broadcast join timeout or OOM | Performance | broadcast timeout BroadcastExchange OOM | merge-join-tuning
+%incident A job fails while building a broadcast.
+%see Failure in BroadcastExchange.
+%error `Could not execute broadcast in 300 secs` / `SparkOutOfMemoryError ... broadcast`.
+%cause A side assumed small grew large; broadcast hint on a big table; stale statistics.
+%check Size of the broadcast side in the query profile; hints in code.
+%where Query profile, Spark UI SQL tab.
+%now Remove the hint or lower the threshold; rerun.
+%fix Let AQE choose; keep statistics current; filter before join.
+%prevent Avoid hard-coded broadcast hints on growing tables.
+%say Broadcasts must fit in driver and executor memory. If a "small" side grew, I remove the hint and let AQE decide from actual sizes.
+
+@@ external-reader-broken | Athena or Trino cannot read a Delta table after a change | Delta | external reader protocol deletion vectors unsupported | protocol-features
+%incident Athena queries on a shared table fail after an engineer enabled a feature.
+%see Databricks reads fine; external engine fails.
+%error `Unsupported reader features: deletionVectors` / `Table requires reader version 3`.
+%cause Table protocol upgraded (deletion vectors, column mapping) beyond what the external reader supports.
+%check `DESCRIBE DETAIL` (minReaderVersion, tableFeatures); external engine version support.
+%where `DESCRIBE DETAIL`, history for the ALTER.
+%now `ALTER TABLE … DROP FEATURE deletionVectors` if supported, or serve via UniForm/Iceberg or Delta Sharing.
+%fix Feature changes reviewed against consumer list; UniForm for Iceberg readers.
+%prevent Tag tables read by external engines; block feature upgrades on them.
+%say Enabling table features can raise the protocol beyond external readers. I check the features, drop or work around them, and govern feature changes for shared tables.
+
+@@ stream-update-fail | Delta streaming source fails after an update | Streaming | streaming source update delete change commits | sources-sinks
+%incident A stream reading a silver table fails after a GDPR delete job ran on it.
+%see Stream stops at the version of the DELETE.
+%error `[DELTA_SOURCE_TABLE_IGNORE_CHANGES] Detected a data update ... in the source table at version N. This is currently not supported.`
+%cause Delta streaming source expects append-only data by default.
+%check DESCRIBE HISTORY for the non-append operation.
+%where Stream error, history.
+%now Restart with `skipChangeCommits=true` if downstream may ignore changes, or reprocess.
+%fix Read the change data feed if downstream must apply updates/deletes.
+%prevent Decide per stream: append-only, skip changes, or CDF.
+%say A Delta stream source is append-only by default; updates and deletes stop it. I either skip change commits or switch to the change data feed so changes propagate properly.
+
+@@ cdf-not-enabled | Change data feed query fails | Delta | change data feed not enabled table_changes error | cdf-internals
+%incident A new gold job reading silver changes fails.
+%see Error at start.
+%error `[DELTA_MISSING_CHANGE_DATA] Error getting change data for range [5, 9] as change data was not recorded for version [5]`.
+%cause CDF enabled after version 5; or change files vacuumed.
+%check `SHOW TBLPROPERTIES` and DESCRIBE HISTORY for when CDF was enabled.
+%where Table properties, history.
+%now Start from a version after CDF was enabled; backfill earlier with a full load.
+%fix Enable CDF at table creation for tables with downstream consumers.
+%prevent Default CDF on silver tables in table templates.
+%say CDF records changes only from when it was enabled and only while change files are retained, so consumers must start after that point and backfill earlier data another way.
+
+@@ predictive-not-running | Predictive optimization is not running on a table | Delta | predictive optimization not running not optimized | predictive-optimization
+%incident Small files keep growing on a table though predictive optimization is "on".
+%see No operations in the history table for that table.
+%error No error.
+%cause Table is external (only managed tables); disabled at schema or table level by inheritance; recently enabled; workload pattern not yet judged worthwhile.
+%check `DESCRIBE TABLE EXTENDED` for predictive optimization state; system table history.
+%where `system.storage.predictive_optimization_operations_history`.
+%now Run OPTIMIZE manually.
+%fix Convert to a managed table; fix inheritance.
+%prevent Prefer managed tables for new data.
+%say Predictive optimization only maintains Unity Catalog managed tables with it enabled through inheritance. I check the table type and setting, and the operations history.
+
+@@ serverless-cannot-reach | Serverless job cannot reach a private database | Security | serverless network connection timeout private endpoint NCC | serverless-network
+%incident A JDBC read works on classic compute but times out on serverless.
+%see Connection timeout.
+%error `Connection timed out` / `Communications link failure`.
+%cause Serverless runs in Databricks' account and has no route to the private database; firewall allows only the VPC CIDR.
+%check NCC attached to the workspace; firewall rules; private endpoint status.
+%where Account console network connectivity configurations.
+%now Run on classic compute in the VPC.
+%fix NCC with private endpoint or stable IPs allowed in the firewall; or Lakeflow Connect gateway.
+%prevent Document network paths per source before moving to serverless.
+%say Serverless compute is outside your VPC, so private sources need a network connectivity configuration with private endpoints or allow-listed stable IPs.
+
+@@ privatelink-dns | Workspace unreachable after PrivateLink change | Security | privatelink dns cannot resolve workspace | vpc
+%incident After enabling front-end PrivateLink, users get timeouts.
+%see Browser cannot load the workspace URL.
+%error `ERR_CONNECTION_TIMED_OUT` / DNS resolves to a public IP.
+%cause Private DNS not configured; corporate DNS not forwarding to the endpoint; public access disabled before private path worked.
+%check `nslookup <workspace>.cloud.databricks.com` from the corporate network; endpoint status; private access settings.
+%where AWS VPC endpoints, Route 53 private zones, account console private access settings.
+%now Re-enable public access with IP access lists temporarily.
+%fix Correct DNS (private hosted zone or forwarder) to the endpoint.
+%prevent Test private resolution before disabling public access.
+%say PrivateLink failures are almost always DNS. I check what the name resolves to from user networks and fix the private zone or forwarding before closing public access.
+
+@@ secret-not-found | Secret not found or access denied | Security | secret not found scope permission | secrets
+%incident A job fails reading its database password after moving to a service principal.
+%see Failure at the secret read.
+%error `Secret does not exist with scope: core-banking and key: jdbc-password` / `User does not have READ permission on scope`.
+%cause Wrong scope/key per environment; service principal lacks READ ACL on the scope.
+%check `databricks secrets list-acls core-banking`; scope and key names in each workspace.
+%where Secrets API/CLI.
+%now Grant READ on the scope to the principal.
+%fix Scopes and ACLs created by Terraform per environment with identical names.
+%prevent Integration test in test workspace as the same principal.
+%say Secrets are per workspace and protected by scope ACLs. The run-as identity needs READ, and scopes must exist with the same names in each environment.
+
+@@ token-expired | Jobs or integrations fail with authentication errors | Security | token expired 401 403 PAT revoked | identity
+%incident Airflow-triggered Databricks jobs fail with 401 overnight.
+%see All API calls from Airflow fail.
+%error `401 Unauthorized` / `Invalid access token`.
+%cause Personal access token expired or revoked (employee left); OAuth secret rotated without updating the connection.
+%check Token owner and expiry; audit log for token revocation.
+%where Account/workspace token management, `system.access.audit`.
+%now Update the connection with a valid service principal credential.
+%fix Service principals with OAuth M2M or federation; secret rotation process.
+%prevent Disable PATs for integrations; monitor credential expiry.
+%say Personal tokens tie integrations to people. I replace them with service principals using OAuth and a rotation process.
+
+@@ job-queued | Job runs stay queued or are skipped | Jobs | job queued max concurrent runs skipped | other:workflows#reliability
+%incident Hourly runs are skipped during month-end.
+%see Runs marked skipped or queued.
+%error `Run skipped because the maximum concurrent runs limit (1) was reached`.
+%cause Previous run still running; max concurrent runs = 1; workspace job limits.
+%check Run durations vs schedule interval.
+%where Job runs list, `system.lakeflow.job_run_timeline`.
+%now Let the current run finish; trigger the missed window manually.
+%fix Speed up the job or adjust schedule; enable queueing; make the job process all pending data (watermark) so skipped runs do not lose data.
+%prevent Duration alerts below the schedule interval.
+%say Overlapping runs are skipped or queued by design. The job must be fast enough for its interval and process all pending data each run, so a skip never loses data.
+
+@@ full-refresh-data-loss | Full refresh of a streaming table lost data | Pipelines | full refresh data lost source retention | other:lakeflow#run-modes
+%incident After a full refresh, the bronze streaming table holds only the last 7 days.
+%see Row count dropped sharply.
+%error No error.
+%cause Full refresh re-reads the source from scratch; Kafka retention or landing lifecycle had removed older data.
+%check Pipeline update history; source retention.
+%where Pipeline event log, Kafka retention, S3 lifecycle.
+%now Restore the table with time travel to the version before the refresh (if not vacuumed).
+%fix `pipelines.reset.allowed = false` on bronze tables; archive landing data.
+%prevent Restrict full refresh permissions; runbooks.
+%say A full refresh rebuilds from the source, so any data the source no longer holds is lost. I restore from time travel and protect bronze tables from resets.
+
+@@ kafka-offsets-lost | Stream fails because Kafka offsets expired | Streaming | offset out of range data loss kafka retention | sources-sinks
+%incident After a two-day outage, the stream refuses to start.
+%see Error on start.
+%error `Some data may have been lost because they are not available in Kafka any more; either the data was aged out by Kafka or the topic may have been deleted`.
+%cause Retention on the topic shorter than the outage; `failOnDataLoss=true` (default).
+%check Earliest offsets per partition vs checkpoint offsets.
+%where Kafka admin tools, checkpoint offsets.
+%now Decide with the business: restart with `failOnDataLoss=false` and backfill the gap from the source system (CDC snapshot, re-extract).
+%fix Retention longer than worst-case outage; tiered storage.
+%prevent Alert on lag approaching retention.
+%say The error protects against silent loss. I quantify the gap, backfill it from the source, and only then restart, then raise retention so it cannot recur.
+
+@@ mongo-write-failure | Writes to MongoDB fail or duplicate | Streaming | mongodb write failure duplicate key timeout | e2e-code
+%incident The serving collection misses updates after network blips.
+%see foreachBatch errors; retried batches.
+%error `MongoBulkWriteException ... E11000 duplicate key error` or timeouts.
+%cause Insert mode instead of upsert; non-deterministic `_id`; connection limits.
+%check Connector options (`operationType`, `idFieldList`); errors per batch.
+%where Driver logs, MongoDB server logs.
+%now Rerun the batch (safe once upserting by `_id`).
+%fix Replace/update by `_id` derived from the business key; tune batch size and pool.
+%prevent Reconcile document counts with silver keys.
+%say External sinks are not covered by Spark's exactly-once, so writes must be idempotent upserts keyed by a deterministic `_id`; then retries are harmless.
+
+@@ jdbc-slow-read | JDBC ingestion runs on one task | Performance | jdbc slow single partition numPartitions | other:ingestion/recipes#jdbc
+%incident Extracting a 200 million row table over JDBC takes 6 hours.
+%see One task in the stage.
+%error No error.
+%cause No `partitionColumn`/`numPartitions`: Spark reads with a single connection.
+%check Spark UI: one task for the read.
+%where Spark UI.
+%now Rerun with partitioned read options.
+%fix `partitionColumn`, `lowerBound`, `upperBound`, `numPartitions` (respecting source limits), or incremental extracts, or Lakeflow Connect.
+%prevent Templates for JDBC reads; prefer CDC.
+%say Without partitioning options Spark opens one connection. I partition the read on an indexed numeric or date column within the source's connection limits, or switch to incremental or CDC.
+
+@@ hive-to-uc-missing | Table not found after moving to Unity Catalog | Unity Catalog | table not found hive_metastore three-level namespace | other:unity-catalog#hms-migration
+%incident Jobs fail after the workspace default catalog changed during migration.
+%see Two-part names no longer resolve.
+%error `[TABLE_OR_VIEW_NOT_FOUND] The table or view 'sales.orders' cannot be found.`
+%cause Code uses two-part names resolving against the new default catalog; tables still in `hive_metastore` or upgraded under a new name.
+%check Default catalog setting; where the table now lives.
+%where Catalog Explorer, workspace admin settings.
+%now Use three-part names (`hive_metastore.sales.orders` or the new UC name).
+%fix Migrate tables (SYNC/CTAS/clone) and update code to three-part names with a catalog parameter.
+%prevent Inventory and migrate with UCX-style tooling; test jobs on UC compute before switching defaults.
+%say Migration changes name resolution. I make code use three-level names driven by a catalog parameter, migrate tables, and switch defaults only after testing.
+
+@@ timezone-duplicates | Daily partitions double-count around midnight | Data quality | timezone utc boundary duplicate day | idempotency-replay
+%incident India-time daily totals differ from the source's report.
+%see Transactions near midnight counted on the wrong day.
+%error No error.
+%cause Session time zone UTC; business day in Asia/Kolkata; mixed timestamp types.
+%check Compare counts by UTC date vs local date; session `spark.sql.session.timeZone`.
+%where Query results, job configuration.
+%now Recompute affected days.
+%fix Store UTC timestamps; derive business date explicitly with `from_utc_timestamp(ts, 'Asia/Kolkata')`.
+%prevent Business-date column defined once in silver.
+%say I store timestamps in UTC and compute the business date explicitly in one place, so every report uses the same day boundary.
+
+@@ cost-serverless-surprise | Serverless costs higher than expected | Cost | serverless cost high budget policy attribution | attribution-governance
+%incident A team's serverless notebooks cost more than their old cluster.
+%see Billing shows high serverless usage with no tags.
+%error No error.
+%cause Long interactive sessions, heavy queries run repeatedly, no budget policy for attribution.
+%check `system.billing.usage` filtered by `billing_origin_product` and identity; query history for heavy repeated queries.
+%where Billing and query system tables.
+%now Inform the team; limit with budget policies and alerts.
+%fix Budget policies for attribution, materialized views for repeated heavy work, jobs for scheduled work.
+%prevent Serverless budget alerts per team.
+%say Serverless removes idle cost but not inefficient work. I attribute usage with budget policies, find the heavy repeated queries and fix those.

@@ -1,0 +1,199 @@
+#page delta-lake/maintenance | OPTIMIZE, clustering, VACUUM and predictive optimization | 2 | Maintenance and layout
+#intro Keep tables fast and storage bills sane: compact small files, choose a data layout, remove old files, and let predictive optimization do it for you.
+#revise
+- Many small files = slow reads. OPTIMIZE compacts them (target around 1 GB, tuned automatically on Databricks).
+- New tables: liquid clustering (`CLUSTER BY`) instead of partitioning and Z-ORDER.
+- `CLUSTER BY AUTO` lets Databricks choose keys (DBR 15.4+, needs predictive optimization).
+- VACUUM deletes files no longer referenced and older than the retention (7 days by default).
+- Predictive optimization runs OPTIMIZE, VACUUM and ANALYZE on Unity Catalog managed tables.
+#link delta-lake/time-travel | Previous: time travel and CDF
+#link databricks/in-depth/table-maintenance/ | In depth: table maintenance (long form)
+@@ small-files | The small-file problem | Intermediate
+%what Streaming, frequent appends and MERGE create many small files. Each file costs a cloud storage request, a task and metadata, so thousands of 1 MB files read far slower than a few 1 GB files.
+%how Delta collects min/max statistics per file; with few large, well-clustered files, data skipping can ignore most of the table.
+%table
+Symptom | Where you see it
+Many tasks each reading little data | Spark UI: stage with thousands of tiny tasks
+High `numFiles` for the table size | `DESCRIBE DETAIL t`: sizeInBytes / numFiles is far below 100 MB
+Slow listing or planning | Query profile: long time before tasks start
+%best
+- Turn on optimized writes and auto compaction for tables written by streams or frequent small jobs (on by default for many Databricks operations).
+- Prefer managed tables with predictive optimization so compaction happens without a job.
+%q
+- Why are small files a problem, and how do you fix them? || Each file adds request, task and metadata overhead, and statistics become less useful. Fix with OPTIMIZE (or auto compaction and optimized writes), batch writes less frequently, and let predictive optimization maintain managed tables.
+%doc
+delta/tune-file-size | Control data file size
+@@ optimize | OPTIMIZE: compact files | Intermediate
+%what `OPTIMIZE table` rewrites small files into larger ones in a new commit. Readers are not blocked; the old files remain for time travel until VACUUM.
+%code sql run
+CREATE TABLE card_auth (auth_id INT, acct_id STRING, amount DECIMAL(10,2));
+INSERT INTO card_auth VALUES (1, 'A100', 120.00);
+INSERT INTO card_auth VALUES (2, 'A200', 75.50);
+INSERT INTO card_auth VALUES (3, 'A100', 9.99);
+INSERT INTO card_auth VALUES (4, 'A400', 310.00);
+OPTIMIZE card_auth;
+%code python run
+spark.sql("CREATE TABLE card_auth (auth_id INT, acct_id STRING, amount DECIMAL(10,2))")
+for i, acct in enumerate(["A100", "A200", "A100", "A400"], start=1):
+    spark.sql(f"INSERT INTO card_auth VALUES ({i}, '{acct}', 10.00)")
+print("files before:", spark.sql("DESCRIBE DETAIL card_auth").first()["numFiles"])
+m = spark.sql("OPTIMIZE card_auth").first()["metrics"]
+print("removed", m["numFilesRemoved"], "added", m["numFilesAdded"])
+print("files after:", spark.sql("DESCRIBE DETAIL card_auth").first()["numFiles"])
+%how Each INSERT of one row wrote one file. OPTIMIZE merged them into one file. Running it again does nothing: it is idempotent.
+%bad
+- Scheduling a full OPTIMIZE of a huge table every hour. Use liquid clustering (incremental) or predictive optimization.
+- Running OPTIMIZE and a big MERGE on the same data at the same time: conflicts.
+%best
+- On managed tables let predictive optimization run it. Otherwise run it after heavy write windows, with a `WHERE` on recent data for partitioned tables.
+%q
+- What does OPTIMIZE do? || Compacts small files into larger ones (and applies clustering or Z-order if set) in a single commit. Reads are not blocked, and the replaced files remain until VACUUM.
+%doc
+delta/optimize | Optimize data file layout
+@@ liquid-clustering | Liquid clustering | Intermediate
+%what `CLUSTER BY (cols)` keeps rows with similar key values together in files, so queries filtering on those keys skip most files. It replaces partitioning and Z-ORDER for new tables and can be changed later without rewriting.
+%why Partitioning forces one choice forever and breaks with high-cardinality or skewed keys. Liquid clustering is incremental, handles skew, and keys can change as queries change.
+%code sql run
+CREATE TABLE txn_clustered (txn_id BIGINT, acct_id STRING, txn_date DATE, amount DECIMAL(12,2))
+CLUSTER BY (txn_date);
+INSERT INTO txn_clustered SELECT txn_id, acct_id, CAST(txn_ts AS DATE), amount FROM transactions;
+OPTIMIZE txn_clustered;                         -- clusters new data incrementally
+ALTER TABLE txn_clustered CLUSTER BY (acct_id, txn_date);   -- change keys: applies to new writes and OPTIMIZE
+DESCRIBE DETAIL txn_clustered;
+%code python run
+spark.sql("""CREATE TABLE txn_clustered (txn_id BIGINT, acct_id STRING, txn_date DATE, amount DECIMAL(12,2))
+             CLUSTER BY (txn_date)""")
+spark.table("transactions").selectExpr("txn_id", "acct_id", "CAST(txn_ts AS DATE) AS txn_date", "amount") \
+     .write.mode("append").saveAsTable("txn_clustered")
+spark.sql("OPTIMIZE txn_clustered")
+print(spark.sql("DESCRIBE DETAIL txn_clustered").first()["clusteringColumns"])
+%code sql local needs Databricks Runtime 15.4+ with predictive optimization (CLUSTER BY AUTO is not in open-source Delta)
+ALTER TABLE silver.transactions CLUSTER BY AUTO;   -- Databricks picks and updates keys from query history
+OPTIMIZE silver.transactions FULL;                -- re-cluster all existing data after changing keys
+%table
+Choose | When
+`CLUSTER BY (keys)` | You know the common filters and join keys (up to 4 keys)
+`CLUSTER BY AUTO` | Managed table, query patterns vary or change
+Partitioning | Only very large tables with a low-cardinality key you always filter on, or external readers need partition folders
+%alias Z-ORDER replacement, clustering keys
+%bad
+- Combining liquid clustering with partitioning or ZORDER: not allowed.
+- Clustering by a column nobody filters on.
+- More than 4 keys: each extra key weakens the others.
+%best
+- Default for new tables: liquid clustering (or AUTO on managed tables).
+- Pick keys from real filters and joins: date, account or customer id.
+%q
+- Liquid clustering vs partitioning? || Partitioning splits data into folders by a fixed column: great for a low-cardinality key you always filter on, bad for high-cardinality or skewed keys, and changing it means rewriting. Liquid clustering co-locates data in files by up to four keys, works with high cardinality and skew, clusters incrementally, and keys can be changed without a rewrite. It is the recommended default for new tables.
+%doc
+delta/clustering | Use liquid clustering
+@@ zorder-partitioning | Partitioning and Z-ORDER (existing tables) | Advanced
+%what Older layouts you will meet in existing tables. **Partitioning** writes one folder per value of a column. **Z-ORDER** (`OPTIMIZE t ZORDER BY (col)`) sorts data within files so min/max statistics skip more files.
+%code sql run
+CREATE TABLE txn_part (txn_id BIGINT, acct_id STRING, amount DECIMAL(12,2), txn_date DATE)
+PARTITIONED BY (txn_date);
+INSERT INTO txn_part SELECT txn_id, acct_id, amount, CAST(txn_ts AS DATE) FROM transactions;
+OPTIMIZE txn_part WHERE txn_date >= '2026-12-03' ZORDER BY (acct_id);
+SELECT txn_date, count(*) AS row_count FROM txn_part GROUP BY txn_date ORDER BY txn_date;   -- on Databricks: SHOW PARTITIONS txn_part
+%table
+Rule of thumb | Reason
+Partition only tables over about 1 TB | Smaller tables get too many small files
+Each partition at least about 1 GB | Otherwise reads open too many files
+Never partition by a high-cardinality column (customer id, timestamp) | Millions of folders
+Z-ORDER on 1–3 high-cardinality filter columns | Effectiveness drops with every column
+%bad
+- Partitioning a 50 GB table by day: 365 tiny partitions a year.
+- Re-running ZORDER on the whole table daily: it is not incremental.
+%best
+- Migrate to liquid clustering: `ALTER TABLE t CLUSTER BY (…)` works on unpartitioned tables; partitioned tables need a rewrite (CTAS or REPLACE).
+%q
+- When would you still partition a Delta table? || Very large tables (roughly over a terabyte) with a low-cardinality column that almost every query filters on, such as date, and where each partition stays large; or when external tools rely on the folder layout. Otherwise use liquid clustering.
+%doc
+tables/partitions | When to partition tables
+@@ vacuum | VACUUM: remove old files | Intermediate
+%what `VACUUM table` deletes data files that are no longer in the current version and are older than the retention threshold (default 7 days). It frees storage and ends time travel past that point.
+%code sql run
+UPDATE accounts SET balance = balance + 0;          -- rewrites files, old ones become unreferenced
+VACUUM accounts DRY RUN;                            -- lists files that would be deleted now
+VACUUM accounts RETAIN 168 HOURS;                   -- 168 hours = the 7-day default
+%code python run
+from delta.tables import DeltaTable
+spark.sql("UPDATE accounts SET balance = balance + 0")
+DeltaTable.forName(spark, "accounts").vacuum(168)    # hours
+print("vacuumed; versions still readable:", [r.version for r in spark.sql("DESCRIBE HISTORY accounts").collect()])
+%how The dry run finds nothing: the replaced files are minutes old, younger than 7 days. History rows stay; only data files are removed, so `VERSION AS OF` an old version fails once its files are gone.
+%table
+Setting | Default | Effect
+`delta.deletedFileRetentionDuration` | 7 days | Minimum file age for VACUUM
+`spark.databricks.delta.retentionDurationCheck.enabled` | true | Blocks `RETAIN` below the table's retention
+`VACUUM … LITE` (Databricks) | | Uses the log instead of listing the directory: faster on big tables
+%bad
+- `RETAIN 0 HOURS` with the safety check turned off: running readers and writers can fail, and streaming readers lose data.
+- Never vacuuming: storage cost keeps growing after every UPDATE and MERGE.
+%best
+- Let predictive optimization vacuum managed tables; otherwise vacuum weekly.
+- Keep retention at least as long as your longest-running job and your time-travel needs.
+%q
+- What does VACUUM do and what is the risk? || Deletes unreferenced data files older than the retention period (7 days by default) to cut storage. The risk is breaking time travel and long-running or streaming readers if the retention is too short.
+%doc
+delta/vacuum | Remove unused data files with VACUUM
+@@ predictive-optimization | Predictive optimization | Intermediate
+%what A Databricks service that runs OPTIMIZE, VACUUM and ANALYZE (statistics) on Unity Catalog managed tables when it predicts a benefit. It is enabled by default for managed tables, and is billed as serverless compute.
+%code sql local needs Databricks with Unity Catalog managed tables
+ALTER CATALOG bank ENABLE PREDICTIVE OPTIMIZATION;          -- or DISABLE / INHERIT at catalog or schema level
+DESCRIBE CATALOG EXTENDED bank;                             -- shows the effective setting
+
+SELECT table_name, operation_type, operation_status, start_time, usage_quantity
+FROM system.storage.predictive_optimization_operations_history
+WHERE catalog_name = 'bank'
+ORDER BY start_time DESC
+LIMIT 20;
+%alias PO, auto optimize
+%avail Databricks only; Unity Catalog managed tables only. `CLUSTER BY AUTO` depends on it.
+%bad
+- Keeping your own nightly OPTIMIZE and VACUUM jobs on managed tables as well: double work and cost.
+%best
+- Remove hand-written maintenance jobs for managed tables once predictive optimization is on; watch its history table and cost.
+%q
+- How do you maintain Delta tables in production on Databricks? || Use managed tables with predictive optimization, which runs OPTIMIZE, VACUUM and ANALYZE when useful. For external tables, schedule OPTIMIZE and VACUUM jobs yourself, and use liquid clustering so OPTIMIZE is incremental.
+%doc
+optimizations/predictive-optimization | Predictive optimization
+@@ data-skipping | Data skipping and statistics | Advanced
+%what Delta stores min, max and null counts per file for the first 32 columns. A filter like `txn_date = '2026-12-03'` skips files whose min/max range excludes it. Clustering makes the ranges narrow, so more files are skipped.
+%code sql run
+CREATE TABLE ds (txn_id BIGINT, txn_date DATE, memo STRING)
+TBLPROPERTIES ('delta.dataSkippingStatsColumns' = 'txn_id,txn_date');   -- collect stats only where useful
+INSERT INTO ds VALUES (1, DATE'2026-12-01', 'a'), (2, DATE'2026-12-02', 'b');
+SHOW TBLPROPERTIES ds ('delta.dataSkippingStatsColumns');
+%table
+Setting | Use
+`delta.dataSkippingStatsColumns` | Name the columns to collect stats on (put filter columns in)
+`delta.dataSkippingNumIndexedCols` | Default 32: stats on the first N columns
+`ANALYZE TABLE t COMPUTE STATISTICS FOR ALL COLUMNS` | Table-level stats for the optimizer (predictive optimization runs it on managed tables)
+%bad
+- Long string columns (JSON payloads) among the first 32 columns: costly stats, no benefit.
+%best
+- Put filter columns first or list them in `dataSkippingStatsColumns`; cluster by them.
+%q
+- How does Delta skip data without an index? || It keeps per-file min/max and null counts in the log. The planner compares filter values to those ranges and reads only files that could match. Clustering or Z-ordering narrows the ranges so more files are skipped.
+%doc
+delta/data-skipping | Data skipping
+@@ deletion-vectors | Deletion vectors | Advanced
+%what Instead of rewriting a whole file to delete or update a few rows, Delta writes a small bitmap marking those rows as deleted. Readers skip marked rows; OPTIMIZE or a rewrite later removes them physically.
+%code sql local the machine used to check this guide runs Java 8, which cannot read deletion vectors; Databricks enables them by default for new tables
+ALTER TABLE silver.accounts SET TBLPROPERTIES ('delta.enableDeletionVectors' = true);
+DELETE FROM silver.accounts WHERE status = 'CLOSED';      -- writes a deletion vector, no file rewrite
+REORG TABLE silver.accounts APPLY (PURGE);                 -- physically remove soft-deleted rows (for example before VACUUM for erasure)
+%table
+Without deletion vectors | With deletion vectors
+DELETE of 10 rows rewrites every file containing them | Writes small bitmaps
+MERGE rewrites touched files | Rewrites only changed rows
+Fewer files to read later | Readers apply bitmaps until compaction
+%bad
+- Assuming deleted personal data is gone after DELETE + VACUUM with deletion vectors: run `REORG … APPLY (PURGE)` first, then VACUUM.
+%best
+- Keep them on for tables with frequent updates; check that external readers support the feature.
+%q
+- What are deletion vectors? || A Delta feature that marks deleted or updated rows in a bitmap instead of rewriting whole Parquet files, making DELETE, UPDATE and MERGE much cheaper. Rows are physically removed later by OPTIMIZE or REORG PURGE.
+%doc
+delta/deletion-vectors | Deletion vectors

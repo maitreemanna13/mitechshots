@@ -1,0 +1,65 @@
+#page governance | Enterprise Unity Catalog design | 4 | Catalog design
+#intro How to design metastores, catalogs, storage and access for a whole enterprise: naming, environments, workspace bindings, managed storage and least privilege.
+#revise
+- One metastore per region; catalogs by environment × domain (or layer); schemas by source or subject.
+- Managed storage at catalog (or schema) level in buckets you own; managed tables by default.
+- External locations only for data that must stay external; few people may create them.
+- Grant to groups, never to users; service principals run production.
+- Workspace bindings isolate prod catalogs.
+#link other:unity-catalog | Unity Catalog basics (Databricks & Delta Lake guide)
+#link governance/protection | Next: ABAC, masking and PII
+@@ metastore-catalog-design | Metastore and catalog layout | Advanced
+%what A layout that scales to many domains without per-team copies of data.
+%table
+Level | Recommended pattern | Example
+Metastore | One per region | `aws-ap-south-1`
+Catalog | Environment + domain (or environment + layer) | `prod_risk`, `prod_cards`, `dev_risk`
+Schema | Layer, source or subject | `prod_risk.bronze_core`, `prod_risk.silver`, `prod_risk.gold_reporting`
+Table / view | Business name | `exposure_daily`
+%table
+Naming rule | Why
+Lower snake case, no spaces | Works in every tool
+Environment as prefix of the catalog | Same code runs in each environment with one parameter
+No personal names | Ownership changes
+%bad
+- One catalog per team with copies of the same source tables.
+%best
+- Parameterise the catalog in code (`IDENTIFIER(:catalog || '.silver.accounts')`) so bundles deploy the same code to each environment.
+%q
+- How do you design catalogs for an enterprise? || One metastore per region; catalogs per environment and domain; schemas per layer or source; managed storage per catalog in buckets you own; prod catalogs bound only to prod workspaces; grants to groups; and the environment passed as a parameter so code is identical across environments.
+%doc
+data-governance/unity-catalog/best-practices | Unity Catalog best practices
+@@ storage-hierarchy | Managed storage, external locations and credentials | Advanced
+%what Managed storage can be set at metastore, catalog or schema level; the most specific wins. External locations pair an S3 path with a storage credential (IAM role).
+%table
+Object | Who should create it | Governance rule
+Storage credential | Platform admins | One IAM role per bucket or domain; least-privilege policy
+External location | Platform admins | Only for landing zones and shared external data
+Managed location (catalog/schema) | Platform admins at creation | Separate buckets per domain and environment
+%code sql local needs Unity Catalog admin
+CREATE EXTERNAL LOCATION landing_cards URL 's3://bank-prod-landing/cards/' WITH (STORAGE CREDENTIAL prod_landing_role);
+GRANT READ FILES ON EXTERNAL LOCATION landing_cards TO `cards-ingestion-sp`;
+CREATE CATALOG prod_cards MANAGED LOCATION 's3://bank-prod-cards/managed/';
+%bad
+- Granting `CREATE EXTERNAL TABLE` on broad locations: users can bypass table permissions by reading paths.
+%q
+- Managed vs external storage in enterprise design? || Managed tables by default, in catalog-level managed locations on buckets you own, so Databricks handles layout and predictive optimization. External locations only for landing files and data other systems write, created and granted by admins.
+@@ least-privilege | Least privilege and group-based access | Advanced
+%what Access is granted to account-level groups synced from the identity provider, at the highest object level that is still correct.
+%table
+Persona | Typical grants
+Analysts (domain) | USE CATALOG, USE SCHEMA, SELECT on gold schemas
+Data engineers (dev) | ALL PRIVILEGES on dev catalog
+Pipelines (prod service principal) | MODIFY/SELECT/CREATE on its schemas
+Data stewards | APPLY TAG, MANAGE on the domain catalog
+%code sql local needs Unity Catalog
+GRANT USE CATALOG ON CATALOG prod_risk TO `risk-analysts`;
+GRANT USE SCHEMA, SELECT ON SCHEMA prod_risk.gold_reporting TO `risk-analysts`;
+GRANT USE SCHEMA, SELECT, MODIFY, CREATE TABLE ON SCHEMA prod_risk.silver TO `sp-risk-pipeline`;
+SHOW GRANTS ON SCHEMA prod_risk.gold_reporting;
+%bad
+- Granting to individual users; workspace-local groups.
+%best
+- Owners are groups; access reviews from `system.access.audit` and `SHOW GRANTS` exports.
+%q
+- How do you implement least privilege in Unity Catalog? || Account groups from the IdP, grants at schema or catalog level to groups only, service principals for pipelines, group ownership, no direct path access, ABAC for sensitive columns and rows, and periodic access reviews from audit logs.

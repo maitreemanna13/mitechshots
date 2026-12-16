@@ -1,0 +1,72 @@
+#page delta-internals/concurrency | Concurrency, isolation and write conflicts | 1 | Concurrency
+#intro How Delta lets many writers work at once with optimistic concurrency control, which operations conflict, and how to design jobs that do not collide.
+#revise
+- Optimistic concurrency: read → write files → validate → commit the next version; retry or fail on conflict.
+- Default isolation for writes: WriteSerializable; reads see a consistent snapshot.
+- Appends never conflict with appends; MERGE/UPDATE/DELETE conflict when they touch the same files.
+- Row-level concurrency (Databricks, with deletion vectors) reduces conflicts to the same rows.
+- Avoid conflicts by partitioning work (disjoint predicates in the MERGE condition) or serialising writers.
+#link delta-internals | Previous: the transaction log
+#link delta-internals/features | Next: deletion vectors, CDF and other features
+@@ occ | Optimistic concurrency control | Advanced
+%what Writers do not lock the table. Each writer assumes no conflict, does its work, and checks for conflicts only at commit time.
+%flow
+Read: snapshot at version v -> Write: new data files (not yet visible) -> Validate: commits v+1..latest touched my files? -> Commit: create next version file
+Validate: commits v+1..latest touched my files? -> Conflict: ConcurrentModificationException (retry the job)
+%how At commit, the writer compares what it read (files and predicates) with what later commits added or removed. If nothing overlaps it commits at the next free version; otherwise it throws.
+%q
+- How does Delta handle concurrent writes? || Optimistic concurrency: each writer reads a snapshot, writes new files, then at commit checks whether commits made since its snapshot touched the same data. No overlap: it commits at the next version. Overlap: it fails with a concurrent modification exception and the job must retry.
+@@ isolation | Isolation levels | Advanced
+%what Delta offers **WriteSerializable** (default) and **Serializable**. Readers always get snapshot isolation.
+%table
+Level | Guarantees | Conflicts
+WriteSerializable (default) | Writes are serializable; a read may see a state that never existed in a serial order of reads and writes | Fewer: a blind append does not conflict with a concurrent operation
+Serializable | Reads and writes serializable | More: appends can conflict with concurrent reads of the same data
+%code sql local needs Databricks or a Delta table
+ALTER TABLE bank.silver.accounts SET TBLPROPERTIES ('delta.isolationLevel' = 'Serializable');
+%q
+- What isolation level does Delta use? || WriteSerializable by default for writes, with snapshot isolation for reads. Serializable is stricter and causes more conflicts; use it only when a job's reads must be fully serializable with concurrent appends.
+%doc
+optimizations/isolation-level | Isolation levels and write conflicts
+@@ conflicts | Which operations conflict | Advanced
+%what Conflicts depend on the operations and on whether they touch the same files (or rows, with row-level concurrency).
+%table
+ | INSERT (append) | UPDATE, DELETE, MERGE | OPTIMIZE
+INSERT | Never | Can conflict (Serializable); not with WriteSerializable | Never
+UPDATE, DELETE, MERGE | Can conflict (Serializable) | Conflict if same files | Can conflict
+OPTIMIZE | Never | Can conflict | Can conflict
+%table
+Exception | Typical cause
+ConcurrentAppendException | Another writer added files in the area my operation read (for example the same partition)
+ConcurrentDeleteReadException | Another writer removed a file I read
+ConcurrentDeleteDeleteException | Two writers removed the same file (two MERGEs updating the same rows)
+MetadataChangedException | Schema or properties changed concurrently
+ProtocolChangedException | Protocol upgraded or table created concurrently
+%bad
+- Two jobs MERGEing into the same table for different sources with no partition predicate: every run conflicts.
+%best
+- Put the partition or clustering filter into the MERGE condition so each job reads only its slice.
+- Or serialise writers (one job, or a queue), and retry with backoff.
+%q
+- How do you handle concurrent MERGE operations? || Make them touch disjoint data and say so in the condition (for example `t.region = 'EU' AND ...`) so conflict detection can prove no overlap; use row-level concurrency where available; otherwise serialise the writers or retry with backoff.
+@@ row-concurrency | Row-level concurrency | Advanced
+%what Databricks feature that detects conflicts at row level instead of file level for UPDATE, DELETE and MERGE, so writers that change different rows in the same file both succeed.
+%avail Databricks only. Requires deletion vectors (and row tracking for some operations), supported on tables with liquid clustering or without partitioning; check current runtime requirements in the docs.
+%q
+- What is row-level concurrency? || A Databricks capability that uses deletion vectors and row tracking to detect conflicts per row, so concurrent UPDATE/DELETE/MERGE operations touching different rows of the same files no longer fail.
+%doc
+optimizations/isolation-level#row-level-concurrency | Row-level concurrency
+@@ idempotent-writes | Idempotent writes with txnAppId and txnVersion | Advanced
+%what Writers can record an application id and version in the log (`txn` action). A repeated write with the same pair is skipped, so retries do not duplicate data.
+%code python run
+df = spark.createDataFrame([(1, "A100")], "id INT, acct STRING")
+for attempt in range(2):                                   # the second attempt simulates a retry
+    (df.write.format("delta").mode("append")
+       .option("txnAppId", "daily_load").option("txnVersion", 20261203)
+       .saveAsTable("idem"))
+print(spark.table("idem").count())
+%how Used inside `foreachBatch` with the batch id as `txnVersion`, it makes streaming writes to several tables exactly-once.
+%q
+- How do you make a Delta write idempotent? || MERGE on business keys, or for appends set `txnAppId` and `txnVersion` (for example the batch id in foreachBatch): Delta records them in the log and skips a write whose version it has already seen.
+%doc
+structured-streaming/delta-lake#idempotent-table-writes-in-foreachbatch | Idempotent writes in foreachBatch

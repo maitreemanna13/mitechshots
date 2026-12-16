@@ -1,0 +1,219 @@
+#page ingestion/recipes | Ingestion recipes | 4 | Recipes
+#intro Small, reusable patterns for the problems every ingestion hits: nested JSON, duplicates, bad CSV rows, CDC files and JDBC sources.
+#revise
+- Flatten nested JSON with `explode` and dot paths in silver, not in bronze.
+- Deduplicate replays by a business key and the source's ordering column.
+- Applying CDC files = latest change per key, then MERGE with delete handling.
+- JDBC reads need partitioning options to read in parallel.
+#link ingestion/auto-loader | Previous: Auto Loader
+#link lakeflow | Next tab: Lakeflow
+@@ nested-json | Flatten nested JSON | Intermediate
+%what Payment and API events are nested: objects inside objects, arrays of items. Use dot paths for structs and `explode` for arrays.
+%code python run
+payload = ['{"txn_id":10,"acct":{"id":"A100","branch":"Pune"},"items":[{"sku":"FEE","amt":25.0},{"sku":"GST","amt":4.5}]}']
+raw = spark.read.json(spark.sparkContext.parallelize(payload))
+flat = (raw.select("txn_id", F.col("acct.id").alias("acct_id"), F.col("acct.branch").alias("branch"),
+                   F.explode("items").alias("item"))
+           .select("txn_id", "acct_id", "branch", "item.sku", "item.amt"))
+flat.show()
+%code sql run
+CREATE OR REPLACE TEMP VIEW raw_events AS
+SELECT from_json('{"txn_id":10,"acct":{"id":"A100","branch":"Pune"},"items":[{"sku":"FEE","amt":25.0},{"sku":"GST","amt":4.5}]}',
+                 'txn_id INT, acct STRUCT<id STRING, branch STRING>, items ARRAY<STRUCT<sku STRING, amt DOUBLE>>') AS e;
+SELECT e.txn_id, e.acct.id AS acct_id, e.acct.branch, item.sku, item.amt
+FROM raw_events LATERAL VIEW explode(e.items) AS item;
+%how `explode` gives one row per array element; `explode_outer` keeps rows whose array is empty or null.
+%bad
+- `explode` on two arrays in one select: a cross product of both.
+%best
+- Keep the raw JSON string in bronze; flatten in silver with an explicit schema. On Databricks the VARIANT type stores semi-structured data efficiently.
+%q
+- How do you flatten nested JSON in Spark? || Parse with an explicit schema (`from_json`), select struct fields with dot paths, and `explode` (or `explode_outer`) arrays into rows, one array per step to avoid cross products.
+%doc
+https://docs.databricks.com/aws/en/semi-structured/ | Semi-structured data
+@@ dedupe | Deduplicate replayed records | Intermediate
+%what Sources resend data (retries, replays, overlapping extracts). Keep the latest record per business key using the source's ordering column, before or during MERGE into silver.
+%code sql local Spark 3.5 has no QUALIFY; it runs on Databricks SQL and Spark 4.1+ (Databricks Runtime 18)
+CREATE OR REPLACE TEMP VIEW bronze_txn AS
+SELECT * FROM VALUES
+  (1, 'A100', -1200.00, 'SUCCESS', TIMESTAMP'2026-12-01 09:15:00', 'file_1.json'),
+  (1, 'A100', -1200.00, 'SUCCESS', TIMESTAMP'2026-12-01 09:15:00', 'file_2.json'),
+  (5, 'A200', -150.00, 'PENDING', TIMESTAMP'2026-12-03 08:30:00', 'file_2.json'),
+  (5, 'A200', -150.00, 'FAILED', TIMESTAMP'2026-12-03 08:31:00', 'file_3.json')
+AS t(txn_id, acct_id, amount, status, updated_at, source_file);
+
+SELECT txn_id, acct_id, amount, status, source_file
+FROM bronze_txn
+QUALIFY row_number() OVER (PARTITION BY txn_id ORDER BY updated_at DESC, source_file DESC) = 1;
+%code python run
+from pyspark.sql import Window
+rows = [(1, "A100", -1200.0, "SUCCESS", "2026-12-01 09:15:00", "file_1.json"),
+        (1, "A100", -1200.0, "SUCCESS", "2026-12-01 09:15:00", "file_2.json"),
+        (5, "A200", -150.0, "PENDING", "2026-12-03 08:30:00", "file_2.json"),
+        (5, "A200", -150.0, "FAILED", "2026-12-03 08:31:00", "file_3.json")]
+b = spark.createDataFrame(rows, "txn_id INT, acct_id STRING, amount DOUBLE, status STRING, updated_at STRING, source_file STRING")
+w = Window.partitionBy("txn_id").orderBy(F.desc("updated_at"), F.desc("source_file"))
+b.withColumn("rn", F.row_number().over(w)).where("rn = 1").drop("rn", "updated_at").orderBy("txn_id").show()
+%bad
+- `SELECT DISTINCT`: rows that differ only in load metadata (file name) stay duplicated.
+- Deduplicating on ingest time instead of the source's own timestamp or sequence.
+%best
+- Deterministic ordering with a tie-breaker; streaming dedupe with `dropDuplicatesWithinWatermark`.
+%q
+- How do you remove duplicates from replayed source data? || Rank rows per business key by the source's update timestamp or sequence (with a tie-breaker) and keep the first, then MERGE into silver. In streams use `dropDuplicatesWithinWatermark` with a watermark to bound state.
+%doc
+https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-syntax-qry-select-qualify | QUALIFY clause
+@@ bad-csv | Bad rows in CSV files | Beginner
+%what CSV readers have three modes: PERMISSIVE (default, bad fields become null and the line can go to a corrupt-record column), DROPMALFORMED (drop bad lines) and FAILFAST (fail the read). Databricks adds `badRecordsPath` to write bad lines to files.
+%code python run
+import os
+os.makedirs("landing", exist_ok=True)
+with open("landing/txn.csv", "w") as f:
+    f.write("txn_id,amount\n1,100.50\n2,abc\n3,75\n")
+ok = spark.read.option("header", True).option("mode", "DROPMALFORMED").schema("txn_id INT, amount DOUBLE").csv("landing/txn.csv")
+print("dropmalformed:", ok.count(), "rows")
+perm = (spark.read.option("header", True).option("columnNameOfCorruptRecord", "_bad")
+        .schema("txn_id INT, amount DOUBLE, _bad STRING").csv("landing/txn.csv"))
+perm.show()
+%bad
+- DROPMALFORMED in production without counting dropped rows: data silently disappears.
+%best
+- PERMISSIVE plus a corrupt-record or rescued-data column in bronze; count and alert on bad rows.
+%q
+- How do you handle malformed records in CSV ingestion? || Read in PERMISSIVE mode with a corrupt-record column (or Auto Loader's rescued data), keep bad rows in bronze, route them to a quarantine table, and alert on their count. DROPMALFORMED hides problems; FAILFAST suits strict feeds.
+%doc
+ingestion/bad-records | Handle bad records
+@@ cdc-files | Apply CDC files (insert, update, delete) | Advanced
+%what Change feeds from databases arrive as rows with an operation code (I, U, D) and a sequence. Keep the latest change per key, then MERGE: delete for D, upsert otherwise.
+%code sql run
+CREATE OR REPLACE TEMP VIEW acct_cdc AS
+SELECT * FROM VALUES
+  ('A100', 'U', 10, 54000.00, 'ACTIVE'),
+  ('A100', 'U', 12, 56000.00, 'ACTIVE'),
+  ('A300', 'D', 11, NULL, NULL),
+  ('A600', 'I', 13, 5000.00, 'ACTIVE')
+AS c(acct_id, op, seq, balance, status);
+
+MERGE INTO accounts AS t
+USING (
+  SELECT * FROM (SELECT *, row_number() OVER (PARTITION BY acct_id ORDER BY seq DESC) AS rn FROM acct_cdc)
+  WHERE rn = 1
+) AS s
+ON t.acct_id = s.acct_id
+WHEN MATCHED AND s.op = 'D' THEN DELETE
+WHEN MATCHED THEN UPDATE SET balance = s.balance, status = s.status
+WHEN NOT MATCHED AND s.op <> 'D' THEN
+  INSERT (acct_id, cust_id, acct_type, opened, balance, status)
+  VALUES (s.acct_id, NULL, 'SAVINGS', current_date(), s.balance, s.status);
+
+SELECT acct_id, balance, status FROM accounts ORDER BY acct_id;
+%how A100's two updates collapse to seq 12; A300 is deleted; A600 is inserted. On Databricks, Lakeflow's AUTO CDC does this for you, including out-of-order events and SCD Type 2 history.
+%bad
+- Applying changes without ordering: an older update can overwrite a newer one.
+- Ignoring deletes for keys that do not exist yet (late delete before insert).
+%best
+- Use AUTO CDC in Lakeflow pipelines when available; hand-written MERGE when you need full control.
+%q
+- How do you apply a CDC feed to a Delta table? || Deduplicate to the latest change per key by sequence, then MERGE: delete when the latest op is D, update when matched, insert when not matched and not a delete. Or use Lakeflow AUTO CDC (formerly APPLY CHANGES), which handles ordering and SCD types.
+%doc
+ldp/cdc | AUTO CDC APIs
+@@ jdbc | Reading from a database with JDBC | Intermediate
+%what `spark.read.format("jdbc")` reads a table or query. By default it uses one connection and one task; set a numeric partition column and bounds to read in parallel.
+%code python local needs a reachable PostgreSQL database and Databricks secrets
+df = (spark.read.format("jdbc")
+      .option("url", "jdbc:postgresql://core-db.internal:5432/corebank")
+      .option("dbtable", "(SELECT * FROM branches WHERE active) b")
+      .option("user", dbutils.secrets.get("bank-prod", "pg-user"))
+      .option("password", dbutils.secrets.get("bank-prod", "pg-password"))
+      .option("partitionColumn", "branch_no").option("lowerBound", 1).option("upperBound", 2000)
+      .option("numPartitions", 8)                      # 8 parallel queries
+      .option("fetchsize", 10000)
+      .load())
+df.write.mode("overwrite").saveAsTable("bank.bronze.branches")
+%bad
+- `numPartitions` 200 against a production OLTP database: you take it down.
+- Full extracts of large tables every night: use CDC (Lakeflow Connect) instead.
+%best
+- Read from a replica, limit parallelism, and agree a window with the database owners.
+%q
+- How do you read a large table over JDBC in parallel? || Give `partitionColumn` (numeric, date or timestamp), `lowerBound`, `upperBound` and `numPartitions`; Spark issues that many range queries in parallel. Keep the number low enough for the source, read from a replica, and prefer CDC for large or changing tables.
+%doc
+connect/external-systems/jdbc | Query databases using JDBC
+@@ watermark-load | Incremental load with a high-watermark column | Intermediate
+%what Load only rows changed since the last run, using a reliable column such as `updated_at` or a sequence, and store the last value loaded in a control table.
+%code sql run
+CREATE OR REPLACE TABLE etl_watermark AS SELECT 'transactions' AS source, TIMESTAMP'2026-12-02 23:59:59' AS last_ts;
+CREATE OR REPLACE TABLE wm_silver_txn AS SELECT * FROM transactions WHERE txn_ts <= TIMESTAMP'2026-12-02 23:59:59';
+-- incremental run: only rows after the stored watermark
+MERGE INTO wm_silver_txn t
+USING (SELECT * FROM transactions WHERE txn_ts > (SELECT last_ts FROM etl_watermark WHERE source = 'transactions')) s
+ON t.txn_id = s.txn_id
+WHEN MATCHED THEN UPDATE SET *
+WHEN NOT MATCHED THEN INSERT *;
+UPDATE etl_watermark SET last_ts = (SELECT max(txn_ts) FROM wm_silver_txn) WHERE source = 'transactions';
+SELECT source, last_ts FROM etl_watermark;
+SELECT count(*) AS rows_loaded FROM wm_silver_txn;
+%how MERGE (not INSERT) makes a re-run after a failure safe: rows already loaded are updated, not duplicated. Update the watermark only after the MERGE commits.
+%bad
+- `>=` without MERGE: the boundary rows load twice.
+- Taking the watermark from the clock instead of the data: late source commits are skipped.
+- Watermark columns that are not updated on every change (or deletes): use log-based CDC instead.
+%best
+- Re-read a small overlap window (for example the last hour) and let MERGE absorb duplicates.
+%q
+- How does watermark-based incremental loading work? || Store the max change timestamp or sequence loaded; next run reads rows above it, MERGEs them on the key, then advances the watermark. Overlap a little and rely on MERGE for idempotency. It misses hard deletes, so use CDC or CDF where deletes matter.
+@@ rest-api | Ingesting from a REST API | Intermediate
+%what Call the API from the driver, page through results, land raw JSON in a volume (bronze), then load it with Auto Loader or `read_files`.
+%code python local needs network access to an API and a Unity Catalog volume
+import json, requests, datetime
+token = dbutils.secrets.get("bank-apis", "fx-token")          # never hard-code credentials
+url, page, rows = "https://api.example.com/v1/fx-rates", 1, []
+while True:
+    r = requests.get(url, params={"page": page, "date": "2026-12-03"},
+                     headers={"Authorization": f"Bearer {token}"}, timeout=30)
+    r.raise_for_status()
+    body = r.json()
+    rows += body["data"]
+    if not body.get("next_page"):
+        break
+    page += 1
+stamp = datetime.datetime.utcnow().strftime("%Y%m%dT%H%M%S")
+dbutils.fs.put(f"/Volumes/bank/raw/api/fx_rates/{stamp}.json", "\n".join(json.dumps(x) for x in rows))
+%bad
+- Calling the API inside a UDF on every row without rate limits.
+- Writing straight to silver: you lose the raw response for replay.
+%best
+- Retries with backoff, timeouts, secrets from a secret scope, and the raw payload kept in bronze.
+- Large or parallel APIs: split the key space and call from `mapInPandas`, respecting rate limits; or use a Lakeflow Connect connector if one exists.
+%q
+- How do you ingest from a paginated REST API on Databricks? || A job task loops through the pages from the driver with retries and secret-scope credentials, writes raw JSON files to a volume, and Auto Loader loads them into bronze. Keeping the raw files makes reprocessing possible without calling the API again.
+@@ metadata-driven | Metadata-driven ingestion | Advanced
+%what One generic pipeline reads a config table (source, format, path, keys, target) and loops over it, instead of one notebook per source.
+%code sql local needs Databricks (control table on Unity Catalog)
+CREATE TABLE IF NOT EXISTS bank.ops.ingest_config (
+  source STRING, fmt STRING, path STRING, keys STRING, target STRING, active BOOLEAN);
+INSERT INTO bank.ops.ingest_config VALUES
+  ('cards',  'json', '/Volumes/bank/raw/landing/cards/',  'card_id', 'bank.bronze.cards', true),
+  ('loans',  'csv',  '/Volumes/bank/raw/landing/loans/',  'loan_id', 'bank.bronze.loans', true);
+%code python local needs Databricks (Auto Loader)
+def ingest(c):
+    (spark.readStream.format("cloudFiles")
+        .option("cloudFiles.format", c.fmt)
+        .option("cloudFiles.schemaLocation", f"/Volumes/bank/ops/schemas/{c.source}")
+        .load(c.path)
+        .writeStream.option("checkpointLocation", f"/Volumes/bank/ops/checkpoints/{c.source}")
+        .trigger(availableNow=True)
+        .toTable(c.target))
+
+for c in spark.table("bank.ops.ingest_config").where("active").collect():
+    ingest(c)
+%how In Lakeflow Jobs, a for-each task can pass each config row as a parameter so sources run in parallel with their own retries.
+%bad
+- Hiding source-specific logic in config strings until nobody can debug it.
+- One checkpoint shared by several sources.
+%best
+- Config for what varies (paths, formats, keys); code for the transformation pattern; one checkpoint and schema location per source.
+%q
+- How many pipelines for 30 sources? || Usually one generic, metadata-driven ingestion pipeline (or a few, by pattern: files, CDC, APIs), driven by a config table and run with a for-each task. Source-specific logic is limited to config and small plug-ins.
+%doc
+jobs/for-each | For each task

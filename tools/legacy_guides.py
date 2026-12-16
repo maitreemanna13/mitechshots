@@ -34,13 +34,29 @@ DBX = [
 SPARK_BASE, DBX_BASE = 'spark/in-depth/', 'databricks/in-depth/'
 REDIRECTS = dict({c: f'{SPARK_BASE}{s}/' for s, _, _, cs, _ in SPARK for c in cs}, **{c: f'{DBX_BASE}{s}/' for s, _, _, cs, _ in DBX for c in cs})
 
+# the old one-page 'Databricks Advanced Reference.html', kept in full in the Databricks Advanced & Architecture guide
+OLD_ADV = 'Databricks Advanced Reference.html'
+DBXA = [
+    ('platform-overview', 'The platform in one picture', 0, ['platform'], 'Control plane, compute plane, workspaces and Unity Catalog in one view.'),
+    ('performance-layout', 'Performance and data layout notes', 2, ['performance'], 'File sizes, clustering, Photon and query tuning notes.'),
+    ('unity-catalog-sharing', 'Unity Catalog, sharing and federation in practice', 4, ['unity-catalog', 'sharing'], 'Grants, row filters and masks, Delta Sharing, Lakehouse Federation and AI features.'),
+    ('scd2-two-ways', 'SCD Type 2: Delta MERGE and AUTO CDC', 5, ['scd2'], 'SCD Type 2 written twice: with Delta MERGE and with Lakeflow AUTO CDC.'),
+    ('lakeflow-pipelines', 'Lakeflow declarative pipelines notes', 5, ['lakeflow'], 'Streaming tables, materialized views, expectations and AUTO CDC.'),
+    ('ingestion-streaming', 'Advanced ingestion and streaming notes', 6, ['ingestion-streaming'], 'Auto Loader at scale, Kafka, foreachBatch and streaming patterns.'),
+    ('jobs-bundles-cicd', 'Jobs, bundles and CI/CD notes', 8, ['ops'], 'Jobs, bundles (formerly Asset Bundles) and deployment pipelines.'),
+    ('study-map', 'Advanced study map and quick reference', 0, ['study-map', 'quick-reference'], 'A map of advanced topics and a one-table quick reference.'),
+]
+DBXA_BASE = 'databricks-advanced/in-depth/'
+REDIRECTS_ADV = {c: f'{DBXA_BASE}{s}/' for s, _, _, cs, _ in DBXA for c in cs}
+WANT = {OLD: REDIRECTS, OLD_ADV: REDIRECTS_ADV}
+
 NS = None          # build_site's globals (recolor, add_h3_ids, GUIDE_PAL); set by build_site
 _CACHE = {}
-def chapters(ns):
+def chapters(ns, old=OLD):
     """chapter id -> dict(title, html, subs=[(id, text)], ids)"""
-    if 'c' not in _CACHE:
+    if old not in _CACHE:
         import build_guides
-        src = open(os.path.join(HERE, 'guides', OLD), encoding='utf-8').read()
+        src = open(os.path.join(HERE, 'guides', old), encoding='utf-8').read()
         d = build_guides.convert(ns['add_h3_ids'](ns['recolor'](src, None, ns['GUIDE_PAL'])))
         out = {}
         for part in re.split(r'(?=<h2 id=")', d['body'])[1:]:
@@ -49,21 +65,21 @@ def chapters(ns):
             out[m.group(1)] = dict(title=re.sub(r'^\d+\.\s*', '', strip(m.group(2))), html=part.strip(),
                                    subs=[(i, strip(t)) for i, t in re.findall(r'<h3 id="([^"]+)"[^>]*>(.*?)</h3>', part, re.S)],
                                    ids=re.findall(r' id="([^"]+)"', part))
-        assert set(out) == set(REDIRECTS), (set(out) ^ set(REDIRECTS))
-        _CACHE['c'] = out
-    return _CACHE['c']
+        assert set(out) == set(WANT[old]), (set(out) ^ set(WANT[old]))
+        _CACHE[old] = out
+    return _CACHE[old]
 
-def old_headings(ns):
+def old_headings(ns, old=OLD):
     """Every heading id of the old page (for quizzes and roadmaps that link to them)."""
-    return [(c['title'], i) for i, c in chapters(ns).items()] + [(t, j) for c in chapters(ns).values() for j, t in c['subs']]
+    return [(c['title'], i) for i, c in chapters(ns, old).items()] + [(t, j) for c in chapters(ns, old).values() for j, t in c['subs']]
 
-def body(ns, group, guide_name, guide_url):
+def body(ns, group, guide_name, guide_url, old=OLD):
     slug, title, _, cs, intro = group
-    ch = chapters(ns)
+    ch = chapters(ns, old)
     toc = [(ch[c]['title'], c) for c in cs]
     words = sum(len(re.sub(r'<[^>]+>', ' ', ch[c]['html']).split()) for c in cs)
     text = (f'<h1 class="display">{html.escape(title)}</h1>\n<p class="lead">{html.escape(intro)}</p>\n'
-            f'<p class="py-where">This chapter comes from the earlier one-page Spark &amp; Databricks guide and is kept in full '
+            f'<p class="py-where">This chapter comes from the earlier one-page {"Spark &amp; Databricks" if old == OLD else "Databricks Advanced"} guide and is kept in full '
             f'({round(words / 200)} min read). For the structured version with levels, practice and interview answers, start at <a href="{guide_url}">{guide_name}</a>.</p>\n'
             f'<article class="gd">{"".join(ch[c]["html"] for c in cs)}</article>')
     return text, toc, words

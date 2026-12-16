@@ -1,0 +1,202 @@
+@@ autoloader-bronze | Auto Loader into bronze | Beginner | ingestion, auto loader | ingestion/auto-loader#basics
+%ask Write an Auto Loader stream that loads JSON files from `/Volumes/bank/raw/txn/` into `bank.bronze.txn`, adding `source_file` and `ingested_at`, processing everything new and then stopping.
+%hint `format("cloudFiles")`, `cloudFiles.format`, `cloudFiles.schemaLocation`.
+%hint `trigger(availableNow=True)` and `toTable`.
+%solution python local needs Databricks (Auto Loader)
+(spark.readStream.format("cloudFiles")
+   .option("cloudFiles.format", "json")
+   .option("cloudFiles.schemaLocation", "/Volumes/bank/ops/schemas/txn")
+   .load("/Volumes/bank/raw/txn/")
+   .select("*", F.col("_metadata.file_path").alias("source_file"), F.current_timestamp().alias("ingested_at"))
+   .writeStream
+   .option("checkpointLocation", "/Volumes/bank/ops/checkpoints/txn_bronze")
+   .trigger(availableNow=True)
+   .toTable("bank.bronze.txn"))
+%expect
+check | expected
+bank.bronze.txn | new rows for every new file, each file loaded once
+source_file | full /Volumes/... path of each row's file
+second run with no new files | 0 rows added
+%explain The checkpoint records loaded files; the schema location stores the inferred schema.
+%prod Run it in a job every N minutes with retries, so schema-change restarts recover automatically.
+
+@@ autoloader-schema-hints | Pin column types with schema hints | Intermediate | ingestion, auto loader, schema | ingestion/auto-loader#schema-evolution
+%ask CSV files have `amount` and `txn_ts` columns. Read them with Auto Loader so that amount is DECIMAL(12,2), txn_ts is TIMESTAMP and new columns are added automatically.
+%hint `cloudFiles.schemaHints`.
+%hint The default evolution mode already adds new columns.
+%solution python local needs Databricks (Auto Loader)
+df = (spark.readStream.format("cloudFiles")
+      .option("cloudFiles.format", "csv")
+      .option("header", "true")
+      .option("cloudFiles.schemaLocation", "/Volumes/bank/ops/schemas/txn_csv")
+      .option("cloudFiles.schemaHints", "amount DECIMAL(12,2), txn_ts TIMESTAMP")
+      .option("cloudFiles.schemaEvolutionMode", "addNewColumns")
+      .load("/Volumes/bank/raw/txn_csv/"))
+%expect
+column | type
+amount | decimal(12,2)
+txn_ts | timestamp
+other columns | string (CSV is inferred as string unless inferColumnTypes is on)
+_rescued_data | string
+%explain Hints override inference only for the named columns; everything else is inferred.
+%prod Hints for money and time columns avoid silent float rounding and string timestamps downstream.
+
+@@ copy-into-targets | Idempotent load with COPY INTO | Beginner | ingestion, copy into | ingestion#copy-into
+%ask Load the CSV files in `/Volumes/bank/raw/targets/` (with a header) into `bank.bronze.branch_targets`, so that re-running only loads new files.
+%hint `COPY INTO ... FROM ... FILEFORMAT = CSV`.
+%solution sql local needs Databricks (COPY INTO)
+CREATE TABLE IF NOT EXISTS bank.bronze.branch_targets;
+COPY INTO bank.bronze.branch_targets
+FROM '/Volumes/bank/raw/targets/'
+FILEFORMAT = CSV
+FORMAT_OPTIONS ('header' = 'true', 'inferSchema' = 'true')
+COPY_OPTIONS ('mergeSchema' = 'true');
+%expect
+run | num_affected_rows | num_inserted_rows
+first run (3 files, 30 rows) | 30 | 30
+second run, no new files | 0 | 0
+%explain COPY INTO tracks loaded files in the table's metadata, so it is safe to schedule repeatedly.
+%prod Fine for small drops; switch to Auto Loader when the folder grows to many thousands of files.
+
+@@ read-files-sql | Explore files with read_files | Beginner | ingestion, sql | ingestion#read-files
+%ask Preview the first 5 rows of the JSON files under `/Volumes/bank/raw/txn/2026-12-05/`, with each row's file name.
+%hint `read_files(path, format => 'json')` and `_metadata.file_name`.
+%solution sql local needs Databricks (read_files)
+SELECT *, _metadata.file_name AS file_name
+FROM read_files('/Volumes/bank/raw/txn/2026-12-05/', format => 'json')
+LIMIT 5;
+%expect
+column | content
+txn columns | inferred from the JSON
+_rescued_data | null unless a value did not fit
+file_name | e.g. part-0001.json
+%explain `read_files` infers the schema and works on volumes and external locations you can read.
+%prod Use it for exploration and for small CTAS loads; streaming loads use `STREAM read_files` or Auto Loader.
+
+@@ kafka-to-bronze | Kafka topic to bronze | Intermediate | ingestion, kafka, streaming | ingestion#kafka
+%ask Stream topic `card-auth` from Kafka into `bank.bronze.card_auth`, keeping key and value as strings plus topic, partition, offset and timestamp, with a checkpoint.
+%hint `readStream.format("kafka")`, `subscribe`, `CAST(value AS STRING)`.
+%solution python local needs a Kafka cluster and Databricks
+(spark.readStream.format("kafka")
+   .option("kafka.bootstrap.servers", "b-1.msk.internal:9092")
+   .option("subscribe", "card-auth")
+   .option("startingOffsets", "earliest")
+   .load()
+   .selectExpr("CAST(key AS STRING) AS key", "CAST(value AS STRING) AS value", "topic", "partition", "offset", "timestamp")
+   .writeStream
+   .option("checkpointLocation", "/Volumes/bank/ops/checkpoints/card_auth")
+   .toTable("bank.bronze.card_auth"))
+%expect
+column | type
+key, value | string
+topic | string
+partition | int
+offset | bigint
+timestamp | timestamp
+%explain Bronze keeps the raw message and its position, so it can be replayed and audited.
+%prod Use the cluster's TLS/SASL options, never plain text; size partitions so each micro-batch finishes before the next trigger.
+
+@@ parse-kafka-json | Parse Kafka JSON into silver | Intermediate | ingestion, json | ingestion#kafka
+%ask `bronze` holds raw Kafka JSON strings. Parse them into auth_id, acct_id and amount (DECIMAL(12,2)); keep msg_offset (the Kafka offset). Return rows ordered by msg_offset.
+%data bronze | msg_offset BIGINT, value STRING
+7, '{"auth_id":"X1","acct_id":"A100","amount":120.5}'
+8, '{"auth_id":"X2","acct_id":"A200","amount":75}'
+%hint `from_json(value, 'auth_id STRING, acct_id STRING, amount DECIMAL(12,2)')`.
+%solution sql run
+SELECT msg_offset, j.auth_id, j.acct_id, j.amount
+FROM (SELECT msg_offset, from_json(value, 'auth_id STRING, acct_id STRING, amount DECIMAL(12,2)') AS j FROM bronze)
+ORDER BY msg_offset;
+%alt python run
+j = F.from_json("value", "auth_id STRING, acct_id STRING, amount DECIMAL(12,2)")
+out = spark.table("bronze").select("msg_offset", j.alias("j")).select("msg_offset", "j.auth_id", "j.acct_id", "j.amount").orderBy("msg_offset")
+%explain An explicit schema keeps types stable; fields missing in a message become null.
+%prod In streaming silver, the same select runs on `readStream.table("bronze")`.
+
+@@ corrupt-csv | Keep bad CSV lines for review | Intermediate | ingestion, csv, quality | ingestion/recipes#bad-csv
+%ask Read the CSV text in `raw_lines` (one line per row, header first) so that bad amounts are kept in a `_bad` column. Return txn_id, amount and _bad ordered by txn_id.
+%data raw_lines | line STRING
+'txn_id,amount'
+'1,100.50'
+'2,abc'
+'3,75'
+%hint `spark.read.csv` also accepts an RDD of lines.
+%hint `columnNameOfCorruptRecord`, with that column added to the schema.
+%solution python run
+lines = spark.table("raw_lines").rdd.map(lambda r: r.line)
+out = (spark.read.option("header", True).option("columnNameOfCorruptRecord", "_bad")
+       .schema("txn_id INT, amount DOUBLE, _bad STRING").csv(lines)
+       .orderBy("txn_id"))
+%explain PERMISSIVE mode keeps every row; the bad line is copied into `_bad` and its typed columns are null.
+%prod Route rows with `_bad` not null to a quarantine table and alert on their count.
+
+@@ jdbc-parallel | Parallel JDBC read | Intermediate | ingestion, jdbc | ingestion/recipes#jdbc
+%ask Read table `branches` from PostgreSQL with 4 parallel queries split on numeric column `branch_no` (1–2000), using credentials from secret scope `bank-prod`.
+%hint `partitionColumn`, `lowerBound`, `upperBound`, `numPartitions`.
+%solution python local needs a reachable PostgreSQL database and Databricks secrets
+df = (spark.read.format("jdbc")
+      .option("url", "jdbc:postgresql://core-db.internal:5432/corebank")
+      .option("dbtable", "branches")
+      .option("user", dbutils.secrets.get("bank-prod", "pg-user"))
+      .option("password", dbutils.secrets.get("bank-prod", "pg-password"))
+      .option("partitionColumn", "branch_no").option("lowerBound", 1).option("upperBound", 2000)
+      .option("numPartitions", 4)
+      .load())
+%expect
+check | expected
+df.rdd.getNumPartitions() | 4
+queries on the database | 4 range queries on branch_no
+%explain Bounds only decide the split points; rows outside them still land in the first or last partition.
+%prod Read from a replica and keep partitions low; prefer CDC for large changing tables.
+
+@@ cdc-apply-merge | Apply a CDC batch with deletes | Advanced | ingestion, cdc, merge | ingestion/recipes#cdc-files
+%ask Apply the `changes` batch to `accounts`: latest change per acct_id by seq; D deletes, U updates, I inserts. Return accounts ordered by acct_id.
+%data accounts | acct_id STRING, balance DECIMAL(12,2)
+'A100', 500.00
+'A200', 900.00
+%data changes | acct_id STRING, op STRING, seq INT, balance DECIMAL(12,2)
+'A100', 'U', 1, 550.00
+'A100', 'U', 2, 600.00
+'A200', 'D', 3, NULL
+'A300', 'I', 4, 50.00
+%hint Deduplicate with row_number by seq descending.
+%hint `WHEN MATCHED AND s.op = 'D' THEN DELETE` comes before the update clause.
+%solution sql run
+MERGE INTO accounts t
+USING (SELECT * FROM (SELECT *, row_number() OVER (PARTITION BY acct_id ORDER BY seq DESC) AS rn FROM changes) WHERE rn = 1) s
+ON t.acct_id = s.acct_id
+WHEN MATCHED AND s.op = 'D' THEN DELETE
+WHEN MATCHED THEN UPDATE SET balance = s.balance
+WHEN NOT MATCHED AND s.op <> 'D' THEN INSERT (acct_id, balance) VALUES (s.acct_id, s.balance);
+SELECT * FROM accounts ORDER BY acct_id;
+%alt python run
+from pyspark.sql import Window
+from delta.tables import DeltaTable
+latest = (spark.table("changes").withColumn("rn", F.row_number().over(Window.partitionBy("acct_id").orderBy(F.desc("seq"))))
+          .where("rn = 1"))
+(DeltaTable.forName(spark, "accounts").alias("t").merge(latest.alias("s"), "t.acct_id = s.acct_id")
+   .whenMatchedDelete("s.op = 'D'")
+   .whenMatchedUpdate(set={"balance": "s.balance"})
+   .whenNotMatchedInsert("s.op <> 'D'", {"acct_id": "s.acct_id", "balance": "s.balance"})
+   .execute())
+out = spark.table("accounts").orderBy("acct_id")
+%explain A100 takes seq 2 (600.00), A200 is deleted, A300 is inserted.
+%prod In a Lakeflow pipeline, AUTO CDC does this including out-of-order events; use MERGE when you need custom logic.
+
+@@ file-arrival-job | Trigger a job when files land | Intermediate | ingestion, jobs, triggers | workflows#triggers
+%ask Configure the job `cards-load` to start when new files arrive in `/Volumes/bank/raw/cards/`, at most once every 5 minutes. Show the trigger part of the job settings.
+%hint Trigger type `file_arrival` with `url` and `min_time_between_triggers_seconds`.
+%solution python local needs Databricks (job settings JSON shown as a Python dict)
+trigger = {
+    "file_arrival": {
+        "url": "/Volumes/bank/raw/cards/",
+        "min_time_between_triggers_seconds": 300,
+    },
+    "pause_status": "UNPAUSED",
+}
+%expect
+event | job behaviour
+3 files land within 2 minutes | one run starts
+no new files | no runs
+a run is still active | the next run waits (or queues) per the job's concurrency settings
+%explain The trigger watches the Unity Catalog location; the job itself then uses Auto Loader to load exactly the new files.
+%prod Combine with availableNow Auto Loader in the job so late or bunched files are all picked up.

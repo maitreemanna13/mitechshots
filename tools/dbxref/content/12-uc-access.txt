@@ -1,0 +1,133 @@
+#page unity-catalog/access | Grants, row filters, column masks and ABAC | 3 | Access control
+#intro Who can see what: privileges and inheritance, ownership, groups and service principals, row filters, column masks, attribute-based policies and dynamic views.
+#revise
+- To read a table you need USE CATALOG + USE SCHEMA + SELECT.
+- Grants on a catalog or schema are inherited by everything inside.
+- Grant to groups, never to individual users; jobs run as service principals.
+- Row filters and column masks are SQL functions attached to a table or column.
+- ABAC policies apply filters and masks to every table whose columns carry a governed tag.
+#link unity-catalog | Previous: Unity Catalog basics
+#link unity-catalog/lineage-sharing | Next: lineage, audit and sharing
+@@ privileges | Privileges and inheritance | Beginner
+%what Privileges are granted on securables to principals (users, groups, service principals). Reading needs `USE CATALOG` on the catalog, `USE SCHEMA` on the schema and `SELECT` on the table; a privilege granted on a parent applies to all children.
+%code sql local needs Unity Catalog
+GRANT USE CATALOG ON CATALOG bank TO `analysts`;
+GRANT USE SCHEMA, SELECT ON SCHEMA bank.gold TO `analysts`;          -- every current and future table in gold
+GRANT USE SCHEMA ON SCHEMA bank.core TO `analysts`;
+GRANT SELECT ON TABLE bank.core.accounts TO `analysts`;
+GRANT MODIFY ON TABLE bank.core.accounts TO `etl-sp`;
+SHOW GRANTS ON TABLE bank.core.accounts;
+REVOKE SELECT ON TABLE bank.core.accounts FROM `analysts`;
+%table
+Privilege | Allows
+USE CATALOG / USE SCHEMA | Reaching objects inside (needed for everything else)
+BROWSE | Seeing metadata without reading data
+SELECT / MODIFY | Read / write table data
+READ VOLUME / WRITE VOLUME | Read / write files in a volume
+CREATE TABLE, CREATE SCHEMA, CREATE VOLUME | Create objects inside
+EXECUTE | Call a function or model
+MANAGE | Grant and manage the object without owning it
+ALL PRIVILEGES | Everything except MANAGE and ownership
+%bad
+- Granting SELECT on a table but forgetting USE SCHEMA: the user still gets "permission denied".
+- Granting to individual users: access is hard to review and leaks when people move.
+%best
+- Grant at schema level for whole layers (gold to analysts); table level for exceptions.
+%q
+- A user has SELECT on a table but cannot query it. Why? || They also need USE CATALOG on the catalog and USE SCHEMA on the schema. Unity Catalog checks the whole path. Also check that the workspace is bound to that catalog and that a row filter is not hiding all rows.
+%doc
+data-governance/unity-catalog/manage-privileges/privileges | Privileges reference
+@@ ownership-principals | Ownership, groups and service principals | Intermediate
+%what Every object has one owner (a user or group) who can grant on it and drop it. **Groups** come from your identity provider via SCIM at account level. **Service principals** are non-human identities for jobs and CI.
+%code sql local needs Unity Catalog
+ALTER SCHEMA bank.core OWNER TO `data-platform-admins`;
+ALTER TABLE bank.core.accounts OWNER TO `data-platform-admins`;
+GRANT USE CATALOG ON CATALOG bank TO `etl-cards-sp`;     -- service principal application ID or name
+%bad
+- Objects owned by a person who then leaves: ownership must be transferred before access can be fixed.
+- Jobs running as a developer's identity in production.
+%best
+- Groups own production objects; jobs run as service principals with the least privilege they need.
+%q
+- Who should own production tables? || A group (for example the data platform team), not a person, so ownership survives staff changes. Jobs that write them run as service principals with MODIFY only on what they need.
+%doc
+data-governance/unity-catalog/manage-privileges/ownership | Manage ownership
+admin/users-groups/service-principals | Service principals
+@@ row-filters | Row filters | Intermediate
+%what A row filter is a SQL function returning a boolean; attached to a table, it decides which rows each user sees. It applies to every query, in every tool.
+%code sql local needs Unity Catalog (Standard or Dedicated access mode, or a SQL warehouse)
+CREATE OR REPLACE FUNCTION bank.gov.city_filter(city STRING)
+RETURN is_account_group_member('head-office') OR
+       (is_account_group_member('pune-branch') AND city = 'Pune');
+
+ALTER TABLE bank.core.customers SET ROW FILTER bank.gov.city_filter ON (city);
+-- remove: ALTER TABLE bank.core.customers DROP ROW FILTER;
+%how Unity Catalog rewrites every query on the table to add the function as a filter. `is_account_group_member` checks the current user's account-level groups.
+%bad
+- Filters that call slow lookups for every row: query time grows with table size. Join to a small mapping table instead.
+%best
+- Keep filter functions in a dedicated `gov` schema that only the governance team can change.
+%q
+- How do you restrict branch staff to their own branch's customers? || A row filter function on the customers table that returns true for head office and for rows whose branch matches the user's group (via `is_account_group_member` or a mapping table), attached with ALTER TABLE … SET ROW FILTER. It applies in every tool.
+%doc
+data-governance/unity-catalog/filters-and-masks/ | Row filters and column masks
+@@ column-masks | Column masks | Intermediate
+%what A column mask is a SQL function that returns the value a user may see for a column: the real value, a masked one or null.
+%code sql local needs Unity Catalog
+CREATE OR REPLACE FUNCTION bank.gov.mask_email(email STRING)
+RETURN CASE WHEN is_account_group_member('pii-readers') THEN email
+            ELSE regexp_replace(email, '^[^@]+', '****') END;
+
+ALTER TABLE bank.core.customers ALTER COLUMN email SET MASK bank.gov.mask_email;
+SELECT cust_id, email FROM bank.core.customers;   -- analysts see ****@example.com
+%bad
+- Masking in a view and leaving the base table readable.
+%best
+- Masks on base tables so every path (SQL, notebooks, BI, sharing) is covered.
+%q
+- How do you hide PII from analysts but not from the fraud team? || Attach a column mask function to the PII columns that returns the real value for the fraud group and a masked value otherwise. For many tables, tag PII columns and use an ABAC column mask policy instead of masking each column by hand.
+%doc
+data-governance/unity-catalog/filters-and-masks/ | Column masks
+@@ abac | Attribute-based access control (ABAC) | Advanced
+%what Instead of attaching filters and masks table by table, you tag columns (for example `pii = email`) with **governed tags** and write a **policy** on a catalog or schema. The policy applies to every matching table, including new ones.
+%code sql local needs Unity Catalog with ABAC policies and governed tags
+-- 1. tag columns (governed tag 'geo_region' defined by an admin)
+ALTER TABLE bank.core.customers ALTER COLUMN city SET TAGS ('geo_region' = 'city');
+
+-- 2. one policy for the whole schema: the UDF decides visibility from the tagged column
+CREATE POLICY hide_other_regions
+ON SCHEMA bank.core
+ROW FILTER bank.gov.region_filter
+TO `branch-staff`
+FOR TABLES
+MATCH COLUMNS has_tag('geo_region') AS region
+USING COLUMNS (region);
+%avail Row filter and column mask policies and governed tags are GA (April 2026). DENY policies and metastore-level ABAC are in Beta. `has_tag` matches tags set on the column itself, not table tags.
+%bad
+- A policy matching two tagged columns in one table: it creates two filters and queries fail. Tag one column per table for each policy.
+%best
+- ABAC for estates with hundreds of tables; per-table filters and masks for a few special cases.
+%q
+- Why use ABAC instead of per-table row filters and masks? || Policies are written once per catalog or schema and apply to every table whose columns carry the matching governed tag, including new tables. That scales to large estates and keeps rules consistent; tagging becomes the main governance task.
+%doc
+data-governance/unity-catalog/abac/ | Attribute-based access control
+data-governance/unity-catalog/abac/policies | Create and manage ABAC policies
+@@ dynamic-views | Dynamic views | Intermediate
+%what A view whose SQL checks the current user or group to filter rows or mask columns. The older way to do row and column security; still useful to share a subset through a view.
+%code sql local needs Unity Catalog
+CREATE OR REPLACE VIEW bank.gold.customers_v AS
+SELECT cust_id, name,
+       CASE WHEN is_account_group_member('pii-readers') THEN email ELSE NULL END AS email,
+       city
+FROM bank.core.customers
+WHERE is_account_group_member('head-office') OR city = 'Pune';
+
+GRANT SELECT ON VIEW bank.gold.customers_v TO `analysts`;   -- no grant on the base table
+%bad
+- Granting SELECT on the base table as well: the view's protection is bypassed.
+%best
+- Prefer row filters, masks or ABAC on base tables; use views for curated subsets.
+%q
+- Dynamic views vs row filters and column masks? || Dynamic views protect data only if users cannot read the base table and must query the view. Row filters and masks protect the table itself in every access path, so they are now the recommended way.
+%doc
+views/dynamic | Dynamic views

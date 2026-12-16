@@ -1,0 +1,285 @@
+@@ thirty-minutes | Databricks Advanced in 30 minutes | enterprise-view
+%group 1. Architecture
+%list
+- One copy of data in Delta on S3; Unity Catalog governs; Lakeflow processes; SQL warehouses and sharing serve.
+- Landing → bronze (raw, append) → silver (clean, keyed, SCD) → gold (certified products).
+- Metastore per region; catalogs per environment × domain; prod catalogs bound to prod workspaces.
+- Metadata-driven pipelines: 30 sources ≠ 30 codebases.
+%group 2. Delta internals
+%list
+- `_delta_log`: JSON commit per version + Parquet checkpoints; actions add/remove/metaData/protocol/commitInfo.
+- Optimistic concurrency: write files, validate, commit next version or fail.
+- Deletion vectors mark rows deleted; OPTIMIZE/REORG purge later.
+- VACUUM deletes unreferenced files older than retention: old versions die with them.
+%group 3. Performance
+%list
+- Read less: clustering (liquid/AUTO), compaction, data skipping, DFP.
+- Photon for SQL/DataFrame; avoid UDFs; check the query profile.
+- Slow MERGE: target predicate, cluster on keys, deletion vectors, dedupe source.
+%group 4. Cost
+%list
+- Cost = DBUs + EC2 (classic) + S3 + network; serverless DBUs include infrastructure.
+- Jobs off all-purpose; auto-termination; spot workers; right-size warehouses.
+- Attribute with tags and billing system tables.
+%group 5. Governance and security
+%list
+- Groups, not users; service principals for prod; ABAC on governed tags.
+- UC lineage covers Databricks only; enterprise catalogue + OpenLineage for end to end.
+- PrivateLink, SCC, CMK, egress control, audit logs.
+%group 6. CDC, streaming, CI/CD
+%list
+- Apply CDC with sequence ordering; AUTO CDC for standard SCD1/2.
+- Streams: one checkpoint per query; foreachBatch MERGE; idempotent writes.
+- Bundles + service principals + approvals; Terraform for the platform.
+
+@@ delta-log | Delta transaction log | log-actions
+%table
+Item | Meaning
+`_delta_log/00000000000000000042.json` | Commit for version 42 (one action per line)
+`*.checkpoint.parquet` | Full state at a version (default every 10 commits in open source)
+`_last_checkpoint` | Pointer to the latest checkpoint
+`add` | File now part of the table, with stats (min, max, nullCount, numRecords)
+`remove` | File no longer part of the table (still on storage until VACUUM)
+`metaData` / `protocol` | Schema, properties / required reader-writer features
+`commitInfo` | Operation, parameters, metrics
+`cdc` / `txn` / `domainMetadata` | Change files / idempotent app versions / feature config
+%group Snapshot of version N
+%text Latest checkpoint ≤ N + replay JSON commits up to N → live files = adds − removes.
+%group Read it yourself
+%code python
+loc = spark.sql("DESCRIBE DETAIL t").first()["location"]
+spark.read.json(f"{loc}/_delta_log/*.json").select("add.path", "remove.path", "commitInfo.operation").show(truncate=False)
+
+@@ table-maintenance | Delta table maintenance | predictive-optimization
+%table
+Task | Command | Note
+Compact | `OPTIMIZE t` | Clusters too, if liquid clustering is set
+Recluster everything | `OPTIMIZE t FULL` | After changing clustering keys
+Clean files | `VACUUM t` | Default retention 7 days
+Fast clean (Databricks) | `VACUUM t LITE` | Uses the log instead of listing
+Purge deletion vectors | `REORG TABLE t APPLY (PURGE)` | Then VACUUM
+Statistics | `ANALYZE TABLE t COMPUTE STATISTICS FOR ALL COLUMNS` | For the optimizer
+Recompute skipping stats | `ANALYZE TABLE t COMPUTE DELTA STATISTICS` | After changing stats columns
+Automate | `ALTER CATALOG c ENABLE PREDICTIVE OPTIMIZATION` | Managed tables only
+%group Properties
+%list
+- `delta.logRetentionDuration` = interval 30 days (default).
+- `delta.deletedFileRetentionDuration` = interval 7 days (default).
+- `delta.dataSkippingStatsColumns` = 'col1,col2'.
+- `delta.enableDeletionVectors` = true.
+
+@@ uc-permissions | Unity Catalog permissions | least-privilege
+%table
+Need | Grant
+See a catalog / schema | `USE CATALOG`, `USE SCHEMA`
+Read tables | `SELECT` (plus the two above)
+Write tables | `MODIFY`
+Create objects | `CREATE TABLE`, `CREATE SCHEMA`, `CREATE FUNCTION`, `CREATE VOLUME`
+Read/write files | `READ FILES` / `WRITE FILES` on external locations or `READ VOLUME` / `WRITE VOLUME`
+Run functions | `EXECUTE`
+Manage | Ownership or `MANAGE`
+Apply tags | `APPLY TAG`
+%code sql
+GRANT USE CATALOG ON CATALOG prod_risk TO `risk-analysts`;
+GRANT USE SCHEMA, SELECT ON SCHEMA prod_risk.gold_reporting TO `risk-analysts`;
+REVOKE SELECT ON TABLE prod_risk.gold_reporting.exposure FROM `contractors`;
+SHOW GRANTS ON SCHEMA prod_risk.gold_reporting;
+ALTER SCHEMA prod_risk.gold_reporting OWNER TO `risk-data-owners`;
+%group Rules
+%list
+- Grants inherit downward (catalog → schema → table).
+- Grant to groups; owners are groups; service principals for pipelines.
+
+@@ system-tables | System tables | audit-quality
+%table
+Table | Use
+`system.billing.usage`, `system.billing.list_prices` | Cost by SKU, tag, workload
+`system.access.audit` | Who did what
+`system.access.table_lineage`, `system.access.column_lineage` | Lineage
+`system.query.history` | Query performance and files read
+`system.lakeflow.jobs`, `job_run_timeline`, `job_task_run_timeline` | Job runs
+`system.compute.clusters`, `node_timeline` | Compute configuration and utilisation
+`system.storage.predictive_optimization_operations_history` | Automatic maintenance
+%code sql
+SELECT usage_date, custom_tags['team'] AS team, SUM(usage_quantity) AS dbus
+FROM system.billing.usage WHERE usage_date >= current_date() - 7 GROUP BY ALL ORDER BY dbus DESC;
+
+@@ performance | Performance tuning | decisions
+%table
+Symptom | First fix
+Files read ≈ files total | Cluster on filter columns; range predicates
+Many tiny files | Optimized writes, auto compaction, OPTIMIZE
+Slow MERGE | Target predicate in ON, cluster on keys, deletion vectors
+Long tail task | Skew: AQE skew join, salting, clean hot keys
+Spill | Memory-optimised workers or more partitions
+No Photon speed-up | Replace UDFs; check fallbacks
+Repeated heavy dashboard query | Materialized view
+%group Choose layout
+%list
+- New table → liquid clustering (AUTO if managed).
+- Huge table with date lifecycle → partition by date.
+- Legacy partitioned → ZORDER inside partitions until migrated.
+
+@@ cluster-sizing | Cluster sizing | sizing-method
+%table
+Step | Do
+Measure | Run a sample on a known cluster; throughput = GB ÷ (cores × minutes)
+Scale | Cores = data ÷ (throughput × minutes available)
+Headroom | +30–50%
+Family | General purpose by default; memory-optimised if spill; SSD for cache
+Driver | Smaller than workers unless collecting/broadcasting
+Validate | Run at full size; adjust
+%group Databricks vs spark-submit
+%text Databricks: choose worker type and count (one executor per worker). spark-submit: choose executor count, cores, memory, overhead.
+
+@@ cost-estimation | Cost estimation | cost-model
+%table
+Line | Formula
+Databricks usage per run | DBUs per hour × DBU price × hours
+Infrastructure per run (classic) | (driver VM + workers × worker VM) × hours
+Serverless | DBUs × serverless DBU price (infrastructure included)
+Daily / monthly | per run × runs per day × days
+Cost per TB | cost per run ÷ TB processed
+%group Remember
+%list
+- Add S3 storage (including old versions), NAT and cross-region transfer.
+- Use your contract prices; measure DBUs in `system.billing.usage`.
+- Try the estimator on the Compute Sizing and Cost page.
+
+@@ cdc-patterns | CDC patterns | merge-ordering
+%table
+Pattern | Deletes | Use
+Full load + compare | Yes | Small tables
+Watermark | No | Append-mostly, reliable timestamps
+Log-based (Debezium, DMS, Lakeflow Connect) | Yes | OLTP sources
+Delta CDF | Yes | Silver → gold, downstream systems
+%code sql
+MERGE INTO t USING (SELECT * FROM (SELECT *, row_number() OVER (PARTITION BY k ORDER BY seq DESC) rn FROM batch) WHERE rn = 1) s
+ON t.k = s.k
+WHEN MATCHED AND s.seq > t.seq AND s.op = 'd' THEN DELETE
+WHEN MATCHED AND s.seq > t.seq THEN UPDATE SET *
+WHEN NOT MATCHED AND s.op <> 'd' THEN INSERT *;
+
+@@ scd2 | SCD Type 2 | scd2
+%table
+Column | Purpose
+Surrogate key | Identity or hash(business key, start)
+Business key | Natural key from source
+Attributes | Tracked columns
+eff_start / eff_end | Validity range (end NULL = current)
+is_current | Fast current lookup
+%group One-MERGE pattern
+%list
+- Source = changes with merge_key = business key UNION changed rows with merge_key = NULL.
+- MATCHED current row and changed → close it (eff_end, is_current = false).
+- NOT MATCHED → insert new current version.
+- Multiple changes per key: build versions with LEAD first.
+- Or `AUTO CDC ... STORED AS SCD TYPE 2` with `SEQUENCE BY`.
+
+@@ streaming-recovery | Streaming recovery | checkpoints-state
+%table
+Situation | Action
+Job crashed | Restart; resumes from checkpoint
+Stateless code change | Usually restart with same checkpoint
+Stateful change (keys, aggregations, joins) | New checkpoint + replay from known point
+Checkpoint lost | New checkpoint from offset/version/timestamp; idempotent writes absorb overlap
+Kafka offsets expired | Quantify gap, backfill from source, `failOnDataLoss=false` deliberately
+Sink write failed mid-batch | Batch retried; writes must be idempotent
+%group Rules
+%list
+- One checkpoint per query; never shared.
+- Kafka retention > worst outage.
+
+@@ auto-loader-adv | Auto Loader at scale | other:ingestion/auto-loader
+%table
+Option | Advice
+`cloudFiles.useManagedFileEvents` | Scales file discovery for large buckets (with UC external locations)
+`cloudFiles.schemaLocation` | One per stream
+`cloudFiles.schemaEvolutionMode` | `addNewColumns` (default, needs retries) or `rescue`
+`cloudFiles.backfillInterval` | Periodic listing to catch missed files
+`cloudFiles.maxFilesPerTrigger` / `maxBytesPerTrigger` | Control batch size
+`cloud_files_state(checkpoint)` | See which files were processed
+
+@@ lakeflow-adv | Lakeflow pipelines | auto-cdc-adv
+%table
+Feature | Syntax / note
+Streaming table | `CREATE OR REFRESH STREAMING TABLE t AS SELECT * FROM STREAM(src)`
+Materialized view | `CREATE OR REFRESH MATERIALIZED VIEW mv AS SELECT ...`
+Expectation | `CONSTRAINT valid_amt EXPECT (amount > 0) ON VIOLATION DROP ROW`
+AUTO CDC | `CREATE FLOW f AS AUTO CDC INTO t FROM STREAM(src) KEYS (k) SEQUENCE BY seq STORED AS SCD TYPE 2`
+Python | `from pyspark import pipelines as dp`; `dp.create_auto_cdc_flow(...)`
+Protect bronze | `pipelines.reset.allowed = false`
+Monitor | `event_log(TABLE(t))`
+
+@@ cicd | CI/CD | ci-tools
+%table
+Stage | Steps
+Pull request | Lint, unit tests, `databricks bundle validate -t test`
+Merge to main | `bundle deploy -t test`, integration tests
+Release | Approval, `bundle deploy -t prod` as service principal
+Rollback | Redeploy previous tag; RESTORE data if needed
+%code bash
+databricks bundle validate -t prod
+databricks bundle deploy -t prod
+databricks bundle run -t prod cards_daily
+
+@@ terraform | Terraform | terraform
+%table
+Resource | Manages
+`databricks_mws_workspaces` | Workspaces (account level)
+`databricks_metastore`, `databricks_metastore_assignment` | Unity Catalog metastore
+`databricks_storage_credential`, `databricks_external_location` | Storage access
+`databricks_catalog`, `databricks_schema`, `databricks_grants` | Objects and grants
+`databricks_group`, `databricks_service_principal` | Identities
+`databricks_cluster_policy`, `databricks_sql_endpoint` | Compute governance, warehouses
+`databricks_secret_scope` | Secret scopes
+
+@@ troubleshooting | Production troubleshooting | troubleshooting
+%table
+Error / symptom | Look at
+`ConcurrentAppendException` | DESCRIBE HISTORY around the failure; make writers disjoint
+`FileNotFoundException` on Delta | VACUUM history, S3 lifecycle, CloudTrail deletes
+`DELTA_METADATA_MISMATCH` | Source schema change; evolve deliberately
+`INSUFFICIENT_PERMISSIONS` | USE CATALOG/USE SCHEMA, groups, workspace bindings
+Stream won't restart | Checkpoint compatibility; new checkpoint + replay
+Lag growing | Query progress: input vs processing rate
+Cost spike | `system.billing.usage` by SKU and tag
+Job slower | Compare runs: input, files, shuffle, workers; query profile
+
+@@ architecture-matrix | Architecture decision matrix | decisions
+%table
+Decision | Default | Alternative when
+Batch vs streaming | Triggered (availableNow) | Continuous for second-level SLAs
+MERGE vs AUTO CDC | AUTO CDC in pipelines | MERGE for custom rules
+Managed vs external tables | Managed | External for landing / other writers
+Serverless vs classic | Serverless | Classic for custom images, GPUs, VPC-only access
+Liquid vs partitions | Liquid (AUTO) | Partition huge date-lifecycle tables
+Lakeflow Jobs vs Airflow | Lakeflow Jobs | Airflow when orchestrating many systems
+UC only vs enterprise catalogue | UC | Catalogue for cross-platform lineage and glossary
+Delta vs Iceberg | Delta (+ UniForm) | Managed Iceberg for multi-engine writers
+
+@@ pre-prod-checklist | Pre-production deployment checklist | approvals-rollback
+%list
+- Code deployed by bundle from a tag; runs as a service principal.
+- LTS runtime or serverless environment pinned; dependencies pinned.
+- Catalog and schema from variables; no hard-coded paths or secrets.
+- Idempotent writes (MERGE, replaceWhere, txnAppId); retries configured.
+- Data quality rules and reconciliation in place; alerts to owners.
+- Checkpoints per query in governed volumes.
+- Permissions granted to groups; PII tagged and protected.
+- Tags for cost attribution; compute policy applied.
+- Runbook: failure, rerun, restore, backfill.
+- Integration test passed in test with production-like data.
+
+@@ senior-interview | Senior interview preparation | other:quick-reference
+%table
+Topic | Be ready to explain
+Delta internals | Log, snapshots, OCC, DVs, VACUUM vs time travel
+Performance | Liquid vs ZORDER, slow MERGE, small files, query profile
+Cost | DBUs vs VMs, serverless vs classic, attribution
+Governance | UC design, ABAC, lineage limits, BCBS 239
+CDC/SCD | Ordering, late data, SCD2 MERGE, AUTO CDC
+Streaming | Checkpoints, watermarks, exactly-once limits
+Architecture | 100 sources, 30 sources, DR, migration
+Leadership | Team structure, incidents, prioritisation
+%text Structure answers: context → decision → trade-off → how you verify it worked.

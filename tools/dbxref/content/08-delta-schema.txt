@@ -1,0 +1,166 @@
+#page delta-lake/schema | Schema enforcement, evolution and constraints | 2 | Schema and constraints
+#intro How Delta rejects bad writes, how to add or change columns safely, and the column features that keep data valid: constraints, generated and identity columns, column mapping.
+#revise
+- Enforcement: a write with unknown columns or incompatible types fails.
+- Evolution: `mergeSchema` (writes) or schema auto-merge (MERGE) adds new columns.
+- Renaming or dropping a column needs column mapping (`delta.columnMapping.mode = 'name'`).
+- CHECK and NOT NULL constraints reject bad rows at write time.
+- Identity columns generate surrogate keys; generated columns derive values (for example a date from a timestamp).
+#link delta-lake/dml | Previous: DML and MERGE
+#link delta-lake/time-travel | Next: time travel, restore, clone and change data feed
+@@ enforcement | Schema enforcement | Beginner
+%what Delta checks every write against the table schema. Extra columns, missing required columns or incompatible types fail the write instead of silently corrupting the table.
+%why A bad upstream change (a renamed column, a string where a number was) stops at the door instead of spreading to every downstream table.
+%code python run
+bad = spark.createDataFrame([(8, "A100", "oops")], "txn_id BIGINT, acct_id STRING, channel_code STRING")
+try:
+    bad.write.mode("append").saveAsTable("transactions")
+except Exception as e:
+    print(type(e).__name__, "-", str(e).split(".")[0][:110])
+%table
+Change in the incoming data | Default result
+New column | Fails (unless schema evolution is on)
+Missing nullable column | Allowed: filled with null
+Type that can be cast safely (INT into BIGINT) | Allowed
+Incompatible type (STRING into DECIMAL) | Fails
+%bad
+- Turning on schema evolution everywhere "so jobs stop failing": typos then become new columns.
+%best
+- Keep enforcement on for silver and gold; allow evolution deliberately in bronze.
+%q
+- What is schema enforcement in Delta? || Delta validates each write against the table's schema and rejects writes with unexpected columns or incompatible types, so bad data does not land silently.
+%doc
+tables/schema-enforcement | Schema enforcement
+@@ evolution | Schema evolution | Intermediate
+%what Let a write add new columns (and some safe type changes) to the table. For DataFrame writes use `option("mergeSchema", "true")`; for SQL `MERGE` use `MERGE WITH SCHEMA EVOLUTION` on Databricks, or the session setting `spark.databricks.delta.schema.autoMerge.enabled`.
+%code python run
+new = spark.createDataFrame([(8, "A100", "2026-12-05 10:00:00", 500.0, "UPI", "Books", "SUCCESS", "IN-MH")],
+    "txn_id BIGINT, acct_id STRING, txn_ts STRING, amount DOUBLE, channel STRING, merchant STRING, status STRING, region STRING") \
+    .withColumn("txn_ts", F.to_timestamp("txn_ts")).withColumn("amount", F.col("amount").cast("decimal(12,2)"))
+new.write.mode("append").option("mergeSchema", "true").saveAsTable("transactions")
+spark.table("transactions").select("txn_id", "channel", "region").orderBy("txn_id").show()
+%code sql local needs Databricks Runtime 15.2+ (MERGE WITH SCHEMA EVOLUTION is not in open-source Delta 3.3)
+MERGE WITH SCHEMA EVOLUTION INTO silver.transactions AS t
+USING bronze_updates AS s
+ON t.txn_id = s.txn_id
+WHEN MATCHED THEN UPDATE SET *
+WHEN NOT MATCHED THEN INSERT *;
+%how Old rows get null for the new column. The new schema is recorded in the commit's `metaData` action.
+%avail `mergeSchema` works everywhere. `MERGE WITH SCHEMA EVOLUTION` is Databricks SQL syntax (Databricks Runtime 15.2+). Type widening (for example INT to BIGINT in place) needs `delta.enableTypeWidening`; check the docs for your runtime.
+%bad
+- Leaving `autoMerge.enabled` on for the whole cluster: every MERGE can change schemas.
+- Relying on evolution for renames: a rename looks like a new column plus a column of nulls.
+%best
+- Scope evolution to one write (option or MERGE WITH SCHEMA EVOLUTION) instead of a session setting.
+- Auto Loader handles evolution for files (`addNewColumns`), so bronze rarely needs mergeSchema.
+%q
+- How do you add a new column coming from the source without breaking the pipeline? || Allow evolution for that write only: `mergeSchema` on a DataFrame write, or `MERGE WITH SCHEMA EVOLUTION`. Downstream, decide whether the column should flow to silver and gold, and add it to their select lists explicitly.
+%doc
+delta/update-schema | Update table schema
+delta/type-widening | Type widening
+@@ alter-columns | Add, rename and drop columns | Intermediate
+%what `ALTER TABLE ... ADD COLUMNS` is always cheap. Renaming or dropping a column without rewriting data needs **column mapping**, which stores a stable physical name for each column.
+%code sql run
+ALTER TABLE customers ADD COLUMNS (kyc_level STRING COMMENT 'L1, L2 or L3');
+ALTER TABLE customers SET TBLPROPERTIES ('delta.columnMapping.mode' = 'name');
+ALTER TABLE customers RENAME COLUMN email TO email_address;
+ALTER TABLE customers DROP COLUMN kyc_level;
+DESCRIBE customers;
+%code python run
+spark.sql("ALTER TABLE customers ADD COLUMNS (kyc_level STRING)")
+spark.sql("ALTER TABLE customers SET TBLPROPERTIES ('delta.columnMapping.mode' = 'name')")
+spark.sql("ALTER TABLE customers RENAME COLUMN email TO email_address")
+spark.sql("ALTER TABLE customers DROP COLUMN kyc_level")
+print(spark.table("customers").columns)
+%how Turning on column mapping upgrades the table protocol (reader version 2, writer version 5). Old readers that do not support it can no longer read the table.
+%bad
+- Enabling column mapping on a table read by an old external engine: check reader support first.
+- Dropping a column to "delete" sensitive data: the values stay in old files until a rewrite and VACUUM.
+%best
+- Enable column mapping when you create long-lived tables, so later renames are cheap.
+%q
+- How do you rename a column in a Delta table? || Enable column mapping (`delta.columnMapping.mode = 'name'`), then `ALTER TABLE … RENAME COLUMN`. It is a metadata change only. Without column mapping you must rewrite the table.
+%doc
+delta/column-mapping | Column mapping
+@@ constraints | CHECK and NOT NULL constraints | Intermediate
+%what Rules stored in the table. Every write is checked; one violating row fails the whole write.
+%code sql run
+ALTER TABLE accounts ADD CONSTRAINT positive_balance CHECK (balance >= 0);
+ALTER TABLE accounts ADD CONSTRAINT valid_status CHECK (status IN ('ACTIVE', 'DORMANT', 'CLOSED'));
+SHOW TBLPROPERTIES accounts ('delta.constraints.positive_balance');
+%code python run
+spark.sql("ALTER TABLE accounts ADD CONSTRAINT positive_balance CHECK (balance >= 0)")
+try:
+    spark.sql("INSERT INTO accounts VALUES ('A900', 'C1', 'SAVINGS', DATE'2026-12-05', -10.00, 'ACTIVE')")
+except Exception as e:
+    print(str(e).split("\n")[0][:120])
+%how Adding a constraint checks existing rows first; it fails if any row already violates it. NOT NULL is declared on the column (`ALTER TABLE t ALTER COLUMN c SET NOT NULL`) and also fails if nulls exist.
+%table
+Feature | Open-source Delta | Databricks
+CHECK, NOT NULL | Yes (enforced) | Yes (enforced)
+PRIMARY KEY, FOREIGN KEY | No | Informational only (Unity Catalog): not enforced, used by tools and the optimizer
+%bad
+- Expecting PRIMARY KEY to stop duplicates on Databricks: it is informational. Enforce uniqueness in MERGE logic.
+%best
+- Constraints for invariants that must never break; Lakeflow expectations for rules where you want to drop or count bad rows instead of failing.
+%q
+- How do you enforce data quality at the table level in Delta? || CHECK and NOT NULL constraints reject violating writes. For softer rules (drop or quarantine bad rows, track metrics) use Lakeflow pipeline expectations. Primary and foreign keys on Databricks are informational, not enforced.
+%doc
+tables/constraints | Constraints on Databricks
+@@ generated-identity | Generated and identity columns | Intermediate
+%what A **generated column** is computed from other columns on write (for example `txn_date` from `txn_ts`). An **identity column** gets a unique, increasing number for each new row: a surrogate key.
+%code sql local needs Databricks or Spark 4 (open-source Delta 3.3 on Spark 3.5 supports these only through the builder API, shown next)
+CREATE TABLE silver.transactions (
+  txn_sk   BIGINT GENERATED ALWAYS AS IDENTITY,
+  txn_id   BIGINT,
+  txn_ts   TIMESTAMP,
+  txn_date DATE GENERATED ALWAYS AS (CAST(txn_ts AS DATE)),
+  amount   DECIMAL(12,2)
+) CLUSTER BY (txn_date);
+%code python run
+from delta.tables import DeltaTable, IdentityGenerator
+(DeltaTable.create(spark).tableName("txn_keys")
+    .addColumn("txn_sk", "BIGINT", generatedAlwaysAs=IdentityGenerator())
+    .addColumn("txn_id", "BIGINT")
+    .addColumn("txn_ts", "TIMESTAMP")
+    .addColumn("txn_date", "DATE", generatedAlwaysAs="CAST(txn_ts AS DATE)")
+    .execute())
+spark.sql("INSERT INTO txn_keys (txn_id, txn_ts) SELECT txn_id, txn_ts FROM transactions WHERE txn_id <= 3")
+spark.table("txn_keys").orderBy("txn_id").show()
+%how Identity values are unique and increasing but **not consecutive**: concurrent writers reserve ranges, so gaps are normal. Writing to an identity table disables concurrent writes from several jobs to that table.
+%bad
+- Using identity values as a row count or expecting no gaps.
+- Supplying your own values to `GENERATED ALWAYS AS IDENTITY`; use `GENERATED BY DEFAULT` if you must.
+%best
+- Use identity for dimension surrogate keys; keep the business key alongside it.
+- Generated date columns let filters on the timestamp prune by date.
+%q
+- How do you generate surrogate keys on Databricks? || An identity column (`BIGINT GENERATED ALWAYS AS IDENTITY`). Values are unique and increasing but can have gaps. Alternatives: a hash of the business key (deterministic, good for idempotent loads) or `monotonically_increasing_id()` (unique per run only).
+%doc
+delta/generated-columns | Generated columns
+https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-syntax-ddl-create-table-using | CREATE TABLE (identity columns)
+@@ table-properties | Useful table properties | Advanced
+%what Table properties (`TBLPROPERTIES`) turn features on and set retention. They are stored in the log and apply to every writer.
+%table
+Property | Default | Use
+`delta.enableChangeDataFeed` | false | Record row-level changes for downstream CDC
+`delta.enableDeletionVectors` | true for new tables on Databricks (workspace setting) | Faster DELETE, UPDATE, MERGE
+`delta.columnMapping.mode` | none | `name` to allow rename and drop column
+`delta.logRetentionDuration` | 30 days | How long history (and time travel) is kept
+`delta.deletedFileRetentionDuration` | 7 days | Minimum age before VACUUM removes files
+`delta.enableRowTracking` | false | Row ids; needed for row-level concurrency and some incremental features
+`delta.appendOnly` | false | Block updates and deletes (audit tables)
+`delta.enableTypeWidening` | false | Allow some in-place type changes
+%code sql run
+CREATE TABLE audit_log (event STRING, at TIMESTAMP)
+TBLPROPERTIES ('delta.appendOnly' = 'true', 'delta.logRetentionDuration' = 'interval 90 days');
+INSERT INTO audit_log VALUES ('login', TIMESTAMP'2026-12-05 10:00:00');
+SHOW TBLPROPERTIES audit_log;
+%bad
+- Enabling features that raise the protocol version on tables read by old clients.
+%best
+- Set properties at CREATE time and keep them in the DDL in Git.
+%q
+- Which Delta table properties do you set on a new production table? || Depending on use: change data feed if downstream needs CDC, column mapping for future renames, log retention to match audit needs, deletion vectors and row tracking for faster updates and concurrency, appendOnly for audit tables.
+%doc
+delta/table-properties | Delta table properties reference

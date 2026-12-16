@@ -1,0 +1,65 @@
+#page delta-internals/walkthrough | INSERT → UPDATE → DELETE → MERGE → OPTIMIZE → VACUUM | 1 | Log walkthrough
+#intro One table, six operations, and what each one writes to the log and to storage. The code ran on open-source Delta Lake 3.3; the output shown is the real result.
+#revise
+- INSERT adds files; UPDATE/DELETE remove touched files and add rewritten ones (without deletion vectors).
+- MERGE = one commit with removes and adds for every touched file.
+- OPTIMIZE removes many small files and adds a few large ones, `dataChange=false`.
+- Removed files stay on storage until VACUUM; after VACUUM, older versions cannot be read.
+#link delta-internals/features | Previous: features internals
+#link performance | Next tab: performance optimization
+@@ log-walkthrough | Watch the log change | Advanced
+%what Run six operations, then read `_delta_log` to see per version the operation and how many files were added and removed, and compare live files with files on storage.
+%code python run
+t = "acct_log"
+spark.sql(f"CREATE TABLE {t} (acct_id STRING, balance DECIMAL(12,2)) USING DELTA")
+spark.sql(f"INSERT INTO {t} VALUES ('A100', 52000), ('A101', 8000), ('A102', 1200), ('A103', 700)")  # v1
+spark.sql(f"UPDATE {t} SET balance = 9000 WHERE acct_id = 'A101'")                          # v2
+spark.sql(f"DELETE FROM {t} WHERE acct_id = 'A100'")                                        # v3
+spark.sql(f"""MERGE INTO {t} x USING (SELECT 'A101' AS acct_id, 9500.00 AS balance
+                                       UNION ALL SELECT 'A200', 250000.00) s
+             ON x.acct_id = s.acct_id WHEN MATCHED THEN UPDATE SET * WHEN NOT MATCHED THEN INSERT *""")  # v4
+spark.sql(f"OPTIMIZE {t}")                                                                  # v5
+
+loc = spark.sql(f"DESCRIBE DETAIL {t}").first()["location"]
+log = spark.read.json(f"{loc}/_delta_log/*.json")
+version = F.regexp_extract("_metadata.file_path", r"(\d+)\.json$", 1).cast("int")
+(log.groupBy(version.alias("version"))
+    .agg(F.max("commitInfo.operation").alias("operation"),
+         F.count("add").alias("adds"), F.count("remove").alias("removes"))
+    .orderBy("version").show())
+
+files_on_storage = lambda: spark.read.format("binaryFile").option("pathGlobFilter", "*.parquet").load(loc).count()
+live = spark.table(t).select(F.input_file_name()).distinct().count()
+print("live files:", live, "| parquet files on storage:", files_on_storage())
+%table
+Version | What the log shows
+v1 INSERT | Files added (one per write task)
+v2 UPDATE | The file holding A101 removed, a rewritten file added
+v3 DELETE | The file holding A100 removed (no add if nothing else was in it)
+v4 MERGE | Touched files removed, new ones added, in one commit
+v5 OPTIMIZE | Small files removed, one compacted file added (`dataChange=false`)
+%how Storage still holds every file ever written: a `remove` only hides a file from new snapshots.
+%code python run
+t = "acct_vac"
+spark.sql(f"CREATE TABLE {t} (acct_id STRING, balance INT) USING DELTA")
+spark.sql(f"INSERT INTO {t} VALUES ('A100', 1)")
+spark.sql(f"INSERT INTO {t} VALUES ('A101', 2)")
+spark.sql(f"OPTIMIZE {t}")
+v1 = lambda: spark.read.option("versionAsOf", 1).table(t).collect()   # collect() reads the files; count() can answer from log stats
+print("v1 before VACUUM:", v1())
+
+spark.conf.set("spark.databricks.delta.retentionDurationCheck.enabled", "false")   # demo only: never in production
+spark.sql(f"VACUUM {t} RETAIN 0 HOURS")
+spark.conf.set("spark.databricks.delta.retentionDurationCheck.enabled", "true")
+print("current version after VACUUM:", spark.table(t).count(), "rows")
+try:
+    v1()
+except Exception as e:
+    print("v1 after VACUUM fails:", type(e).__name__)
+%how VACUUM with zero retention deleted the files that only older versions used. The current version still reads; version 1 now fails because its files are gone, although the log still lists the version in history. Use a query that reads data: `count()` on a Delta table can be answered from log statistics without opening any file, so it may still succeed.
+%bad
+- Disabling the retention check in production: concurrent readers and streams can lose files mid-query.
+%q
+- Walk me through what Delta writes for an UPDATE. || It finds the files containing matching rows (using stats), rewrites each such file with the updated rows, and commits one version with `remove` for the old files and `add` for the new ones. Without deletion vectors the whole file is rewritten; with them, the old rows are marked deleted and only updated rows are written.
+%doc
+https://github.com/delta-io/delta/blob/master/PROTOCOL.md | Delta transaction protocol

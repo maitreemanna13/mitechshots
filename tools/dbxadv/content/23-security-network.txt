@@ -1,0 +1,70 @@
+#page security/network | Network, encryption and exfiltration prevention | 7 | Network and encryption
+#intro Network design for classic and serverless compute on AWS, private connectivity, encryption with customer-managed keys, IP access lists, and controls against data exfiltration.
+#revise
+- Classic compute runs in your VPC: customer-managed VPC + secure cluster connectivity (no public IPs).
+- PrivateLink: front-end (users → workspace) and back-end (compute → control plane).
+- Serverless: network connectivity configurations (NCC), private endpoints and serverless egress control (network policies).
+- Encryption: TLS in transit; S3 SSE-KMS at rest; customer-managed keys for managed services and workspace storage.
+- Exfiltration: restrict egress, disable downloads/exports, IP access lists, PrivateLink, audit.
+#link security | Previous: identity and access
+#link cicd | Next tab: CI/CD and DevOps
+@@ vpc | Customer-managed VPC and secure cluster connectivity | Advanced
+%what Classic compute nodes run in subnets of a VPC you own. With secure cluster connectivity (default), nodes have no public IPs and open no inbound ports; they connect out to the control plane relay.
+%flow
+Users (SSO) -> Front-end PrivateLink or IP access list -> Control plane (Databricks account)
+Classic compute (private subnets, no public IP) -> Back-end PrivateLink (SCC relay + REST API) -> Control plane (Databricks account)
+Classic compute (private subnets, no public IP) -> S3 gateway endpoint, STS and Kinesis interface endpoints -> AWS services
+Classic compute (private subnets, no public IP) -> NAT gateway or egress firewall (allow-list) -> Internet (PyPI, APIs)
+%table
+Component | Purpose
+Two or more private subnets in different AZs | Cluster nodes
+Security group | Allow all traffic within the group; egress to control plane, endpoints and allowed destinations
+S3 gateway VPC endpoint | S3 traffic stays on AWS network, no NAT cost
+STS and Kinesis interface endpoints | Credentials and logs without internet
+NAT gateway or firewall | Only if internet egress is needed; allow-list
+%bad
+- Leaving S3 traffic on the NAT gateway: cost and an unnecessary internet path.
+%q
+- How do you secure classic compute networking on AWS? || Customer-managed VPC with private subnets, secure cluster connectivity (no public IPs), back-end PrivateLink to the control plane, S3 gateway and STS/Kinesis interface endpoints, and egress through a firewall with an allow-list.
+%doc
+security/network/classic/customer-managed-vpc | Customer-managed VPC
+security/network/classic/privatelink | PrivateLink
+@@ serverless-network | Serverless network connectivity | Advanced
+%what Serverless compute runs in Databricks' account. Network connectivity configurations (NCC) give it stable IPs or private endpoints to your resources, and network policies limit its outbound access.
+%table
+Need | Feature
+Allow serverless to your S3 or firewall-protected resources | NCC stable IPs / private endpoints
+Restrict serverless internet egress | Serverless egress control (network policies, allow-listed domains and storage)
+Users reach workspace privately | Front-end PrivateLink (applies to all compute types)
+%avail Feature details and availability differ by cloud and region; check the serverless networking docs.
+%q
+- How do you secure serverless compute networking? || Attach a network connectivity configuration so serverless reaches your resources through private endpoints or stable IPs, apply serverless network policies to restrict egress to approved destinations, and use Unity Catalog for data access as with classic compute.
+%doc
+security/network/serverless-network-security/ | Serverless network security
+@@ encryption | Encryption at rest, in transit and customer-managed keys | Advanced
+%what Data is encrypted in transit with TLS and at rest in S3 and on compute disks. Customer-managed keys (CMK) let you control and revoke keys.
+%table
+Data | Encryption | Customer-managed key option
+Your S3 data (tables, volumes) | SSE-S3 or SSE-KMS (your bucket policy) | Yes: your KMS key on the bucket
+Managed services data (notebooks, secrets, queries in control plane) | Databricks-managed | CMK for managed services (Enterprise tier)
+Workspace storage and cluster EBS volumes | Encrypted | CMK for workspace storage
+Inter-node traffic | Optional encryption between cluster nodes (init/config) | n/a
+%q
+- What encryption options exist on Databricks AWS? || TLS in transit; S3 data under your SSE-KMS keys; customer-managed keys for managed services and workspace storage (including EBS); optional inter-node encryption. Revoking your key cuts access to the encrypted data.
+%doc
+security/keys/ | Encryption and customer-managed keys
+@@ exfiltration | IP access lists and data exfiltration prevention | Advanced
+%what Defence in depth so data cannot leave except through approved paths.
+%table
+Control | Stops
+IP access lists (account and workspace) | Logins from outside corporate networks
+Front-end PrivateLink only (public access disabled) | Any internet access to the workspace
+Egress firewall / serverless network policies | Code sending data to arbitrary hosts
+Workspace settings: disable results download, notebook export, DBFS browser, upload of data | Easy manual exports
+Unity Catalog grants and masks; no external location write for users | Writing data to unmanaged buckets
+Audit + alerts on large downloads and new external locations | Undetected misuse
+%q
+- How do you prevent data exfiltration from Databricks? || Private connectivity only with IP access lists, restricted egress for classic and serverless compute, Unity Catalog controls on where data can be written, workspace settings that disable downloads and exports, and audit alerts for unusual access.
+%doc
+security/network/front-end/ip-access-list | IP access lists
+security/network/data-exfiltration-protection | Data exfiltration protection

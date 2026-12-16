@@ -1,0 +1,220 @@
+@@ sdp-bronze-st | Streaming table for bronze | Beginner | lakeflow, streaming table | lakeflow#streaming-tables
+%ask In a pipeline SQL file, create streaming table `bank.bronze.txn` that incrementally loads JSON files from `/Volumes/bank/raw/txn/`.
+%hint `CREATE OR REFRESH STREAMING TABLE ... AS SELECT * FROM STREAM read_files(...)`.
+%solution sql local needs a Lakeflow pipeline on Databricks
+CREATE OR REFRESH STREAMING TABLE bank.bronze.txn
+COMMENT 'Raw transactions as received'
+AS SELECT *, _metadata.file_path AS source_file, current_timestamp() AS ingested_at
+FROM STREAM read_files('/Volumes/bank/raw/txn/', format => 'json');
+%expect
+pipeline update | rows added to bank.bronze.txn
+first | all files present
+next, with 2 new files | only rows of the 2 new files
+%explain `STREAM read_files` uses Auto Loader; the pipeline owns the checkpoint, so there is nothing to configure.
+%prod Keep bronze append-only and schema-flexible; enforce types and rules in silver.
+
+@@ sdp-expectations | Data quality rules on silver | Intermediate | lakeflow, expectations | lakeflow#expectations
+%ask Create streaming table `bank.silver.txn` from bronze. Drop rows with no acct_id, only count rows whose status is not SUCCESS/FAILED, and stop the update if any amount is 10 crore or more. Write it in Python.
+%hint `@dp.expect_or_drop`, `@dp.expect`, `@dp.expect_or_fail`.
+%solution python local needs a Lakeflow pipeline on Databricks
+from pyspark import pipelines as dp
+from pyspark.sql import functions as F
+
+@dp.table(name="bank.silver.txn")
+@dp.expect_or_drop("has_account", "acct_id IS NOT NULL")
+@dp.expect("valid_status", "status IN ('SUCCESS', 'FAILED')")
+@dp.expect_or_fail("sane_amount", "abs(amount) < 100000000")
+def silver_txn():
+    return (spark.readStream.table("bank.bronze.txn")
+            .withColumn("amount", F.col("amount").cast("decimal(12,2)")))
+%expect
+rule | effect | where to see it
+has_account | bad rows dropped | pipeline UI data quality tab, event log
+valid_status | rows kept, violations counted | same
+sane_amount | update fails, no rows written | update error
+%explain Expectations are named, so their pass and fail counts appear per update in the event log.
+%prod Use drop or warn for data issues and fail only for "should never happen" rules, or one bad row stops the whole pipeline.
+
+@@ quarantine-split | Quarantine bad rows instead of dropping them | Intermediate | lakeflow, expectations, quality | lakeflow#expectations
+%ask Split `bronze` into valid rows (acct_id not null and amount not null) and quarantine rows with a `reason`. Return the quarantine rows ordered by txn_id.
+%data bronze | txn_id INT, acct_id STRING, amount DECIMAL(12,2)
+1, 'A100', -120.00
+2, NULL, -50.00
+3, 'A200', NULL
+4, 'A300', 900.00
+%hint Build a reason with CASE, then filter on it.
+%solution sql run
+SELECT txn_id, acct_id, amount,
+       CASE WHEN acct_id IS NULL THEN 'missing acct_id' ELSE 'missing amount' END AS reason
+FROM bronze
+WHERE acct_id IS NULL OR amount IS NULL
+ORDER BY txn_id;
+%alt python run
+rules = F.col("acct_id").isNotNull() & F.col("amount").isNotNull()
+reason = F.when(F.col("acct_id").isNull(), "missing acct_id").otherwise("missing amount")
+out = spark.table("bronze").where(~rules).withColumn("reason", reason).orderBy("txn_id")
+%explain In a pipeline, define the rule once, use `expect_all_or_drop` for silver and a second table with `NOT (rule)` for quarantine.
+%prod Alert on quarantine volume, and give data owners a way to replay fixed rows.
+
+@@ sdp-auto-cdc-scd2 | Account history with AUTO CDC | Advanced | lakeflow, auto cdc, scd2 | lakeflow#auto-cdc
+%ask Keep full history of account status changes from CDC stream `bank.bronze.accounts_cdc` (columns acct_id, status, op, seq). Deletes have op = 'D'. Store as SCD Type 2 without op and seq.
+%hint Create the target streaming table first, then an AUTO CDC flow.
+%solution sql local needs a Lakeflow pipeline on Databricks (serverless, Pro or Advanced)
+CREATE OR REFRESH STREAMING TABLE bank.silver.accounts_history;
+
+CREATE FLOW accounts_cdc AS AUTO CDC INTO bank.silver.accounts_history
+FROM STREAM(bank.bronze.accounts_cdc)
+KEYS (acct_id)
+APPLY AS DELETE WHEN op = 'D'
+SEQUENCE BY seq
+COLUMNS * EXCEPT (op, seq)
+STORED AS SCD TYPE 2;
+%alt python local needs a Lakeflow pipeline on Databricks (serverless, Pro or Advanced)
+from pyspark import pipelines as dp
+from pyspark.sql import functions as F
+
+dp.create_streaming_table("bank.silver.accounts_history")
+dp.create_auto_cdc_flow(
+    target="bank.silver.accounts_history",
+    source="bank.bronze.accounts_cdc",
+    keys=["acct_id"],
+    sequence_by=F.col("seq"),
+    apply_as_deletes=F.expr("op = 'D'"),
+    except_column_list=["op", "seq"],
+    stored_as_scd_type=2)
+%expect
+acct_id | status | __START_AT | __END_AT
+A300 | ACTIVE | 1 | 5
+A300 | DORMANT | 5 | null
+%explain Expected rows assume A300 arrived as ACTIVE with seq 1 and became DORMANT with seq 5. Each change closes the open row (sets `__END_AT`) and opens a new one; events arriving out of order are placed by seq.
+%prod Pick a sequence column that is strictly increasing per key (log sequence number or commit timestamp plus offset).
+
+@@ sdp-gold-mv | Gold materialized view | Beginner | lakeflow, materialized view | lakeflow#what-sdp
+%ask Create materialized view `bank.gold.daily_channel_spend` with date, channel and total successful debit spend from `bank.silver.txn`.
+%hint `CREATE OR REFRESH MATERIALIZED VIEW`.
+%solution sql local needs a Lakeflow pipeline or Databricks SQL
+CREATE OR REFRESH MATERIALIZED VIEW bank.gold.daily_channel_spend AS
+SELECT to_date(txn_ts) AS txn_date, channel, -sum(amount) AS spend
+FROM bank.silver.txn
+WHERE status = 'SUCCESS' AND amount < 0
+GROUP BY ALL;
+%expect
+txn_date | channel | spend
+2026-12-01 | UPI | 1200.00
+2026-12-02 | CARD | 300.00
+2026-12-02 | RTGS | 75000.00
+2026-12-04 | UPI | 50.00
+%explain Expected rows use the sample transactions. A refresh recomputes incrementally when it can (serverless), otherwise fully.
+%prod Materialized views are right for aggregates that must always match the source, including after updates and deletes in silver.
+
+@@ event-log-quality | Report expectation failures | Advanced | lakeflow, event log | lakeflow#event-log
+%ask From the pipeline event log, show per update and expectation how many rows passed and failed.
+%hint Use `event_log(TABLE(...))`, filter `event_type = 'flow_progress'` and read `details:flow_progress.data_quality.expectations`.
+%solution sql local needs Databricks
+SELECT origin.update_id, e.name AS expectation, sum(e.passed_records) AS passed, sum(e.failed_records) AS failed
+FROM (
+  SELECT origin, explode(from_json(details:flow_progress.data_quality.expectations,
+         'array<struct<name STRING, dataset STRING, passed_records BIGINT, failed_records BIGINT>>')) AS e
+  FROM event_log(TABLE(bank.silver.txn))
+  WHERE event_type = 'flow_progress'
+)
+GROUP BY ALL
+ORDER BY failed DESC;
+%expect
+update_id | expectation | passed | failed
+latest update id | has_account | rows passed | rows dropped
+latest update id | valid_status | rows passed | rows warned
+%explain The event log is a Delta table of pipeline events; data quality metrics sit in JSON under `details`.
+%prod Publish this as a dashboard with an alert on the failure rate, not just the count.
+
+@@ job-dag | Three-task job with dependencies | Beginner | jobs, tasks | workflows#jobs-tasks
+%ask Define job `bank-daily` with tasks ingest → transform → report, where report runs only if transform succeeds, on serverless, every day at 06:00 Asia/Kolkata. Write it as a bundle resource.
+%hint `depends_on` lists task keys; schedule uses Quartz cron.
+%solution yaml local needs Databricks (bundle deploy)
+resources:
+  jobs:
+    bank_daily:
+      name: bank-daily
+      schedule:
+        quartz_cron_expression: "0 0 6 * * ?"
+        timezone_id: Asia/Kolkata
+      tasks:
+        - task_key: ingest
+          notebook_task: {notebook_path: ../src/ingest.py}
+        - task_key: transform
+          depends_on: [{task_key: ingest}]
+          notebook_task: {notebook_path: ../src/transform.py}
+        - task_key: report
+          depends_on: [{task_key: transform}]
+          notebook_task: {notebook_path: ../src/report.py}
+%expect
+step | result
+databricks bundle validate | no errors
+databricks bundle deploy -t dev | job "[dev your-name] bank-daily" created (dev mode prefixes the name and pauses schedules)
+run | ingest, then transform, then report
+%explain Tasks without a compute setting run on serverless jobs compute when the workspace has it.
+%prod Default `run_if` is ALL_SUCCESS, so report is skipped when transform fails; add retries on ingest for transient source errors.
+
+@@ job-params-taskvalues | Pass a run date and a count between tasks | Intermediate | jobs, parameters | workflows#parameters
+%ask Task `ingest` reads job parameter `run_date`, counts the files it loaded and passes the count to task `check`, which fails if it is 0.
+%hint `dbutils.widgets.get`, `dbutils.jobs.taskValues.set` and `.get(taskKey=...)`.
+%solution python local needs a Databricks job
+# task: ingest
+run_date = dbutils.widgets.get("run_date")
+files = dbutils.fs.ls(f"/Volumes/bank/raw/txn/{run_date}/")
+dbutils.jobs.taskValues.set(key="file_count", value=len(files))
+
+# task: check (depends on ingest)
+n = dbutils.jobs.taskValues.get(taskKey="ingest", key="file_count", default=0)
+if n == 0:
+    raise ValueError("No files loaded for this run")
+%expect
+case | result
+files present | check succeeds
+no files | check fails with "No files loaded for this run"
+%explain Job parameters reach notebook tasks as widgets; task values carry small JSON values between tasks.
+%prod Set run_date from `{{job.start_time.iso_date}}` so reruns of old dates are just a parameter change.
+
+@@ job-for-each | Load many branches in parallel | Intermediate | jobs, control flow | workflows#control-flow
+%ask Run notebook `load_branch` once per branch in ["PUNE", "DELHI", "CHENNAI"], at most 2 at a time.
+%hint A `for_each_task` with `inputs`, `concurrency` and an inner task using `{{input}}`.
+%solution yaml local needs Databricks (bundle deploy)
+tasks:
+  - task_key: load_branches
+    for_each_task:
+      inputs: '["PUNE", "DELHI", "CHENNAI"]'
+      concurrency: 2
+      task:
+        task_key: load_one_branch
+        notebook_task:
+          notebook_path: ../src/load_branch.py
+          base_parameters: {branch: "{{input}}"}
+%expect
+check | result
+iterations | 3, two running at a time
+one branch fails | that iteration can be repaired alone
+%explain Each iteration is its own run with its own parameter value and status.
+%prod Use it for tens of items; for thousands, process them in one Spark job instead.
+
+@@ idempotent-rerun | Make a daily task safe to re-run | Intermediate | jobs, reliability | workflows#reliability
+%ask `daily_spend` must hold one row per date and channel. Load the 2026-12-02 results in `today` so that running it twice gives the same table. Return the table ordered by txn_date, channel.
+%data daily_spend | txn_date DATE, channel STRING, spend DECIMAL(12,2)
+DATE'2026-12-01', 'UPI', 1200.00
+DATE'2026-12-02', 'CARD', 999.00
+%data today | txn_date DATE, channel STRING, spend DECIMAL(12,2)
+DATE'2026-12-02', 'CARD', 300.00
+DATE'2026-12-02', 'RTGS', 75000.00
+%hint Replace the whole day with `INSERT INTO ... REPLACE WHERE`.
+%solution sql run
+INSERT INTO daily_spend REPLACE WHERE txn_date = DATE'2026-12-02'
+SELECT * FROM today;
+INSERT INTO daily_spend REPLACE WHERE txn_date = DATE'2026-12-02'
+SELECT * FROM today;
+SELECT * FROM daily_spend ORDER BY txn_date, channel;
+%alt python run
+for _ in range(2):
+    (spark.table("today").write.format("delta").mode("overwrite")
+       .option("replaceWhere", "txn_date = DATE'2026-12-02'").saveAsTable("daily_spend"))
+out = spark.table("daily_spend").orderBy("txn_date", "channel")
+%explain The second run replaces the same day with the same rows, so the result is unchanged; a plain append would double it.
+%prod Retries and repairs re-run tasks, so every task that writes must be idempotent.

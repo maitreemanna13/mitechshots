@@ -1,0 +1,177 @@
+#page workflows | Lakeflow Jobs | 6 | Jobs
+#intro Orchestrating work on Databricks: tasks and dependencies, task types, parameters and task values, triggers, retries and timeouts, control flow, repair runs and monitoring.
+#revise
+- A job is a DAG of tasks; each task runs a notebook, script, wheel, SQL, pipeline, dbt project or another job.
+- Parameters: job parameters → `{{job.parameters.x}}`; task values pass small results between tasks.
+- Triggers: schedule (cron), file arrival, table update, continuous; or manual and API.
+- Retries, timeouts and notifications per task; repair reruns only the failed tasks.
+- If/else and for-each tasks add control flow; run-job tasks compose jobs.
+#link lakeflow/medallion | Previous tab: Lakeflow
+#link workflows/bundles | Next: bundles and CI/CD
+#link databricks/in-depth/bundles-environments/ | In depth: bundles, production setup and environments
+@@ jobs-tasks | Jobs, tasks and task types | Beginner
+%what A job groups tasks with dependencies. Each task has a type and runs on serverless, a job cluster or a SQL warehouse.
+%alias Databricks Workflows, Jobs, Lakeflow Jobs
+%table
+Task type | Runs
+Notebook | A notebook from the workspace or Git
+Python script / Python wheel | A `.py` file or an entry point in a wheel
+SQL | A query, file or alert on a SQL warehouse
+Pipeline | A Lakeflow declarative pipeline update
+dbt | A dbt project on a SQL warehouse
+Run job | Another job (composition)
+If/else condition | A branch on a value
+For each | Another task once per item in a list
+JAR, Spark submit | JVM code (classic compute)
+%flow
+ingest: Auto Loader to bronze -> transform: pipeline update -> quality_check: SQL -> publish: notebook
+%bad
+- One giant notebook doing everything: a failure reruns it all and logs are hard to read.
+- All-purpose clusters for job tasks.
+%best
+- Small tasks with clear inputs and outputs; serverless jobs or a shared job cluster for the tasks of one job.
+%q
+- What is a Databricks job? || A Lakeflow Jobs workflow: a DAG of tasks (notebooks, scripts, SQL, pipelines, dbt, other jobs) with triggers, parameters, retries, timeouts, notifications and run history, running on serverless or job compute.
+%doc
+jobs/ | Lakeflow Jobs
+@@ parameters | Parameters, dynamic values and task values | Intermediate
+%what **Job parameters** are key–value pairs set per run and passed to every task. **Dynamic value references** like `{{job.start_time.iso_date}}` are filled in at run time. **Task values** let one task set a small value that later tasks read.
+%code python local needs a Databricks job
+# task "count_files": a notebook
+run_date = dbutils.widgets.get("run_date")            # from job parameter run_date
+files = dbutils.fs.ls(f"/Volumes/bank/raw/txn/{run_date}/")
+dbutils.jobs.taskValues.set(key="file_count", value=len(files))
+
+# task "load" (depends on count_files), parameters in the job definition:
+#   run_date   = {{job.parameters.run_date}}
+#   file_count = {{tasks.count_files.values.file_count}}
+%table
+Reference | Value
+`{{job.parameters.run_date}}` | A job parameter
+`{{job.start_time.iso_date}}` | Run start date, e.g. 2026-12-05
+`{{job.run_id}}`, `{{task.run_id}}` | Ids for logging
+`{{tasks.<task>.values.<key>}}` | A task value set by an upstream task
+`{{job.trigger.file_arrival.location}}` | Path that fired a file arrival trigger
+%bad
+- Passing DataFrames or large data through task values: they are for small JSON values. Use tables.
+- Using "today" inside the code: reruns of old dates then process the wrong day. Pass the date as a parameter.
+%best
+- Every job takes a `run_date` (default `{{job.start_time.iso_date}}`) so backfills are a parameter change.
+%q
+- How do you pass data between tasks in a Databricks job? || Small values with task values (`dbutils.jobs.taskValues.set` and `{{tasks.x.values.key}}`), shared settings with job parameters, and real data through tables. Tasks never share memory.
+%doc
+jobs/parameters | Job parameters
+jobs/dynamic-value-references | Dynamic value references
+@@ triggers | Triggers | Beginner
+%what A trigger starts a job automatically.
+%table
+Trigger | Starts the job when | Good for
+Scheduled | A Quartz cron time arrives | Nightly and hourly batches
+File arrival | New files appear in a Unity Catalog volume or external location | Event-driven loads without polling code
+Table update | Source tables are updated | Downstream jobs that should run after upstream data lands
+Continuous | Always (new run when the previous ends) | Streaming jobs
+Manual / API | Someone or something calls Run now | Airflow, CI, ad hoc
+%code json
+"schedule": { "quartz_cron_expression": "0 0 2 * * ?", "timezone_id": "Asia/Kolkata", "pause_status": "UNPAUSED" },
+"trigger": { "file_arrival": { "url": "/Volumes/bank/raw/txn/", "min_time_between_triggers_seconds": 300 } }
+%bad
+- Cron schedules that assume upstream finished: use table update triggers or dependencies.
+%best
+- Event-driven triggers (file arrival, table update) for data dependencies; cron for business times.
+%q
+- How do you run a job only when new data arrives? || A file arrival trigger on the landing volume or external location, or a table update trigger on the source tables, instead of polling on a cron schedule.
+%doc
+jobs/triggers | Automate jobs with triggers
+@@ reliability | Retries, timeouts, notifications and repair | Intermediate
+%what Per-task **retries** (count and interval), **timeouts**, and **notifications** (email, Slack, webhooks) on start, success, failure or duration thresholds. **Repair run** reruns only failed and skipped tasks of a run.
+%code json
+{
+  "task_key": "load_silver",
+  "max_retries": 2,
+  "min_retry_interval_millis": 120000,
+  "retry_on_timeout": true,
+  "timeout_seconds": 3600,
+  "health": { "rules": [ { "metric": "RUN_DURATION_SECONDS", "op": "GREATER_THAN", "value": 2700 } ] },
+  "email_notifications": { "on_failure": ["data-oncall@bank.example"], "on_duration_warning_threshold_exceeded": ["data-oncall@bank.example"] }
+}
+%bad
+- Retries on non-idempotent tasks (blind appends): each retry adds data again.
+- No timeout: a hung task blocks the next day's run (with max concurrent runs = 1).
+%best
+- Idempotent tasks + retries; a timeout on every task; duration warnings for slow drift.
+- Use repair runs instead of rerunning the whole job.
+%q
+- A 10-task job failed at task 7. How do you recover? || Fix the cause, then repair the run: Databricks reruns only the failed task and the ones after it, reusing successful upstream results. This only works safely if tasks are idempotent.
+%doc
+jobs/repair-job-failures | Repair job failures
+jobs/notifications | Notifications
+@@ control-flow | If/else, for-each and run-job tasks | Intermediate
+%what Control flow inside a job: an **if/else condition** task branches on a value, a **for each** task runs a nested task once per item (with a concurrency limit), and a **run job** task calls another job.
+%code json
+{ "task_key": "any_files",
+  "condition_task": { "op": "GREATER_THAN", "left": "{{tasks.count_files.values.file_count}}", "right": "0" } },
+{ "task_key": "load_each_region",
+  "depends_on": [ { "task_key": "any_files", "outcome": "true" } ],
+  "for_each_task": {
+    "inputs": "[\"north\", \"south\", \"east\", \"west\"]",
+    "concurrency": 2,
+    "task": { "task_key": "load_region",
+              "notebook_task": { "notebook_path": "../src/load_region", "base_parameters": { "region": "{{input}}" } } } } }
+%bad
+- For-each over hundreds of items with high concurrency against one source database.
+%best
+- Break big platforms into jobs per domain and connect them with run-job tasks or table update triggers.
+%q
+- How do you loop over a list of tables in a Databricks job? || A for-each task with the list as input (static or from a task value) and a nested task that takes `{{input}}` as a parameter, with a concurrency limit.
+%doc
+jobs/for-each | For each task
+jobs/if-else | If/else condition task
+@@ monitoring-jobs | Monitoring jobs and costs | Intermediate
+%what The Jobs UI shows runs, task timelines and errors. System tables keep history across all jobs for alerting and cost analysis.
+%code sql local needs Databricks system tables
+-- slowest tasks yesterday
+SELECT job_id, task_key, timestampdiff(MINUTE, period_start_time, period_end_time) AS minutes, result_state
+FROM system.lakeflow.job_task_run_timeline
+WHERE period_start_time >= current_date() - INTERVAL 1 DAY
+ORDER BY minutes DESC LIMIT 10;
+
+-- DBUs per job in the last 30 days
+SELECT usage_metadata.job_id, sum(usage_quantity) AS dbus
+FROM system.billing.usage
+WHERE usage_date >= current_date() - INTERVAL 30 DAYS AND usage_metadata.job_id IS NOT NULL
+GROUP BY 1 ORDER BY dbus DESC LIMIT 10;
+%best
+- A weekly review of top-cost and top-failure jobs from system tables.
+%q
+- How would you find the most expensive jobs? || Sum `usage_quantity` from `system.billing.usage` by `usage_metadata.job_id`, join list prices for cost, and join `system.lakeflow.jobs` for names and owners.
+%doc
+admin/system-tables/jobs | Jobs system tables
+@@ airflow | Orchestrating from Airflow | Intermediate
+%what When Airflow is the company scheduler, keep the work in Databricks jobs and let Airflow trigger them with the Databricks provider. Lineage, retries per task and compute stay in Databricks.
+%table
+Aspect | Lakeflow Jobs | Apache Airflow
+Scope | Work inside Databricks (notebooks, pipelines, SQL, wheels, dbt) | Any system: databases, APIs, other clouds, Databricks
+Infrastructure | None to run | An Airflow deployment (MWAA, Astronomer or self-hosted)
+Triggers | Schedule, file arrival, table update, continuous | Schedules, sensors, datasets/assets
+Recovery | Repair run reruns only failed tasks | Clear and rerun tasks
+Lineage and cost | Unity Catalog lineage, `system.lakeflow` and billing tables | Through plugins (OpenLineage)
+%code python local needs Airflow with apache-airflow-providers-databricks
+from airflow import DAG
+from airflow.providers.databricks.operators.databricks import DatabricksRunNowOperator
+import pendulum
+
+with DAG("bank_txn_daily", start_date=pendulum.datetime(2026, 12, 1, tz="Asia/Kolkata"), schedule="30 2 * * *", catchup=False):
+    DatabricksRunNowOperator(
+        task_id="run_bank_txn_job",
+        databricks_conn_id="databricks_prod",      # OAuth service principal in the Airflow connection
+        job_id=123456789,
+        job_parameters={"run_date": "{{ ds }}"},
+    )
+%bad
+- Submitting every notebook as a separate Airflow task with one-time runs: you lose Databricks job history and repair.
+%best
+- Airflow for cross-system dependencies; Databricks jobs for the work inside Databricks.
+%q
+- Airflow or Lakeflow Jobs? || Lakeflow Jobs when the work is mostly in Databricks: native triggers, repair, lineage, no extra platform. Airflow when it already orchestrates many systems; then trigger Databricks jobs from Airflow rather than rebuilding them as Airflow tasks.
+%doc
+jobs/how-to/use-airflow-with-jobs | Orchestrate jobs with Apache Airflow

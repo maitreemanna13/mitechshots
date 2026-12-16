@@ -1,0 +1,89 @@
+#page security | Identity, storage access and secrets | 7 | Identity and access
+#intro How Databricks on AWS authenticates people and services, reaches S3 across accounts and regions, and handles secrets, with defensive configurations from the official docs.
+#revise
+- People: SSO (SAML/OIDC) + SCIM provisioning at the account level; MFA in the IdP.
+- Services: service principals with OAuth (machine-to-machine); avoid personal access tokens.
+- S3: Unity Catalog storage credentials (IAM roles with a trust policy + external ID); no instance-profile keys in code.
+- Secrets: Databricks secret scopes (or AWS Secrets Manager through a service credential); never in notebooks or Git.
+- Audit: system tables + audit log delivery to S3/SIEM.
+#link security/network | Next: network, encryption and exfiltration
+@@ identity | SSO, SCIM, service principals and OAuth | Advanced
+%what Identities live in the Databricks account and are synced from your identity provider (Okta, Entra ID, Ping...).
+%table
+Identity | Use | Authentication
+Users | People | SSO via IdP (SAML or OIDC); MFA enforced by IdP
+Groups | All grants | Synced by SCIM (or automatic identity management on supported IdPs)
+Service principals | Jobs, CI/CD, integrations | OAuth M2M (client id + secret), or workload identity federation (GitHub Actions, etc.)
+Personal access tokens | Legacy tools | Disable or restrict; short lifetimes
+%code bash
+# CI/CD with OAuth M2M: environment variables read by the Databricks CLI/SDK (secret values come from the CI secret store)
+export DATABRICKS_HOST="https://dbc-xxxx.cloud.databricks.com"
+export DATABRICKS_CLIENT_ID="$SP_CLIENT_ID"
+export DATABRICKS_CLIENT_SECRET="$SP_CLIENT_SECRET"
+databricks bundle deploy -t prod
+%bad
+- Production jobs owned by and running as a person: they break when the person leaves.
+%best
+- Jobs `run_as` a service principal; federated credentials from CI instead of stored secrets where supported.
+%q
+- How should production jobs authenticate? || As service principals using OAuth (machine-to-machine or workload identity federation from CI), with grants to groups the principal belongs to. No personal tokens and no jobs running as individual users.
+%doc
+admin/users-groups/service-principals | Service principals
+dev-tools/auth/oauth-m2m | OAuth machine-to-machine
+admin/users-groups/scim/ | SCIM provisioning
+@@ s3-access | IAM, cross-account and cross-region S3 access | Advanced
+%what Unity Catalog reaches S3 through a **storage credential** = an IAM role Databricks assumes, with a trust policy that names the Unity Catalog role and an external ID.
+%code json
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Principal": { "AWS": ["<Databricks Unity Catalog role ARN, from the storage credential page>", "arn:aws:iam::<your-account-id>:role/<this-role-name>"] },
+    "Action": "sts:AssumeRole",
+    "Condition": { "StringEquals": { "sts:ExternalId": "<storage credential external id from Databricks>" } }
+  }]
+}
+%table
+Scenario | What to set up
+Same account | IAM role + S3 policy for the bucket and KMS key; storage credential; external location
+Cross-account bucket | Role in the data account (trust Databricks' UC role + external ID), bucket policy allowing that role, KMS key policy for the role
+Cross-region | Same, plus S3 egress cost; prefer Delta Sharing or replication for heavy reads
+%how The role also needs to trust itself (self-assuming) per current Databricks setup instructions. Copy the exact trust policy shown when you create the storage credential.
+%bad
+- Instance profiles with broad S3 access on clusters: bypasses Unity Catalog permissions.
+- Forgetting the KMS key policy: access denied although S3 permissions look right.
+%q
+- How does Databricks access S3 in another AWS account? || Create an IAM role in the data account that trusts the Unity Catalog principal with the storage credential's external ID, allow it in the bucket and KMS key policies, register it as a storage credential and create external locations or managed storage on it. Users get table grants, never the role.
+%doc
+connect/unity-catalog/cloud-storage/storage-credentials | Create a storage credential for S3
+@@ secrets | Secrets management and AWS Secrets Manager | Advanced
+%what Secrets are stored in secret scopes and read at run time; values are redacted in notebook output.
+%code python local needs Databricks
+jdbc_pwd = dbutils.secrets.get(scope="core-banking", key="jdbc-password")
+df = (spark.read.format("jdbc")
+      .option("url", "jdbc:postgresql://corebank.internal:5432/bank")
+      .option("dbtable", "public.accounts").option("user", "etl_reader").option("password", jdbc_pwd).load())
+%code python local needs Databricks with a Unity Catalog service credential for AWS Secrets Manager
+import boto3
+session = boto3.Session(botocore_session=dbutils.credentials.getServiceCredentialsProvider("secrets-manager-cred"), region_name="ap-south-1")
+secret = session.client("secretsmanager").get_secret_value(SecretId="prod/corebank/jdbc")["SecretString"]
+%table
+Option | When
+Databricks secret scope | Default for Databricks jobs
+AWS Secrets Manager via service credential | Secrets owned and rotated centrally in AWS
+Unity Catalog connections (federation, Lakeflow Connect) | Credentials stored with the connection, governed by UC
+%bad
+- Secrets in widgets, job parameters, notebooks or Git.
+%q
+- How do you manage secrets on Databricks? || Secret scopes with ACLs for job credentials, or AWS Secrets Manager accessed through a Unity Catalog service credential; Unity Catalog connections for external databases; never secrets in code, parameters or Git; rotate regularly.
+%doc
+security/secrets/ | Secret management
+connect/unity-catalog/cloud-services/ | Service credentials
+@@ audit-logging | Audit logging | Intermediate
+%what Account and workspace audit events (logins, permission changes, data access, job runs) are available in `system.access.audit` and can be delivered as JSON to S3 for a SIEM.
+%best
+- Deliver audit logs to a separate security account; alert on admin changes, token creation and large exports.
+%q
+- Where do you find Databricks audit logs? || In the `system.access.audit` system table for analysis, and via audit log delivery to an S3 bucket (ideally in a security account) for the SIEM and long retention.
+%doc
+admin/account-settings/audit-log-delivery | Audit log delivery

@@ -1,0 +1,46 @@
+#page cost/scenarios | Eight sizing scenarios | 3 | Sizing scenarios
+#intro A method for sizing Databricks compute from data volume and SLA, applied to eight common scenarios. All numbers are planning assumptions to validate with a test run, not benchmarks.
+#revise
+- Measure throughput on a sample (GB per core-minute for your job), then scale.
+- Size = data ÷ (throughput × time budget), plus headroom (30–50%).
+- Prefer serverless when you cannot measure or the load is unpredictable.
+- Databricks sizing is per cluster (workers × instance); spark-submit sizing is per executor (cores, memory).
+#link cost | Previous: sizing and cost
+#link governance | Next tab: governance
+@@ sizing-method | The sizing method | Advanced
+%what Estimate from a measured sample, not from instance specs.
+%table
+Step | Example
+1. Run the job on a known slice (for example 50 GB) on a known cluster (for example 4 × 16 vCPU) | Took 10 minutes
+2. Throughput = data ÷ (cores × minutes) | 50 GB ÷ (64 cores × 10 min) ≈ 0.08 GB per core-minute (your number will differ)
+3. Cores needed = target data ÷ (throughput × minutes available) | 1 TB in 60 min ≈ 1,000 ÷ (0.08 × 60) ≈ 210 cores
+4. Add headroom for skew and growth | 210 × 1.4 ≈ 300 cores ≈ 19 × 16-vCPU workers
+5. Check memory: spill in the profile → memory-optimised or more workers | 
+%how Shuffle-heavy jobs scale less than linearly; re-test at the final size.
+%q
+- How do you size a cluster for a new job? || Run a representative slice on a known cluster, compute throughput per core-minute, scale to the full volume and SLA with 30–50% headroom, pick the instance family from spill and CPU metrics, then validate at full size. Or start on serverless and read the cost from system tables.
+@@ databricks-vs-submit | Databricks sizing vs spark-submit sizing | Advanced
+%what spark-submit (EMR, YARN, Kubernetes) sizes **executors** (cores, memory, overhead per executor). Databricks sizes **instances**: by default one executor per worker that uses the whole machine.
+%table
+ | spark-submit | Databricks classic | Databricks serverless
+You choose | `--num-executors`, `--executor-cores`, `--executor-memory`, overhead | Worker type and count (or autoscale range), driver type | Nothing (performance mode for jobs)
+Executors per node | Several (you plan them) | One per worker | Managed
+Memory overhead tuning | Often | Rarely | Never
+%bad
+- Copying `--executor-memory` settings from YARN into Databricks Spark config.
+%q
+- How is sizing on Databricks different from spark-submit? || With spark-submit you size executors (count, cores, memory, overhead). On Databricks classic compute you choose worker instance types and counts and each worker runs one executor using the whole VM; on serverless you size nothing. Executor-level tuning rarely applies.
+@@ scenario-table | Eight scenarios | Advanced
+%what Starting points to validate with a test run. Throughput assumption used below: 0.05–0.1 GB per core-minute for typical ETL with joins (measure yours).
+%table
+Scenario | Starting point | Notes
+100 GB daily batch | Serverless job, or 4–8 × 8-vCPU workers | Often finishes in minutes; serverless avoids idle cost
+1 TB in one hour | ~170–330 cores: e.g. 12–20 × 16-vCPU workers, Photon | Clustered input and output; check spill
+1 TB in 30 minutes | Double the cores, or serverless performance-optimised | Shuffle-heavy jobs scale less than linearly; test
+5 TB in three hours | ~280–560 cores; memory-optimised if shuffle heavy | Split by date or key into parallel tasks; incremental where possible
+10 TB ETL | Break into incremental or partitioned chunks; 30–60+ large workers or serverless | Re-processing 10 TB daily usually means the design should be incremental
+Streaming pipeline | Fixed-size job compute or a continuous Lakeflow pipeline; size for peak input rate | Watch processing time per batch < trigger interval
+Concurrent production jobs | One job cluster per job (or serverless); avoid one shared all-purpose cluster | Isolation; per-job cost attribution
+BI with many users | Serverless SQL warehouse, size for heaviest query, max clusters for peak concurrency | Materialized views for shared heavy queries
+%q
+- How would you process 5 TB within three hours? || Measure throughput on a sample, size cores for 5 TB in about two hours to leave headroom, cluster input data by the join keys, split into parallel tasks by date or key, use Photon and memory-optimised workers if shuffle-heavy, and make it incremental if only part of the 5 TB changes daily.
