@@ -1,0 +1,26 @@
+base orders: 100,000 rows; agg_daily: 2,400 rows
+
+== 1. Aggregate routing: the layer picks the smallest correct source ==
+revenue+orders  by region -> agg_daily reads   2,400 rows: [('east', 2788088.42, 19932), ('north', 3609554.9, 40086), ('south', 3306596.7, 29999), ('west', 2002079.93, 9983)]
+aov             by region -> agg_daily reads   2,400 rows: [('east', 139.88), ('north', 90.05), ('south', 110.22), ('west', 200.55)]
+customers       by region -> orders    reads 100,000 rows: [('east', 4906), ('north', 4999), ('south', 4990), ('west', 4327)]
+
+== 2. Why distinct counts and ratios cannot be summed from the aggregate ==
+distinct customers over 30 days: 5,000; sum of daily distinct counts: 72,956
+average order value: 117.06 (ratio of sums); average of group averages: 135.07
+
+== 3. Row policy is applied whatever the consumer asks ==
+analyst        [('east', 2788088.42), ('north', 3609554.9), ('south', 3306596.7), ('west', 2002079.93)]
+partner_north  [('north', 3609554.9)]
+partner_north asking for south: [(None,)]  (no rows pass the policy)
+compiled: SELECT SUM(revenue) AS revenue FROM agg_daily WHERE region = ? AND region = 'north'
+refused: 'unknown metric margin'
+refused: 'unknown dimension email'
+
+== 4. Cross-region consumer: live share or replicate? (transfer in cost units per day) ==
+ queries/day    share  replicate
+          10       20        150  -> share
+          50      100        150  -> share
+         100      200        150  -> replicate
+         500    1,000        150  -> replicate
+break-even at 75 queries a day (150 GB delta / 2 GB per query)

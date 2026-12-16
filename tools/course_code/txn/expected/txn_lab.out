@@ -1,0 +1,29 @@
+== 1. Two-phase commit ==
+all vote yes                      commit   {'policy_db': 'committed', 'payments_db': 'committed', 'ledger': 'committed'}  locks held 1 ticks
+ledger votes no                   abort    {'policy_db': 'aborted', 'payments_db': 'aborted', 'ledger': 'aborted'}  locks held 1 ticks
+coordinator crashes after votes   blocked  {'policy_db': 'prepared', 'payments_db': 'prepared', 'ledger': 'prepared'}  locks held until the coordinator returns
+... and recovers after 40 ticks   commit   {'policy_db': 'committed', 'payments_db': 'committed', 'ledger': 'committed'}  locks held 40 ticks
+
+== 2. A payout saga ==
+no failure: completed; compensation attempts 0
+    approve claim: done
+    reserve funds: done
+    create payment: done
+    notify customer: done
+create payment fails: compensated; compensation attempts 2
+    approve claim: done
+    reserve funds: done
+    create payment: FAILED
+      release funds: done
+      reopen claim for review: done
+create payment fails, first compensation fails 1x: compensated; compensation attempts 3
+    approve claim: done
+    reserve funds: done
+    create payment: FAILED
+      release funds: failed, retrying
+      release funds: done
+      reopen claim for review: done
+
+== 3. Dual write against the outbox (100 approved claims) ==
+dual write: 100 rows, 95 events published, 5 lost, consumer applied 95
+outbox:     100 rows, 104 events published, 4 duplicates, consumer applied 100
