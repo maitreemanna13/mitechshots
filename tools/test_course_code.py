@@ -168,6 +168,12 @@ LABS = {
     'multicloud': [(['multicloud_lab.py'], 'multicloud_lab', False), (['-m', 'unittest', 'test_equivalents.py'], None, False)],
     'decisions': [(['decisions_lab.py'], 'decisions_lab', False), (['-m', 'unittest', 'test_matrix.py'], None, False)],
     'aws_org': [(['org_lab.py'], 'org_lab', 'moto'), (['-m', 'unittest', 'test_org.py'], None, 'moto')],
+    'legacy_assess': [(['assess_lab.py'], 'assess_lab', False), (['-m', 'unittest', 'test_assess.py'], None, False)],
+    'strategies': [(['strategy_lab.py'], 'strategy_lab', False), (['-m', 'unittest', 'test_strategy.py'], None, False)],
+    'waves': [(['waves_lab.py'], 'waves_lab', False), (['-m', 'unittest', 'test_deps.py'], None, False)],
+    'cdc': [(['cdc_lab.py'], 'cdc_lab', False), (['-m', 'unittest', 'test_cdc.py'], None, False)],
+    'types': [(['types_lab.py'], 'types_lab', False), (['-m', 'unittest', 'test_typemap.py'], None, False)],
+    'mig_recon': [(['recon_lab.py'], 'recon_lab', False), (['-m', 'unittest', 'test_recon.py'], None, False)],
     'de_agent': [(['run_demo.py'], 'run_demo', False), (['-m', 'unittest', 'test_agent.py'], None, False)],
 }
 

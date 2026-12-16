@@ -1,0 +1,40 @@
+1. Lineage from 10 scripts: 17 edges between 15 tables
+   dw.claims_adjust     -> dw.fact_claims
+   dw.dim_customer      -> dw.dim_policy
+   dw.dim_customer      -> mart.risk
+   dw.dim_policy        -> dw.fact_claims
+   dw.dim_policy        -> mart.claims_monthly
+   dw.fact_claims       -> dw.claims_adjust
+   dw.fact_claims       -> mart.claims_monthly
+   dw.fact_claims       -> mart.finance
+   mart.claims_monthly  -> mart.risk
+   ref.adjust_rules     -> dw.claims_adjust
+   src.claims_raw       -> stg.claims
+   src.customer_raw     -> stg.customer
+   src.ledger_raw       -> mart.finance
+   src.policy_raw       -> stg.policy
+   stg.claims           -> dw.fact_claims
+   stg.customer         -> dw.dim_customer
+   stg.policy           -> dw.dim_policy
+
+2. Groups that must migrate together (strongly connected components larger than one)
+   dw.claims_adjust + dw.fact_claims: each reads the other
+
+3. Waves in dependency order, at most 40,000 GB each
+   wave 1: 37,501 GB  dw.dim_customer; ref.adjust_rules; src.claims_raw; src.customer_raw; src.ledger_raw; src.policy_raw; stg.customer; stg.policy
+   wave 2: 17,500 GB  dw.dim_policy; stg.claims
+   wave 3: 31,700 GB  dw.claims_adjust + dw.fact_claims; mart.claims_monthly; mart.finance; mart.risk
+
+4. Readers from the query logs, and the wave after which each can be repointed
+   actuarial extract    after wave 3  reads dw.fact_claims, stg.policy
+   board pack           after wave 3  reads mart.finance, mart.risk
+   claims dashboard     after wave 3  reads mart.claims_monthly
+   finance spreadsheet  after wave 3  reads mart.finance
+
+5. Hidden contracts: outside readers of intermediate tables (scripts alone would miss them)
+   actuarial extract    reads dw.fact_claims
+   actuarial extract    reads stg.policy
+   claims dashboard     reads mart.claims_monthly
+
+6. What if the limit were 30,000 GB?
+   group ['dw.claims_adjust', 'dw.fact_claims'] (30800 GB) exceeds the wave limit; split it or raise the limit

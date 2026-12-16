@@ -1,0 +1,54 @@
+Oracle DDL converted:
+CREATE TABLE claims.claim (
+  claim_id BIGINT,
+  policy_no STRING,
+  status STRING,
+  amount DECIMAL(14,2),
+  reserve_rate DECIMAL(38,10),
+  score DOUBLE,
+  opened TIMESTAMP_NTZ,
+  updated_at TIMESTAMP,
+  notes STRING,
+  doc_hash BINARY,
+  rounded_limit DECIMAL(10,0)
+) USING DELTA
+   8 warnings:
+   - policy_no: CHAR is blank-padded: comparisons and lengths change unless trimmed or padded
+   - status: Oracle treats empty string as NULL
+   - reserve_rate: unbounded NUMBER: choose precision and scale from profiled values
+   - score: binary floating point: never use for money
+   - opened: Oracle DATE has a time part and no time zone
+   - updated_at: stored as UTC instant: the original offset is lost unless kept in its own column
+   - notes: Oracle treats empty string as NULL
+   - rounded_limit: negative scale: values are rounded to tens or more
+
+Teradata DDL converted:
+CREATE TABLE policy.cover (
+  cover_id INT,
+  tier TINYINT,
+  premium DECIMAL(18,2),
+  valid STRUCT<begin: DATE, end: DATE>,
+  wait_days BIGINT,
+  start_dt DATE,
+  fx_rate DECIMAL(38,12)
+) USING DELTA
+   3 warnings:
+   - valid: PERIOD split into begin and end; end is exclusive
+   - wait_days: INTERVAL stored as a count of its smallest unit: name the unit in the column
+   - fx_rate: precision 40 above 38
+
+Value checks
+1. RESERVE_RATE (unbounded NUMBER) profiled from 5 values: suggested DECIMAL(22, 18)
+   default DECIMAL(38,10): 0.0425                 -> 0.0425000000
+   default DECIMAL(38,10): 0.03125                -> 0.0312500000
+   default DECIMAL(38,10): 1.5                    -> 1.5000000000
+   default DECIMAL(38,10): 0.000000123456789012   -> 0.0000001235   digits lost
+   default DECIMAL(38,10): 12                     -> 12.0000000000
+   AMOUNT 123456789012.34 into DECIMAL(14,2): 123456789012.34 (fits)
+   AMOUNT 1234567890123.40 into DECIMAL(14,2): None (overflow: reject or widen)
+2. OPENED (Oracle DATE) 2026-03-29 14:32:05: as DATE 2026-03-29 (time lost); as TIMESTAMP_NTZ kept
+3. UPDATED_AT 2026-03-29T01:30:00+00:00 -> 2026-03-29T01:30:00+00:00 UTC (offset not kept)
+3. UPDATED_AT 2026-03-29T03:30:00+02:00 -> 2026-03-29T01:30:00+00:00 UTC (offset not kept)
+4. POLICY_NO CHAR(10) "PX12" = "PX12      ": Oracle True, Spark STRING False
+5. STATUS "" in Oracle is stored as None: WHERE status = '' finds nothing there; on Delta it finds empty strings
+6. SCORE as DOUBLE: 0.1 + 0.2 = 0.30000000000000004; as DECIMAL: 0.30
