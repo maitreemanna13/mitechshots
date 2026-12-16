@@ -209,8 +209,15 @@ def public(q, titles, sections):
     art = None
     if f:
         label = sections.get((f, anchor)) if anchor else None
-        art = {'u': f.replace(' ', '%20') + (f'#{anchor}' if anchor else ''),
-               't': _html.unescape(titles.get(f, f)) + (f': {label}' if label else '')}
+        import legacy_guides                                   # old anchors now live in a split-out guide: link there directly
+        moved = legacy_guides.WANT.get(f, {}).get(anchor.split('--')[0]) if anchor else None
+        if moved:
+            home = next(g for p, g in (('spark/', 'Apache Spark Reference.html'), ('databricks-advanced/', legacy_guides.OLD_ADV),
+                                       ('databricks/', legacy_guides.OLD)) if moved.startswith(p))
+            art = {'u': f'{moved}#{anchor}', 't': _html.unescape(titles.get(home, home)) + (f': {label}' if label else '')}
+        else:
+            art = {'u': f.replace(' ', '%20') + (f'#{anchor}' if anchor else ''),
+                   't': _html.unescape(titles.get(f, f)) + (f': {label}' if label else '')}
     return {'id': q['id'], 'tech': q['tech'], 'topic': q['topic'], 'sub': q['subtopic'], 'level': q['level'], 'type': q['type'],
             'q': q['q'], 'o': q['options'], 'a': q['answer'], 'x': q['explain'], 'code': q['code'], 'mono': q.get('mono', False),
             'art': art, 'roles': q['roles'], 'certs': q['certs'], 'domain': q['domain'], 'secs': q['secs'],

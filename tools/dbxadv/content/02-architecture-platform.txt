@@ -1,0 +1,109 @@
+#page architecture/platform | Environments, accounts, regions and disaster recovery | 0 | Platform design
+#intro How to lay out workspaces, AWS accounts, regions and environments, and how to plan high availability, disaster recovery and data retention.
+#revise
+- Separate workspaces (and usually AWS accounts) for dev, test and prod; one Unity Catalog metastore per region.
+- Bind prod catalogs only to the prod workspace.
+- DR = a second region with deployed code (bundles), replicated data (deep clone or storage replication) and a tested runbook.
+- RPO is how much data you can lose; RTO is how long you can be down.
+- Retention: log retention, deleted-file retention, and VACUUM schedules must match regulation.
+#link architecture | Previous: lakehouse layers
+#link architecture/examples | Next: five architecture examples
+@@ workspaces-envs | Multi-workspace design and environments | Advanced
+%what A workspace is the unit of compute and code isolation. Environments (dev, test, prod) are usually separate workspaces sharing one regional metastore, with catalogs per environment.
+%table
+Pattern | When
+One workspace per environment (dev, test, prod) | Default for most companies
+Per environment and business unit | Large organisations with separate budgets or regulators
+One shared workspace with catalogs per environment | Small teams; weaker isolation
+%code sql local needs Unity Catalog
+-- catalogs per environment, bound to their workspace (workspace binding set in Catalog Explorer or API)
+CREATE CATALOG IF NOT EXISTS prod_risk MANAGED LOCATION 's3://bank-prod-risk/managed';
+CREATE CATALOG IF NOT EXISTS dev_risk  MANAGED LOCATION 's3://bank-dev-risk/managed';
+GRANT USE CATALOG, SELECT ON CATALOG prod_risk TO `risk-readers`;
+%bad
+- Developers with write access to prod catalogs "just for fixes".
+- Different metastores per environment in the same region: you lose cross-environment lineage and sharing.
+%best
+- Deploy only through CI/CD with service principals; humans read prod, they do not write it.
+- Workspace bindings so prod catalogs are invisible from dev.
+%q
+- How do you separate dev, test and prod on Databricks? || Separate workspaces per environment attached to the same regional metastore, catalogs per environment bound to the matching workspace, deployment by bundles from CI with service principals, and no human write access in prod.
+%doc
+data-governance/unity-catalog/best-practices | Unity Catalog best practices
+catalogs/binding | Limit catalog access to workspaces
+@@ aws-accounts | Multi-account AWS architecture | Advanced
+%what AWS accounts give hard isolation for billing, IAM and networking. A typical bank uses separate accounts for each environment and for shared data.
+%flow
+Databricks account (one) -> Workspaces: dev, test, prod -> AWS accounts: dev, test, prod (VPCs, compute)
+Workspaces: dev, test, prod -> Unity Catalog metastore (per region) -> Data accounts: S3 buckets per domain (cross-account IAM roles)
+%table
+AWS account | Holds
+Workload accounts (per environment) | Workspace VPC, classic compute, NAT, VPC endpoints
+Data accounts (per domain or environment) | S3 buckets, KMS keys
+Security / log archive | CloudTrail, audit log delivery, SIEM
+%how Unity Catalog storage credentials use IAM roles that the data account trusts, so compute in one account reads buckets in another without keys.
+%bad
+- Sharing one bucket across environments with prefixes only.
+%best
+- One KMS key per data domain and environment; bucket policies that allow only the Unity Catalog role.
+%q
+- Why separate AWS accounts per environment? || Hard isolation of IAM, networking and billing: a mistake in dev cannot touch prod data. Unity Catalog reaches data accounts through cross-account IAM roles, so no credentials are shared.
+@@ regions | Cross-region architecture and data sharing | Advanced
+%what Unity Catalog metastores are regional. Cross-region access works through Delta Sharing (Databricks-to-Databricks), storage replication, or direct reads with egress cost and latency.
+%table
+Need | Option
+Analysts in region B read region A tables | Delta Sharing from metastore A to metastore B
+DR copy of tables | Deep clone jobs, or S3 replication plus re-registration
+Data residency | Keep data in its region; share aggregates only
+%bad
+- Reading another region's S3 from every job: egress cost and latency on each read.
+%q
+- How do two regions share data on Databricks? || Delta Sharing between the two metastores for read access, without copying; deep clone or replication when a local copy is needed (DR, latency). Data residency rules decide what may cross.
+%doc
+delta-sharing/ | Delta Sharing
+@@ ha-dr | High availability, disaster recovery, RPO and RTO | Advanced
+%what Databricks services are highly available within a region. **Disaster recovery** covers losing a region: you need code, configuration and data in a second region.
+%table
+Item | How to make it recoverable
+Code, jobs, pipelines | Git + bundles: deploy the same bundle to the DR workspace
+Workspace config, permissions | Terraform; groups via SCIM at the account level
+Table data | Deep clone (incremental) on a schedule, or S3 cross-region replication + re-register tables
+Streaming state | Checkpoints are region-bound: plan to restart from a source offset or replay bronze
+Secrets | Re-create from the secret store (AWS Secrets Manager replication)
+%table
+Strategy | RPO | RTO | Cost
+Backup and restore (code + nightly clones) | Hours to a day | Hours | Low
+Pilot light (DR workspace deployed, data replicated, compute off) | Minutes to hours | Under an hour or two | Medium
+Active-active | Near zero | Minutes | High; complex conflict handling
+%bad
+- Replicating S3 files of a Delta table without the matching `_delta_log`: an inconsistent table.
+- Never testing failover.
+%best
+- Decide RPO/RTO per data product, not one rule for everything; rehearse failover at least yearly.
+%q
+- How do you design DR for Databricks? || Agree RPO and RTO per product. Keep everything as code (bundles, Terraform) so a second-region workspace can be deployed. Replicate tables with incremental deep clone or storage replication, plan how streams restart, replicate secrets, and rehearse failover.
+%doc
+admin/disaster-recovery | Disaster recovery
+@@ lifecycle-retention | Data lifecycle and retention policies | Intermediate
+%what Retention rules decide how long each layer keeps data and history. In Delta, three settings interact: log retention, deleted-file retention and VACUUM.
+%table
+Setting | Default | Controls
+`delta.logRetentionDuration` | 30 days | How long commit history is kept (time travel range)
+`delta.deletedFileRetentionDuration` | 7 days | Minimum age before VACUUM removes unreferenced files
+VACUUM schedule | Manual or predictive optimization | When old files are actually deleted
+S3 lifecycle rules | None | Expiry or archive of landing files
+%code sql run
+CREATE TABLE ledger (id INT, amt DECIMAL(12,2)) USING DELTA
+TBLPROPERTIES ('delta.logRetentionDuration' = 'interval 90 days',
+               'delta.deletedFileRetentionDuration' = 'interval 30 days');
+SHOW TBLPROPERTIES ledger;
+%bad
+- Using time travel as the archive for 7-year regulatory retention: history is cleaned up.
+- S3 lifecycle rules on Delta table prefixes: they delete files the log still references.
+%best
+- Regulatory retention = snapshot tables or deep clones, not time travel.
+- Right to be forgotten: DELETE then VACUUM after the retention window, documented.
+%q
+- How do you keep data for 7 years in Delta? || Not with time travel. Keep the data itself (append-only or SCD2 history tables, or periodic deep clones to an archive catalog), set log and file retention for operational recovery only, and archive landing files with S3 lifecycle rules outside table prefixes.
+%doc
+delta/history#configure-data-retention-for-time-travel-queries | Configure data retention

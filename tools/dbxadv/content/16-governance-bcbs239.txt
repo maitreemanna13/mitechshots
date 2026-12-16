@@ -1,0 +1,64 @@
+#page governance/bcbs239 | Case study: one risk number across 100 source systems | 4 | BCBS 239 case study
+#intro A bank has 100 source systems, many teams building their own datasets, and different reports showing different values for the same risk metric. This page designs the fix and shows what Unity Catalog provides and what needs an enterprise governance platform.
+#revise
+- Root cause is organisational: no single definition, owner or certified source.
+- Fix: CDE register + business definitions + owners + one standard transformation + certified gold + reconciliation + lineage + audit.
+- Unity Catalog: access, tags, lineage in Databricks, audit, quality monitoring.
+- Enterprise catalogue: glossary, CDEs, stewardship workflows, cross-platform lineage, attestation.
+#link governance/lineage | Previous: lineage and metadata
+#link cdc | Next tab: CDC, SCD and incremental processing
+@@ bcbs-problem | The problem and BCBS 239 | Advanced
+%what BCBS 239 (Basel Committee principles for risk data aggregation and reporting) expects accurate, complete, timely and adaptable risk data with clear governance and documented lineage. Today three teams report different "total exposure" numbers.
+%table
+Symptom | Root cause
+Different totals per report | Each team joins sources and applies its own rules
+Nobody can explain a number | No lineage from report back to source
+Fixes do not stick | No owner for the metric; no quality gate
+Slow ad-hoc requests | Data not standardised or reusable
+%q
+- Why do teams report different values for the same metric? || Each builds its own pipeline from sources with its own filters, joins and timing. Without one business definition, one owner and one certified dataset, the numbers drift. The fix is governance plus a shared certified layer, not another report.
+@@ bcbs-design | The target design | Advanced
+%what One governed path from sources to every report.
+%flow
+100 sources -> Metadata-driven ingestion -> Bronze (all raw data, catalogued)
+Bronze (all raw data, catalogued) -> Standard silver: conformed counterparty, facility, exposure -> Gold: certified CDE tables (exposure, RWA)
+Gold: certified CDE tables (exposure, RWA) -> Reconciliation vs general ledger -> Regulatory reports, risk dashboards
+Enterprise catalogue: CDEs, glossary, owners, attestation -> links to Unity Catalog objects and lineage
+%table
+Element | Implementation
+Metadata registration | Every source and table registered in Unity Catalog with owner, tags and comments; harvested to the enterprise catalogue
+Critical Data Elements | CDE register in the catalogue (Collibra/DataHub); `cde = 'true'` governed tag on columns in Unity Catalog
+Business definitions | Glossary terms linked to columns; metric views for the metric logic
+Ownership | Domain owners (groups) for each source and gold table; stewards for each CDE
+Standardised transformations | One silver model and one gold calculation in shared code (bundles), no team copies
+Data quality | Expectations in pipelines (completeness, validity, uniqueness); quality monitoring on gold; thresholds per CDE
+Reconciliation | Daily job comparing gold totals with the ledger and source control totals; tolerance and breaks table
+Lineage | Unity Catalog column lineage inside Databricks; OpenLineage from upstream tools; catalogue shows source-to-report
+Certified datasets | `certified` tag only after owner sign-off, checks and lineage; reports may read only certified tables (grants)
+Audit trail | `system.access.audit`, Delta history, job run history, retained per policy; reconciliation results stored as Delta
+%code sql local needs Unity Catalog
+ALTER TABLE prod_risk.gold_reporting.exposure ALTER COLUMN ead SET TAGS ('cde' = 'true', 'definition' = 'EAD_v3');
+ALTER TABLE prod_risk.gold_reporting.exposure SET TAGS ('certified' = 'true', 'owner' = 'credit-risk-data');
+CREATE OR REPLACE TABLE prod_risk.controls.recon_exposure AS
+SELECT g.as_of_date, g.legal_entity, SUM(g.ead) AS gold_ead, l.ledger_amount,
+       SUM(g.ead) - l.ledger_amount AS difference,
+       abs(SUM(g.ead) - l.ledger_amount) <= l.tolerance AS within_tolerance
+FROM prod_risk.gold_reporting.exposure g
+JOIN prod_finance.gold.ledger_control l USING (as_of_date, legal_entity)
+GROUP BY g.as_of_date, g.legal_entity, l.ledger_amount, l.tolerance;
+%q
+- How do you design a BCBS 239-aligned reporting platform? || Register all data and CDEs with business definitions and owners, standardise transformations in one shared silver/gold model, enforce quality with expectations and monitoring, reconcile gold against the ledger before publishing, certify the gold datasets reports must use, and keep lineage and audit trails end to end.
+@@ bcbs-split | What Unity Catalog provides vs an external platform | Advanced
+%what Be explicit about the boundary in an interview or design review.
+%table
+Requirement | Unity Catalog directly | Enterprise governance platform
+Access control, masking, row filters | Yes | Policies documented, not enforced
+Tags (CDE, PII, certified) | Yes (governed tags) | Mirrors and manages definitions
+Lineage inside Databricks | Yes, to column level | Harvests it
+Lineage across source systems and BI | External lineage (manual or API) | Yes, with connectors and OpenLineage
+Business glossary, CDE register | Basic (comments, tags, metric views) | Yes
+Stewardship and attestation workflows | No | Yes
+Audit of data access | Yes (system tables) | Aggregates
+Data quality checks | Expectations, constraints, monitoring | Scores and issue management across platforms
+%q
+- What can Unity Catalog not do for BCBS 239? || It enforces access, tags data, captures Databricks lineage and audit, and runs quality checks, but it does not provide a full business glossary, CDE stewardship workflows, attestations, or lineage through non-Databricks systems on its own. An enterprise catalogue such as Collibra or DataHub fills those gaps, fed by Unity Catalog.

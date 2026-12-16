@@ -1,0 +1,292 @@
+@@ create-delta-table | Create a Delta table and load it | Beginner | delta, ddl | delta-lake#delta-table
+%ask Create a Delta table `branches` (branch_id STRING, city STRING, opened DATE), insert the rows below, and return all rows ordered by branch_id.
+%hint `CREATE TABLE ... USING DELTA`, then `INSERT INTO ... VALUES`.
+%hint Dates: `DATE'2010-04-01'`.
+%solution sql run
+CREATE TABLE branches (branch_id STRING, city STRING, opened DATE) USING DELTA;
+INSERT INTO branches VALUES ('B01', 'Pune', DATE'2010-04-01'), ('B02', 'Delhi', DATE'2015-09-15'), ('B03', 'Chennai', DATE'2021-01-10');
+SELECT * FROM branches ORDER BY branch_id;
+%alt python run
+import datetime as dt
+rows = [("B01", "Pune", dt.date(2010, 4, 1)), ("B02", "Delhi", dt.date(2015, 9, 15)), ("B03", "Chennai", dt.date(2021, 1, 10))]
+spark.createDataFrame(rows, "branch_id STRING, city STRING, opened DATE").write.format("delta").saveAsTable("branches")
+out = spark.table("branches").orderBy("branch_id")
+%explain Delta is a table format: the CREATE writes the first commit, the INSERT a second one with the data files. On Databricks `USING DELTA` is the default and can be left out.
+%prod Create production tables in the DDL of a bundle or migration script, with comments and an owner group, not by hand.
+
+@@ count-history | Count the commits of a table | Beginner | delta, history | delta-lake#history-detail
+%ask The table `fees` was created and changed by three statements (in the setup). Return each version with its operation, ordered by version.
+%data fees | acct_id STRING, fee DECIMAL(8,2)
+'A100', 25.00
+'A200', 0.00
+%setup sql
+UPDATE fees SET fee = 10.00 WHERE acct_id = 'A200';
+DELETE FROM fees WHERE acct_id = 'A100';
+%hint `DESCRIBE HISTORY` returns a DataFrame in Python.
+%hint In SQL, DESCRIBE cannot be a subquery; use the PySpark API to select columns.
+%solution python run
+from delta.tables import DeltaTable
+out = DeltaTable.forName(spark, "fees").history().select("version", "operation").orderBy("version")
+%explain The sample data step creates the table (version 0, CREATE OR REPLACE TABLE AS SELECT), then UPDATE (1) and DELETE (2). `history()` is the API form of DESCRIBE HISTORY.
+%prod Use history to find which job wrote a bad version before restoring; on Databricks it also shows the job and user.
+
+@@ time-travel-read | Read yesterday's balances | Beginner | delta, time travel | delta-lake/time-travel#time-travel
+%ask An interest run (in the setup) changed balances. Return acct_id and balance as they were at version 0, ordered by acct_id.
+%data balances | acct_id STRING, balance DECIMAL(12,2)
+'A100', 1000.00
+'A200', 2500.00
+%setup sql
+UPDATE balances SET balance = balance * 1.05;
+%hint `VERSION AS OF 0`.
+%solution sql run
+SELECT acct_id, balance FROM balances VERSION AS OF 0 ORDER BY acct_id;
+%alt python run
+out = spark.read.option("versionAsOf", 0).table("balances").select("acct_id", "balance").orderBy("acct_id")
+%explain Version 0 is the table as first written; the UPDATE created version 1. Time travel reads the files listed in the old version.
+%prod Time travel only reaches back as far as VACUUM and log retention allow (7 and 30 days by default).
+
+@@ restore-table | Undo a bad delete | Beginner | delta, restore | delta-lake/time-travel#restore
+%ask A cleanup job deleted every transaction (setup). Restore the table to the version before the delete and return the row count as `rows`.
+%data txns | txn_id INT, amount DECIMAL(10,2)
+1, 100.00
+2, -40.00
+3, 75.50
+%setup sql
+DELETE FROM txns;
+%hint Find the version before the DELETE in DESCRIBE HISTORY: here it is 0.
+%solution sql run
+RESTORE TABLE txns TO VERSION AS OF 0;
+SELECT count(*) AS rows FROM txns;
+%alt python run
+from delta.tables import DeltaTable
+DeltaTable.forName(spark, "txns").restoreToVersion(0)
+out = spark.sql("SELECT count(*) AS rows FROM txns")
+%explain RESTORE writes a new commit that re-adds the files of version 0; the bad delete stays in history.
+%prod Tell streaming consumers of the table before restoring: they may see the restore as new data or fail.
+
+@@ upsert-accounts | Upsert account changes with MERGE | Intermediate | delta, merge | delta-lake/dml#merge-upsert
+%ask Apply `updates` to `accounts`: update balances of existing accounts and insert new ones. Return all accounts ordered by acct_id.
+%data accounts | acct_id STRING, balance DECIMAL(12,2)
+'A100', 500.00
+'A200', 900.00
+%data updates | acct_id STRING, balance DECIMAL(12,2)
+'A200', 950.00
+'A300', 120.00
+%hint `MERGE INTO accounts t USING updates s ON t.acct_id = s.acct_id`.
+%hint Two clauses: WHEN MATCHED THEN UPDATE, WHEN NOT MATCHED THEN INSERT.
+%solution sql run
+MERGE INTO accounts t USING updates s ON t.acct_id = s.acct_id
+WHEN MATCHED THEN UPDATE SET balance = s.balance
+WHEN NOT MATCHED THEN INSERT (acct_id, balance) VALUES (s.acct_id, s.balance);
+SELECT * FROM accounts ORDER BY acct_id;
+%alt python run
+from delta.tables import DeltaTable
+(DeltaTable.forName(spark, "accounts").alias("t")
+   .merge(spark.table("updates").alias("s"), "t.acct_id = s.acct_id")
+   .whenMatchedUpdate(set={"balance": "s.balance"})
+   .whenNotMatchedInsert(values={"acct_id": "s.acct_id", "balance": "s.balance"})
+   .execute())
+out = spark.table("accounts").orderBy("acct_id")
+%explain One atomic commit: A200 is updated, A300 inserted, A100 untouched.
+%prod Put the clustering or date key in the ON clause for big tables, and deduplicate the source first.
+
+@@ merge-latest-only | MERGE only the latest event per account | Intermediate | delta, merge, dedupe | delta-lake/dml#merge-duplicates
+%ask `events` has several balance events per account. Update `accounts` with the latest event per account (by event_ts) and return all accounts ordered by acct_id.
+%data accounts | acct_id STRING, balance DECIMAL(12,2)
+'A100', 500.00
+'A200', 900.00
+%data events | acct_id STRING, event_ts TIMESTAMP, balance DECIMAL(12,2)
+'A100', TIMESTAMP'2026-12-05 09:00:00', 450.00
+'A100', TIMESTAMP'2026-12-05 18:00:00', 400.00
+'A200', TIMESTAMP'2026-12-05 11:00:00', 1000.00
+%hint A MERGE with two source rows for one target row fails.
+%hint `row_number() OVER (PARTITION BY acct_id ORDER BY event_ts DESC)`, keep 1.
+%solution sql run
+MERGE INTO accounts t
+USING (SELECT acct_id, balance FROM (
+         SELECT *, row_number() OVER (PARTITION BY acct_id ORDER BY event_ts DESC) AS rn FROM events)
+       WHERE rn = 1) s
+ON t.acct_id = s.acct_id
+WHEN MATCHED THEN UPDATE SET balance = s.balance;
+SELECT * FROM accounts ORDER BY acct_id;
+%alt python run
+from pyspark.sql import Window
+from delta.tables import DeltaTable
+latest = (spark.table("events")
+          .withColumn("rn", F.row_number().over(Window.partitionBy("acct_id").orderBy(F.desc("event_ts"))))
+          .where("rn = 1"))
+(DeltaTable.forName(spark, "accounts").alias("t").merge(latest.alias("s"), "t.acct_id = s.acct_id")
+   .whenMatchedUpdate(set={"balance": "s.balance"}).execute())
+out = spark.table("accounts").orderBy("acct_id")
+%explain A100 gets the 18:00 value (400.00). Without the dedupe the MERGE fails with DELTA_MULTIPLE_SOURCE_ROW_MATCHING_TARGET_ROW_IN_MERGE.
+%prod Order by the source's own sequence (LSN, version) with a tie-breaker, not by ingest time.
+
+@@ soft-delete-snapshot | Close accounts missing from a full snapshot | Intermediate | delta, merge | delta-lake/dml#merge-clauses
+%ask `snapshot` is today's full list of open accounts. Set status = 'CLOSED' on accounts that are not in it; leave others unchanged. Return all accounts ordered by acct_id.
+%data accounts | acct_id STRING, status STRING
+'A100', 'ACTIVE'
+'A200', 'ACTIVE'
+'A300', 'ACTIVE'
+%data snapshot | acct_id STRING
+'A100'
+'A300'
+%hint `WHEN NOT MATCHED BY SOURCE`.
+%solution sql run
+MERGE INTO accounts t USING snapshot s ON t.acct_id = s.acct_id
+WHEN NOT MATCHED BY SOURCE THEN UPDATE SET status = 'CLOSED';
+SELECT * FROM accounts ORDER BY acct_id;
+%alt python run
+from delta.tables import DeltaTable
+(DeltaTable.forName(spark, "accounts").alias("t").merge(spark.table("snapshot").alias("s"), "t.acct_id = s.acct_id")
+   .whenNotMatchedBySourceUpdate(set={"status": "'CLOSED'"}).execute())
+out = spark.table("accounts").orderBy("acct_id")
+%explain A200 has no source row, so it is closed. This is only correct because the snapshot is complete.
+%prod With incremental feeds never use NOT MATCHED BY SOURCE: every account missing from the increment would be closed.
+
+@@ replace-one-day | Reload one day only | Intermediate | delta, overwrite | delta-lake/dml#replace-where
+%ask `daily_txn` has a wrong row for 2026-12-03. Replace only that day with the rows from `fixed`, and return day and row count ordered by day.
+%data daily_txn | day DATE, txn_id INT, amount DECIMAL(10,2)
+DATE'2026-12-02', 1, 10.00
+DATE'2026-12-03', 2, 999.00
+DATE'2026-12-03', 3, 30.00
+%data fixed | day DATE, txn_id INT, amount DECIMAL(10,2)
+DATE'2026-12-03', 2, 20.00
+%hint `INSERT INTO ... REPLACE WHERE day = DATE'2026-12-03'`.
+%solution sql run
+INSERT INTO daily_txn REPLACE WHERE day = DATE'2026-12-03'
+SELECT * FROM fixed;
+SELECT day, count(*) AS rows FROM daily_txn GROUP BY day ORDER BY day;
+%alt python run
+spark.table("fixed").write.mode("overwrite").option("replaceWhere", "day = DATE'2026-12-03'").saveAsTable("daily_txn")
+out = spark.table("daily_txn").groupBy("day").agg(F.count("*").alias("rows")).orderBy("day")
+%explain Both 3 December rows are replaced by the one fixed row; 2 December is untouched, in one commit.
+%prod Drive the predicate from the job's run_date parameter so reruns and backfills are idempotent.
+
+@@ add-check-constraint | Reject negative balances | Intermediate | delta, constraints | delta-lake/schema#constraints
+%ask Add a CHECK constraint `positive_balance` so balance can never be negative, then return the constraint's expression from the table properties as a column `rule`.
+%data accounts | acct_id STRING, balance DECIMAL(12,2)
+'A100', 500.00
+%hint Constraints are stored as table properties named `delta.constraints.<name>`.
+%hint SHOW TBLPROPERTIES cannot be a SQL subquery; filter its DataFrame in Python.
+%solution python run
+spark.sql("ALTER TABLE accounts ADD CONSTRAINT positive_balance CHECK (balance >= 0)")
+out = (spark.sql("SHOW TBLPROPERTIES accounts")
+       .where("key = 'delta.constraints.positive_balance'").select(F.col("value").alias("rule")))
+%explain After this, an INSERT or UPDATE producing a negative balance fails with DELTA_VIOLATE_CONSTRAINT_WITH_VALUES.
+%prod Add constraints when the table is created; adding later fails if existing rows violate the rule.
+
+@@ schema-evolution-append | Append a batch with a new column | Intermediate | delta, schema | delta-lake/schema#evolution
+%ask `new_txns` has an extra `region` column. Append it to `txns` allowing the schema to evolve, then return all rows ordered by txn_id (with region).
+%data txns | txn_id INT, amount DECIMAL(10,2)
+1, 10.00
+%data new_txns | txn_id INT, amount DECIMAL(10,2), region STRING
+2, 20.00, 'IN-MH'
+%hint A plain append fails schema enforcement.
+%hint `.option("mergeSchema", "true")`.
+%solution python run
+spark.table("new_txns").write.mode("append").option("mergeSchema", "true").saveAsTable("txns")
+out = spark.table("txns").orderBy("txn_id")
+%explain The table gains `region`; the old row gets null.
+%prod Allow evolution per write in bronze; keep silver and gold select lists explicit so new columns do not leak downstream unnoticed.
+
+@@ cdf-changes | Read row-level changes | Advanced | delta, cdf | delta-lake/time-travel#cdf
+%ask Change data feed is enabled on `accounts` (setup) and two changes follow. Return acct_id, status and _change_type for all changes from version 2, ordered by acct_id and _change_type.
+%data accounts | acct_id STRING, status STRING
+'A100', 'ACTIVE'
+'A200', 'ACTIVE'
+%setup sql
+ALTER TABLE accounts SET TBLPROPERTIES (delta.enableChangeDataFeed = true);
+UPDATE accounts SET status = 'DORMANT' WHERE acct_id = 'A200';
+DELETE FROM accounts WHERE acct_id = 'A100';
+%hint `table_changes('accounts', 2)`.
+%solution sql run
+SELECT acct_id, status, _change_type FROM table_changes('accounts', 2) ORDER BY acct_id, _change_type;
+%alt python run
+out = (spark.read.option("readChangeFeed", "true").option("startingVersion", 2).table("accounts")
+       .select("acct_id", "status", "_change_type").orderBy("acct_id", "_change_type"))
+%explain Version 0 created the table, 1 enabled the feed, 2 is the UPDATE (pre and post image) and 3 the DELETE.
+%prod Downstream jobs keep the last processed version (a streaming read keeps it in the checkpoint) and apply changes with MERGE.
+
+@@ shallow-clone-test | Test a change on a shallow clone | Intermediate | delta, clone | delta-lake/time-travel#clone
+%ask Create a shallow clone `accounts_test` of `accounts`, set every balance in the clone to 0, and return the balance totals of both tables as `prod_total` and `test_total`.
+%data accounts | acct_id STRING, balance DECIMAL(12,2)
+'A100', 500.00
+'A200', 900.00
+%hint `CREATE TABLE accounts_test SHALLOW CLONE accounts`.
+%solution sql run
+CREATE TABLE accounts_test SHALLOW CLONE accounts;
+UPDATE accounts_test SET balance = 0;
+SELECT (SELECT sum(balance) FROM accounts) AS prod_total, (SELECT sum(balance) FROM accounts_test) AS test_total;
+%explain The clone references the source's files; the UPDATE writes new files for the clone only.
+%prod Drop shallow clones after testing; a VACUUM on the source can break them.
+
+@@ liquid-cluster-table | Create a liquid-clustered table | Intermediate | delta, clustering | delta-lake/maintenance#liquid-clustering
+%ask Create `txn_c` clustered by txn_date, load it from `txns`, run OPTIMIZE, and return the clustering columns from DESCRIBE DETAIL as `cols`.
+%data txns | txn_id INT, txn_date DATE, amount DECIMAL(10,2)
+1, DATE'2026-12-01', 10.00
+2, DATE'2026-12-02', 20.00
+%hint `CREATE TABLE ... CLUSTER BY (txn_date)`.
+%hint `DeltaTable.forName(...).detail()` returns a DataFrame with `clusteringColumns`.
+%solution python run
+spark.sql("CREATE TABLE txn_c (txn_id INT, txn_date DATE, amount DECIMAL(10,2)) CLUSTER BY (txn_date)")
+spark.table("txns").write.mode("append").saveAsTable("txn_c")
+spark.sql("OPTIMIZE txn_c")
+from delta.tables import DeltaTable
+out = DeltaTable.forName(spark, "txn_c").detail().select(F.col("clusteringColumns").cast("string").alias("cols"))
+%explain Clustering keys are stored in the table metadata; OPTIMIZE clusters data incrementally.
+%prod On Databricks managed tables consider `CLUSTER BY AUTO` with predictive optimization.
+
+@@ compact-small-files | Compact small files | Intermediate | delta, optimize | delta-lake/maintenance#optimize
+%ask Four single-row inserts created four files in `auths` (setup). Run OPTIMIZE and return `files_removed` and `files_added` from its metrics.
+%data auths | auth_id INT
+1
+%setup sql
+INSERT INTO auths VALUES (2);
+INSERT INTO auths VALUES (3);
+INSERT INTO auths VALUES (4);
+%hint OPTIMIZE returns a row with a `metrics` struct.
+%solution python run
+m = spark.sql("OPTIMIZE auths").select("metrics.numFilesRemoved", "metrics.numFilesAdded")
+out = m.toDF("files_removed", "files_added")
+%explain The setup's sample-data step writes one file for the first row, then each INSERT adds one; OPTIMIZE rewrites them into one file.
+%prod Let predictive optimization or auto compaction handle this on managed tables instead of scheduled OPTIMIZE jobs.
+
+@@ vacuum-dry-run | Preview what VACUUM would delete | Advanced | delta, vacuum | delta-lake/maintenance#vacuum
+%ask After an UPDATE (setup), run VACUUM on `accounts` as a dry run with the default 7-day retention and return the number of files it would delete as `files`.
+%data accounts | acct_id STRING, balance DECIMAL(12,2)
+'A100', 500.00
+%setup sql
+UPDATE accounts SET balance = 600.00;
+%hint `VACUUM accounts DRY RUN` returns one row per file.
+%solution python run
+out = spark.sql("VACUUM accounts DRY RUN").agg(F.count("*").alias("files"))
+%explain Zero: the replaced file is minutes old, younger than 7 days. VACUUM never deletes files still needed inside the retention window.
+%prod Never lower retention below your longest job and your time-travel needs; the safety check stays on.
+
+@@ identity-keys | Generate surrogate keys | Advanced | delta, identity | delta-lake/schema#generated-identity
+%ask Create `dim_branch` with an identity column `branch_sk` and a `branch_code`, insert the codes from `codes`, and return branch_code ordered by branch_sk.
+%data codes | branch_code STRING
+'PUNE01'
+'DELH01'
+%hint SQL identity DDL needs Databricks or Spark 4; with open-source Delta 3.3 use `DeltaTable.create(...).addColumn(..., generatedAlwaysAs=IdentityGenerator())`.
+%solution python run
+from delta.tables import DeltaTable, IdentityGenerator
+(DeltaTable.create(spark).tableName("dim_branch")
+   .addColumn("branch_sk", "BIGINT", generatedAlwaysAs=IdentityGenerator())
+   .addColumn("branch_code", "STRING").execute())
+spark.sql("INSERT INTO dim_branch (branch_code) SELECT branch_code FROM codes")
+out = spark.table("dim_branch").orderBy("branch_sk").select("branch_code")
+%explain Identity values are unique and increasing; the order shown follows the generated keys. On Databricks: `branch_sk BIGINT GENERATED ALWAYS AS IDENTITY` in CREATE TABLE.
+%prod Identity values can have gaps; never use them as counts. Keep the business key next to the surrogate.
+
+@@ rename-column | Rename a column without rewriting | Advanced | delta, schema | delta-lake/schema#alter-columns
+%ask Rename `email` to `email_address` in `customers` without rewriting data, and return the column names as one string `cols` (comma separated).
+%data customers | cust_id STRING, email STRING
+'C1', 'asha@example.com'
+%hint Enable column mapping first: `'delta.columnMapping.mode' = 'name'`.
+%solution python run
+spark.sql("ALTER TABLE customers SET TBLPROPERTIES ('delta.columnMapping.mode' = 'name')")
+spark.sql("ALTER TABLE customers RENAME COLUMN email TO email_address")
+out = spark.createDataFrame([(",".join(spark.table("customers").columns),)], "cols STRING")
+%explain Column mapping stores a physical name per column, so a rename only changes metadata.
+%prod Check that every reader of the table supports column mapping before enabling it.

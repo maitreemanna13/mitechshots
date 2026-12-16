@@ -1,0 +1,70 @@
+#page governance/protection | ABAC, masking, PII and data classification | 4 | Data protection
+#intro Protecting sensitive data at scale: attribute-based policies with governed tags, row and column security, masking vs tokenisation, PII handling and classification.
+#revise
+- ABAC: governed tags on columns/tables + policies at catalog/schema level apply masks and filters everywhere the tag appears.
+- Row filters and column masks are SQL functions attached to tables or applied by ABAC policies.
+- Masking hides values at query time; tokenisation replaces values in storage.
+- Data classification can tag sensitive columns automatically; stewards confirm.
+#link governance | Previous: catalog design
+#link governance/lineage | Next: lineage, metadata and audit
+@@ abac | Attribute-based access control and governed tags | Advanced
+%what Instead of attaching a mask to each table, you tag data (`pii = 'email'`) and write one policy that masks every column with that tag for everyone except allowed groups.
+%avail ABAC row filter and column mask policies and governed tags are GA (April 2026). Some features (for example DENY policies, metastore-level policies) are in Beta. Check your workspace.
+%code sql local needs Unity Catalog with ABAC
+CREATE FUNCTION prod_gov.policies.mask_email(email STRING) RETURNS STRING
+RETURN regexp_replace(email, '^[^@]+', '****');
+
+ALTER TABLE prod_cards.silver.customers ALTER COLUMN email SET TAGS ('pii' = 'email');
+
+CREATE POLICY mask_pii_email ON SCHEMA prod_cards.silver
+COLUMN MASK prod_gov.policies.mask_email
+TO `account users` EXCEPT `pii-readers`
+FOR TABLES
+MATCH COLUMNS has_tag_value('pii', 'email') AS email
+ON COLUMN email;
+%bad
+- Hundreds of per-table masks that drift apart.
+%best
+- Central policy functions in a governance catalog; tags applied by stewards or classification; policies at catalog or schema level.
+%q
+- What is ABAC in Unity Catalog? || Policies defined once on a catalog or schema that apply row filters or column masks to every table or column carrying a governed tag. Tagging new data protects it automatically, which scales far better than per-table masks.
+%doc
+data-governance/unity-catalog/abac/ | Attribute-based access control
+@@ row-column-security | Row-level and column-level security | Advanced
+%what **Row filters** return only rows a user may see; **column masks** replace values; **column-level grants** are not available, so masks or views do column security.
+%code sql local needs Unity Catalog
+CREATE FUNCTION prod_gov.policies.by_region(region STRING) RETURNS BOOLEAN
+RETURN is_account_group_member('risk-global') OR is_account_group_member(concat('risk-', lower(region)));
+ALTER TABLE prod_risk.gold_reporting.exposure SET ROW FILTER prod_gov.policies.by_region ON (region);
+%table
+Need | Use
+Different rows per group | Row filter (or ABAC row filter policy)
+Hide or partially show a column | Column mask
+Different shape for a consumer | View (dynamic view with `is_account_group_member`)
+%q
+- How do you implement row-level security on Databricks? || A SQL UDF returning a boolean, usually based on `is_account_group_member`, attached as a row filter on the table or applied by an ABAC policy via tags. It is enforced for every query, on every compute that supports Unity Catalog fine-grained access.
+%doc
+tables/row-and-column-filters | Row filters and column masks
+@@ masking-tokenisation | Masking vs tokenisation and PII handling | Advanced
+%what Masking changes what a query returns; the stored value is real. Tokenisation stores a surrogate; the real value lives in a separate vault.
+%table
+ | Dynamic masking | Tokenisation | Hashing
+Stored value | Real | Token | Hash
+Reversible | Yes, for allowed users | Yes, through the token vault | No
+Joins across datasets | On real value (allowed users) | On token (deterministic) | On hash (salted, deterministic)
+Use for | Analysts who sometimes need values | Strong separation, PCI scope reduction | Pseudonymous analytics
+%best
+- Classify, then minimise: do not land PII you do not need.
+- Encrypt or tokenise at ingestion for card numbers (PCI); mask for everything else.
+- Right to erasure: delete in silver/gold, propagate via CDF, VACUUM after retention.
+%q
+- Masking or tokenisation? || Masking when authorised users need real values and others need a masked view; the data is stored in clear and protected by policy. Tokenisation when regulations (PCI) require the real value never to be stored in the platform; only a token vault can reverse it.
+@@ classification | Data classification | Intermediate
+%what Unity Catalog can scan tables and suggest classes (email, phone, card number...) as tags; stewards review them, and ABAC policies act on the tags.
+%avail Data classification availability and supported classes vary; check the docs for your cloud.
+%best
+- Treat classification as a suggestion; confirm with stewards for regulated data.
+%q
+- How do you find PII across hundreds of tables? || Run automated data classification to tag likely PII columns, have stewards confirm, and use ABAC policies on those tags so masks apply automatically; monitor new tables through the same process.
+%doc
+data-governance/unity-catalog/data-classification | Data classification

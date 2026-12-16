@@ -1,0 +1,112 @@
+#page architecture | Enterprise lakehouse architecture | 0 | Lakehouse layers
+#intro The layers, data products and governance models of an enterprise lakehouse on Databricks, and when each piece is worth having.
+#revise
+- Landing keeps files as delivered; bronze is the first Delta copy; silver is clean and conformed; gold is modelled for consumers.
+- A data product = governed tables + owner + contract + SLA, published from gold.
+- Data mesh decentralises ownership, not the platform: one Unity Catalog, many domain catalogs.
+- Kappa (one streaming path) is now practical; Lambda only when batch and streaming truly need different logic.
+- Every layer needs an owner, a retention rule and a quality gate.
+#link architecture/platform | Next: environments, accounts and DR
+#link other:quick-reference | Databricks basics (Databricks & Delta Lake guide)
+@@ enterprise-view | End-to-end enterprise lakehouse | Intermediate
+%what One copy of data in open Delta tables on S3, governed by Unity Catalog, processed by Lakeflow and served to BI, APIs, ML and other platforms.
+%flow
+Sources: core banking, cards, CRM, Kafka, files, APIs -> Ingestion: Lakeflow Connect, Auto Loader, Kafka -> Landing (S3 volume, raw files)
+Landing (S3 volume, raw files) -> Bronze: Delta, as received -> Silver: cleaned, conformed, deduplicated -> Gold: marts, aggregates, features
+Gold: marts, aggregates, features -> Serving: SQL warehouses, Genie, APIs, MongoDB, Delta Sharing
+Unity Catalog: permissions, lineage, audit -> every layer
+%table
+Component | Why it is there | When you can skip it
+S3 | Cheap, durable storage for every layer | Never (it is the storage)
+Delta Lake | ACID, MERGE, time travel on S3 files | Never on Databricks (or use managed Iceberg for multi-engine)
+Unity Catalog | One place for permissions, lineage, audit | Never for new platforms
+Kafka | Event streams and CDC transport | Batch-only sources
+Airflow | Cross-platform scheduling | Work that lives only in Databricks (use Lakeflow Jobs)
+dbt | SQL transformations with tests and docs | Teams that prefer Lakeflow declarative pipelines
+MongoDB | Low-latency document serving for apps | Consumers that query SQL directly
+DataHub / Collibra | Enterprise catalogue across many platforms, glossary, stewardship | Databricks-only estates where Unity Catalog suffices
+%bad
+- Copying the same data into several "team lakes".
+- Adding every tool on day one: each one is another thing to secure and run.
+%best
+- Start with S3 + Delta + Unity Catalog + Lakeflow; add tools when a requirement needs them.
+%q
+- Describe an enterprise lakehouse on Databricks. || Sources land in S3, are ingested into bronze Delta tables (Auto Loader, Lakeflow Connect, Kafka), cleaned and conformed into silver, and modelled into gold marts. Unity Catalog governs all of it; SQL warehouses, APIs and sharing serve it. Extra tools (Airflow, dbt, MongoDB, Collibra) are added only for specific needs.
+%doc
+lakehouse-architecture/ | Lakehouse reference architectures
+@@ layers | Landing, bronze, silver and gold | Intermediate
+%what Medallion layers separate raw from trusted data so each step can be replayed and audited.
+%table
+Layer | Holds | Format | Rules
+Landing | Files as delivered | Original (CSV, JSON, Parquet) in a volume | Immutable; retention by regulation
+Bronze | Raw data as Delta, plus load metadata (file, time, batch) | Delta, append-only | No business logic; keep everything
+Silver | Clean, typed, deduplicated, conformed entities | Delta, MERGE | Quality checks, keys, SCD
+Gold | Business-ready marts, aggregates, features | Delta, materialized views | Certified, documented, owned
+%how Landing and bronze differ: landing is the file archive (replay source); bronze is the same data queryable as tables. Some teams skip landing when the source can resend data.
+%bad
+- Business rules in bronze: you can no longer replay from raw.
+- Gold tables built directly from bronze: duplicated cleaning logic.
+%best
+- One catalog per layer or per domain, with a schema per source or subject.
+%q
+- Landing vs bronze? || Landing keeps the delivered files unchanged as the replay and audit source. Bronze is the first Delta copy of that data with load metadata, queryable and append-only. Silver and gold are rebuilt from bronze.
+@@ raw-curated | Raw vs curated, warehouse vs marts, semantic and serving layers | Intermediate
+%what Raw (bronze) datasets keep source truth; curated (silver and gold) datasets apply business rules. Gold usually holds an enterprise model plus marts per consumer.
+%table
+Term | On Databricks
+Enterprise data warehouse | Silver/gold conformed model (Kimball stars or Data Vault in silver)
+Data mart | Gold schema per business area (`gold.risk`, `gold.finance`)
+Semantic layer | Unity Catalog metric views, governed SQL views, or a BI semantic model
+Serving layer | SQL warehouses, Delta Sharing, Lakebase or an external store (MongoDB, cache) for low latency
+%alias Metric views, semantic model, consumption layer
+%best
+- Define each metric once (metric view or certified table); dashboards read it, not raw tables.
+%q
+- Where do you define business metrics on Databricks? || In one governed place: Unity Catalog metric views or certified gold tables and views, owned by the domain. BI tools read those, so every report computes the metric the same way.
+%doc
+metric-views/ | Unity Catalog metric views
+@@ data-products-mesh | Data products, domains and data mesh | Advanced
+%what A data product is a dataset a domain owns and publishes for others, with a contract, an SLA and documentation. Data mesh organises the platform around domain-owned products.
+%table
+Aspect | Centralised governance | Decentralised (data mesh)
+Who builds pipelines | Central data team | Domain teams
+Who owns data quality | Central team | Domain owner
+Platform | Shared | Shared (self-service)
+Standards | Enforced centrally | Federated: global rules, local delivery
+On Databricks | One catalog per layer | One catalog per domain, shared metastore, grants across domains
+%how Unity Catalog fits mesh well: one metastore per region gives global rules (tags, ABAC, audit), while catalogs give domains autonomy.
+%bad
+- "Mesh" with every domain choosing its own tools and formats.
+%best
+- Federated: the platform team owns tooling, security and standards; domains own products and quality.
+%q
+- Centralised vs decentralised governance? || Centralised is simpler and consistent but becomes a bottleneck. Decentralised (mesh) scales delivery but needs strong global standards. Most banks run federated: central policy, tags and audit in Unity Catalog; domain catalogs and owners deliver products.
+@@ lambda-kappa | Lambda, Kappa and batch-streaming convergence | Advanced
+%what **Lambda** runs separate batch and streaming paths and merges results. **Kappa** uses one streaming path and replays the stream for history.
+%table
+ | Lambda | Kappa
+Code paths | Two (batch + speed) | One
+Reprocessing | Batch rebuild | Replay from the log or bronze
+Complexity | High: two implementations must agree | Lower
+On Databricks | Rarely needed | Structured Streaming with `availableNow` for batch-like runs, continuous for low latency
+%how Delta makes Kappa practical: the same streaming code runs triggered (batch) or continuous, and bronze Delta can be replayed like a log.
+%q
+- Lambda or Kappa on Databricks? || Usually Kappa: one Structured Streaming or declarative pipeline, run with `availableNow` for batch and continuously for low latency, with bronze Delta as the replay source. Lambda only when the batch logic is genuinely different, for example complex month-end recalculation.
+@@ metadata-driven-arch | Metadata-driven pipeline architecture | Advanced
+%what Pipelines read their behaviour (sources, keys, schedules, quality rules, targets) from control tables, so adding a source is a configuration change, not new code.
+%flow
+Control tables: sources, mappings, rules -> Generic ingestion (for-each task) -> Bronze
+Bronze -> Generic silver MERGE (keys and SCD type from config) -> Silver
+Run log table: counts, status, watermark -> Reconciliation and alerts
+%table
+Control table | Columns
+`ingest_source` | source, format, path or JDBC table, load type, watermark column, active
+`silver_mapping` | source, target, business keys, SCD type, sequence column
+`dq_rule` | target, rule, expression, severity (warn, drop, fail)
+`run_log` | run id, source, rows read, rows written, status, watermark, start, end
+%bad
+- One giant generic notebook nobody can change safely.
+%best
+- Generic code for the common patterns; plug-in functions for the exceptions; config under version control and deployed with the bundle.
+%q
+- How do you support 30 sources without 30 codebases? || Metadata-driven pipelines: control tables describe each source, a for-each job runs one generic ingestion and one generic MERGE per source, and quality rules come from a rules table. Code changes only when a new pattern appears.

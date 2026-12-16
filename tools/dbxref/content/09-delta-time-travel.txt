@@ -1,0 +1,111 @@
+#page delta-lake/time-travel | Time travel, restore, clone and change data feed | 2 | Time travel and CDF
+#intro Read old versions, roll back a bad write, copy tables cheaply, and publish row-level changes to downstream jobs.
+#revise
+- `VERSION AS OF n` or `TIMESTAMP AS OF '…'` reads an old snapshot.
+- `RESTORE TABLE t TO VERSION AS OF n` rolls back with a new commit.
+- Time travel only works while the old files exist (VACUUM) and the log is kept (log retention).
+- SHALLOW CLONE copies metadata only; DEEP CLONE (Databricks) copies the files too.
+- Change data feed: `table_changes('t', from_version)` gives inserts, deletes and update pre/post images.
+#link delta-lake/schema | Previous: schema and constraints
+#link delta-lake/maintenance | Next: OPTIMIZE, clustering and VACUUM
+@@ time-travel | Query an earlier version | Beginner
+%what Every commit is a version. Read any retained version by number or timestamp.
+%why Audits ("what did the report see on 3 December?"), debugging a bad load, and reproducing an ML training set.
+%code sql run
+UPDATE accounts SET balance = balance * 1.01 WHERE acct_type = 'SAVINGS';   -- interest run
+SELECT acct_id, balance FROM accounts VERSION AS OF 1 WHERE acct_type = 'SAVINGS' ORDER BY acct_id;
+SELECT acct_id, balance FROM accounts WHERE acct_type = 'SAVINGS' ORDER BY acct_id;
+%code python run
+spark.sql("UPDATE accounts SET balance = balance * 1.01 WHERE acct_type = 'SAVINGS'")
+before = spark.read.option("versionAsOf", 1).table("accounts")
+before.where("acct_type = 'SAVINGS'").select("acct_id", "balance").orderBy("acct_id").show()
+%how Version 0 created the sample table and version 1 inserted its rows, so version 1 is the state before the interest update (version 2).
+%table
+Syntax | Reads
+`SELECT … FROM t VERSION AS OF 12` | Version 12
+`SELECT … FROM t TIMESTAMP AS OF '2026-12-03 18:00'` | The latest version at or before that time
+`SELECT … FROM t@v12` | Shorthand for version 12 (Databricks SQL)
+`spark.read.option("timestampAsOf", "2026-12-03").table("t")` | DataFrame API
+%bad
+- Promising auditors 2 years of time travel with default settings: logs are kept 30 days and VACUUM removes files older than 7 days.
+%best
+- For long-term reproducibility, write snapshots (or deep clones) instead of relying on time travel.
+%q
+- How long can you time travel on Delta? || As long as both the log entries (`delta.logRetentionDuration`, 30 days by default) and the data files (`delta.deletedFileRetentionDuration`, 7 days by default, enforced by VACUUM) exist. For longer, raise those settings (costs storage) or keep explicit snapshots.
+%doc
+delta/history | Time travel
+@@ restore | Roll back with RESTORE | Intermediate
+%what `RESTORE TABLE` makes an earlier version current again. It is a new commit, so the bad version stays in history.
+%code sql run
+DELETE FROM transactions WHERE channel = 'UPI';            -- a bad cleanup job
+SELECT count(*) AS after_bad_delete FROM transactions;
+RESTORE TABLE transactions TO VERSION AS OF 1;
+SELECT count(*) AS after_restore FROM transactions;
+%code python run
+from delta.tables import DeltaTable
+spark.sql("DELETE FROM transactions WHERE channel = 'UPI'")
+t = DeltaTable.forName(spark, "transactions")
+t.restoreToVersion(1)
+print("rows:", spark.table("transactions").count())
+t.history().select("version", "operation").orderBy("version").show()
+%use A deploy shipped a filter bug and the 02:00 job deleted half of today's rows. RESTORE to the version before the job, fix the code, rerun.
+%bad
+- Restoring a table that downstream streaming jobs read: they may re-read or fail. Coordinate, or reset their checkpoints.
+- Restoring to a version whose files were already vacuumed: it fails.
+%best
+- Note the version before risky jobs (`DESCRIBE HISTORY t LIMIT 1`) so rollback is quick.
+%q
+- A job corrupted a Delta table. How do you recover? || Find the last good version in DESCRIBE HISTORY, check it with `VERSION AS OF`, then `RESTORE TABLE … TO VERSION AS OF n`. Then fix the job and tell downstream consumers, especially streaming readers.
+%doc
+https://docs.databricks.com/aws/en/sql/language-manual/delta-restore | RESTORE
+@@ clone | Shallow and deep clone | Intermediate
+%what A **shallow clone** creates a new table whose log points at the source's data files (no data copied). A **deep clone** copies the files too and can be refreshed incrementally. Deep clone is Databricks only.
+%code sql run
+CREATE TABLE accounts_test SHALLOW CLONE accounts;
+UPDATE accounts_test SET balance = 0;                       -- changes only the clone
+SELECT (SELECT sum(balance) FROM accounts) AS prod_total, (SELECT sum(balance) FROM accounts_test) AS test_total;
+%code sql local needs Databricks (DEEP CLONE is not in open-source Delta 3.3)
+CREATE OR REPLACE TABLE dr.core.accounts DEEP CLONE prod.core.accounts;   -- full copy, rerun to sync changes
+%table
+Need | Use
+Test a risky change against real data, quickly | Shallow clone
+Backup or disaster recovery copy in another location | Deep clone (incremental re-runs)
+Copy for another team with separate lifecycle | Deep clone
+Archive a point in time | Deep clone `… VERSION AS OF n`
+%bad
+- VACUUM on the source deletes files a shallow clone still needs: the clone breaks.
+%best
+- Keep shallow clones short-lived; use deep clones for anything that must survive the source's maintenance.
+%q
+- Shallow vs deep clone? || Shallow copies only metadata and references the source files: instant, cheap, good for tests, but breaks if the source vacuums those files. Deep copies data and metadata, can be refreshed incrementally, and is independent: used for backups, DR and sharing copies.
+%doc
+delta/clone | Clone a table
+@@ cdf | Change data feed | Advanced
+%what With `delta.enableChangeDataFeed = true`, Delta records row-level changes. Readers get each changed row with `_change_type` (insert, delete, update_preimage, update_postimage), `_commit_version` and `_commit_timestamp`.
+%why Downstream tables can process only what changed instead of re-reading everything: the basis of incremental silver-to-gold pipelines and CDC to other systems.
+%code sql run
+ALTER TABLE accounts SET TBLPROPERTIES (delta.enableChangeDataFeed = true);
+UPDATE accounts SET status = 'DORMANT' WHERE acct_id = 'A101';
+DELETE FROM accounts WHERE acct_id = 'A300';
+SELECT acct_id, status, _change_type, _commit_version
+FROM table_changes('accounts', 3)
+ORDER BY _commit_version, acct_id, _change_type;
+%code python run
+spark.sql("ALTER TABLE accounts SET TBLPROPERTIES (delta.enableChangeDataFeed = true)")
+spark.sql("UPDATE accounts SET status = 'DORMANT' WHERE acct_id = 'A101'")
+spark.sql("DELETE FROM accounts WHERE acct_id = 'A300'")
+changes = (spark.read.option("readChangeFeed", "true").option("startingVersion", 3).table("accounts"))
+changes.select("acct_id", "status", "_change_type", "_commit_version") \
+       .orderBy("_commit_version", "acct_id", "_change_type").show()
+%how Version 2 enabled the feed, so changes start at version 3. Streaming readers use `readStream.option("readChangeFeed", "true")` and track the version in their checkpoint.
+%use Silver `accounts` feeds a gold customer-360 table and a MongoDB serving copy: both read the change feed, so each run processes only changed accounts.
+%bad
+- Starting from a version before the feed was enabled: it fails.
+- Forgetting that VACUUM also removes old change files (`_change_data`).
+%best
+- Enable CDF at table creation for tables that feed others.
+- Use streaming reads of the feed so the checkpoint tracks progress for you.
+%q
+- How does a downstream job process only changed rows from a Delta table? || Enable change data feed on the source, then read `table_changes` or `readChangeFeed` from the last processed version (a streaming read keeps that in its checkpoint). Apply inserts, updates (postimage) and deletes to the target with MERGE.
+%doc
+delta/delta-change-data-feed | Change data feed

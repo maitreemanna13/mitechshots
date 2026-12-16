@@ -1,0 +1,142 @@
+#page workflows/bundles | Bundles, CI/CD and an end-to-end workflow | 6 | Bundles and CI/CD
+#intro Declarative Automation Bundles (formerly Databricks Asset Bundles) put jobs, pipelines and code in Git and deploy them to each environment. Then a complete daily banking workflow.
+#revise
+- `databricks.yml` + resource files describe jobs, pipelines and more; targets describe environments.
+- `databricks bundle validate | deploy -t <target> | run <resource> | destroy`.
+- `mode: development` prefixes names and pauses schedules; `mode: production` enforces checks.
+- CI deploys as a service principal with OAuth.
+- Renamed to Declarative Automation Bundles on 16 March 2026; the CLI commands did not change.
+#link workflows | Previous: Lakeflow Jobs
+#link sql | Next tab: Databricks SQL
+@@ bundle-basics | Bundle structure | Intermediate
+%what A bundle is a folder with `databricks.yml` at its root. It declares variables, targets (dev, test, prod) and includes resource definitions; the CLI deploys code and resources together.
+%alias Databricks Asset Bundles, DABs, DAB, asset bundles
+%code text
+bank-etl/
+├── databricks.yml                 bundle name, variables, targets
+├── resources/
+│   ├── bank_txn.pipeline.yml      pipeline + job (see the medallion page)
+│   └── bank_reports.job.yml
+├── src/
+│   ├── pipelines/bank_txn/        pipeline source (SQL or Python)
+│   ├── bank_etl/transforms.py     tested functions
+│   └── notebooks/publish.py
+├── tests/test_transforms.py
+└── .github/workflows/deploy.yml   CI
+%code yaml
+bundle:
+  name: bank-etl
+
+include:
+  - resources/*.yml
+
+variables:
+  catalog:
+    description: Unity Catalog catalog for this environment
+
+targets:
+  dev:
+    mode: development
+    default: true
+    workspace:
+      host: https://dbc-dev.cloud.databricks.com
+    variables:
+      catalog: dev_bank
+  prod:
+    mode: production
+    workspace:
+      host: https://dbc-prod.cloud.databricks.com
+      root_path: /Workspace/Shared/.bundle/${bundle.name}/${bundle.target}
+    run_as:
+      service_principal_name: 6f1c0a2e-0000-0000-0000-000000000000
+    variables:
+      catalog: prod_bank
+%bad
+- Hardcoding catalog names, hosts or ids in resource files: use variables and targets.
+%best
+- `databricks bundle init` with a template to start; one bundle per deployable product.
+%q
+- What are Declarative Automation Bundles? || Formerly Databricks Asset Bundles: YAML in Git that describes jobs, pipelines and other resources plus their code, with targets per environment. The CLI validates and deploys them, giving infrastructure-as-code for Databricks workloads.
+%doc
+dev-tools/bundles/ | What are bundles?
+dev-tools/bundles/settings | Bundle configuration
+@@ bundle-commands | Bundle commands and modes | Intermediate
+%what Everyday commands and what development and production modes change.
+%code bash
+databricks bundle init                       # start from a template
+databricks bundle validate -t dev            # check YAML and references
+databricks bundle deploy -t dev              # upload code, create or update resources
+databricks bundle run -t dev bank_txn_daily  # run a job or pipeline
+databricks bundle summary -t prod            # what is deployed where
+databricks bundle destroy -t dev             # remove a dev deployment
+%table
+Mode | Effect
+development | Resource names prefixed with `[dev user]`, schedules paused, concurrent runs allowed, deployed under your user
+production | Validates that it runs as a service principal or set user, uses a shared root path, keeps schedules
+%bad
+- Deploying to prod from a laptop. Only CI should deploy production.
+%best
+- Developers deploy `-t dev`; CI runs tests, then deploys `-t test` and `-t prod` from the main branch or tags.
+%q
+- How do several developers work on the same job without clashing? || Each deploys the bundle to the dev target in development mode, which prefixes resource names with their user and pauses schedules, so everyone gets an isolated copy in the same workspace.
+%doc
+dev-tools/bundles/deployment-modes | Deployment modes
+dev-tools/cli/bundle-commands | bundle commands
+@@ ci-cd | CI/CD with GitHub Actions | Intermediate
+%what CI installs the Databricks CLI, authenticates as a service principal (OAuth M2M), runs unit tests, validates and deploys the bundle.
+%code yaml
+# .github/workflows/deploy.yml
+name: deploy
+on:
+  push:
+    branches: [main]
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: prod                       # GitHub environment with approval rules
+    env:
+      DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
+      DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}
+      DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install pytest pyspark && pytest tests/
+      - uses: databricks/setup-cli@main
+      - run: databricks bundle validate -t prod
+      - run: databricks bundle deploy -t prod
+%bad
+- Storing a personal access token as the CI secret.
+%best
+- Approval gate before prod; same commit promoted through test and prod.
+%q
+- Describe a CI/CD pipeline for Databricks. || On pull request: unit tests and `bundle validate`; on merge: deploy to test, run integration jobs, then (after approval) deploy the same commit to prod. All deployments run as service principals with OAuth secrets from the CI secret store.
+%doc
+dev-tools/ci-cd/ | CI/CD on Databricks
+@@ end-to-end | An end-to-end daily workflow | Advanced
+%what The full daily flow for the bank's transaction data, combining the previous tabs.
+%flow
+02:00 file arrival: card files land -> Job task 1: pipeline update (bronze, silver, gold) -> Task 2: SQL quality checks -> Task 3 if/else: checks passed? -> Task 4: refresh dashboard and notify
+Task 3 false -> Alert on-call: tables stay at yesterday's version
+%table
+Step | Tool | Failure handling
+Files land in S3 | Card switch SFTP to S3 | Late files: file arrival trigger waits
+Bronze to gold | Lakeflow pipeline (serverless) | Expectations drop or fail; retries
+Reconciliation | SQL task: counts and totals vs switch control file | Sets a task value `ok`
+Branch | If/else on `ok` | False: notify, stop
+Publish | AI/BI dashboard refresh, Delta Sharing to partner | Repair run after fix
+Deploy | Bundle via GitHub Actions | Rollback by redeploying previous tag
+%code sql local needs Databricks (SQL task in the job)
+-- reconciliation: totals must match the switch's control file
+SELECT CASE WHEN abs(g.total - c.total) < 0.01 AND g.txns = c.txns THEN 'ok' ELSE 'mismatch' END AS status
+FROM (SELECT sum(-spend) AS total, sum(txns) AS txns FROM bank.gold.daily_channel_spend WHERE day = :run_date) g
+CROSS JOIN (SELECT total, txns FROM bank.bronze.switch_control WHERE business_date = :run_date) c;
+%bad
+- Publishing gold before reconciliation passes.
+%best
+- Reconcile against an independent control total from the source every day.
+%q
+- Walk me through a production Databricks workflow you would build. || File arrival trigger on the landing volume; a job that runs a Lakeflow pipeline (Auto Loader bronze, validated silver, gold materialized views); a SQL reconciliation task against the source's control totals; an if/else that publishes and notifies on success or alerts on failure; everything defined in a bundle and deployed by CI as a service principal, monitored with system tables.
+%doc
+jobs/ | Lakeflow Jobs

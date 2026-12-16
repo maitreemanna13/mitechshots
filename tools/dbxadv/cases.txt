@@ -1,0 +1,615 @@
+@@ lakehouse-100-sources | Design a lakehouse for 100 source systems | One platform for 100 heterogeneous sources (databases, files, APIs, streams) serving many domains. | S3 · Delta · Unity Catalog · Lakeflow · Kafka
+%req
+- Ingest 100 sources (60 databases, 25 file feeds, 10 APIs, 5 event streams).
+- Shared, governed data for risk, finance, marketing and operations.
+- New sources onboarded in days, not months.
+%nfr
+- Daily batch SLA 06:00; streams within 5 minutes.
+- Audit and lineage for regulators; PII protected.
+- 99.9% pipeline success; recover from failures without data loss.
+%flow
+Databases (CDC) -> Lakeflow Connect / Debezium + Kafka -> Bronze (per source schema)
+Files, APIs -> Auto Loader on S3 landing -> Bronze (per source schema)
+Bronze (per source schema) -> Silver: conformed entities by domain -> Gold: domain data products
+Gold: domain data products -> SQL warehouses, Delta Sharing, APIs
+%tech Component | Why
+Lakeflow Connect | Managed CDC for supported databases, less code
+Debezium + Kafka | Sources not supported by managed connectors; real-time needs
+Auto Loader | Files and API drops at scale with exactly-once
+Unity Catalog | One governance layer for all domains
+Lakeflow Jobs + declarative pipelines | Orchestration and quality
+%decisions Decision | Reason
+Metadata-driven ingestion by pattern (CDC, file, API) | 3 code paths instead of 100
+Catalog per environment × domain | Ownership and isolation
+Bronze keeps raw history | Replay any downstream
+%dataflow Source → landing/Kafka → bronze (append, metadata) → silver (dedupe, MERGE, SCD) → gold (marts, certified) → consumers.
+%model Silver as conformed entities (customer, account, transaction, product); gold as stars per domain and wide feature tables.
+%security Groups per domain and persona; ABAC on PII tags; service principals per pipeline; private networking.
+%governance Owners and stewards per source and product; tags, lineage, certified gold; enterprise catalogue for glossary.
+%quality Expectations per source in silver; reconciliation of counts per source per day; freshness monitoring.
+%scale Add sources through config rows; serverless compute scales per pipeline; liquid clustering on large tables.
+%cost Serverless jobs and pipelines; budgets per domain via tags; predictive optimization.
+%failure Retries per task; idempotent MERGE; quarantine tables; repair runs; alerts to source owners.
+%dr Code in Git + bundles; deep clone of critical gold to DR region; replay bronze for the rest.
+%tradeoffs Option | Pro | Con
+Generic framework | Fast onboarding | Edge cases need plug-ins
+Per-source pipelines | Full flexibility | 100 codebases to maintain
+%say I group sources by ingestion pattern and run them through a metadata-driven framework into bronze, conform them per domain in silver, and publish governed gold products. Unity Catalog gives one security and lineage layer, and onboarding a source becomes a configuration change with standard quality checks.
+
+@@ metadata-framework | Design a metadata-driven ingestion framework | A configuration-driven framework that ingests and loads sources without per-source code. | Delta · Lakeflow Jobs · Auto Loader · JDBC
+%req
+- Onboard sources by adding config.
+- Support full, incremental (watermark) and CDC loads; files, JDBC and Kafka.
+- Standard bronze and silver loading with SCD1/SCD2.
+%nfr
+- Auditable run log; idempotent reruns; parallel execution.
+%flow
+Config tables (sources, mappings, rules) -> For-each task (one iteration per source) -> Ingestion plug-in by type -> Bronze
+Bronze -> Generic silver loader (keys, SCD type, sequence from config) -> Silver
+Run log + reconciliation -> Alerts and dashboards
+%tech Component | Why
+Delta control tables | Versioned, governed config with history
+Lakeflow for-each task | Parallel per-source runs with own retries
+Python package (wheel) | Tested plug-ins per source type
+%decisions Decision | Reason
+Config in Git, deployed into control tables | Review and history for changes
+Plug-in interface (`read(config) -> DataFrame`) | New source types without touching the core
+One checkpoint/schema location per source | Isolation
+%dataflow Config → for-each → read plug-in → bronze append with metadata → generic MERGE into silver → run log → reconciliation.
+%model Control tables: ingest_source, silver_mapping, dq_rule, run_log, watermark.
+%security Each source's credentials in its own secret scope or UC connection; pipeline principal per domain.
+%governance Config changes reviewed by PR; run log retained for audit; lineage from UC.
+%quality Rules from `dq_rule` applied generically; quarantine; per-source thresholds.
+%scale Concurrency limit on for-each; serverless compute; add rows not code.
+%cost One job instead of hundreds; shared compute per run.
+%failure Per-iteration retries; failed sources do not block others; repair reruns only failed iterations.
+%dr Config and code in Git; control tables deep-cloned.
+%tradeoffs Option | Pro | Con
+Highly generic | Little code | Harder debugging
+Pattern-based with plug-ins | Balance | Needs a clear interface
+%code python
+for src in spark.table("ops.ingest_source").where("active").collect():
+    reader = PLUGINS[src.source_type]            # jdbc, files, kafka, api
+    df = reader(spark, src)
+    df.withColumn("_load_ts", F.current_timestamp()).write.mode("append").saveAsTable(src.bronze_table)
+%say Control tables describe each source; a for-each job runs one generic loader with plug-ins by source type into bronze and a generic MERGE into silver driven by keys and SCD settings. Everything is logged and reconciled, and a new source is a reviewed config change.
+
+@@ five-tb-sla | Process 5 TB daily within a three-hour SLA | A nightly batch must transform 5 TB of transactions and publish gold by 06:00. | Delta · Photon · liquid clustering · Lakeflow Jobs
+%req
+- 5 TB new data per night; joins with reference data; gold aggregates.
+- Finish 03:00–06:00.
+%nfr
+- Predictable runtime; cost under budget; reruns within SLA.
+%flow
+Landing (5 TB) -> Bronze append (parallel by source) -> Silver: cleanse + MERGE (clustered by date, account) -> Gold aggregates (incremental)
+%tech Component | Why
+Photon | Faster scans, joins, aggregations
+Liquid clustering | Pruning on date and account
+Jobs compute or serverless performance mode | Isolated, predictable capacity
+%decisions Decision | Reason
+Process only new data (incremental) | Avoid reprocessing history
+Split by date/source into parallel tasks | Parallelism, partial reruns
+Size from a measured sample with 40% headroom | Evidence-based sizing
+%dataflow Parallel ingestion tasks → silver MERGE per partition range → gold incremental (CDF or MV) → reconciliation → publish.
+%model Silver fact clustered by (txn_date, acct_id); dimensions broadcast.
+%security Standard; job principal.
+%governance Run metrics stored; lineage.
+%quality Expectations; reconciliation before publish.
+%scale Add workers or tasks as volume grows; monitor throughput per core.
+%cost Spot workers with fallback for non-critical tasks; Photon only if cost per run improves.
+%failure Repair run of failed tasks only; idempotent writes; buffer time in the SLA.
+%dr Rerun in DR region from bronze replica if region fails.
+%tradeoffs Option | Pro | Con
+Bigger cluster | Simple | Cost, diminishing returns
+Incremental redesign | Lower cost long term | More engineering
+%say Measure throughput on a sample, size for about two hours to leave headroom, cluster data on join and filter keys, use Photon, run independent parts in parallel tasks, and make the pipeline incremental so the SLA does not depend on history size.
+
+@@ realtime-risk | Build a real-time banking risk platform | Intraday exposure and limit monitoring updated within a minute of trades and payments. | Kafka · Structured Streaming · Delta · SQL warehouses
+%req
+- Exposure per counterparty updated within 60 seconds.
+- Limit breach alerts; intraday dashboards; end-of-day reconciliation with batch.
+%nfr
+- Exactly-once results; 99.95% availability during trading hours.
+%flow
+Trading, payments -> Kafka -> Bronze streaming table -> Silver: positions (stateful MERGE)
+Silver: positions (stateful MERGE) -> Gold: exposure by counterparty -> Limit check -> Alerts topic
+Gold: exposure by counterparty -> SQL warehouse dashboards
+%tech Component | Why
+Kafka | Durable event backbone
+Continuous pipeline / streaming job | Low latency
+Delta | Same tables for streaming and batch reconciliation
+%decisions Decision | Reason
+Idempotent MERGE by trade id + version | Exactly-once business results
+Batch end-of-day recompute | Corrects late and amended trades
+%dataflow Events → bronze → silver positions → gold exposure → limit evaluation → alerts and dashboards.
+%model Position (counterparty, instrument, qty, value, version); exposure aggregates.
+%security Row filters by desk/legal entity; private networking.
+%governance Certified exposure metric definition; lineage to sources.
+%quality Sequence gaps detection; reconciliation with end-of-day batch.
+%scale Partition Kafka by counterparty; scale compute with partitions.
+%cost Continuous compute during trading hours only; triggered off-hours.
+%failure Checkpoint restart; replay from Kafka; dedupe.
+%dr Second-region Kafka replication and standby pipeline; RTO minutes for critical alerts.
+%tradeoffs Option | Pro | Con
+Continuous streaming | Seconds latency | Always-on cost
+Micro-batch every 1 min | Cheaper | Up to a minute latency
+%say Kafka feeds a continuous pipeline that maintains positions with idempotent MERGE, aggregates exposure and checks limits, alerting within seconds. End-of-day batch recomputes from the same Delta tables to correct late events and reconcile.
+
+@@ hadoop-migration-case | Migrate an on-premises Hadoop platform to Databricks | Move 2 PB of HDFS data and 3,000 Hive/Spark/Oozie jobs to Databricks on AWS. | S3 · Delta · Unity Catalog · Lakeflow Jobs
+%req
+- Migrate data and jobs with no business disruption; decommission Hadoop in 18 months.
+%nfr
+- Data parity proven; same or better SLAs; lower total cost.
+%flow
+HDFS -> DataSync / Snowball -> S3 -> CONVERT TO DELTA / CTAS -> Unity Catalog
+Oozie + Hive + Spark jobs -> Assessment and conversion -> Lakeflow Jobs + Databricks SQL
+Both platforms -> Parallel run + reconciliation -> Cut-over by domain
+%tech Component | Why
+AWS DataSync / Snowball | Bulk transfer
+CONVERT TO DELTA | No rewrite for Parquet
+Lakeflow Jobs | Replace Oozie
+%decisions Decision | Reason
+Migrate by domain | Limits risk, early value
+Automated reconciliation | Proof for sign-off
+Refactor only where needed | Speed
+%dataflow Inventory → copy data → convert → port jobs → parallel run → reconcile → cut over → decommission.
+%model Keep existing models first; modernise (Delta, clustering) during or after.
+%security Map Ranger policies to Unity Catalog grants; IAM via storage credentials.
+%governance Lineage restarts in UC; document mappings old → new names.
+%quality Count, sum and hash reconciliation per table per day.
+%scale Parallel migration waves.
+%cost Decommission as domains cut over; avoid long double-running.
+%failure Rollback to Hadoop per domain until sign-off.
+%dr DR set up in AWS from the start.
+%tradeoffs Option | Pro | Con
+Lift and shift | Fast | Carries old inefficiencies
+Full redesign | Clean | Slow, risky
+%say Assess and group by domain, copy data to S3 and convert to Delta under Unity Catalog, port jobs with tooling (most Spark code moves as is, Oozie becomes Lakeflow Jobs), run both platforms in parallel with automated reconciliation, cut over domain by domain, then decommission.
+
+@@ enterprise-lineage | Implement centralised enterprise lineage | Source-to-report lineage across databases, Kafka, Databricks, dbt, Airflow and Power BI. | Unity Catalog · OpenLineage · DataHub/Collibra
+%req
+- Answer "where does this report number come from" across all systems.
+- Impact analysis before changes.
+%nfr
+- Automated capture; near-daily freshness; covers critical data elements first.
+%flow
+Source DBs -> Connectors -> Enterprise catalogue (DataHub/Collibra)
+Airflow, dbt, Spark outside UC -> OpenLineage events -> Enterprise catalogue (DataHub/Collibra)
+Unity Catalog lineage (tables, columns) -> API harvest -> Enterprise catalogue (DataHub/Collibra)
+Power BI -> Connector -> Enterprise catalogue: stitched end-to-end graph
+%tech Component | Why
+Unity Catalog | Automatic Databricks lineage to column level
+OpenLineage | Standard events from Airflow, dbt, Spark
+DataHub or Collibra | Stitching, glossary, impact analysis
+%decisions Decision | Reason
+UC is source of truth for Databricks lineage | No duplicate instrumentation
+Consistent dataset naming across tools | Graph stitching works
+%dataflow Each tool emits or exposes lineage → catalogue harvests → URNs matched → graph.
+%model Datasets, jobs, columns, glossary terms, CDEs as linked entities.
+%security Catalogue respects source permissions for metadata visibility.
+%governance Stewards own CDE lineage completeness; gaps tracked.
+%quality Lineage coverage metric per CDE.
+%scale Harvest schedules; event-based where possible.
+%cost Licence (Collibra) vs operations (DataHub open source).
+%failure Missing lineage alerts; manual lineage for legacy steps.
+%dr Catalogue backup.
+%tradeoffs Option | Pro | Con
+Unity Catalog only | Zero effort | Databricks scope only
+Enterprise catalogue | End-to-end | Integration work, cost
+%say Unity Catalog captures lineage inside Databricks automatically; OpenLineage covers Airflow, dbt and other Spark; connectors cover sources and BI. An enterprise catalogue stitches them by consistent dataset names into one graph, prioritised by critical data elements.
+
+@@ bcbs239-platform | Build a BCBS 239-aligned reporting platform | Regulatory risk reporting with accuracy, completeness, timeliness and lineage requirements. | Unity Catalog · Lakeflow · Collibra · Delta
+%req
+- Consistent risk metrics across reports; documented definitions; reconciliation to finance.
+%nfr
+- Auditability; T+1 timeliness; adaptability for ad-hoc regulator requests.
+%flow
+Sources -> Bronze -> Standard silver model -> Certified gold CDEs -> Reconciliation -> Regulatory reports
+Enterprise catalogue: glossary, CDEs, owners -> Unity Catalog tags + lineage
+%tech Component | Why
+Unity Catalog | Access, tags, lineage, audit
+Lakeflow pipelines | Expectations and standard transformations
+Collibra/DataHub | Glossary, CDE register, stewardship
+%decisions Decision | Reason
+One certified gold layer for all reports | One number per metric
+Reconciliation gate before publishing | Accuracy evidence
+%dataflow Ingest → standardise → compute CDEs → reconcile → certify → report.
+%model Conformed risk model (counterparty, facility, exposure, collateral) with SCD2 history.
+%security Row filters by legal entity; masks on PII.
+%governance Owners per CDE; attestations; change control.
+%quality Thresholds per CDE; quality dashboards.
+%scale Domain extension via the same model.
+%cost Shared platform replaces per-team marts.
+%failure Breaks hold publication; replay from bronze.
+%dr Deep clones of certified tables; tested restore.
+%tradeoffs Option | Pro | Con
+Central certified layer | Consistency | Slower change
+Team marts | Speed | Inconsistent numbers
+%say One standard model and certified gold CDE tables feed every report, with definitions and owners in a catalogue, quality rules in pipelines, reconciliation against finance before publication, and lineage and audit end to end. See the governance tab for the full case.
+
+@@ multi-region-dr | Design a multi-region disaster recovery solution | Survive the loss of an AWS region for critical data products. | Bundles · Terraform · deep clone · S3 replication
+%req
+- Critical products: RPO 1 hour, RTO 4 hours. Others: RPO 24 hours, RTO 2 days.
+%nfr
+- Tested twice a year; documented runbook.
+%flow
+Primary region: workspace + metastore + S3 -> Deep clone jobs (hourly for critical) -> DR region S3 + metastore
+Git -> CI/CD -> Both workspaces (bundles, Terraform)
+%tech Component | Why
+Terraform | Recreate workspace configuration
+Bundles | Same jobs in DR
+Incremental deep clone | Consistent Delta copies
+%decisions Decision | Reason
+Tiered RPO/RTO | Cost proportional to criticality
+Pilot-light DR workspace | Fast start, low idle cost
+%dataflow Hourly clones for tier 1, daily for tier 2; secrets replicated; streams restart from source offsets.
+%model Same catalog names in DR metastore.
+%security Same groups via SCIM; keys replicated (multi-region KMS).
+%governance DR tests documented; data residency respected.
+%quality Post-failover reconciliation.
+%scale Add tables to clone config.
+%cost Storage in DR plus clone compute; compute off until failover.
+%failure Runbook: freeze writes, switch DNS/endpoints, start jobs in DR, reconcile.
+%dr Failing back to the primary region uses the same runbook in reverse once it is healthy; both directions are rehearsed.
+%tradeoffs Option | Pro | Con
+S3 replication | Simple, continuous | Must replicate log and files consistently
+Deep clone | Consistent snapshots | Clone compute, RPO = schedule
+%say Tier products by RPO/RTO. Keep everything as code so a DR workspace can be deployed; replicate tables with incremental deep clone on a schedule matching RPO; plan stream restarts and secrets; rehearse failover regularly.
+
+@@ cdc-500-tables | Implement CDC for 500 database tables | Continuous change capture from 500 OLTP tables into Delta silver. | Lakeflow Connect / Debezium · Kafka · AUTO CDC
+%req
+- 500 tables from Oracle and PostgreSQL; minutes latency; deletes captured.
+%nfr
+- Low source impact; one framework; easy onboarding.
+%flow
+Oracle, PostgreSQL -> Lakeflow Connect gateway or Debezium -> Kafka / staging -> Bronze CDC tables
+Bronze CDC tables -> AUTO CDC (generated per table from config) -> Silver SCD1/SCD2
+%tech Component | Why
+Lakeflow Connect | Managed CDC where supported
+Debezium + Kafka | Other sources
+AUTO CDC | Ordering, deletes, SCD without custom code
+%decisions Decision | Reason
+Generate flows from config (loop in pipeline code) | 500 tables, one codebase
+Group tables into several pipelines by source and size | Blast radius and scaling
+%dataflow Log-based capture → bronze per table → AUTO CDC flows → silver.
+%model Silver mirrors source keys; SCD2 only where history is needed.
+%security Source credentials in UC connections; least-privilege CDC users.
+%governance Lineage per table; ownership per source system.
+%quality Row-count reconciliation vs source snapshots weekly.
+%scale Split pipelines; serverless; monitor lag.
+%cost Continuous only where latency needs it; triggered elsewhere.
+%failure Snapshot re-sync per table when log positions are lost.
+%dr Replay from bronze; re-snapshot sources.
+%tradeoffs Option | Pro | Con
+Managed connectors | Less ops | Coverage limits
+Debezium | Flexible | Kafka operations
+%code python
+from pyspark import pipelines as dp
+for t in spark.table("ops.cdc_tables").where("active").collect():
+    dp.create_streaming_table(f"silver.{t.name}")
+    dp.create_auto_cdc_flow(target=f"silver.{t.name}", source=f"bronze.{t.name}_cdc",
+                            keys=t.keys.split(","), sequence_by=F.col("lsn"),
+                            apply_as_deletes=F.expr("op = 'd'"), stored_as_scd_type=t.scd_type)
+%say Log-based CDC lands each table in bronze; pipelines generate one AUTO CDC flow per table from a config table, so 500 tables share one codebase. Tables are grouped into several pipelines by source and volume, with lag monitoring and periodic reconciliation.
+
+@@ mongodb-serving | Build a MongoDB serving layer | Serve customer and account views to mobile apps with millisecond reads from lakehouse data. | Delta CDF · Structured Streaming · MongoDB
+%req
+- App reads by customer id in < 20 ms; data fresh within 5 minutes.
+%nfr
+- No duplicates; consistent with silver; easy rebuild.
+%flow
+Silver customer/account tables -> CDF stream -> foreachBatch: build documents -> MongoDB (upsert by _id)
+%tech Component | Why
+MongoDB | Document reads by key at low latency
+CDF | Only changed customers re-published
+MongoDB Spark connector | Bulk upserts
+%decisions Decision | Reason
+Document per customer with embedded accounts | One read per app screen
+Upsert by deterministic `_id` | Idempotent retries
+%dataflow Silver change → collect affected customer ids → rebuild their documents from silver → upsert.
+%model Customer document: profile, accounts[], balances, segments, updated_at.
+%security Masked fields only; network private; Mongo credentials in secrets.
+%governance Document schema versioned; lineage from silver.
+%quality Hourly count and checksum comparison.
+%scale Batch size tuning; sharded collection by customer id.
+%cost Small stream compute; Mongo sizing by reads.
+%failure Retries idempotent; full rebuild job from silver.
+%dr Rebuild from Delta in DR.
+%tradeoffs Option | Pro | Con
+MongoDB | Flexible documents | Another system to run
+Lakebase / online tables | Integrated | Feature fit to verify
+%say Stream silver's change feed, rebuild the documents of affected customers and upsert them into MongoDB by a deterministic `_id`, so retries are harmless; reconcile counts and checksums, and rebuild from Delta if needed.
+
+@@ dq-recon-framework | Design a data quality and reconciliation framework | Standard quality rules and reconciliation across all pipelines with visible results. | Lakeflow expectations · Delta · system tables · dashboards
+%req
+- Rules per table (completeness, validity, uniqueness, referential, freshness); stage reconciliation; business-facing scores.
+%nfr
+- Rules as config; results queryable; alerts by severity.
+%flow
+Rule config table -> Pipelines (expectations) and checks job -> Results table (per run, rule, table)
+Reconciliation job (source vs bronze vs silver vs gold) -> Breaks table -> Alerts and dashboards
+%tech Component | Why
+Expectations | Record-level rules inside pipelines
+Data quality monitoring | Freshness and anomalies on tables
+Delta results tables | History and dashboards
+%decisions Decision | Reason
+Severity drives action (warn, drop, fail) | Avoid stopping on minor issues
+Reconcile counts and amounts per stage | Locate where data is lost
+%dataflow Rules → evaluated during and after loads → results → thresholds → alerts → dashboards.
+%model rule(id, table, expression, severity, owner); result(run_id, rule_id, passed, failed, ts); break(run_id, entity, stage, diff).
+%security Results visible to owners and stewards.
+%governance Owners fix failing rules; rule changes reviewed.
+%quality This is the quality layer itself; meta-check: rules run on every table in scope.
+%scale Generic rule engine; config only.
+%cost Checks run in the same pipelines; avoid full scans with incremental checks.
+%failure Fail-fast for critical; quarantine for record issues.
+%dr Rules and results in Git/Delta.
+%tradeoffs Option | Pro | Con
+Expectations only | Native | Record-level only
+Plus reconciliation | Catches lost data | More jobs
+%say Rules live in config with severity and owner; pipelines enforce record rules as expectations, a checks job runs table-level rules and stage reconciliation, results land in Delta tables that drive alerts and quality dashboards.
+
+@@ thirty-sources | Handle 30 source systems without 30 codebases | Thirty sources with different formats into one consistent silver model. | Metadata-driven pipelines · Delta · Lakeflow
+%req
+- 30 sources (files, JDBC, APIs) into common silver entities.
+%nfr
+- Maintainable by a small team; new source in under a week.
+%flow
+30 sources -> 3 ingestion patterns (files, JDBC, API) -> Bronze
+Bronze -> Mapping config (source column → target column, rules) -> Generic silver loader -> Silver entities
+%tech Component | Why
+Config tables + for-each | One codebase
+Plug-ins for special cases | Exceptions isolated
+%decisions Decision | Reason
+Group by pattern, not by source | Pipeline count follows patterns (3–5)
+Mappings as data | Analysts can review them
+%dataflow Ingest by pattern → bronze → mapping → silver MERGE.
+%model Canonical silver entities; mapping tables per source.
+%security Source credentials per scope.
+%governance Mapping changes through PR.
+%quality Same rules for every source of an entity.
+%scale Add rows, not jobs.
+%cost Shared compute.
+%failure Per-source isolation in the for-each.
+%dr Code and config in Git.
+%tradeoffs Option | Pro | Con
+3–5 generic pipelines | Low maintenance | Generic code complexity
+30 pipelines | Simple each | 30× maintenance
+%say Classify sources into a few ingestion patterns and build one generic pipeline per pattern, driven by config and mapping tables; source-specific behaviour is config or a small plug-in. Usually three to five pipelines, not thirty.
+
+@@ multi-tenant | Design a multi-tenant lakehouse | Several business units or client companies share one platform with strict isolation. | Unity Catalog · workspaces · budgets
+%req
+- Tenants must not see each other's data; shared reference data; per-tenant cost.
+%nfr
+- Onboard a tenant in a day; auditable isolation.
+%flow
+Tenant A users -> Workspace A (bound catalogs) -> Catalog tenant_a
+Tenant B users -> Workspace B (bound catalogs) -> Catalog tenant_b
+Shared reference catalog -> Read grants -> All tenants
+%tech Component | Why
+Catalog per tenant + workspace bindings | Strong isolation
+Storage per tenant (bucket, KMS key) | Physical separation
+Budget policies and tags | Cost per tenant
+%decisions Decision | Reason
+Catalog-level isolation (not row filters) for external tenants | Simpler, provable
+Row filters for internal business units sharing tables | Less duplication
+%dataflow Ingest per tenant → tenant catalogs; shared data published once.
+%model Same schema per tenant (template); tenant id column if shared tables.
+%security Groups per tenant; no cross-tenant grants; separate keys.
+%governance Audit queries per tenant; isolation tests.
+%quality Same rules per tenant.
+%scale Terraform module per tenant.
+%cost Tags and budgets per tenant.
+%failure Isolation of compute: one tenant cannot starve another.
+%dr Per tenant tiers.
+%tradeoffs Option | Pro | Con
+Catalog per tenant | Strong isolation | More objects
+Shared tables + row filters | Less duplication | Policy errors leak data
+%say Isolate tenants by catalog, storage and keys, bind catalogs to tenant workspaces, grant only to tenant groups, and attribute cost with tags and budgets; row filters only where internal units genuinely share tables.
+
+@@ cost-optimised-platform | Build a cost-optimised Databricks platform | Cut platform cost 30% without hurting SLAs. | Serverless · policies · system tables · predictive optimization
+%req
+- Visibility of cost per team; reduce waste; keep SLAs.
+%nfr
+- Guardrails by default; monthly reporting.
+%flow
+system.billing.usage + list_prices -> Cost dashboards per team/product -> Actions
+Compute policies + budget policies -> All new compute
+%tech Component | Why
+Billing system tables | Facts
+Policies | Guardrails
+Serverless | No idle cost
+Predictive optimization | Layout without manual jobs
+%decisions Decision | Reason
+Jobs off all-purpose compute | Lower rate and isolation
+Auto-stop everywhere | Idle waste
+Layout fixes before bigger clusters | Read less
+%dataflow Usage → attribution → top consumers → targeted fixes → measure.
+%model Cost fact by day, team, product, sku.
+%security Cost data access to platform and finance.
+%governance Budgets with owners; monthly review.
+%quality Untagged usage near zero.
+%scale Policies apply automatically.
+%cost The goal itself.
+%failure Alert on spikes.
+%dr Policies, budgets and dashboards are code (Terraform, bundles) and redeploy with the platform.
+%tradeoffs Option | Pro | Con
+Serverless everywhere | No idle | Less control
+Classic tuned | Control | Engineering effort
+%say Make cost visible from billing system tables per team, enforce policies (auto-termination, sizes, tags), move scheduled work to job or serverless compute, fix data layout, use spot for flexible work, and review top spenders monthly.
+
+@@ pii-platform | Design a secure PII processing platform | Process customer PII for analytics while meeting privacy regulations. | Unity Catalog ABAC · tokenisation · private networking
+%req
+- Analytics on customer data; PII visible only to authorised roles; erasure requests honoured.
+%nfr
+- Auditable; least privilege; encryption with customer-managed keys.
+%flow
+Sources -> Tokenisation at ingestion (card numbers) -> Bronze (restricted)
+Bronze (restricted) -> Silver with governed tags (pii) -> ABAC masks and row filters -> Analysts
+Erasure requests -> DELETE + CDF propagation + VACUUM after retention
+%tech Component | Why
+ABAC + governed tags | Policies follow data
+Tokenisation vault | PCI scope reduction
+CMK, PrivateLink | Security baseline
+%decisions Decision | Reason
+Bronze restricted to pipelines only | Raw PII rarely needed
+Classify every new table | No unprotected PII
+%dataflow Ingest → tokenise → tag → mask by policy → consume; erasure propagates.
+%model Separate PII and non-PII columns; tokens as join keys.
+%security ABAC, private networking, CMK, exfiltration controls, audit.
+%governance DPO-approved policies; access reviews.
+%quality Classification coverage metric.
+%scale Policies at catalog level.
+%cost Minimal extra.
+%failure Policy tests in CI.
+%dr Same controls in DR.
+%tradeoffs Option | Pro | Con
+Masking | Flexible | Data stored in clear
+Tokenisation | Strong | Vault dependency
+%say Minimise and tokenise the most sensitive fields at ingestion, tag PII with governed tags, enforce masks and row filters with ABAC policies, restrict bronze, encrypt with customer keys over private networking, audit access and propagate erasure with deletes, CDF and VACUUM.
+
+@@ fraud-monitoring | Implement near-real-time fraud monitoring | Score card transactions within seconds and alert analysts. | Kafka · streaming · model serving · Delta
+%req
+- Score each transaction < 2 seconds; alerts to case management; features from history.
+%nfr
+- No lost or double-scored transactions.
+%flow
+Card switch -> Kafka -> Streaming: enrich with features (Delta lookups) -> Model serving endpoint -> Scores (Delta) + alerts (Kafka)
+Batch feature pipelines -> Feature tables (Delta)
+%tech Component | Why
+Streaming + stream-static joins | Enrich with latest features
+Model serving | Low-latency scoring
+Delta | Audit of every score
+%decisions Decision | Reason
+Precompute heavy features in batch | Keep stream light
+Dedupe by transaction id | No double alerts
+%dataflow Event → dedupe → enrich → score → persist → alert.
+%model Transaction score table; feature tables keyed by card/account.
+%security Tokenised card numbers; masked views.
+%governance Model versions logged with scores.
+%quality Monitor score distributions and feature freshness.
+%scale Kafka partitions × compute; serving autoscaling.
+%cost Continuous compute only for this path.
+%failure Fallback rules if the model endpoint fails; replay from Kafka.
+%dr Standby pipeline in DR region.
+%tradeoffs Option | Pro | Con
+In-stream model (UDF) | No network hop | Harder deployments
+Serving endpoint | Independent deploys | Latency, dependency
+%say Stream transactions from Kafka, deduplicate, enrich with precomputed features through stream-static joins, call a model endpoint, store every score in Delta and publish alerts; heavy features are built in batch and the stream falls back to rules if scoring fails.
+
+@@ customer-360-case | Design a customer 360 platform | A single trusted customer view for service, marketing and risk. | Delta · identity resolution · Unity Catalog · MongoDB
+%req
+- Golden customer record across 8 systems; consent honoured; app and BI access.
+%nfr
+- Daily refresh, intraday for contact changes; PII protected.
+%flow
+8 systems -> Bronze -> Standardise -> Match and merge -> Customer master (SCD2) -> Gold 360 -> Apps, BI, Genie
+%tech Component | Why
+Delta + MERGE | Master with history
+Matching rules (deterministic then fuzzy) | Explainable merges
+ABAC | PII control
+%decisions Decision | Reason
+Store match evidence | Auditable merges, unmerge possible
+Consent joined in gold | Marketing compliance
+%dataflow Standardise → candidate pairs → scores → clusters → master id → 360 build.
+%model Party, identifiers, master id map, customer 360 wide table.
+%security Masked PII by default.
+%governance Data owner per attribute; survivorship rules documented.
+%quality Duplicate rate, match precision sampling.
+%scale Blocking keys to limit pair comparisons.
+%cost Incremental matching for changed records.
+%failure Re-run matching for affected clusters only.
+%dr Master and 360 tables deep-cloned with the other tier-1 products.
+%tradeoffs Option | Pro | Con
+Deterministic only | Precise | Misses matches
+Fuzzy/ML | Recall | Needs review
+%say Standardise attributes, match records deterministically then with scored fuzzy rules using blocking keys, assign master ids with stored evidence and survivorship rules, keep the master as SCD2, and publish a governed 360 table to apps and BI with consent and PII policies.
+
+@@ cross-account-sharing | Implement cross-account data sharing | Share curated data with another business unit's Databricks account and an external partner. | Delta Sharing · Unity Catalog
+%req
+- Internal unit on another Databricks account reads gold live; partner without Databricks reads a subset.
+%nfr
+- No copies; revocable; audited.
+%flow
+Provider metastore -> Share (tables, views, partitions) -> Databricks-to-Databricks recipient (internal)
+Provider metastore -> Share -> Open sharing recipient (token) -> Partner (pandas, Spark, Power BI)
+%tech Component | Why
+Delta Sharing | Open protocol, no copies
+Views in shares | Row/column subset per recipient
+%decisions Decision | Reason
+D2D for internal | Identity-based, no tokens
+Open sharing with short token expiry for partner | Partner has no Databricks
+%dataflow Gold → share → recipient reads at query time.
+%model Recipient-specific views.
+%security Recipient properties for filtering; IP access lists on open recipients; audit.
+%governance Data sharing agreements; owner approves each share.
+%quality Shared tables certified.
+%scale Many recipients per share.
+%cost Recipient pays compute; egress for cross-region.
+%failure Revoke and rotate tokens.
+%dr Recipient access via DR metastore if needed.
+%tradeoffs Option | Pro | Con
+Delta Sharing | Live, no copies | Recipient tooling
+File exports | Universal | Stale copies
+%say Use Delta Sharing: Databricks-to-Databricks shares for the internal account and open sharing with short-lived tokens for the partner, sharing views that filter rows and columns per recipient, all audited and revocable without copying data.
+
+@@ observability | Build an enterprise observability framework | Monitor pipelines, data, cost and platform health in one place. | System tables · event logs · alerts · dashboards
+%req
+- Job health, data freshness and quality, cost and usage, security events.
+%nfr
+- Alerts routed to owners; history for trends.
+%flow
+system.lakeflow.* + pipeline event logs -> Pipeline health
+system.billing.usage -> Cost
+system.access.audit -> Security
+Quality results + monitoring -> Data health
+All -> Gold observability tables -> Dashboards + alerts
+%tech Component | Why
+System tables | Built-in telemetry
+SQL alerts | Thresholds
+AI/BI dashboards | Single pane
+%decisions Decision | Reason
+Owner tag on every job and table | Route alerts
+SLO per data product | Measurable reliability
+%dataflow Telemetry → curated observability tables → dashboards and alerts.
+%model Fact tables: job runs, data checks, cost, access events.
+%security Restricted audit data.
+%governance SLO reviews monthly.
+%quality Alert noise reviewed.
+%scale Generic queries over system tables.
+%cost Low; serverless SQL.
+%failure Alert on missing telemetry.
+%dr Observability in DR too.
+%tradeoffs Option | Pro | Con
+System tables + SQL | Native, cheap | Build dashboards
+External APM | Cross-platform | Integration cost
+%say Build curated observability tables from system tables (jobs, billing, audit, query history), pipeline event logs and quality results; define SLOs per data product, route alerts by owner tags and review trends monthly.
+
+@@ self-service | Design a self-service analytics platform | Business users explore governed data without waiting for engineers. | SQL warehouses · Genie · metric views · Unity Catalog
+%req
+- Analysts self-serve; consistent metrics; safe exploration.
+%nfr
+- Fast dashboards; cost control; governed access.
+%flow
+Certified gold + metric views -> Serverless SQL warehouses -> AI/BI dashboards, Genie spaces, Power BI
+Sandbox schemas per team -> Analyst-created tables (governed, expiring)
+%tech Component | Why
+Metric views | One definition per metric
+Genie | Natural-language questions on curated data
+Sandboxes | Freedom without polluting gold
+%decisions Decision | Reason
+Only certified data in Genie spaces | Trustworthy answers
+Warehouses per department | Cost attribution and isolation
+%dataflow Engineers publish certified products; analysts build on them in sandboxes; popular sandbox assets promoted.
+%model Gold stars + metric views.
+%security ABAC masks; sandbox write only.
+%governance Certification and promotion process.
+%quality Only certified sources for shared dashboards.
+%scale Serverless warehouses autoscale.
+%cost Budgets per department warehouse.
+%failure Query timeouts and limits.
+%dr Dashboards and metric views deployed by bundles; gold restored per the platform DR tier.
+%tradeoffs Option | Pro | Con
+Open access to silver | Flexibility | Inconsistent metrics
+Curated gold only | Consistency | Less flexibility
+%say Publish certified gold and metric views, expose them through serverless SQL warehouses, dashboards and Genie, give teams governed sandboxes for exploration, and promote proven sandbox assets into certified products.

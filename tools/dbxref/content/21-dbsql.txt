@@ -1,0 +1,99 @@
+#page sql | Databricks SQL | 7 | SQL warehouses
+#intro SQL warehouses, the SQL editor, query history and profiles, caching, dashboards and alerts, and connecting BI tools.
+#revise
+- SQL warehouse types: serverless (recommended), pro, classic. Photon is always on.
+- Size = cluster size (T-shirt) for speed of one query; scaling = number of clusters for concurrency.
+- Query history and the query profile show where time goes.
+- Result cache returns identical repeated queries instantly; disk cache speeds re-reads.
+- AI/BI dashboards and alerts are built on warehouse queries.
+#link workflows/bundles | Previous tab: workflows
+#link sql/engineering | Next: SQL for data engineers
+#link spark:sql | Spark SQL (Spark guide)
+@@ warehouses | SQL warehouse types and sizing | Beginner
+%what A SQL warehouse is compute dedicated to SQL. It has a **size** (2X-Small to 4X-Large: how much compute each cluster has) and **scaling** (min and max clusters: how many queries can run at once).
+%table
+Type | Starts | Features | Use
+Serverless | Seconds | All features, intelligent workload management | Default for BI and ad hoc SQL
+Pro | Minutes | Most features, runs in your account | When serverless is not available or not allowed
+Classic | Minutes | Basic | Legacy
+%table
+Problem | Change
+One big query is slow | Larger size
+Many users queue at 9 am | Higher max clusters (scaling)
+Idle cost | Lower auto-stop (serverless can stop after a few minutes)
+%bad
+- Making the warehouse bigger to fix queuing: add clusters instead.
+- One warehouse for BI and heavy ELT: they fight for resources.
+%best
+- Separate warehouses for BI, ad hoc and ELT/dbt; serverless with short auto-stop.
+%q
+- How do you size a SQL warehouse? || Size (T-shirt) for the heaviest typical query's speed; min and max clusters for concurrency, since queued queries mean you need more clusters, not bigger ones. Serverless with a short auto-stop for cost, separate warehouses for different workloads.
+%doc
+compute/sql-warehouse/ | SQL warehouses
+compute/sql-warehouse/warehouse-behavior | Sizing and scaling behaviour
+@@ query-profile | Query history and query profile | Intermediate
+%what Query history lists every query (user, warehouse, duration, rows, status). The query profile shows the plan as a tree with time, rows and bytes per operator, and whether files were pruned.
+%code sql local needs Databricks system tables
+SELECT statement_id, executed_by, total_duration_ms, read_bytes, read_files, pruned_files,
+       substr(statement_text, 1, 80) AS sql
+FROM system.query.history
+WHERE start_time >= current_date() - INTERVAL 1 DAY
+ORDER BY total_duration_ms DESC LIMIT 10;
+%table
+In the profile | Means | Fix
+Few pruned files on a filtered scan | Data skipping did not help | Cluster by the filter column
+Huge rows out of a join | Exploding join | Check join keys, duplicates
+Spill to disk | Not enough memory per task | Larger warehouse or less data per query
+Long time queued | Not enough clusters | Raise max clusters
+%best
+- Review the 10 slowest and the 10 most frequent queries every week.
+%q
+- A dashboard query takes 2 minutes. How do you investigate? || Open its query profile: check scan time and files pruned (layout), join row explosion, spill, and queue time. Fix layout (liquid clustering), the query, or a materialized view for the dashboard; resize or add clusters only if the profile shows compute limits.
+%doc
+sql/user/queries/query-profile | Query profile
+@@ caching | Result cache and disk cache | Intermediate
+%what The **result cache** returns stored results when the same query runs again on unchanged tables. The **disk cache** keeps copies of remote Parquet data on the warehouse's local SSDs, so repeated scans are faster.
+%table
+Cache | Keyed by | Invalidated when
+Query result cache | Query text + tables' versions | Underlying tables change
+Disk cache (formerly Delta cache) | Data files | Files are rewritten
+%alias Delta cache, IO cache
+%bad
+- Benchmarking a query twice in a row and reporting the cached time.
+%best
+- Disable the result cache in the session when benchmarking: `SET use_cached_result = false`.
+%q
+- Why is the second run of a query much faster? || The result cache returns stored results if the query and table versions are unchanged; otherwise the disk cache still serves recently read files from local SSD. Benchmark with `use_cached_result = false` and look at the profile.
+%doc
+optimizations/disk-cache | Disk cache
+@@ dashboards-alerts | AI/BI dashboards, Genie and alerts | Beginner
+%what **AI/BI dashboards** (formerly Lakeview) visualise warehouse queries and can be shared with users who have no workspace access. **Genie** spaces let business users ask questions in natural language over chosen tables. **Alerts** run a query on a schedule and notify when a condition is met.
+%code sql local needs Databricks SQL
+-- alert query: failed UPI payments in the last hour above a threshold
+SELECT count(*) AS failed_upi
+FROM bank.silver.txn
+WHERE channel = 'UPI' AND status = 'FAILED' AND txn_ts >= current_timestamp() - INTERVAL 1 HOUR;
+-- alert condition: failed_upi > 50, notify #payments-oncall
+%bad
+- Dashboards on raw silver tables with heavy joins: slow and expensive at every refresh.
+%best
+- Dashboards on gold tables or materialized views; give Genie curated tables with comments and example questions.
+%q
+- How would you give business users self-service analytics on Databricks? || Curated gold tables with comments, governed by Unity Catalog; AI/BI dashboards on a serverless warehouse; Genie spaces for natural-language questions over those tables; alerts for thresholds.
+%doc
+dashboards/ | AI/BI dashboards
+genie/ | Genie spaces
+@@ bi-connect | Connecting BI tools | Beginner
+%what Power BI, Tableau, Looker and others connect to a SQL warehouse over JDBC/ODBC (or native connectors) using its server hostname and HTTP path. Authenticate with OAuth or a service principal; Unity Catalog grants still apply.
+%code text
+Server hostname: dbc-1234.cloud.databricks.com
+HTTP path:       /sql/1.0/warehouses/abcd1234ef567890
+Auth:            OAuth (user) or service principal (scheduled refresh)
+%bad
+- One shared admin token in every Power BI dataset: no per-user security or audit.
+%best
+- Per-user OAuth for interactive reports so row filters apply per person; service principals for extracts.
+%q
+- How do BI tools connect to Databricks securely? || To a SQL warehouse via the native connector or JDBC/ODBC with OAuth; each user's identity flows through so Unity Catalog grants, row filters and masks apply; scheduled refreshes use a service principal with read-only grants.
+%doc
+integrations/ | BI partners

@@ -1,0 +1,150 @@
+#page cicd | Git, bundles, CLI, Terraform and pipelines | 8 | Deployment
+#intro How Databricks code and infrastructure move from Git to production: repository layout, branching, Declarative Automation Bundles (formerly Databricks Asset Bundles), the CLI, Terraform, and CI/CD with GitHub Actions, Jenkins or AWS CodePipeline.
+#revise
+- Bundles deploy code + jobs + pipelines per target (dev, test, prod) from one `databricks.yml`.
+- Terraform manages the platform: workspaces, networks, metastores, catalogs, groups, policies.
+- CI: lint + unit tests + `bundle validate`; CD: `bundle deploy -t <env>` as a service principal, with approvals for prod.
+- Same code in every environment; only bundle variables change.
+- Rollback = redeploy the previous Git tag.
+#link other:workflows/bundles | Bundle basics (Databricks & Delta Lake guide)
+#link cicd/testing | Next: testing and a sample project
+@@ git-branching | Git folders, repository structure and branching | Intermediate
+%what Work in Git folders (formerly Repos) in the workspace or in an IDE; deploy only from the main branch through CI.
+%table
+Strategy | Flow | Good for
+Trunk-based | Short feature branches → PR → main → deploy dev/test automatically → prod on tag/approval | Most teams
+Gitflow (develop + release branches) | Feature → develop → release → main | Strict release trains
+Environment branches | Branch per environment | Avoid: drift between branches
+%bad
+- Editing code directly in the prod workspace.
+%q
+- What branching strategy for Databricks projects? || Trunk-based: short-lived feature branches merged to main by pull request with CI checks; main deploys automatically to dev/test, and a tagged, approved release deploys to prod with bundles. The same artifact moves through environments.
+@@ bundles-adv | Declarative Automation Bundles | Advanced
+%what A bundle is a project with `databricks.yml` describing resources (jobs, pipelines, dashboards, schemas, volumes...) and targets. The CLI validates, deploys and runs it.
+%alias Databricks Asset Bundles, DABs, databricks bundle
+%avail Renamed from Databricks Asset Bundles to Declarative Automation Bundles in March 2026; the CLI command is still `databricks bundle`.
+%code yaml
+bundle:
+  name: cards_pipeline
+
+include:
+  - resources/*.yml
+
+variables:
+  catalog:
+    description: Unity Catalog catalog for this environment
+  alert_email:
+    default: data-oncall@bank.example
+
+targets:
+  dev:
+    mode: development           # prefixes resource names, pauses schedules, deploys as the current user
+    default: true
+    workspace: { host: https://dbc-dev.cloud.databricks.com }
+    variables: { catalog: dev_cards }
+  test:
+    workspace: { host: https://dbc-test.cloud.databricks.com }
+    variables: { catalog: test_cards }
+    run_as: { service_principal_name: "<test-sp-application-id>" }
+  prod:
+    mode: production            # validates that runs use a service principal and code comes from a clean Git state
+    workspace: { host: https://dbc-prod.cloud.databricks.com, root_path: /Workspace/Shared/.bundle/cards_pipeline/prod }
+    variables: { catalog: prod_cards }
+    run_as: { service_principal_name: "<prod-sp-application-id>" }
+%code bash
+databricks bundle validate -t prod
+databricks bundle deploy -t dev
+databricks bundle run -t dev cards_daily
+databricks bundle summary -t prod
+%q
+- How do you deploy jobs and pipelines across environments? || With a bundle: one `databricks.yml` plus resource files define jobs and pipelines, with targets for dev, test and prod that set variables such as the catalog and the run-as service principal. CI validates and deploys the same commit to each target.
+%doc
+dev-tools/bundles/ | Bundles
+dev-tools/bundles/deployment-modes | Deployment modes
+@@ terraform | Terraform for the platform | Advanced
+%what The Databricks Terraform provider manages account- and workspace-level infrastructure; bundles manage the data projects on top.
+%code hcl
+resource "databricks_catalog" "cards" {
+  provider        = databricks.workspace
+  name            = "prod_cards"
+  storage_root    = "s3://bank-prod-cards/managed/"
+  isolation_mode  = "ISOLATED"
+  comment         = "Cards domain, production"
+}
+
+resource "databricks_grants" "cards" {
+  provider = databricks.workspace
+  catalog  = databricks_catalog.cards.name
+  grant {
+    principal  = "cards-analysts"
+    privileges = ["USE_CATALOG", "USE_SCHEMA", "SELECT"]
+  }
+}
+
+resource "databricks_cluster_policy" "jobs_small" {
+  provider   = databricks.workspace
+  name       = "jobs-small"
+  definition = jsonencode({
+    "autotermination_minutes" : { "type" : "fixed", "value" : 30 },
+    "custom_tags.team"        : { "type" : "fixed", "value" : "cards" }
+  })
+}
+%table
+Terraform | Bundles
+Workspaces, VPC, PrivateLink, metastore, storage credentials, catalogs, groups, policies, warehouses | Jobs, pipelines, notebooks, wheels, dashboards, schemas used by one project
+Platform team | Data/product teams
+%q
+- Terraform or bundles? || Both: Terraform for platform infrastructure owned by the platform team (workspaces, networking, Unity Catalog objects, groups, policies); bundles for each data project's code, jobs and pipelines. Keep the boundary clear so the two do not manage the same resource.
+%doc
+dev-tools/terraform/ | Databricks Terraform provider
+@@ ci-tools | GitHub Actions, Jenkins and AWS CodePipeline | Advanced
+%what Any CI system works the same way: install the CLI, authenticate as a service principal, run tests, validate and deploy the bundle.
+%code yaml
+# .github/workflows/deploy.yml
+name: deploy
+on:
+  push: { branches: [main] }
+  release: { types: [published] }
+permissions: { id-token: write, contents: read }      # for workload identity federation
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r requirements-dev.txt && pytest -q tests/unit
+  deploy-test:
+    needs: test
+    runs-on: ubuntu-latest
+    environment: test
+    env:
+      DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
+      DATABRICKS_CLIENT_ID: ${{ vars.DATABRICKS_CLIENT_ID }}
+      DATABRICKS_AUTH_TYPE: github-oidc
+    steps:
+      - uses: actions/checkout@v4
+      - uses: databricks/setup-cli@main
+      - run: databricks bundle deploy -t test && databricks bundle run -t test integration_tests
+  deploy-prod:
+    if: github.event_name == 'release'
+    needs: deploy-test
+    runs-on: ubuntu-latest
+    environment: prod                                    # required reviewers = deployment approval
+    env:
+      DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
+      DATABRICKS_CLIENT_ID: ${{ vars.DATABRICKS_CLIENT_ID }}
+      DATABRICKS_AUTH_TYPE: github-oidc
+    steps:
+      - uses: actions/checkout@v4
+      - uses: databricks/setup-cli@main
+      - run: databricks bundle deploy -t prod
+%table
+Tool | Notes
+GitHub Actions | `databricks/setup-cli`; OIDC federation avoids stored secrets; environments give approvals
+Jenkins | Install the CLI on agents; credentials plugin for the OAuth secret; `input` step for approval
+AWS CodePipeline + CodeBuild | buildspec runs tests and `bundle deploy`; manual approval action; secret from Secrets Manager
+%q
+- Describe a CI/CD pipeline for Databricks. || On pull request: lint, unit tests, `bundle validate`. On merge: deploy to test as a service principal and run integration tests on test data. On release: approval gate, then `bundle deploy -t prod`. Authentication by OAuth or OIDC federation, never personal tokens; rollback by redeploying the previous tag.
+%doc
+dev-tools/ci-cd/ | CI/CD on Databricks

@@ -1,0 +1,134 @@
+#page ingestion | Ingestion options | 4 | Options
+#intro Getting data in: which tool for which source, COPY INTO, `read_files`, Lakeflow Connect, and ingesting from Kafka and databases.
+#revise
+- Files in cloud storage: Auto Loader (streaming, incremental) or COPY INTO (SQL, idempotent batches).
+- SaaS apps and databases: Lakeflow Connect managed connectors, or CDC tools into files or Kafka.
+- Event streams: Structured Streaming from Kafka, Kinesis, Event Hubs, Pub/Sub.
+- Ad hoc files: `read_files` in SQL, or upload to a volume.
+- Land raw data unchanged in bronze with load metadata.
+#link unity-catalog/lineage-sharing | Previous tab: Unity Catalog
+#link ingestion/auto-loader | Next: Auto Loader
+@@ choose-tool | Which ingestion tool? | Beginner
+%what The right tool depends on the source and how often data arrives.
+%table
+Source | Recommended | Alternative
+New files landing in S3 / ADLS / GCS | Auto Loader (in a Lakeflow pipeline or a job) | COPY INTO for simple SQL loads
+Salesforce, Workday, ServiceNow, Google Analytics… | Lakeflow Connect managed connector | Partner tools (Fivetran and others)
+SQL Server, PostgreSQL, MySQL, Oracle (CDC) | Lakeflow Connect database connectors | Debezium to Kafka, then streaming
+Kafka, Kinesis, Event Hubs, Pub/Sub | Structured Streaming (`readStream`) | Lakeflow pipeline with a streaming table
+One-off CSV or Excel | Upload to a volume or "Create table" UI | `read_files` in SQL
+Another Databricks account | Delta Sharing | —
+%bad
+- Writing a custom Python loop that lists the bucket every hour: Auto Loader does it with checkpoints and exactly-once.
+%best
+- One ingestion pattern per source type, documented; bronze tables always carry source file or offset, and ingest time.
+%q
+- How do you choose an ingestion method on Databricks? || By source: Auto Loader for files in cloud storage, Lakeflow Connect for SaaS and databases, Structured Streaming for message buses, COPY INTO for simple SQL batch loads, Delta Sharing for other Databricks users. All land in bronze Delta tables governed by Unity Catalog.
+%doc
+ingestion/ | Ingest data into a lakehouse
+@@ copy-into | COPY INTO | Beginner
+%what A SQL command that loads files from a path into a Delta table. It remembers which files it loaded, so rerunning loads only new files (idempotent).
+%code sql local needs Databricks (COPY INTO is not in open-source Delta)
+CREATE TABLE IF NOT EXISTS bank.bronze.branch_targets;          -- schemaless: COPY INTO sets it
+COPY INTO bank.bronze.branch_targets
+FROM '/Volumes/bank/raw/landing/targets/'
+FILEFORMAT = CSV
+FORMAT_OPTIONS ('header' = 'true', 'inferSchema' = 'true')
+COPY_OPTIONS ('mergeSchema' = 'true');
+%table
+COPY INTO | Auto Loader
+SQL, batch | Python or SQL, streaming (often with availableNow)
+Good for thousands of files | Scales to millions of files
+Simple to schedule in a SQL task | Schema inference, evolution and rescued data built in
+%bad
+- COPY INTO over a folder with millions of files: listing gets slow; use Auto Loader.
+%best
+- COPY INTO for small, predictable batch drops owned by SQL users.
+%q
+- COPY INTO vs Auto Loader? || Both load only new files. COPY INTO is a SQL batch command, simple for up to thousands of files. Auto Loader is a streaming source that scales to millions of files, supports file notifications and handles schema inference and evolution; it is the default for continuous ingestion.
+%doc
+ingestion/cloud-object-storage/copy-into/ | COPY INTO
+@@ read-files | read_files and the add-data UI | Beginner
+%what `read_files` is a SQL table-valued function that reads files of any supported format, with schema inference. Use it to explore files and in `CREATE TABLE AS` or streaming tables.
+%code sql local needs Databricks (read_files is not in Apache Spark 3.5)
+SELECT * FROM read_files(
+  '/Volumes/bank/raw/landing/cards/2026-12-05/',
+  format => 'json',
+  schemaHints => 'amount DECIMAL(12,2)'
+) LIMIT 20;
+
+CREATE OR REPLACE TABLE bank.bronze.branch_list AS
+SELECT *, _metadata.file_path AS source_file
+FROM read_files('/Volumes/bank/raw/landing/branches.csv', format => 'csv', header => true);
+%code python run
+import os
+os.makedirs("landing", exist_ok=True)
+with open("landing/branches.csv", "w") as f:
+    f.write("branch_id,city,opened\nB01,Pune,2010-04-01\nB02,Delhi,2015-09-15\n")
+df = (spark.read.option("header", True).option("inferSchema", True).csv("landing/branches.csv")
+      .withColumn("source_file", F.regexp_extract("_metadata.file_path", r"[^/]+$", 0)))
+df.show()
+df.printSchema()
+%how The Python version is the open-source equivalent: `_metadata.file_path` gives each row's source file, the same column you keep in bronze.
+%bad
+- `inferSchema` on large production CSVs: a full extra pass and unstable types. Give a schema or schema hints.
+%best
+- Keep `_metadata.file_path` (and `file_modification_time`) in every bronze table.
+%q
+- How do you record where each bronze row came from? || Select the `_metadata` column (`_metadata.file_path`, `file_modification_time`) when reading files, add an ingest timestamp, and store them as columns in bronze.
+%doc
+https://docs.databricks.com/aws/en/sql/language-manual/functions/read_files | read_files
+ingestion/file-metadata-column | File metadata column
+@@ lakeflow-connect | Lakeflow Connect | Intermediate
+%what Managed connectors that ingest from SaaS applications and databases into Unity Catalog tables, incrementally, with Databricks running the pipeline (serverless). Database connectors use change data capture.
+%flow
+Source: Salesforce, SQL Server, Workday… -> Connection: in Unity Catalog -> Ingestion pipeline: serverless, incremental -> Streaming tables: bronze in Unity Catalog
+%table
+Connector type | Examples | How it reads
+SaaS | Salesforce, Workday, ServiceNow, Google Analytics | Source APIs, incremental by cursor
+Database | SQL Server, PostgreSQL, MySQL, Oracle | Change data capture (needs an ingestion gateway on classic compute for some sources)
+%avail Connector availability and status (Preview or GA) differ by source and cloud. Check the connector list before designing around one.
+%bad
+- Assuming every connector supports every object and delete handling the same way: read each connector's limitations.
+%best
+- Ingest into a dedicated bronze schema per source; build silver with your own pipelines.
+%q
+- What is Lakeflow Connect? || Databricks' managed ingestion: point-and-click or API connectors for SaaS apps and databases that load incrementally (CDC for databases) into Unity Catalog streaming tables on serverless compute, without writing ingestion code.
+%doc
+ingestion/lakeflow-connect/ | Lakeflow Connect
+@@ kafka | Streaming from Kafka | Intermediate
+%what Structured Streaming reads Kafka topics as an unbounded DataFrame (key, value, topic, partition, offset, timestamp). Write the raw value to bronze, parse in silver.
+%code python local needs a Kafka cluster and Databricks (or Spark with the Kafka package)
+raw = (spark.readStream.format("kafka")
+       .option("kafka.bootstrap.servers", "b-1.msk.internal:9098")
+       .option("subscribe", "card-auth")
+       .option("startingOffsets", "earliest")
+       .option("kafka.security.protocol", "SASL_SSL")
+       .option("kafka.sasl.mechanism", "AWS_MSK_IAM")
+       .option("kafka.sasl.jaas.config", "shadedmskiam.software.amazon.msk.auth.iam.IAMLoginModule required;")
+       .option("kafka.sasl.client.callback.handler.class", "shadedmskiam.software.amazon.msk.auth.iam.IAMClientCallbackHandler")
+       .load())
+(raw.selectExpr("CAST(key AS STRING) AS key", "CAST(value AS STRING) AS value", "topic", "partition", "offset", "timestamp")
+    .writeStream
+    .option("checkpointLocation", "/Volumes/bank/ops/checkpoints/card_auth_bronze")
+    .trigger(processingTime="1 minute")
+    .toTable("bank.bronze.card_auth"))
+%code python run
+from pyspark.sql.types import StructType, StructField, StringType, DecimalType, TimestampType
+schema = StructType([StructField("auth_id", StringType()), StructField("acct_id", StringType()),
+                     StructField("amount", DecimalType(12, 2)), StructField("ts", TimestampType())])
+bronze = spark.createDataFrame([("k1", '{"auth_id":"X1","acct_id":"A100","amount":120.5,"ts":"2026-12-05T10:00:00"}', 7),
+                                ("k2", '{"auth_id":"X2","acct_id":"A200","amount":"oops","ts":"2026-12-05T10:01:00"}', 8)],
+                               "key STRING, value STRING, offset LONG")
+silver = bronze.select("offset", F.from_json("value", schema).alias("j")).select("offset", "j.*")
+silver.show()
+%how The second message has a bad amount, so `from_json` returns null for that field. Keep the raw value in bronze so such rows can be found and replayed.
+%bad
+- Parsing JSON in the bronze stream: a schema change breaks ingestion and you lose raw data.
+- Sharing one checkpoint between two queries.
+%best
+- Bronze stores raw key/value plus topic, partition, offset and timestamp; silver parses with an explicit schema.
+%q
+- How do you ingest Kafka into Delta reliably? || A Structured Streaming query per topic writing raw records to a bronze Delta table with its own checkpoint (exactly-once into Delta), then a second stream parses and validates into silver. Use availableNow triggers for cheap periodic runs or continuous processing for low latency.
+%doc
+connect/streaming/kafka | Stream from Apache Kafka

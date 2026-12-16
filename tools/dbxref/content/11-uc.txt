@@ -1,0 +1,128 @@
+#page unity-catalog | Unity Catalog basics | 3 | Basics
+#intro The governance layer for all data and AI assets: the object model, managed storage, storage credentials and external locations, volumes, and a step-by-step S3 setup.
+#revise
+- Three-level names: `catalog.schema.object` (tables, views, volumes, functions, models).
+- One metastore per region; workspaces attach to it; catalogs can be bound to workspaces.
+- Storage credential = cloud identity (IAM role). External location = credential + S3 path.
+- Managed tables and volumes live in managed storage set on the metastore, catalog or schema.
+- Grants are inherited downward: a grant on a catalog applies to its schemas and tables.
+#link unity-catalog/access | Next: grants, row filters and column masks
+#link Data%20Lake%20Reference.html | Data Lake guide (lake governance overview)
+@@ object-model | The object model | Beginner
+%what Unity Catalog organises everything as metastore → catalog → schema → object. Objects are tables, views, materialized views, volumes, functions and models. Credentials, external locations, connections and shares sit beside catalogs at the metastore level.
+%flow
+Metastore: one per region -> Catalog: prod_bank -> Schema: core -> Tables, views, volumes, functions, models
+Metastore -> Storage credentials, external locations, connections, shares, recipients
+%code sql local needs Unity Catalog
+CREATE CATALOG IF NOT EXISTS bank;
+CREATE SCHEMA IF NOT EXISTS bank.core COMMENT 'Core banking: customers, accounts, transactions';
+USE CATALOG bank; USE SCHEMA core;
+CREATE TABLE IF NOT EXISTS accounts (acct_id STRING, cust_id STRING, balance DECIMAL(12,2));
+SHOW TABLES IN bank.core;
+SELECT table_name, table_type FROM bank.information_schema.tables WHERE table_schema = 'core';
+%alias metastore, three-level namespace, information_schema, hive_metastore
+%bad
+- Two-level names (`schema.table`) in shared code: they depend on the current catalog.
+- Leaving tables in `hive_metastore`: no lineage, fine-grained access or managed features.
+%best
+- Catalog per environment and domain (`prod_cards`), schema per layer or subject (`bronze`, `silver`, `gold` or `core`, `risk`).
+%q
+- What is Unity Catalog? || Databricks' central governance layer: one metastore per region holds catalogs, schemas, tables, volumes, functions and models with a three-level namespace, plus access control, lineage, audit logs and data discovery across all workspaces.
+%doc
+data-governance/unity-catalog/ | What is Unity Catalog?
+@@ credentials-locations | Storage credentials and external locations | Intermediate
+%what A **storage credential** wraps a cloud identity (on AWS an IAM role) that can read and write a bucket. An **external location** pairs a credential with a path (`s3://bucket/prefix`). Grants on the location decide who can use that path.
+%code sql local needs Unity Catalog and an AWS IAM role registered as storage credential bank_raw_cred
+CREATE EXTERNAL LOCATION IF NOT EXISTS raw_cards
+  URL 's3://bank-raw/cards'
+  WITH (STORAGE CREDENTIAL bank_raw_cred)
+  COMMENT 'Card authorisation files from the switch';
+
+GRANT READ FILES ON EXTERNAL LOCATION raw_cards TO `data-engineers`;
+GRANT CREATE EXTERNAL VOLUME ON EXTERNAL LOCATION raw_cards TO `data-engineers`;
+%table
+Cloud | Storage credential identity
+AWS | IAM role trusted by the Unity Catalog role (with an external ID)
+Azure | Access connector (managed identity)
+GCP | Google service account created by Databricks
+%bad
+- One credential for every bucket: any location using it can reach all of them.
+- Granting READ FILES broadly: users can then read raw files and bypass table grants on that path.
+%best
+- One credential per trust boundary (raw, curated, sandbox); external locations per prefix.
+%q
+- Storage credential vs external location? || A storage credential is a cloud identity (IAM role) that can access storage. An external location ties that credential to a specific path and is what you grant users on. Tables and volumes on that path are then governed by Unity Catalog.
+%doc
+connect/unity-catalog/cloud-storage/ | Connect to cloud object storage
+@@ s3-setup | Step by step: connect an S3 bucket | Intermediate
+%what The full AWS setup for reading `s3://bank-raw` through Unity Catalog. Admin rights on the metastore are needed for steps 3–4. No access keys are stored anywhere.
+%code text
+1. AWS: create bucket s3://bank-raw (same region as the workspace), block public access.
+2. AWS: create IAM role uc-bank-raw with a policy allowing s3:GetObject, PutObject, DeleteObject,
+   ListBucket, GetBucketLocation on that bucket (plus KMS key use if the bucket is encrypted).
+3. Databricks: Catalog Explorer > External data > Credentials > Create credential > AWS IAM role,
+   paste the role ARN. Databricks shows a trust policy with its Unity Catalog role and an external ID.
+4. AWS: put that trust policy on uc-bank-raw (the role must also be allowed to assume itself).
+5. Databricks: CREATE EXTERNAL LOCATION raw_cards URL 's3://bank-raw/cards' WITH (STORAGE CREDENTIAL ...).
+   Use "Test connection" in Catalog Explorer.
+6. Databricks: CREATE EXTERNAL VOLUME bank.raw.cards_landing LOCATION 's3://bank-raw/cards/landing';
+7. Grant: READ VOLUME on the volume to the ingestion service principal only.
+8. Read: spark.read.json('/Volumes/bank/raw/cards_landing/2026-12-05/')
+%avail Azure and GCP follow the same flow with an access connector or a Google service account instead of an IAM role.
+%bad
+- Using instance profiles or access keys on clusters for new work: they bypass Unity Catalog.
+%best
+- Automate steps 2–7 with Terraform (the Databricks and AWS providers) so every environment matches.
+%q
+- How do you give Databricks access to an S3 bucket the Unity Catalog way? || Create an IAM role with bucket permissions and a trust policy for the Unity Catalog role plus external ID, register it as a storage credential, create an external location on the bucket path, then create external tables or volumes there and grant access to groups. No keys on clusters.
+%doc
+connect/unity-catalog/cloud-storage/storage-credentials | Create a storage credential for S3
+@@ managed-storage | Managed storage locations | Intermediate
+%what Managed tables and volumes need somewhere to live. You can set a managed location on the metastore, a catalog or a schema; the most specific one wins. This lets you keep each business unit's data in its own bucket.
+%code sql local needs Unity Catalog and an external location covering s3://bank-managed
+CREATE CATALOG prod_cards MANAGED LOCATION 's3://bank-managed/prod_cards';
+CREATE SCHEMA prod_cards.pci MANAGED LOCATION 's3://bank-pci/managed';   -- separate encrypted bucket for PCI data
+%bad
+- Pointing a managed location at a path where external tables also live.
+%best
+- Catalog-level managed locations per environment; schema-level for regulated data with its own bucket and keys.
+%q
+- Where are managed tables stored in Unity Catalog? || In the managed location of the schema, else of the catalog, else of the metastore. Unity Catalog chooses the exact path under it; users never need direct access to the bucket.
+%doc
+connect/unity-catalog/cloud-storage/managed-storage | Managed storage
+@@ volumes | Volumes | Beginner
+%what A volume is a governed folder for non-tabular files: landing files, images, PDFs, wheels, model artifacts. Paths look like `/Volumes/catalog/schema/volume/...`. Managed volumes store files in managed storage; external volumes point at an existing path.
+%code sql local needs Unity Catalog
+CREATE VOLUME bank.ops.checkpoints;                                       -- managed
+CREATE EXTERNAL VOLUME bank.raw.cards_landing LOCATION 's3://bank-raw/cards/landing';
+GRANT READ VOLUME ON VOLUME bank.raw.cards_landing TO `ingestion-sp`;
+LIST '/Volumes/bank/raw/cards_landing/';
+SELECT * FROM read_files('/Volumes/bank/raw/cards_landing/2026-12-05/', format => 'json') LIMIT 10;
+%bad
+- Storing table data as loose Parquet files in a volume instead of a table.
+%best
+- Volumes for landing zones, checkpoints, libraries and ML files; tables for anything queried.
+%q
+- What are Unity Catalog volumes for? || Governed storage for files that are not tables: raw landing files, checkpoints, libraries, documents. Access is granted with READ VOLUME / WRITE VOLUME and audited, replacing DBFS mounts.
+%doc
+volumes/ | What are volumes?
+@@ hms-migration | Moving from Hive metastore to Unity Catalog | Advanced
+%what Older workspaces keep tables in the workspace-local `hive_metastore` catalog. Migration moves them into Unity Catalog: upgrade in place for external tables (`SYNC`), copy for managed ones, or federate the Hive metastore first.
+%code sql local needs a workspace with both hive_metastore and Unity Catalog
+SYNC SCHEMA bank.legacy FROM hive_metastore.legacy DRY RUN;   -- external tables: preview
+SYNC SCHEMA bank.legacy FROM hive_metastore.legacy;           -- register them in Unity Catalog
+CREATE TABLE bank.core.accounts DEEP CLONE hive_metastore.core.accounts;   -- managed tables: copy
+%table
+Tool | Use
+`SYNC` | Upgrade external Hive tables in place
+DEEP CLONE or CTAS | Copy managed Hive tables to UC managed tables
+Hive metastore federation | Query Hive tables through UC while you migrate
+UCX (Databricks Labs) | Assessment and automated migration of tables, jobs, permissions
+%bad
+- Migrating tables but leaving jobs on `hive_metastore` names and DBFS mounts.
+%best
+- Assess first (UCX), migrate per domain, switch jobs to three-level names, then lock the old tables.
+%q
+- How would you migrate a workspace from Hive metastore to Unity Catalog? || Assess tables, mounts and jobs (UCX); create catalogs, credentials and external locations; upgrade external tables with SYNC and copy managed tables with DEEP CLONE or CTAS; recreate permissions as UC grants; change jobs to three-level names and volumes; run both in parallel, then retire the old objects.
+%doc
+data-governance/unity-catalog/migrate | Upgrade to Unity Catalog

@@ -1,0 +1,84 @@
+#page performance/engine | Photon, caching, AQE and the query profile | 2 | Engine and caching
+#intro How Photon, the caches, adaptive query execution and the cost-based optimizer work, how to read a query profile, and how to speed up MERGE and joins.
+#revise
+- Photon: vectorized C++ engine; falls back to Spark per operator for unsupported work (UDFs, RDDs).
+- Disk cache = local SSD copy of remote Parquet; Spark cache = in-memory DataFrame; result cache = repeated SQL results.
+- AQE re-plans at stage boundaries: coalesce partitions, switch to broadcast, split skewed joins.
+- CBO needs statistics: `ANALYZE TABLE … COMPUTE STATISTICS` or predictive optimization.
+- Query profile: find the operator with the most time, rows and spill; check files read vs pruned.
+#link performance | Previous: data layout
+#link performance/playbook | Next: decision tables and production examples
+@@ photon-internals | Photon and vectorized execution | Advanced
+%what Photon processes data in columnar batches with CPU-efficient (vectorized) code instead of row by row on the JVM.
+%table
+Photon handles | Falls back to Spark
+Scans, filters, projections, joins, aggregations, sorts, window functions, Delta writes and MERGE | Python/Scala UDFs (except some), RDD code, unsupported expressions or data types
+%how Fallback is per operator: the plan switches between Photon and Spark, with conversion cost at each boundary. The query profile shows which operators ran in Photon.
+%bad
+- A pipeline with a Python UDF in the middle of every stage: repeated transitions, little gain.
+%best
+- Replace UDFs with built-in functions; check "Photon" in the query profile; compare cost per run with and without.
+%q
+- When would you avoid Photon? || On classic compute when the workload is dominated by Python UDFs, RDD code or external calls, or by tiny queries where start-up dominates: Photon's higher DBU rate may not pay back. Measure cost per run, not only speed.
+%doc
+compute/photon | Photon
+@@ caches | Disk cache, Spark cache and result cache | Advanced
+%what Three different caches; they are often confused.
+%table
+Cache | Stores | Where | Managed by
+Disk cache (formerly Delta cache) | Copies of remote Parquet files | Local SSD of workers | Databricks automatically (on suitable instance types)
+Spark cache (`cache()`, `CACHE TABLE`) | Computed DataFrame | Executor memory/disk | You; must unpersist
+Query result cache | Results of identical SQL queries | SQL warehouse | Databricks; invalidated when tables change
+%bad
+- `df.cache()` on everything in a job that reads each DataFrame once.
+- Using Spark cache to "speed up" dashboards instead of a materialized view.
+%q
+- Disk cache vs Spark cache? || The disk cache transparently keeps remote Parquet data on worker SSDs, so repeated reads are fast, with no code changes and automatic consistency. Spark cache stores a computed DataFrame in memory at your request and is only worth it when reused several times in one job.
+%doc
+optimizations/disk-cache | Disk cache
+@@ aqe-cbo | Adaptive query execution and cost-based optimization | Advanced
+%what **AQE** re-optimizes the plan during execution using real shuffle statistics. **CBO** uses table and column statistics to choose join order and strategy before execution.
+%table
+AQE feature | Does
+Coalesce shuffle partitions | Merges small post-shuffle partitions
+Switch join strategy | Sort-merge → broadcast when a side turns out small
+Skew join | Splits oversized partitions
+%code sql local needs Databricks or table statistics
+ANALYZE TABLE bank.silver.transactions COMPUTE STATISTICS FOR COLUMNS acct_id, txn_date;
+%q
+- AQE vs CBO? || CBO plans before execution from collected statistics (row counts, distinct values) to order joins; AQE corrects the plan during execution from actual shuffle sizes, switching to broadcast joins, coalescing partitions and splitting skew. Both are on by default on Databricks.
+%doc
+optimizations/aqe | Adaptive query execution
+@@ query-profile | Reading the query profile | Advanced
+%what The query profile (SQL warehouses and serverless/classic compute) shows the executed plan with time, rows, bytes, spill and pruning per operator.
+%table
+Look at | Meaning
+Top operators by time | Where to focus
+Files read vs files pruned | Data skipping working or not
+Rows out vs rows in at joins | Exploding joins (duplicate keys)
+Spill | Not enough memory: larger instances or fewer rows per task
+Photon vs non-Photon operators | Fallbacks
+%q
+- How do you debug a slow query on Databricks? || Open the query profile: find the most expensive operator, check bytes read and files pruned (layout), join row explosions, spill and Photon fallbacks, then fix the cause (clustering, filters, statistics, join keys, UDFs).
+%doc
+sql/user/queries/query-profile | Query profile
+@@ merge-join-tuning | Faster MERGE and joins | Advanced
+%what MERGE cost is mostly finding and rewriting target files. Joins cost shuffles.
+%table
+Technique | Why it helps
+Filter the target in the ON clause (`t.txn_date >= …`) | Fewer target files scanned
+Deduplicate the source | Avoids "multiple source rows matched" and extra work
+Cluster the target by merge keys | Matching rows sit in few files
+Deletion vectors | No full file rewrite for updates
+Broadcast a small side | No shuffle of the large side
+Low-shuffle MERGE (Databricks default) | Unmodified rows not reshuffled
+%code sql local needs Databricks tables
+MERGE INTO bank.silver.transactions t
+USING (SELECT * FROM bank.bronze.txn_increment WHERE load_date = current_date()) s
+ON t.txn_id = s.txn_id AND t.txn_date >= current_date() - INTERVAL 3 DAYS
+WHEN MATCHED THEN UPDATE SET *
+WHEN NOT MATCHED THEN INSERT *;
+%q
+- How do you improve a slow MERGE? || Limit target files: add a partition or date predicate to the ON clause and cluster by the merge keys; deduplicate and shrink the source; enable deletion vectors; check the query profile for files touched and rewritten.
+%doc
+delta/merge#performance-tuning | MERGE performance tuning

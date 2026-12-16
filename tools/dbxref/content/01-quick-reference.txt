@@ -1,0 +1,187 @@
+#page quick-reference | Databricks quick reference | 0 | Quick reference
+#intro What Databricks adds to Spark, the current product names, and what differs between AWS, Azure and GCP.
+#revise
+- Databricks = managed Spark + Delta Lake + Unity Catalog + orchestration + SQL warehouses, on your cloud account's storage.
+- Data lives in your object storage (S3, ADLS, GCS) as Delta tables; compute is separate and can stop.
+- Unity Catalog names everything as `catalog.schema.object` and holds permissions, lineage and audit.
+- Current names: Lakeflow Jobs, Lakeflow Spark Declarative Pipelines, Declarative Automation Bundles, Standard and Dedicated access modes.
+- DBFS root and mounts are deprecated: use Unity Catalog volumes and external locations.
+#link spark:hub | Apache Spark & PySpark guide (Spark itself)
+#link Delta%20Lake%20Reference.html | Delta Lake guide (format overview)
+@@ what-is-databricks | What Databricks is | Beginner
+%what A data and AI platform built around Apache Spark. It runs managed compute in your cloud account (or serverless in Databricks' account) and stores data as Delta tables in your object storage.
+%why Teams get Spark, a transactional table format, governance, orchestration and SQL in one place instead of wiring EMR, Glue, Airflow, Hive Metastore and a BI engine together.
+%how A **control plane** (web app, job scheduler, Unity Catalog, cluster manager) run by Databricks talks to a **compute plane** where your code runs: classic compute in your VPC, or serverless compute in Databricks' account.
+%flow
+You: notebook, SQL editor, job, API -> Control plane: scheduler, Unity Catalog, cluster manager -> Compute plane: clusters, SQL warehouses, serverless -> Storage: Delta tables in S3 / ADLS / GCS
+%use A bank lands card transactions in S3, refines them with a Lakeflow pipeline, and serves fraud dashboards from a SQL warehouse, all governed by Unity Catalog.
+%bad
+- Treating Databricks as "just Spark": most production value is in Delta, Unity Catalog and Jobs.
+- Keeping data on DBFS root. It is deprecated; use Unity Catalog managed tables and volumes.
+%best
+- Start every new workspace on Unity Catalog with managed tables.
+- Prefer serverless or job compute for scheduled work; keep all-purpose clusters for development.
+%q
+- What is Databricks, in one sentence? || A managed lakehouse platform: Spark compute, Delta Lake storage, Unity Catalog governance, and jobs and SQL on top, running against your own cloud storage.
+%doc
+introduction/ | What is Databricks?
+getting-started/overview | Architecture overview
+@@ lakehouse | The lakehouse in one picture | Beginner
+%what A lakehouse keeps data in open files on cheap object storage (like a lake) but adds transactions, schemas and governance (like a warehouse). On Databricks the table format is Delta Lake.
+%why One copy of the data serves ETL, BI, streaming and ML. No copying into a separate warehouse, and no stale extracts.
+%how Delta writes Parquet data files plus a transaction log (`_delta_log`). Readers use the log to see a consistent snapshot; writers commit atomically.
+%flow
+Sources: apps, files, CDC, Kafka -> Bronze: raw, as received -> Silver: cleaned, conformed, deduplicated -> Gold: business aggregates -> Consumers: BI, ML, APIs, sharing
+%table
+Layer | Holds | Typical table type
+Bronze | Raw records plus load metadata | Streaming table or append-only Delta table
+Silver | Clean, typed, deduplicated entities | Streaming table or Delta table updated with MERGE
+Gold | Aggregates and models for one use | Materialized view or Delta table
+%bad
+- Skipping bronze: you lose the ability to replay after a bug.
+- Building one gold table per dashboard tile.
+%best
+- Keep bronze append-only with ingest time and source file name.
+- Put data quality rules at the silver boundary.
+%q
+- What is the medallion architecture? || A layering convention: bronze holds raw data as received, silver holds cleaned and conformed data, gold holds business-level aggregates. It makes reprocessing and ownership clear.
+%doc
+lakehouse/medallion | Medallion architecture
+@@ names | Current names and older names | Beginner
+%what Databricks renamed several products in 2024–2026. Old names still appear in code, blogs and interviews; search finds both.
+%table
+Current name | Older names | Note
+Lakeflow Jobs | Databricks Workflows, Jobs | Orchestration of tasks
+Lakeflow Spark Declarative Pipelines | Delta Live Tables (DLT), Lakeflow Declarative Pipelines | New Python API: `from pyspark import pipelines as dp`; `import dlt` still works
+AUTO CDC | APPLY CHANGES INTO, `dlt.apply_changes` | `dp.create_auto_cdc_flow`; Databricks only (not in Apache Spark pipelines)
+Lakeflow Connect | (new) | Managed ingestion connectors (SaaS apps, databases)
+Declarative Automation Bundles | Databricks Asset Bundles (DABs) | Renamed 16 March 2026; the `databricks bundle` CLI is unchanged
+Standard access mode | Shared access mode (`USER_ISOLATION`) | Many users on one cluster, with isolation
+Dedicated access mode | Single user (`SINGLE_USER`) | One user or group
+Git folders | Repos | Git integration in the workspace
+Catalog Explorer | Data Explorer | Browse catalogs, grants and lineage
+AI/BI dashboards | Lakeview dashboards | Replace legacy Databricks SQL dashboards
+Unity Catalog volumes | DBFS mounts, DBFS root for data | DBFS root and mounts are deprecated
+Free Edition | Community Edition | Free, serverless-only workspace for learning
+%alias DLT, Delta Live Tables, Workflows, DABs, Asset Bundles, Repos, Data Explorer, Lakeview, shared access mode, single user cluster
+%tip Use the current name in design documents and say the old one once in interviews ("Lakeflow Spark Declarative Pipelines, formerly DLT").
+%doc
+release-notes/ | Databricks release notes
+@@ spark-vs-databricks | Apache Spark vs Databricks: what is extra | Beginner
+%what Your PySpark and Spark SQL code runs unchanged on Databricks. The platform adds a faster engine, table management, governance, ingestion and operations.
+%table
+Need | Apache Spark (open source) | Databricks adds
+Engine | Spark SQL, DataFrames, Structured Streaming | Photon (native vectorized engine), Databricks Runtime tuning
+Tables | Hive metastore or a catalog you run | Unity Catalog: names, grants, lineage, audit
+Files to table | `spark.read` | Auto Loader, COPY INTO, `read_files`, Lakeflow Connect
+Pipelines | Your own code, plus Spark Declarative Pipelines (Spark 4.1+) | Lakeflow Spark Declarative Pipelines with expectations and AUTO CDC
+Scheduling | Airflow, cron, spark-submit | Lakeflow Jobs: triggers, retries, repair, for-each
+Cluster | You size and run it | Autoscaling, policies, serverless, pools
+Table care | Manual OPTIMIZE / VACUUM | Predictive optimization runs them for managed tables
+%tip Learn Spark internals (shuffles, skew, memory) in the Spark guide; this guide covers what is specific to Databricks.
+%q
+- Is code written for Databricks portable to open-source Spark? || DataFrame and SQL code is. Databricks-only parts are Auto Loader (`cloudFiles`), `dbutils`, Lakeflow pipelines with AUTO CDC, Unity Catalog features and some SQL (for example `read_files`). Isolate those in thin wrappers if portability matters.
+%doc
+https://docs.databricks.com/aws/en/compute/photon | Photon
+@@ delta-oss-vs-databricks | Open-source Delta vs Databricks-only features | Intermediate
+%what Delta Lake is open source (Linux Foundation). Databricks runs the same format and adds features. The first column below was checked on open-source Delta 3.3.3 with Spark 3.5 for this guide.
+%table
+Feature | Open-source Delta 3.3 (checked) | Databricks
+ACID writes, time travel, MERGE, UPDATE, DELETE | Yes, ran | Yes
+MERGE `WHEN NOT MATCHED BY SOURCE` | Yes, ran | Yes
+RESTORE, SHALLOW CLONE | Yes, ran | Yes
+DEEP CLONE | No (syntax error) | Yes
+Change data feed | Yes, ran | Yes
+CHECK constraints | Yes, ran | Yes
+Generated and identity columns | DeltaTable builder API only on Spark 3.5 (ran) | SQL DDL and the API
+Liquid clustering `CLUSTER BY (cols)` | Yes, ran | Yes
+`CLUSTER BY AUTO` | No | Yes: DBR 15.4+ with predictive optimization
+OPTIMIZE, ZORDER BY, VACUUM | Yes, ran | Yes, and predictive optimization runs them for you
+Deletion vectors | Yes, opt in with a table property | On by default for new tables (workspace setting)
+`MERGE WITH SCHEMA EVOLUTION` | No (syntax error) | Yes
+Photon, predictive optimization, Auto Loader, Lakeflow, Unity Catalog | No | Yes
+%tip Interviewers like this question: name two Databricks-only features and two that are open source.
+%doc
+https://docs.delta.io/latest/index.html | Delta Lake (open source) docs
+delta/ | Delta Lake on Databricks
+@@ clouds | AWS, Azure and GCP differences | Beginner
+%what The platform is the same on all three clouds; storage, identity, networking and billing differ. This guide uses AWS and notes the others.
+%table
+Topic | AWS | Azure | Google Cloud
+Object storage | S3 | ADLS Gen2 | Cloud Storage (GCS)
+Identity for storage credentials | IAM role | Access connector (managed identity) | Google service account
+Private connectivity | AWS PrivateLink | Azure Private Link | Private Service Connect
+Your own network | Customer-managed VPC | VNet injection | Customer-managed VPC
+File events for Auto Loader | SQS / SNS | Event Grid and storage queues | Pub/Sub
+Billing | Databricks DBUs; EC2 on your AWS bill for classic compute | One Azure bill (first-party Azure service) | Through Google Cloud Marketplace
+Documentation | docs.databricks.com/aws | learn.microsoft.com/azure/databricks | docs.databricks.com/gcp
+%tip Feature availability and release dates can differ by cloud and region. Check the docs page for your cloud before promising a feature.
+%doc
+resources/supported-regions | Supported regions (AWS)
+@@ first-hour | Your first hour on Databricks | Beginner
+%what A short route from sign-up to a governed Delta table. Free Edition (serverless only) is enough for everything here except cluster configuration.
+%code text
+1. Sign up for Databricks Free Edition, or open your company workspace.
+2. Catalog Explorer: note your catalog (for example `workspace`) and create a schema `bank`.
+3. New notebook, language SQL, attach to serverless compute.
+4. Run the sample data script from this page to create customers, accounts and transactions.
+5. Run: SELECT * FROM transactions; then DESCRIBE HISTORY transactions;
+6. Open the table in Catalog Explorer: see columns, history, lineage and permissions.
+7. Schedule the notebook as a job (Jobs & Pipelines > Create job) and run it once.
+%tip Free Edition has limits on compute size and features. Use a company or trial workspace for Unity Catalog administration, networking and classic clusters.
+%doc
+getting-started/free-edition | Databricks Free Edition
+@@ why-databricks-s3 | Why Databricks when the data is already in S3? | Beginner
+%what S3 stores files; it does not run queries, enforce schemas, track versions or control who sees which rows. Databricks adds the engine, the table format and the governance on top of the same S3 data.
+%table
+S3 alone gives | Databricks adds
+Durable, cheap object storage | Spark and Photon compute to transform and query the data
+Files (Parquet, CSV, JSON) | Delta tables: ACID writes, MERGE, time travel, schema enforcement
+Bucket and prefix IAM policies | Unity Catalog: table, row and column permissions, lineage, audit
+Nothing to schedule work | Lakeflow Jobs and declarative pipelines
+Nothing for BI users | SQL warehouses, dashboards, Genie
+%use A bank's raw card files already land in S3. Databricks reads them in place (external location), builds governed bronze/silver/gold Delta tables in the same account, and serves analysts through a SQL warehouse. No data is copied to Databricks.
+%bad
+- Thinking Databricks moves your data into its own storage: managed tables still sit in your S3 bucket.
+%q
+- Why Databricks if data is already in S3? || S3 is storage only. Databricks provides the compute to process it, Delta Lake for reliable tables on those files (ACID, MERGE, time travel), Unity Catalog for fine-grained governance and lineage, plus orchestration and SQL serving, all reading the data where it already is.
+%doc
+lakehouse-architecture/ | Lakehouse architecture
+@@ platform-compare | Databricks vs EMR, Glue, Snowflake and Redshift | Intermediate
+%what Each overlaps with part of Databricks. The choice is usually about how much you want managed, which engines your team knows, and where governance lives.
+%table
+Compare | The other service is | Choose Databricks when | Choose the other when
+AWS EMR | Managed Hadoop/Spark clusters (EC2, EKS, serverless) on AWS | You want Delta, Unity Catalog, Photon, notebooks, jobs and SQL in one platform with less cluster engineering | You need other Hadoop engines (Hive, Presto, Flink, HBase), full OS control, or AWS-only tooling at lower platform cost
+AWS Glue | Serverless Spark ETL with the Glue Data Catalog | Complex pipelines, streaming, interactive development, many teams | Small, simple AWS-native ETL jobs; catalog for Athena/Redshift Spectrum
+Snowflake | Cloud data warehouse (SQL first, proprietary storage, also Iceberg tables) | Heavy Spark/Python engineering, streaming, ML on the same data, open formats in your bucket | SQL-centric analytics with minimal engineering
+Amazon Redshift | AWS data warehouse (provisioned or serverless) | Lakehouse on open files across many engines and clouds | AWS-centric BI warehouse with tight AWS integration
+%how The real difference is architecture: Databricks keeps data as open Delta (or Iceberg) files in your storage and brings compute to it; warehouses traditionally load data into their own managed storage.
+%bad
+- Comparing list prices only: count engineering time, idle compute and data copies too.
+- Claiming one is always faster: run your own workload with your data.
+%best
+- Combine when it makes sense: Databricks for engineering, Redshift or Snowflake reading shared Delta/Iceberg data for an existing BI estate.
+%q
+- Why Databricks instead of EMR or Glue? || EMR and Glue give you Spark; Databricks gives Spark plus an optimised runtime (Photon), Delta Lake features, Unity Catalog governance, collaborative notebooks, Lakeflow jobs and pipelines, and SQL warehouses in one managed platform. EMR wins when you need full infrastructure control or other Hadoop engines; Glue for small serverless AWS-native ETL.
+- Databricks vs Snowflake? || Snowflake is SQL-first with managed storage; Databricks is engineering-first on open files in your storage with Spark, streaming and ML. Both now do SQL warehousing and open table formats, so the choice usually rests on the team's skills and workloads.
+%doc
+https://aws.amazon.com/emr/ | Amazon EMR
+https://aws.amazon.com/glue/ | AWS Glue
+@@ ai-and-more | Assistant, Genie, MLflow, Mosaic AI, Marketplace | Beginner
+%what Features around the core engine that you should recognise by name.
+%table
+Feature | What it does | Data engineer's use
+Databricks Assistant | AI help in notebooks and the SQL editor: write, explain and fix code | Draft transformations, explain errors; review its output
+AI/BI Genie | Natural-language questions over curated tables (Genie spaces) | Give business users self-service answers on gold tables
+AI/BI dashboards | Dashboards built on SQL warehouses | Publish operational and pipeline metrics
+MLflow | Open-source tracking of ML experiments, models and GenAI evaluation; managed on Databricks | Register models; feature tables come from your pipelines
+Mosaic AI | Databricks' AI stack: model serving, vector search, agent framework, fine-tuning | Build vector indexes and features from governed Delta tables
+Marketplace | Exchange of datasets, notebooks and models, built on Delta Sharing | Consume third-party reference data without copying pipelines
+%alias Databricks AI, Mosaic AI Model Serving, Vector Search, Genie spaces
+%tip Everything here inherits Unity Catalog permissions: Genie and the Assistant only see data the user can already read.
+%doc
+notebooks/databricks-assistant-faq | Databricks Assistant
+genie/ | AI/BI Genie
+mlflow/ | MLflow on Databricks
+machine-learning/ | AI and machine learning
+marketplace/ | Databricks Marketplace

@@ -1,0 +1,89 @@
+#page cdc/patterns | AUTO CDC, late data, deletes, duplicates and recovery | 5 | CDC patterns
+#intro The hard parts of CDC: out-of-order and late events, late-arriving dimensions and facts, deletes, duplicates, idempotency, replay, backfills and reconciliation, with Lakeflow AUTO CDC as the declarative option.
+#revise
+- AUTO CDC (formerly APPLY CHANGES): KEYS + SEQUENCE BY + deletes + SCD type; handles out-of-order data.
+- AUTO CDC FROM SNAPSHOT: derive changes by comparing full snapshots.
+- Late dimension: insert an "unknown/inferred" member, update it when the real row arrives.
+- Late fact: look up the dimension version valid at the fact's event time.
+- Idempotency: deterministic keys + MERGE + stored sequence; replay from bronze must give the same result.
+#link cdc/scd | Previous: SCD types
+#link streaming | Next tab: advanced streaming
+@@ auto-cdc-adv | AUTO CDC and AUTO CDC FROM SNAPSHOT | Advanced
+%what Declarative CDC in Lakeflow Spark Declarative Pipelines. You declare keys, ordering, deletes and SCD type; the pipeline handles ordering, late data and history.
+%alias APPLY CHANGES INTO, apply_changes_from_snapshot, create_auto_cdc_from_snapshot_flow
+%code sql local needs Databricks (Lakeflow pipeline, serverless or Pro/Advanced edition)
+CREATE OR REFRESH STREAMING TABLE prod_cards.silver.customer_scd2;
+
+CREATE FLOW customer_cdc AS AUTO CDC INTO prod_cards.silver.customer_scd2
+FROM STREAM(prod_cards.bronze.customer_cdc)
+KEYS (cust_id)
+APPLY AS DELETE WHEN op = 'd'
+SEQUENCE BY struct(lsn, event_ts)
+COLUMNS * EXCEPT (op, lsn)
+STORED AS SCD TYPE 2
+TRACK HISTORY ON * EXCEPT (last_login);
+%code python local needs Databricks (Lakeflow pipeline); FROM SNAPSHOT is Python only
+from pyspark import pipelines as dp
+
+dp.create_streaming_table("prod_cards.silver.branch_scd2")
+dp.create_auto_cdc_from_snapshot_flow(
+    target="prod_cards.silver.branch_scd2",
+    source="prod_cards.bronze.branch_snapshot",       # a table refreshed with full snapshots
+    keys=["branch_id"],
+    stored_as_scd_type=2)
+%table
+Feature | AUTO CDC | Hand-written MERGE
+Out-of-order events | Handled by SEQUENCE BY | You code it
+SCD2 history columns | `__START_AT`, `__END_AT` automatically | You code it
+Deletes | APPLY AS DELETE (tombstones kept for late events) | You code it
+Flexibility | Declarative options only | Any logic
+%bad
+- Ties in the sequence column for the same key: use a struct with a tie-breaker.
+- Selecting from the SCD2 streaming table as a streaming source downstream without understanding that it has updates.
+%q
+- AUTO CDC or MERGE? || AUTO CDC when the logic is standard SCD1/SCD2 from a change feed or snapshots: less code, correct ordering and late-data handling. Hand-written MERGE when you need custom rules, run outside pipelines, or need to control exactly how corrections are applied.
+%doc
+ldp/cdc | AUTO CDC APIs
+@@ late-dims-facts | Late-arriving dimensions and facts | Advanced
+%what Facts can arrive before their dimension row (late dimension), or long after the event (late fact).
+%table
+Case | Handling
+Late-arriving dimension (fact references unknown customer) | Insert an inferred member (`cust_id`, attributes unknown, `is_inferred = true`); when the real row arrives, update that member (SCD1 on the inferred row), not a new version
+Late-arriving fact | Join to the dimension version whose `[eff_start, eff_end)` contains the fact's event time, not the current row
+Late dimension correction (changes back-dated) | Re-split SCD2 history, then reprocess facts in the affected window if they store the surrogate key
+%code sql local needs Databricks tables
+SELECT f.txn_id, f.txn_ts, d.customer_sk, d.segment
+FROM prod_cards.silver.transactions f
+JOIN prod_cards.silver.dim_customer d
+  ON f.cust_id = d.cust_id AND f.txn_ts >= d.eff_start AND (f.txn_ts < d.eff_end OR d.eff_end IS NULL);
+%q
+- How do you handle late-arriving dimensions? || Insert an inferred placeholder member when a fact references an unknown key, so the fact loads with a valid surrogate key; when the real dimension row arrives, fill in the inferred member. Late facts join to the dimension version valid at their event time.
+@@ deletes-dupes | Soft deletes, hard deletes and duplicate events | Advanced
+%what Decide how deletes propagate, and make duplicates harmless.
+%table
+Topic | Approach
+Soft delete | Keep the row with `is_deleted = true` and delete timestamp; downstream filters it; history kept
+Hard delete | MERGE `WHEN MATCHED AND op = 'd' THEN DELETE`; propagate with CDF; required for erasure requests
+Duplicate CDC events | Deduplicate by (key, sequence) before MERGE; stored sequence makes reprocessing a no-op
+Same-key multiple changes | Latest per key for SCD1; all versions in order for SCD2
+Sequence-based dedupe | `row_number() OVER (PARTITION BY key ORDER BY seq DESC) = 1`, or `dropDuplicatesWithinWatermark` in streams
+%q
+- How do you handle duplicate CDC events? || Deduplicate on key and source sequence within the batch, and keep the last applied sequence in the target so a repeated or older event matches no update clause. The pipeline becomes idempotent: running a batch twice gives the same table.
+@@ idempotency-replay | Idempotent pipelines, replay, backfills and reconciliation | Advanced
+%what Production pipelines must survive retries, replays and historical reloads without double counting.
+%table
+Practice | Why
+Bronze append-only with load metadata, long retention | Replay source for any downstream rebuild
+MERGE (not INSERT) into silver, deterministic keys | Re-running gives the same result
+Watermarks/offsets stored only after commit | No gaps or duplicates on failure
+Backfill by bounded ranges (`replaceWhere` per date, or MERGE by date) | Repeatable, parallel, auditable
+Reconciliation after each run | Counts and sums: source vs bronze vs silver vs gold; break table + alert
+%code sql local needs Databricks tables
+INSERT INTO prod_cards.controls.recon
+SELECT current_date() AS run_date, 'transactions' AS entity,
+       (SELECT count(*) FROM prod_cards.bronze.txn WHERE load_date = current_date()) AS bronze_rows,
+       (SELECT count(*) FROM prod_cards.silver.transactions WHERE load_date = current_date()) AS silver_rows,
+       (SELECT sum(amount) FROM prod_cards.bronze.txn WHERE load_date = current_date()) AS bronze_amount,
+       (SELECT sum(amount) FROM prod_cards.silver.transactions WHERE load_date = current_date()) AS silver_amount;
+%q
+- How do you ensure exactly-once business outcomes? || End-to-end idempotency: exactly-once streaming writes (checkpoints, txnAppId/txnVersion), deduplication on business keys, MERGE with stored sequences, deterministic surrogate keys, and reconciliation of counts and totals per run, so any retry or replay yields the same result.

@@ -1,0 +1,96 @@
+#page governance/lineage | Lineage, metadata management and audit | 4 | Lineage and metadata
+#intro What Unity Catalog lineage captures and misses, how to connect it with DataHub, Collibra, OpenLineage, Airflow and dbt for source-to-report lineage, and how ownership, contracts, glossary, audit and quality monitoring fit together.
+#revise
+- Unity Catalog captures table- and column-level lineage for queries run on Databricks, plus notebooks, jobs, pipelines and dashboards.
+- It does not see transformations outside Databricks unless they report external lineage.
+- Enterprise catalogues (Collibra, DataHub) add glossary, CDEs, stewardship workflows and cross-platform lineage.
+- OpenLineage is the open standard for emitting lineage from Spark, Airflow and dbt.
+- Audit: `system.access.audit`; lineage: `system.access.table_lineage` and `column_lineage`.
+#link governance/protection | Previous: data protection
+#link governance/bcbs239 | Next: banking case study
+@@ uc-lineage | Unity Catalog lineage: what it captures and its limits | Advanced
+%what Lineage is captured automatically at run time for reads and writes through Unity Catalog, down to columns.
+%table
+Captured | Not captured (or partial)
+Table and column lineage of SQL, DataFrame and pipeline queries on UC objects | Work done outside Databricks (source systems, other ETL tools, BI calculations) unless reported as external lineage
+Notebooks, jobs, pipelines, dashboards, queries as lineage nodes | Path-based reads/writes outside Unity Catalog objects
+Lineage for one year, via UI, API and system tables | Logic inside some UDFs and RDD code (columns can be lost)
+%code sql local needs Databricks system tables
+SELECT source_table_full_name, source_column_name, target_table_full_name, target_column_name, entity_type, event_time
+FROM system.access.column_lineage
+WHERE target_table_full_name = 'prod_risk.gold_reporting.exposure'
+ORDER BY event_time DESC LIMIT 50;
+%q
+- Can Unity Catalog provide complete source-to-report lineage? || Not alone. It captures lineage of everything run on Databricks against Unity Catalog objects, down to columns, but not transformations in source systems, other ETL tools or BI tools. For end-to-end lineage, add external lineage (Unity Catalog external lineage metadata or an enterprise catalogue fed by OpenLineage from Airflow, dbt and other tools).
+%doc
+data-governance/unity-catalog/data-lineage | Data lineage
+admin/system-tables/lineage | Lineage system tables
+@@ enterprise-metadata | DataHub, Collibra and centralised metadata | Advanced
+%what Enterprise catalogues sit above several platforms: they harvest metadata and lineage from Unity Catalog and others, and add business context.
+%table
+Capability | Unity Catalog | DataHub / Collibra
+Technical metadata and permissions for Databricks | Yes (source of truth) | Harvested
+Lineage inside Databricks | Yes | Harvested from UC
+Lineage across other platforms | Via external lineage | Yes (connectors, OpenLineage)
+Business glossary, CDE register | Tags, comments, metric views (basic) | Yes (rich, workflows)
+Stewardship workflows, approvals | Limited | Yes
+Data quality scores across tools | Lakehouse monitoring for Databricks data | Aggregated
+%flow
+Source systems (Oracle, mainframe) -> OpenLineage events -> DataHub / Collibra
+Airflow + dbt -> OpenLineage events -> DataHub / Collibra
+Unity Catalog (metadata + lineage API) -> connector harvest -> DataHub / Collibra
+Power BI / Tableau -> connector -> DataHub / Collibra: end-to-end lineage + glossary
+%q
+- How do you implement enterprise metadata management? || Unity Catalog stays the technical source of truth for Databricks (permissions, lineage, tags). An enterprise catalogue (Collibra or DataHub) harvests it, plus lineage from Airflow, dbt, sources and BI via connectors and OpenLineage, and adds the business glossary, CDE register, owners and stewardship workflows.
+@@ openlineage | OpenLineage with Spark, Airflow and dbt | Advanced
+%what OpenLineage defines lineage events (job, run, input and output datasets, column facets). Integrations emit them to a backend such as Marquez, DataHub or another consumer.
+%table
+Tool | How it emits
+Spark | `openlineage-spark` listener (`spark.extraListeners`), configured with a transport URL
+Airflow | `apache-airflow-providers-openlineage` (built in for many operators)
+dbt | `openlineage-dbt` wrapper (`dbt-ol run`)
+%code text
+# classic compute Spark config (cluster policy or job cluster)
+spark.extraListeners io.openlineage.spark.agent.OpenLineageSparkListener
+spark.openlineage.transport.type http
+spark.openlineage.transport.url https://lineage.bank.internal
+spark.openlineage.namespace prod-databricks
+%bad
+- Two lineage systems disagreeing because each sees part of the flow: decide which one is the enterprise view.
+%q
+- How do you get lineage from Airflow and dbt into one place? || Enable OpenLineage in Airflow (provider) and dbt (`dbt-ol`), point them at the enterprise catalogue, and harvest Unity Catalog lineage for the Databricks part. The catalogue stitches datasets by name into one source-to-report graph.
+%doc
+https://openlineage.io/docs/ | OpenLineage docs
+@@ ownership-contracts | Ownership, stewardship, contracts and glossary | Advanced
+%what Governance is people and agreements as much as tools.
+%table
+Concept | On Databricks
+Data owner (accountable) | Table/schema owner = a group; owner tag
+Data steward (day-to-day quality and definitions) | Group with APPLY TAG and comment rights; catalogue workflows
+Data contract (schema, semantics, SLA, quality rules) | YAML in Git, checked in CI; enforced with constraints, expectations and schema checks
+Business glossary | Enterprise catalogue terms linked to columns; UC comments and tags as a lightweight version
+Discovery | Catalog Explorer search, tags, certified tags, Genie
+%best
+- Certify gold tables (tag `certified = true`) only when owner, definition, quality checks and lineage exist.
+%q
+- What is a data contract and how do you enforce it? || An agreement between producer and consumer on schema, meaning, freshness and quality. Keep it as code, validate schema changes in CI, enforce at run time with constraints and pipeline expectations, and alert or fail on breaches.
+@@ audit-quality | Audit, system tables and quality monitoring | Advanced
+%what System tables give audit, lineage, billing, jobs and query history as Delta tables; data quality monitoring watches freshness and anomalies.
+%table
+System table | Answers
+`system.access.audit` | Who accessed or changed what, when
+`system.access.table_lineage`, `column_lineage` | What feeds what
+`system.query.history` | Which queries ran, duration, files read
+`system.lakeflow.jobs`, `job_run_timeline` | Job runs and failures
+`system.billing.usage` | Cost
+%code sql local needs Databricks system tables
+SELECT event_time, user_identity.email, action_name, request_params.full_name_arg AS object
+FROM system.access.audit
+WHERE service_name = 'unityCatalog' AND action_name IN ('getTable', 'updatePermissions')
+  AND request_params.full_name_arg LIKE 'prod_risk.%'
+ORDER BY event_time DESC LIMIT 100;
+%q
+- How do you prove who accessed sensitive data? || Query `system.access.audit` for Unity Catalog events on the table (filtered by action and object), joined with group membership; retain audit logs per policy, and also deliver them to the SIEM.
+%doc
+admin/system-tables/ | System tables
+lakehouse-monitoring/ | Data quality monitoring

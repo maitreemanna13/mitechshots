@@ -1,0 +1,98 @@
+#page cost | Compute sizing and cost optimization | 3 | Sizing and cost
+#intro How Databricks compute is sized and billed, where cost comes from (DBUs, cloud VMs, storage, network), how to attribute and govern it, and an estimator to try your own numbers.
+#revise
+- Cost = DBUs × DBU price (+ cloud VMs for classic compute) + storage + network.
+- Serverless DBU prices include the machines; classic compute bills VMs separately on your AWS bill.
+- Biggest savers: serverless or job compute instead of all-purpose, auto-termination, right-sized workers, spot workers, good data layout.
+- Attribute with tags and budget policies; analyse `system.billing.usage` × `system.billing.list_prices`.
+- Size from measurements (a sample run), not from rules of thumb alone.
+#link other:compute/configuration | Compute configuration basics (Databricks & Delta Lake guide)
+#link spark:cluster-sizing | Generic Spark executor sizing (Spark guide)
+#link cost/scenarios | Next: eight sizing scenarios
+@@ cost-model | Where Databricks cost comes from | Intermediate
+%what Four cost lines, billed by two or three parties.
+%table
+Cost | Billed by | Driven by
+DBUs | Databricks | Compute type (jobs, all-purpose, SQL, serverless), tier, Photon, hours, size
+Cloud VMs (classic only) | AWS (EC2) | Instance types × count × hours; spot vs on-demand
+Storage | AWS (S3) | Data + old versions until VACUUM + checkpoints
+Network | AWS | NAT gateway processing, cross-AZ and cross-region transfer, egress
+%how A DBU is a normalised unit of processing per hour. Each instance type has a DBU-per-hour rating; the price per DBU depends on the product and contract.
+%bad
+- Comparing only DBU prices and forgetting EC2, NAT gateway and S3 request costs.
+%q
+- What drives Databricks cost? || DBUs (compute type × size × hours × rate), the cloud VMs behind classic compute, S3 storage including old Delta versions, and network (NAT, cross-AZ, cross-region). Serverless folds VM cost into the DBU price.
+%doc
+https://www.databricks.com/product/pricing | Databricks pricing
+admin/system-tables/billing | Billing system tables
+@@ driver-worker-sizing | Driver and worker sizing, instance families | Advanced
+%what Workers do the distributed work; the driver plans, coordinates and collects results.
+%table
+Instance family (AWS) | Ratio | Use for
+General purpose (m-series) | 4 GB RAM per vCPU | Default ETL
+Memory optimised (r-series) | 8 GB per vCPU | Large joins, aggregations, caching, wide shuffles
+Compute optimised (c-series) | 2 GB per vCPU | CPU-bound transforms with little shuffle
+Storage optimised (i-series) or `d` variants with local NVMe | Local SSD | Disk cache, heavy spill, Delta reads
+Graviton (`g` suffix, ARM) | Varies | Often better price/performance; check library support
+%best
+- Driver: same family, usually one size smaller than workers unless you collect or broadcast large data, run many concurrent notebooks or stream many queries.
+- Fewer larger workers reduce shuffle overhead; more smaller ones improve spot resilience. Measure both.
+%q
+- How do you choose driver and worker types? || Workers by workload profile: general purpose by default, memory optimised for heavy shuffles and joins, SSD-backed for caching and spill. Driver smaller unless it collects data, broadcasts large tables or hosts many concurrent queries. Validate with metrics (CPU, memory, spill).
+@@ autoscale-spot-pools | Autoscaling, spot, pools and serverless | Advanced
+%what Levers that change how many machines you pay for and at what price.
+%table
+Lever | Saves | Watch out
+Autoscaling | Idle workers during light stages | Slow scale-down; avoid for streaming on classic
+Spot workers (driver on-demand) | Large EC2 discount | Interruptions: use fleets of several instance types; fall back to on-demand
+Instance pools | Start-up time | Idle pool instances cost EC2
+Serverless | No idle clusters, no tuning | Less control; budget policies for attribution
+%code json
+{
+  "num_workers": 8,
+  "aws_attributes": { "first_on_demand": 1, "availability": "SPOT_WITH_FALLBACK", "zone_id": "auto" },
+  "node_type_id": "m7gd.2xlarge",
+  "driver_node_type_id": "m7gd.xlarge"
+}
+%q
+- How do you use spot instances safely on Databricks? || Driver on-demand (`first_on_demand: 1`), workers spot with fallback to on-demand, fleets or several instance types and auto AZ to reduce interruptions, and jobs that tolerate lost executors (retries, no long single tasks).
+%doc
+compute/configure#spot-instances | Spot instances
+@@ sql-warehouse-sizing | SQL warehouse sizing | Advanced
+%what Warehouses have a **size** (T-shirt: 2X-Small to 4X-Large; bigger = faster single queries) and **scaling** (min/max clusters; more clusters = more concurrent queries).
+%table
+Symptom | Change
+Single heavy queries slow, spill | Larger size
+Many queued queries at peak | More max clusters (scaling)
+Idle most of the day | Serverless with short auto-stop
+BI and ELT on one warehouse | Split them
+%q
+- How do you size a SQL warehouse? || Size for the heaviest typical query (spill and duration in the query profile), max clusters for peak concurrency (queued queries), serverless with short auto-stop for spiky use, and separate warehouses for BI and ELT.
+%doc
+compute/sql-warehouse/warehouse-behavior | SQL warehouse sizing and scaling
+@@ attribution-governance | Cost attribution, budgets and governance | Advanced
+%what Know who spends what, and stop waste before it happens.
+%code sql local needs Databricks system tables
+SELECT u.usage_date,
+       u.custom_tags['team'] AS team,
+       u.billing_origin_product AS product,
+       SUM(u.usage_quantity * p.pricing.effective_list.default) AS list_cost
+FROM system.billing.usage u
+JOIN system.billing.list_prices p
+  ON u.sku_name = p.sku_name AND u.usage_start_time >= p.price_start_time
+ AND (p.price_end_time IS NULL OR u.usage_start_time < p.price_end_time)
+WHERE u.usage_date >= current_date() - INTERVAL 30 DAYS
+GROUP BY ALL ORDER BY list_cost DESC;
+%table
+Control | Purpose
+Compute policies | Limit sizes, force tags, auto-termination, LTS runtimes
+Serverless budget policies | Tag serverless usage to teams
+Budgets (account console) | Alert when spend passes thresholds
+Workload isolation | Separate jobs, warehouses and workspaces per team or criticality
+%bad
+- Untagged clusters: cost nobody can explain.
+%q
+- How do you control and attribute Databricks cost? || Tags enforced by compute and budget policies, budgets with alerts, dashboards on `system.billing.usage` joined with list prices, per-team warehouses and jobs, and regular reviews of the top spenders (idle all-purpose clusters, oversized warehouses, inefficient jobs).
+%doc
+admin/system-tables/billing | Billing system tables
+admin/account-settings/budgets | Budgets

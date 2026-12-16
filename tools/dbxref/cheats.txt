@@ -1,0 +1,353 @@
+@@ thirty-minutes | Databricks in 30 minutes | quick-reference#first-hour
+%group 1. The platform
+%list
+- Databricks = managed Spark + Delta Lake + Unity Catalog + Lakeflow + Databricks SQL.
+- Control plane (Databricks' account) runs the UI, jobs and catalog services; compute runs in your account (classic) or Databricks' (serverless).
+- Billing: DBUs per hour per compute type, plus cloud VMs for classic compute.
+%group 2. Compute
+%table
+Need | Use
+Explore in a notebook | Serverless notebook or all-purpose compute
+Scheduled job | Serverless jobs or jobs compute
+SQL and BI | SQL warehouse (serverless)
+Pipelines | Lakeflow pipeline (serverless)
+%group 3. Delta Lake
+%code sql
+CREATE TABLE bank.silver.accounts (acct_id STRING, balance DECIMAL(12,2)) CLUSTER BY (acct_id);
+MERGE INTO bank.silver.accounts t USING updates s ON t.acct_id = s.acct_id
+  WHEN MATCHED THEN UPDATE SET * WHEN NOT MATCHED THEN INSERT *;
+DESCRIBE HISTORY bank.silver.accounts;
+SELECT * FROM bank.silver.accounts VERSION AS OF 3;
+RESTORE TABLE bank.silver.accounts TO VERSION AS OF 3;
+%group 4. Unity Catalog
+%code sql
+GRANT USE CATALOG ON CATALOG bank TO `analysts`;
+GRANT USE SCHEMA, SELECT ON SCHEMA bank.gold TO `analysts`;
+%group 5. Ingestion
+%code python
+(spark.readStream.format("cloudFiles").option("cloudFiles.format", "json")
+   .option("cloudFiles.schemaLocation", "/Volumes/bank/ops/schemas/txn")
+   .load("/Volumes/bank/raw/txn/")
+   .writeStream.option("checkpointLocation", "/Volumes/bank/ops/checkpoints/txn")
+   .trigger(availableNow=True).toTable("bank.bronze.txn"))
+%group 6. Pipelines and jobs
+%list
+- Lakeflow Spark Declarative Pipelines: streaming tables + materialized views + expectations + AUTO CDC.
+- Lakeflow Jobs: tasks, dependencies, schedules, file-arrival triggers, retries.
+- Declarative Automation Bundles: jobs and pipelines as YAML, deployed per environment from CI.
+%group 7. Habits that matter
+%list
+- Managed tables in Unity Catalog, liquid clustering, predictive optimization.
+- Idempotent writes (MERGE, replaceWhere) so retries are safe.
+- Groups and service principals, never individual users, own and run things.
+- Watch cost and failures with system tables.
+
+@@ names | Databricks terminology: current and old names | quick-reference#names
+%table
+Old name | Current name
+Delta Live Tables (DLT) | Lakeflow Spark Declarative Pipelines
+`import dlt` | `from pyspark import pipelines as dp`
+APPLY CHANGES INTO / `apply_changes` | AUTO CDC / `create_auto_cdc_flow`
+Workflows / Databricks Jobs | Lakeflow Jobs
+Databricks Asset Bundles (DABs) | Declarative Automation Bundles
+Repos | Git folders
+Shared access mode | Standard access mode
+Single user access mode | Dedicated access mode
+Lakeview dashboards | Dashboards (AI/BI)
+DBFS mounts | Unity Catalog volumes and external locations
+Hive metastore tables | Unity Catalog tables (three-level names)
+%group Key terms
+%table
+Term | Meaning
+Workspace | Environment for notebooks, jobs and compute
+Metastore | Top-level Unity Catalog container, one per region
+Catalog → schema → table | Three-level namespace (`catalog.schema.table`)
+Volume | Governed folder for files in Unity Catalog
+DBU | Databricks Unit: billed processing per hour
+Databricks Runtime (DBR) | Spark + Delta + libraries image for classic compute
+Photon | Native vectorized query engine
+Lakehouse | Warehouse features on open files in object storage
+Medallion | Bronze (raw), silver (clean), gold (business) layers
+
+@@ compute | Compute choices | compute#compute-types
+%table
+Compute | Best for | Notes
+Serverless notebooks/jobs | Most new work | Starts in seconds; limited Spark configs, no init scripts
+Jobs compute | Scheduled classic jobs | Created per run; lower DBU rate than all-purpose
+All-purpose compute | Interactive teams | Set auto-termination; don't run production jobs on it
+SQL warehouse | SQL, BI, dbt | Size for query complexity, clusters for concurrency
+Pipeline compute | Declarative pipelines | Serverless or enhanced autoscaling
+%group Access modes
+%table
+Mode | Formerly | Use
+Standard | Shared | Many users, Unity Catalog isolation
+Dedicated | Single user | One user or group; ML runtimes, GPUs
+%group Sizing rules
+%list
+- One executor per worker; choose node type and worker count, not executor flags.
+- Driver on demand, workers on spot with fallback, for batch jobs.
+- Use an LTS runtime; DBR 18 LTS is Spark 4.1.0.
+- Photon: compare cost per run, not only speed.
+
+@@ delta-commands | Delta Lake commands | delta-lake#delta-table
+%table
+Task | SQL
+Create | `CREATE TABLE t (...) CLUSTER BY (col)`
+Create from query | `CREATE OR REPLACE TABLE t AS SELECT ...`
+Insert / overwrite a slice | `INSERT INTO t REPLACE WHERE d = '2026-12-01' SELECT ...`
+Update / delete | `UPDATE t SET ... WHERE ...` / `DELETE FROM t WHERE ...`
+History | `DESCRIBE HISTORY t`
+Details | `DESCRIBE DETAIL t`
+Time travel | `SELECT * FROM t VERSION AS OF 5` / `TIMESTAMP AS OF '2026-12-01'`
+Restore | `RESTORE TABLE t TO VERSION AS OF 5`
+Clone | `CREATE TABLE t_test SHALLOW CLONE t`
+Change feed | `SELECT * FROM table_changes('t', 2)`
+Add constraint | `ALTER TABLE t ADD CONSTRAINT pos CHECK (amount > 0)`
+Rename column | `ALTER TABLE t RENAME COLUMN a TO b` (needs column mapping)
+Properties | `ALTER TABLE t SET TBLPROPERTIES ('delta.enableChangeDataFeed' = 'true')`
+%group PySpark
+%code python
+from delta.tables import DeltaTable
+dt = DeltaTable.forName(spark, "bank.silver.accounts")
+dt.history().select("version", "operation").show()
+spark.read.option("versionAsOf", 3).table("bank.silver.accounts")
+df.write.mode("append").option("mergeSchema", "true").saveAsTable("bank.silver.accounts")
+
+@@ merge | MERGE patterns | delta-lake/dml#merge-clauses
+%table
+Pattern | Clause
+Upsert | `WHEN MATCHED THEN UPDATE SET *` + `WHEN NOT MATCHED THEN INSERT *`
+Only newer rows | `WHEN MATCHED AND s.updated_at > t.updated_at THEN UPDATE ...`
+CDC deletes | `WHEN MATCHED AND s.op = 'D' THEN DELETE` (before the update clause)
+Close missing rows | `WHEN NOT MATCHED BY SOURCE THEN UPDATE SET status = 'CLOSED'`
+Insert only | `WHEN NOT MATCHED THEN INSERT *` alone
+Schema evolution | `MERGE WITH SCHEMA EVOLUTION INTO ...` (Databricks)
+%group Rules
+%list
+- Deduplicate the source to one row per key first.
+- Filter the target in the ON condition (dates, clustering keys) to touch fewer files.
+- Cluster the target on the join key.
+- SCD Type 2: stage changed rows twice (merge key and NULL key), or use AUTO CDC.
+
+@@ maintenance | Table maintenance | delta-lake/maintenance#optimize
+%table
+Command | Does | When
+`OPTIMIZE t` | Compacts small files (and clusters with liquid) | After heavy writes, or let predictive optimization run it
+`OPTIMIZE t ZORDER BY (c)` | Compacts and co-locates by c | Older tables without liquid clustering
+`ALTER TABLE t CLUSTER BY (c)` | Sets liquid clustering keys | New or re-designed tables
+`CLUSTER BY AUTO` | Databricks picks keys | Managed tables, DBR 15.4+ with predictive optimization
+`VACUUM t` | Deletes unreferenced files older than 7 days | Regularly; never below retention without care
+`VACUUM t DRY RUN` | Lists files it would delete | Before a first VACUUM
+`ANALYZE TABLE t COMPUTE STATISTICS` | Refreshes statistics | After big changes, if not automatic
+`REORG TABLE t APPLY (PURGE)` | Rewrites files with deletion vectors | After many deletes, for compliance purges
+%group Defaults to remember
+%list
+- Log retention 30 days; deleted file retention 7 days.
+- Data skipping stats on the first 32 columns.
+- Don't partition tables under about 1 TB.
+
+@@ uc-objects | Unity Catalog objects and grants | unity-catalog/access#privileges
+%table
+Object | Create | Common grants
+Catalog | `CREATE CATALOG bank` | USE CATALOG
+Schema | `CREATE SCHEMA bank.gold` | USE SCHEMA, CREATE TABLE, SELECT
+Table / view | `CREATE TABLE bank.gold.t ...` | SELECT, MODIFY
+Volume | `CREATE VOLUME bank.raw.landing` | READ VOLUME, WRITE VOLUME
+Function | `CREATE FUNCTION bank.gov.f ...` | EXECUTE
+Storage credential | UI, API or Terraform | CREATE EXTERNAL LOCATION
+External location | `CREATE EXTERNAL LOCATION ... URL ... WITH (STORAGE CREDENTIAL ...)` | READ FILES, WRITE FILES, CREATE EXTERNAL TABLE
+%group Commands
+%code sql
+GRANT USE CATALOG ON CATALOG bank TO `analysts`;
+GRANT USE SCHEMA, SELECT ON SCHEMA bank.gold TO `analysts`;
+REVOKE SELECT ON TABLE bank.gold.t FROM `analysts`;
+SHOW GRANTS ON SCHEMA bank.gold;
+ALTER TABLE bank.gold.t OWNER TO `data-eng`;
+%list
+- Grants inherit downward to current and future objects.
+- Grant to groups; own with groups or service principals.
+
+@@ uc-security | Row filters, masks and ABAC | unity-catalog/access#abac
+%code sql
+CREATE FUNCTION bank.gov.region_filter(region STRING)
+RETURN is_account_group_member('risk_admins') OR region = 'WEST';
+ALTER TABLE bank.silver.accounts SET ROW FILTER bank.gov.region_filter ON (region);
+
+CREATE FUNCTION bank.gov.mask_pan(pan STRING)
+RETURN CASE WHEN is_account_group_member('pci_ops') THEN pan ELSE concat('XXXX-', right(pan, 4)) END;
+ALTER TABLE bank.silver.cards ALTER COLUMN pan SET MASK bank.gov.mask_pan;
+
+ALTER TABLE bank.silver.customers ALTER COLUMN email SET TAGS ('pii' = 'email');
+%table
+Approach | Scope | Status
+Row filter / column mask | One table | GA
+ABAC policy on governed tags | Catalog or schema, all matching tables | Row filter and mask policies GA; some policy types Beta
+Dynamic view | One view | Older approach; still useful for curated projections
+
+@@ auto-loader | Auto Loader options | ingestion/auto-loader#basics
+%table
+Option | Purpose
+`cloudFiles.format` | json, csv, parquet, avro, orc, text, binaryFile, xml
+`cloudFiles.schemaLocation` | Where the inferred schema is stored
+`cloudFiles.schemaHints` | Force types for some columns
+`cloudFiles.inferColumnTypes` | Infer types for CSV and JSON instead of strings
+`cloudFiles.schemaEvolutionMode` | addNewColumns (default), rescue, failOnNewColumns, none
+`rescuedDataColumn` | Name of the rescued data column
+`cloudFiles.useManagedFileEvents` | Use file events on the external location
+`cloudFiles.includeExistingFiles` | Process files already present (default true)
+`cloudFiles.maxFilesPerTrigger` | Cap files per micro-batch
+`cloudFiles.backfillInterval` | Periodic listing to catch missed files
+%group Triggers
+%list
+- `trigger(availableNow=True)`: process everything new, then stop (scheduled incremental).
+- `trigger(processingTime="1 minute")`: always on, low latency.
+
+@@ ingestion | Choosing an ingestion tool | ingestion#choose-tool
+%table
+Source | Tool
+SaaS app or database with a connector | Lakeflow Connect
+Files arriving continuously | Auto Loader (or `STREAM read_files` in pipelines)
+Occasional file drops | `COPY INTO`
+Exploring files | `read_files`
+Kafka, Kinesis, Event Hubs | Structured Streaming readers
+External database, query in place | Lakehouse Federation
+Database without a connector | JDBC with partitioned reads, or CDC tool to files
+%group Bronze checklist
+%list
+- Keep raw values plus `_metadata.file_path` and ingestion time.
+- Checkpoints and schema locations in a volume, one per stream.
+- Deduplicate and type in silver, not bronze.
+
+@@ lakeflow | Declarative pipelines | lakeflow#what-sdp
+%code sql
+CREATE OR REFRESH STREAMING TABLE bronze_txn
+AS SELECT * FROM STREAM read_files('/Volumes/bank/raw/txn/', format => 'json');
+
+CREATE OR REFRESH STREAMING TABLE silver_txn (
+  CONSTRAINT has_account EXPECT (acct_id IS NOT NULL) ON VIOLATION DROP ROW
+) AS SELECT * FROM STREAM(bronze_txn);
+
+CREATE OR REFRESH MATERIALIZED VIEW gold_daily AS
+SELECT to_date(txn_ts) AS d, sum(amount) AS total FROM silver_txn GROUP BY 1;
+%table
+SQL | Python (`from pyspark import pipelines as dp`)
+`CREATE STREAMING TABLE` | `@dp.table` returning a streaming DataFrame
+`CREATE MATERIALIZED VIEW` | `@dp.materialized_view`
+`EXPECT ... ON VIOLATION DROP ROW` | `@dp.expect_or_drop`
+`EXPECT ... ON VIOLATION FAIL UPDATE` | `@dp.expect_or_fail`
+`AUTO CDC INTO ... STORED AS SCD TYPE 2` | `dp.create_auto_cdc_flow(..., stored_as_scd_type=2)`
+
+@@ jobs-bundles | Jobs and bundles | workflows/bundles#bundle-commands
+%code bash
+databricks auth login --host https://<workspace-url>
+databricks bundle init
+databricks bundle validate
+databricks bundle deploy -t dev
+databricks bundle run -t dev bank_daily
+databricks bundle destroy -t dev
+%table
+Job feature | Setting
+Dependencies | `depends_on` + `run_if`
+Schedule | `schedule.quartz_cron_expression` + `timezone_id`
+File arrival | `trigger.file_arrival.url`
+Loop | `for_each_task` with `inputs` and `concurrency`
+Branch | `condition_task`
+Retries | `max_retries`, `min_retry_interval_millis`
+Values between tasks | `dbutils.jobs.taskValues.set/get`
+Dynamic values | `{{job.start_time.iso_date}}`, `{{job.run_id}}`
+
+@@ dbsql | Databricks SQL and system tables | sql#warehouses
+%table
+Question | Query
+DBUs by job | `system.billing.usage` grouped by `usage_metadata.job_id`
+Cost at list price | join `system.billing.list_prices` on sku_name and time
+Who accessed what | `system.access.audit`
+What depends on a table | `system.access.table_lineage`
+Failed job runs | `system.lakeflow.job_run_timeline` where `result_state = 'FAILED'`
+%group Warehouse tuning
+%list
+- Queries slow or spilling: larger size. Queries queueing: more clusters.
+- Check the query profile for files pruned, spill and skew.
+- Use `:param` markers and `IDENTIFIER(:name)` instead of string building.
+- `QUALIFY` filters window results in Databricks SQL.
+
+@@ delta-pyspark | Delta Lake PySpark syntax | delta-lake#read-write
+%code python
+from delta.tables import DeltaTable
+from pyspark.sql import functions as F
+
+df = spark.read.table("bank.silver.accounts")                                    # read
+df.write.mode("append").saveAsTable("bank.silver.accounts")                      # append
+df.write.mode("overwrite").option("replaceWhere", "txn_date = '2026-12-01'").saveAsTable("bank.silver.txn")
+df.write.mode("append").option("mergeSchema", "true").saveAsTable("bank.silver.accounts")
+
+dt = DeltaTable.forName(spark, "bank.silver.accounts")
+(dt.alias("t").merge(updates.alias("s"), "t.acct_id = s.acct_id")
+   .whenMatchedUpdateAll().whenNotMatchedInsertAll().execute())                   # upsert
+dt.update("status = 'DORMANT'", {"status": F.lit("CLOSED")})                       # update
+dt.delete("balance = 0 AND status = 'CLOSED'")                                    # delete
+dt.history().select("version", "operation").show()                               # history
+dt.restoreToVersion(3)                                                            # restore
+dt.optimize().executeCompaction()                                                 # OPTIMIZE
+dt.vacuum()                                                                       # VACUUM (default retention)
+
+spark.read.option("versionAsOf", 3).table("bank.silver.accounts")                # time travel
+spark.read.option("readChangeFeed", "true").option("startingVersion", 5).table("bank.silver.accounts")
+
+@@ dbutils | dbutils commands | workspace#dbutils
+%table
+Command | Does
+`dbutils.fs.ls("/Volumes/c/s/v/")` | List files
+`dbutils.fs.cp(src, dst, recurse=True)` / `mv` / `rm` | Copy, move, delete files
+`dbutils.fs.put(path, text, overwrite=True)` / `head(path)` | Write / read a small file
+`dbutils.secrets.get(scope, key)` | Read a secret (redacted in output)
+`dbutils.secrets.listScopes()` / `list(scope)` | List scopes / keys
+`dbutils.widgets.text("run_date", "2026-12-01")` / `get("run_date")` | Notebook parameter
+`dbutils.jobs.taskValues.set("rows", n)` / `get(taskKey, "rows")` | Pass values between job tasks
+`dbutils.notebook.run("./child", 600, {"p": "1"})` / `exit(value)` | Run another notebook / return a value
+`dbutils.library.restartPython()` | Restart Python after `%pip install`
+%text Outside Databricks (IDE, Databricks Connect) use `WorkspaceClient().dbutils` from the Databricks SDK.
+
+@@ magics | Notebook magic commands | workspace#notebooks
+%table
+Magic | Does
+`%sql`, `%python`, `%scala`, `%r` | Run a cell in another language
+`%md` | Markdown cell
+`%pip install pkg==1.2.3` | Install a notebook-scoped Python library
+`%run ./setup` | Run another notebook inline (shares variables)
+`%sh ls /tmp` | Shell on the driver
+`%fs ls /Volumes/c/s/v` | Shortcut for dbutils.fs
+`%skip` | Skip the cell
+%text In source-format files, cells are separated by `# COMMAND ----------` and magics are written as `# MAGIC %sql`.
+
+@@ table-properties | Table properties | delta-lake/schema#table-properties
+%table
+Property | Effect
+`delta.enableChangeDataFeed` | Record row changes for downstream readers
+`delta.enableDeletionVectors` | Mark deleted rows instead of rewriting files
+`delta.columnMapping.mode` = 'name' | Rename/drop columns without rewrite
+`delta.logRetentionDuration` | History kept for time travel (default 30 days)
+`delta.deletedFileRetentionDuration` | Minimum file age for VACUUM (default 7 days)
+`delta.dataSkippingNumIndexedCols` / `delta.dataSkippingStatsColumns` | Which columns get statistics
+`delta.autoOptimize.optimizeWrite` / `autoCompact` | Fewer, larger files at write time (Databricks)
+`delta.appendOnly` | Block updates and deletes
+`delta.enableRowTracking` | Row ids for incremental processing
+`delta.isolationLevel` | WriteSerializable (default) or Serializable
+%code sql
+ALTER TABLE bank.silver.accounts SET TBLPROPERTIES ('delta.enableChangeDataFeed' = 'true');
+SHOW TBLPROPERTIES bank.silver.accounts;
+
+@@ cli | Databricks CLI | workspace#cli-sdk
+%table
+Command | Does
+`databricks auth login --host <url>` | OAuth login (user)
+`databricks auth profiles` | Configured profiles
+`databricks fs ls dbfs:/Volumes/c/s/v` | List volume files
+`databricks workspace import-dir ./src /Workspace/Users/me/src` | Upload files
+`databricks jobs list` / `run-now <job_id>` | Jobs
+`databricks clusters list` / `start <id>` | Compute
+`databricks secrets create-scope s` / `put-secret s k` | Secrets
+`databricks bundle init` / `validate` / `deploy -t dev` / `run -t dev job` | Bundles
+`databricks catalogs list` / `schemas list <catalog>` | Unity Catalog
+%text Machine-to-machine (CI): set `DATABRICKS_HOST`, `DATABRICKS_CLIENT_ID`, `DATABRICKS_CLIENT_SECRET` (service principal OAuth).
+

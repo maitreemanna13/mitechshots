@@ -1,0 +1,263 @@
+#page delta-lake/dml | INSERT, UPDATE, DELETE and MERGE | 2 | DML and MERGE
+#intro Changing Delta tables safely: inserts and overwrites, updates and deletes, MERGE for upserts, and how to keep MERGE fast.
+#revise
+- UPDATE, DELETE and MERGE rewrite whole files (or mark rows with deletion vectors).
+- MERGE = join source to target, then per-row update, delete or insert in one commit.
+- Each target row may match at most one source row: deduplicate the source first.
+- `WHEN NOT MATCHED BY SOURCE` handles rows that disappeared from a full snapshot.
+- Overwrite a slice with `replaceWhere`, not the whole table.
+- Fast MERGE: narrow the condition with the clustering or partition key, keep the source small.
+#link delta-lake | Previous: Delta Lake basics
+#link delta-lake/schema | Next: schema enforcement and evolution
+@@ insert | INSERT INTO and INSERT OVERWRITE | Beginner
+%what `INSERT INTO` appends rows. `INSERT OVERWRITE` replaces the table's rows (or a slice) in one commit.
+%code sql run
+CREATE TABLE daily_spend (day DATE, acct_id STRING, spend DECIMAL(12,2));
+INSERT INTO daily_spend
+SELECT CAST(txn_ts AS DATE), acct_id, -sum(amount)
+FROM transactions WHERE amount < 0 AND status = 'SUCCESS'
+GROUP BY 1, 2;
+INSERT OVERWRITE daily_spend
+SELECT CAST(txn_ts AS DATE), acct_id, -sum(amount)
+FROM transactions WHERE amount < 0
+GROUP BY 1, 2;
+SELECT * FROM daily_spend ORDER BY day, acct_id;
+%code python run
+spend = (spark.table("transactions").where("amount < 0")
+         .groupBy(F.to_date("txn_ts").alias("day"), "acct_id")
+         .agg((-F.sum("amount")).alias("spend")))
+spend.write.mode("overwrite").saveAsTable("daily_spend")
+spark.table("daily_spend").orderBy("day", "acct_id").show()
+%how The overwrite drops the `status = 'SUCCESS'` filter, so the FAILED metro payment (A200, 150.00 on 3 December) is now included. The old version is still readable with time travel.
+%bad
+- Appending in a job that can be retried: a retry doubles the rows.
+- Using INSERT OVERWRITE to fix one day: it replaces everything unless you use `REPLACE WHERE` or partition overwrite.
+%best
+- Append only for true event streams with unique ids; use MERGE or slice overwrite for reloads.
+%q
+- Difference between INSERT INTO and INSERT OVERWRITE on Delta? || INSERT INTO adds rows. INSERT OVERWRITE replaces all rows (or only the slice in REPLACE WHERE or the matched partitions) atomically; the previous version stays available for time travel until VACUUM.
+%doc
+https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-syntax-dml-insert-into | INSERT
+@@ update-delete | UPDATE and DELETE | Beginner
+%what Change or remove rows matching a condition. Delta finds the files that contain matching rows and rewrites them without those rows (or, with deletion vectors, marks the rows as deleted).
+%code sql run
+UPDATE accounts SET status = 'CLOSED' WHERE status = 'DORMANT';
+DELETE FROM transactions WHERE status = 'FAILED';
+SELECT acct_id, status FROM accounts ORDER BY acct_id;
+SELECT count(*) AS txns_left FROM transactions;
+%code python run
+from delta.tables import DeltaTable
+DeltaTable.forName(spark, "accounts").update("status = 'DORMANT'", {"status": "'CLOSED'"})
+DeltaTable.forName(spark, "transactions").delete("status = 'FAILED'")
+spark.table("accounts").select("acct_id", "status").orderBy("acct_id").show()
+print("txns left:", spark.table("transactions").count())
+%how Both statements return a count (`num_affected_rows`). The DataFrame API takes SQL strings for the condition and the new values: note the quotes inside `"'CLOSED'"`.
+%use Mark accounts dormant after 12 months without activity; delete customer data on a GDPR or DPDP request (then VACUUM so the files really go).
+%bad
+- Thinking DELETE removes data from storage. Old files remain until VACUUM; time travel can still read them.
+- An UPDATE with no WHERE on a large table: it rewrites every file.
+%best
+- For erasure requests: DELETE, then VACUUM after the retention period, and document both.
+- Filter on the clustering key so fewer files are rewritten.
+%q
+- How does UPDATE work in Delta if Parquet files are immutable? || Delta reads the files that contain matching rows, writes new files with the updated rows, and commits a log entry that removes the old files and adds the new ones. With deletion vectors it instead records which rows are deleted and writes only the changed rows.
+%doc
+delta/deletion-vectors | Deletion vectors
+@@ merge-upsert | MERGE: upsert in one statement | Intermediate
+%what `MERGE INTO target USING source ON condition` updates matching rows and inserts new ones, atomically. It is how most silver and gold tables are maintained.
+%why A daily feed contains new accounts and changes to existing ones. Without MERGE you would need a delete-then-insert, which is not atomic and is slower.
+%how Delta joins source and target on the condition, finds the target files with matches, rewrites them with updated rows, writes new rows, and commits once.
+%code sql run
+CREATE OR REPLACE TEMP VIEW account_updates AS
+SELECT * FROM VALUES
+  ('A100', 'C1', 'SAVINGS', DATE'2024-01-15', 53000.00, 'ACTIVE'),
+  ('A500', 'C2', 'FIXED_DEPOSIT', DATE'2026-12-10', 100000.00, 'ACTIVE')
+AS u(acct_id, cust_id, acct_type, opened, balance, status);
+
+MERGE INTO accounts AS t
+USING account_updates AS s
+ON t.acct_id = s.acct_id
+WHEN MATCHED THEN UPDATE SET *
+WHEN NOT MATCHED THEN INSERT *;
+
+SELECT acct_id, acct_type, balance FROM accounts ORDER BY acct_id;
+%code python run
+import datetime as dt
+from decimal import Decimal
+from delta.tables import DeltaTable
+updates = spark.createDataFrame(
+    [("A100", "C1", "SAVINGS", dt.date(2024, 1, 15), Decimal("53000.00"), "ACTIVE"),
+     ("A500", "C2", "FIXED_DEPOSIT", dt.date(2026, 12, 10), Decimal("100000.00"), "ACTIVE")],
+    "acct_id STRING, cust_id STRING, acct_type STRING, opened DATE, balance DECIMAL(12,2), status STRING")
+(DeltaTable.forName(spark, "accounts").alias("t")
+    .merge(updates.alias("s"), "t.acct_id = s.acct_id")
+    .whenMatchedUpdateAll()
+    .whenNotMatchedInsertAll()
+    .execute())
+spark.table("accounts").select("acct_id", "acct_type", "balance").orderBy("acct_id").show()
+%use Nightly core-banking extract: upsert changed accounts into `silver.accounts`. Streaming version: `foreachBatch` runs the same MERGE per micro-batch.
+%bad
+- `UPDATE SET *` when the source has extra or differently named columns: list the columns instead.
+- Merging a source that has two rows for one key (see the next topics).
+%best
+- Name columns explicitly in production MERGE statements; `*` is fine for identical schemas.
+- Add `AND t.<cluster_key> = s.<cluster_key>` or a date range to the ON clause when you can.
+%q
+- How do you upsert into a Delta table? || With MERGE INTO: join the source to the target on the business key, UPDATE when matched, INSERT when not matched. It is one atomic commit, so readers never see a half-applied change.
+%doc
+delta/merge | Upsert into a Delta table using MERGE
+@@ merge-clauses | MERGE clauses: conditions, deletes and NOT MATCHED BY SOURCE | Intermediate
+%what Each WHEN clause can have an extra condition, and there can be several of each kind; the first true clause wins. `WHEN NOT MATCHED BY SOURCE` acts on target rows that have no source row.
+%table
+Clause | Acts on | Allowed actions
+WHEN MATCHED [AND cond] | Rows in both | UPDATE, DELETE
+WHEN NOT MATCHED [BY TARGET] [AND cond] | Source rows missing from the target | INSERT
+WHEN NOT MATCHED BY SOURCE [AND cond] | Target rows missing from the source | UPDATE, DELETE
+%code sql run
+-- full snapshot of today's active accounts from the source system
+CREATE OR REPLACE TEMP VIEW snapshot AS
+SELECT * FROM VALUES ('A100', 52000.00), ('A101', 0.00), ('A200', 250000.00), ('A400', 98000.00)
+AS s(acct_id, balance);
+
+MERGE INTO accounts AS t
+USING snapshot AS s
+ON t.acct_id = s.acct_id
+WHEN MATCHED AND s.balance = 0 THEN UPDATE SET status = 'ZERO_BALANCE'
+WHEN MATCHED AND t.balance <> s.balance THEN UPDATE SET balance = s.balance
+WHEN NOT MATCHED BY SOURCE THEN UPDATE SET status = 'CLOSED';
+
+SELECT acct_id, balance, status FROM accounts ORDER BY acct_id;
+%code python run
+from delta.tables import DeltaTable
+snap = spark.createDataFrame([("A100", 52000.0), ("A101", 0.0), ("A200", 250000.0), ("A400", 98000.0)], "acct_id STRING, balance DOUBLE") \
+    .withColumn("balance", F.col("balance").cast("decimal(12,2)"))
+(DeltaTable.forName(spark, "accounts").alias("t")
+    .merge(snap.alias("s"), "t.acct_id = s.acct_id")
+    .whenMatchedUpdate("s.balance = 0", {"status": "'ZERO_BALANCE'"})
+    .whenMatchedUpdate("t.balance <> s.balance", {"balance": "s.balance"})
+    .whenNotMatchedBySourceUpdate(set={"status": "'CLOSED'"})
+    .execute())
+spark.table("accounts").select("acct_id", "balance", "status").orderBy("acct_id").show()
+%how A300 is not in the snapshot, so `NOT MATCHED BY SOURCE` closes it. A101's balance is 0, so the first matching clause sets the status and the balance update clause is skipped for that row.
+%use Applying full daily snapshots from a source that does not send deletes: rows that vanished are closed (soft delete) or deleted.
+%bad
+- `WHEN NOT MATCHED BY SOURCE THEN DELETE` with an incremental (not full) source: it deletes everything not in today's increment.
+- Clause order mistakes: put the most specific condition first.
+%best
+- Use NOT MATCHED BY SOURCE only with full snapshots, and limit it with a condition (for example one region) when the snapshot covers part of the table.
+%q
+- How do you handle deletes when the source only sends full snapshots? || MERGE with `WHEN NOT MATCHED BY SOURCE THEN DELETE` (or an UPDATE that sets a deleted flag). It finds target rows that are no longer in the snapshot. Only safe when the source really is complete.
+%doc
+delta/merge | MERGE: modify all unmatched rows
+@@ merge-duplicates | MERGE with duplicate source rows | Advanced
+%what If two source rows match the same target row, MERGE fails: Delta cannot know which update wins. Deduplicate the source to one row per key, usually the latest by a timestamp or sequence number.
+%table
+Error | Meaning
+`DELTA_MULTIPLE_SOURCE_ROW_MATCHING_TARGET_ROW_IN_MERGE` | More than one source row matched one target row in an UPDATE or DELETE clause
+%code sql run
+CREATE OR REPLACE TEMP VIEW balance_events AS
+SELECT * FROM VALUES
+  ('A100', TIMESTAMP'2026-12-05 09:00:00', 51000.00),
+  ('A100', TIMESTAMP'2026-12-05 17:00:00', 49500.00),
+  ('A200', TIMESTAMP'2026-12-05 12:00:00', 175000.00)
+AS e(acct_id, event_ts, balance);
+
+MERGE INTO accounts AS t
+USING (
+  SELECT acct_id, balance FROM (
+    SELECT *, row_number() OVER (PARTITION BY acct_id ORDER BY event_ts DESC) AS rn
+    FROM balance_events)
+  WHERE rn = 1
+) AS s
+ON t.acct_id = s.acct_id
+WHEN MATCHED THEN UPDATE SET balance = s.balance;
+
+SELECT acct_id, balance FROM accounts WHERE acct_id IN ('A100', 'A200') ORDER BY acct_id;
+%code python run
+from pyspark.sql import Window
+from delta.tables import DeltaTable
+events = spark.createDataFrame(
+    [("A100", "2026-12-05 09:00:00", 51000.0), ("A100", "2026-12-05 17:00:00", 49500.0), ("A200", "2026-12-05 12:00:00", 175000.0)],
+    "acct_id STRING, event_ts STRING, balance DOUBLE").withColumn("event_ts", F.to_timestamp("event_ts"))
+latest = (events.withColumn("rn", F.row_number().over(Window.partitionBy("acct_id").orderBy(F.desc("event_ts"))))
+                .where("rn = 1").drop("rn"))
+(DeltaTable.forName(spark, "accounts").alias("t")
+    .merge(latest.alias("s"), "t.acct_id = s.acct_id")
+    .whenMatchedUpdate(set={"balance": "s.balance"})
+    .execute())
+spark.table("accounts").where("acct_id IN ('A100', 'A200')").select("acct_id", "balance").orderBy("acct_id").show()
+%how A100 has two events; only the 17:00 one (49,500) is applied.
+%bad
+- `dropDuplicates(["acct_id"])` to fix it: it keeps an arbitrary row, not the latest.
+- Deduplicating on ingest time when the source has its own sequence number.
+%best
+- Deduplicate by the source's own ordering column (LSN, sequence, event time), with a tie-breaker.
+- In streaming `foreachBatch`, deduplicate inside each batch before the MERGE.
+%q
+- Your MERGE fails with "multiple source rows matched". What do you do? || Deduplicate the source to one row per merge key before merging, keeping the latest by the source's sequence or timestamp (row_number over the key, ordered descending, keep 1). Then check why duplicates arrive: replays, CDC with several changes per key, or a bad join upstream.
+%doc
+delta/merge | MERGE operation semantics
+@@ replace-where | Overwrite one slice: replaceWhere | Intermediate
+%what Replace only the rows matching a predicate in one atomic commit. Delta checks that every written row matches the predicate.
+%why Reloading one day or one branch without touching the rest, and without a DELETE + INSERT pair that readers could see half done.
+%code sql run
+CREATE TABLE txn_by_day AS SELECT *, CAST(txn_ts AS DATE) AS day FROM transactions;
+-- reload 3 December only (for example after a fix upstream)
+INSERT INTO txn_by_day REPLACE WHERE day = DATE'2026-12-03'
+SELECT *, CAST(txn_ts AS DATE) AS day FROM transactions
+WHERE CAST(txn_ts AS DATE) = DATE'2026-12-03' AND status = 'SUCCESS';
+SELECT day, count(*) AS txns FROM txn_by_day GROUP BY day ORDER BY day;
+%code python run
+spark.table("transactions").withColumn("day", F.to_date("txn_ts")).write.saveAsTable("txn_by_day")
+fixed = (spark.table("transactions").withColumn("day", F.to_date("txn_ts"))
+         .where("day = DATE'2026-12-03' AND status = 'SUCCESS'"))
+(fixed.write.mode("overwrite")
+      .option("replaceWhere", "day = DATE'2026-12-03'")
+      .saveAsTable("txn_by_day"))
+spark.table("txn_by_day").groupBy("day").count().orderBy("day").show()
+%how 3 December had two rows; the reload keeps only the successful one. Other days are untouched.
+%table
+Method | Replaces | Notes
+`replaceWhere` / `REPLACE WHERE` | Rows matching any predicate | Works with or without partitions; the safest default
+Dynamic partition overwrite (`partitionOverwriteMode=dynamic`) | Partitions present in the new data | Only for partitioned tables
+`INSERT OVERWRITE` with no predicate | Everything | Rarely what a daily job wants
+%bad
+- Writing rows outside the predicate: the write fails with a constraint error (good) – fix the query, do not disable the check.
+%best
+- Use `replaceWhere` for idempotent daily reloads; pair it with the job's date parameter.
+%q
+- How do you reprocess one day in a Delta table? || Overwrite with `replaceWhere = "day = '…'"` (or `INSERT INTO … REPLACE WHERE`). It deletes and writes that slice in one commit, so reruns give the same result and other days are untouched.
+%doc
+delta/selective-overwrite | Selectively overwrite data
+@@ merge-performance | Making MERGE fast | Advanced
+%what MERGE cost = scanning the target to find matches + rewriting the files that matched. Make both smaller.
+%table
+Lever | Why it helps
+Put the clustering or partition key in the ON clause | Data skipping prunes target files before the join
+Liquid clustering on the merge key | Matches concentrate in fewer files
+Deletion vectors (on by default for new Databricks tables) | Marks deleted rows instead of rewriting whole files
+Small, deduplicated source | Less shuffle; broadcast join of the source
+Photon | Faster joins and writes
+Low shuffle merge (Databricks default) | Unchanged rows in touched files keep their layout
+Optimized writes / auto compaction | Avoid many small files after frequent merges
+%code sql local needs Databricks (Photon, deletion vectors and system tables)
+-- find slow merges: rewritten files and time per MERGE
+DESCRIBE HISTORY silver.accounts;   -- operationMetrics: numTargetFilesRemoved, numTargetRowsCopied, executionTimeMs
+
+-- a narrower condition: only this month's partition or cluster range
+MERGE INTO silver.transactions t
+USING updates s
+ON t.txn_date >= current_date() - INTERVAL 30 DAYS
+   AND t.txn_date = s.txn_date AND t.txn_id = s.txn_id
+WHEN MATCHED THEN UPDATE SET *
+WHEN NOT MATCHED THEN INSERT *;
+%use A CDC MERGE into a 2 TB transactions table took 40 minutes because each batch touched every file. Adding the transaction date to the ON clause and clustering by it cut the rewritten files to a few hundred.
+%bad
+- Watching only `numTargetRowsUpdated`. The cost is `numTargetRowsCopied`: unchanged rows rewritten because they share a file with a changed row.
+%best
+- Track `numTargetFilesRemoved` and `numTargetRowsCopied` from DESCRIBE HISTORY over time.
+%q
+- A MERGE got slow as the table grew. How do you investigate? || Read operationMetrics in DESCRIBE HISTORY: files removed, rows copied, time. If it rewrites many files, add the clustering or date key to the ON condition, cluster the table by the merge key, enable deletion vectors, deduplicate and shrink the source, and check the Spark UI for skew in the join.
+%doc
+delta/merge | MERGE performance
+optimizations/ | Optimization recommendations

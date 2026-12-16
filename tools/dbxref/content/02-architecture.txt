@@ -1,0 +1,101 @@
+#page architecture | Platform architecture | 0 | Architecture
+#intro Control plane and compute plane, classic and serverless compute, accounts and workspaces, and where your data and files live.
+#revise
+- Control plane (Databricks account): web app, jobs scheduler, Unity Catalog, cluster manager.
+- Compute plane: classic compute in your VPC, or serverless compute in Databricks' account.
+- One account → many workspaces → one Unity Catalog metastore per region shared by them.
+- Data stays in your cloud storage; DBFS root and mounts are deprecated.
+- Files go in Unity Catalog volumes; code goes in workspace files or Git folders.
+#link quick-reference | Previous: quick reference
+#link workspace | Next: notebooks, dbutils, CLI and Git
+@@ planes | Control plane and compute plane | Beginner
+%what The **control plane** is the Databricks-run backend: web UI, REST APIs, job scheduler, notebook storage, Unity Catalog and the cluster manager. The **compute plane** is where data is processed: clusters and SQL warehouses.
+%how With **classic compute**, the cluster manager launches VMs in your cloud account (your VPC); with **serverless compute**, Databricks runs the machines in its own account, in the same region, isolated per workspace.
+%flow
+Browser, CLI, API -> Control plane: UI, jobs, Unity Catalog -> Classic compute: VMs in your VPC -> Your S3 buckets
+Control plane -> Serverless compute: Databricks account, same region -> Your S3 buckets (via Unity Catalog credentials)
+%table
+ | Classic compute | Serverless compute
+Machines run in | Your cloud account | Databricks' cloud account
+You pay | DBUs to Databricks + VMs to the cloud | DBUs only (infrastructure included)
+Start time | Minutes | Seconds
+You configure | Instance types, workers, Spark settings, init scripts | Almost nothing (environment version, budget policy)
+Network control | Your VPC, security groups, PrivateLink | Network policies and private connectivity configs
+%use A regulated bank keeps classic compute in a customer-managed VPC with PrivateLink for jobs that touch card data, and uses serverless SQL warehouses for analysts.
+%bad
+- Assuming serverless means data leaves your region. It runs in the same region and reads your storage through Unity Catalog credentials.
+%best
+- Default to serverless for jobs, notebooks and SQL unless you need custom VM types, init scripts, GPUs or strict network setups that serverless does not support.
+%q
+- Explain the Databricks architecture. || A control plane run by Databricks (UI, APIs, scheduler, Unity Catalog) and a compute plane that runs your workloads: classic clusters in your own VPC, or serverless compute in Databricks' account. Data stays in your object storage, governed by Unity Catalog.
+%doc
+getting-started/overview | High-level architecture
+compute/serverless/ | Serverless compute
+@@ account-workspace | Accounts, workspaces and metastores | Beginner
+%what An **account** is your company's top level: users, groups, billing, workspaces and metastores. A **workspace** is an environment where people run notebooks, jobs and queries. A Unity Catalog **metastore** is the top-level container for data objects in one region; all workspaces in that region attach to it.
+%flow
+Account: users, groups, billing -> Metastore per region: catalogs -> Workspaces: dev, test, prod -> Catalogs bound to workspaces
+%table
+Object | Typical count | Managed in
+Account | 1 per company | Account console
+Metastore | 1 per region | Account console
+Workspace | Several per region (by environment or business unit) | Account console
+Catalog | Per environment and domain (`dev_bank`, `prod_bank`) | Catalog Explorer or SQL
+%bad
+- One workspace per team with copies of the same data: use catalogs and grants instead.
+- Managing users per workspace: sync identities at the account level (SCIM from your identity provider).
+%best
+- Separate workspaces for dev and prod; separate catalogs per environment; bind prod catalogs only to the prod workspace.
+%q
+- How would you organise workspaces and catalogs for dev, test and prod? || One metastore per region; a workspace per environment (dev, test, prod); catalogs per environment and domain such as `dev_cards` and `prod_cards`; workspace-catalog binding so prod data is reachable only from prod; groups synced from the identity provider at account level.
+%doc
+data-governance/unity-catalog/ | What is Unity Catalog?
+admin/workspace/ | Workspace administration
+@@ storage | Where data and files live | Intermediate
+%what Tables are Delta files in cloud storage governed by Unity Catalog. Non-table files (CSV drops, images, wheels) go in **volumes**. Code goes in **workspace files** or **Git folders**. DBFS root and DBFS mounts are deprecated.
+%table
+Thing | Put it in | Path example
+Tables | Unity Catalog managed tables | `bank.core.accounts`
+Raw files to ingest | External volume over an S3 prefix | `/Volumes/bank/raw/landing/cards/`
+Libraries, small reference files | Managed volume or workspace files | `/Volumes/bank/shared/libs/app.whl`
+Code and configs | Git folder (Repos) or workspace files | `/Workspace/Users/me@bank.com/etl/`
+Checkpoints for streams | A volume or an external location path | `/Volumes/bank/ops/checkpoints/cards/`
+%code python local needs Databricks with a Unity Catalog volume
+dbutils.fs.ls("/Volumes/bank/raw/landing/cards/")                  # list files
+df = spark.read.json("/Volumes/bank/raw/landing/cards/2026-12-05/")  # read them
+dbutils.fs.cp("/Volumes/bank/raw/landing/cards/a.json", "/Volumes/bank/raw/archive/a.json")
+%alias DBFS, dbfs:/, /mnt mounts, FileStore
+%avail From 30 September 2026, new workspaces are Unity Catalog only, with no DBFS root or mounts for data.
+%bad
+- New code that reads `dbfs:/mnt/...`: mounts bypass Unity Catalog permissions and are deprecated.
+- Storing secrets or credentials in files. Use secret scopes or Unity Catalog credentials.
+%best
+- Migrate mounts to external locations plus volumes; access by `/Volumes/...` paths so grants and audit apply.
+%q
+- Why are DBFS mounts discouraged? || A mount gives everyone on the workspace the mount's credentials, bypassing Unity Catalog access control and audit. Unity Catalog external locations and volumes grant access per user or group and log it.
+%doc
+volumes/ | What are Unity Catalog volumes?
+dbfs/ | DBFS (deprecated patterns)
+@@ dbu-billing | DBUs and how Databricks bills | Beginner
+%what A **DBU** (Databricks Unit) is the unit of processing Databricks bills. Each compute type has a DBU rate per hour that depends on node size and product (jobs, all-purpose, SQL, serverless). Classic compute also incurs your cloud provider's VM, disk and network costs.
+%table
+You pay | Classic compute | Serverless
+Databricks DBUs | Yes: DBUs per node-hour × $ per DBU | Yes: includes the machines
+Cloud VMs and disks | Yes, on your cloud bill | No (included)
+Storage, network egress | Yes, on your cloud bill | Yes, on your cloud bill
+%code sql local needs Databricks system tables (system.billing)
+SELECT usage_date, sku_name, sum(usage_quantity) AS dbus
+FROM system.billing.usage
+WHERE usage_date >= current_date() - INTERVAL 7 DAYS
+GROUP BY ALL
+ORDER BY usage_date, dbus DESC;
+%tip Prices differ by cloud, region, tier and contract and change over time. Read them from the pricing page or `system.billing.list_prices`, never from a blog.
+%bad
+- Comparing a classic cluster's DBU cost with serverless DBU cost without adding the classic VM cost.
+%best
+- Tag compute and jobs (`custom_tags`, budget policies) so `system.billing.usage` can attribute cost to teams.
+%q
+- What is a DBU? || The billing unit for Databricks processing. A workload's DBUs per hour depend on the compute type and size; cost = DBUs × the price per DBU for that product, plus (for classic compute) the cloud VM cost.
+%doc
+admin/system-tables/billing | Billing system tables
+https://www.databricks.com/product/pricing | Databricks pricing

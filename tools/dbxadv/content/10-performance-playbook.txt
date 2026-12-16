@@ -1,0 +1,117 @@
+#page performance/playbook | Performance decision tables and production examples | 2 | Playbook
+#intro Six decision tables and seven production problems, each with the steps that fix it.
+#revise
+- Layout first, compute second: most speed-ups come from reading fewer files.
+- Measure with the query profile and `DESCRIBE DETAIL` before and after.
+- Incremental beats full refresh whenever the logic allows it.
+#link performance/engine | Previous: engine and caching
+#link cost | Next tab: compute sizing and cost
+@@ decisions | Decision tables | Advanced
+%what Quick choices for the most common performance questions.
+%table
+Partitioning vs ZORDER vs liquid clustering | Choose
+New table, any size | Liquid clustering (AUTO on managed tables)
+Existing partitioned table, cannot migrate yet | Keep partitions, ZORDER inside them
+Table over ~1 TB with a coarse date filter and lifecycle by date | Partition by date (optionally plus clustering on a separate table design)
+%table
+OPTIMIZE vs auto compaction | Choose
+Continuous small writes (streaming) | Auto compaction + optimized writes
+Large batch writes | Usually neither needed; scheduled OPTIMIZE if files are small
+Managed tables with predictive optimization | Let it run OPTIMIZE
+%table
+Manual vs predictive optimization | Choose
+Unity Catalog managed tables | Predictive optimization
+External tables, or strict maintenance windows | Manual jobs
+%table
+Photon vs standard execution | Choose
+SQL/DataFrame heavy, large scans, joins, aggregations | Photon
+UDF/RDD heavy, external calls, tiny jobs | Standard (measure)
+%table
+Cache vs materialized view | Choose
+Same DataFrame reused within one job | Spark cache
+Same result for many users or dashboards | Materialized view (refreshed incrementally where possible)
+Repeated identical SQL | Result cache (automatic)
+%table
+Full vs incremental refresh | Choose
+Append-mostly sources, key-based changes | Incremental (streaming tables, MERGE, CDF)
+Logic over whole history (global ranks, complex restatements) | Full refresh, or partition-level replace
+%q
+- Cache or materialized view? || Spark cache only helps inside one job that reuses a DataFrame. For results many users or dashboards read, use a materialized view: persisted, governed, refreshed incrementally when possible.
+@@ example-5tb | Optimise a 5 TB Delta table | Advanced
+%what Queries on a 5 TB transaction table filter by `txn_date` and `acct_id` and take minutes.
+%table
+Step | Action
+1. Measure | `DESCRIBE DETAIL`: numFiles, sizeInBytes → average file size; query profile: files read vs pruned
+2. Layout | Migrate to liquid clustering `CLUSTER BY (txn_date, acct_id)` (or AUTO), then OPTIMIZE (FULL for existing data)
+3. Stats | Make sure filter columns are within the indexed stats columns
+4. Maintenance | Predictive optimization or a scheduled OPTIMIZE
+5. Verify | Same query: files pruned should rise sharply
+%code sql local needs Databricks
+ALTER TABLE bank.silver.transactions CLUSTER BY (txn_date, acct_id);
+OPTIMIZE bank.silver.transactions FULL;
+DESCRIBE DETAIL bank.silver.transactions;
+%q
+- How do you optimise a 5 TB Delta table? || Measure file counts and pruning, cluster by the main filter and join columns (liquid clustering, AUTO if managed), compact with OPTIMIZE, make sure stats cover those columns, automate maintenance, then compare files read before and after.
+@@ example-slow-merge | Improve a slow MERGE | Advanced
+%what A daily MERGE of 2 million changes into a 3 billion-row table takes 90 minutes.
+%table
+Finding (query profile) | Fix
+All target files scanned | Add `t.txn_date >= …` to ON; cluster by `txn_id` or the date
+Many files rewritten for few changed rows | Enable deletion vectors
+Source has duplicate keys | Deduplicate source first
+Large shuffle of the source | Broadcast hint if the source is small; enough shuffle partitions otherwise
+%q
+- A MERGE got slower as the table grew. Why? || It probably scans and rewrites more target files each day: no pruning predicate, poor clustering on merge keys, or no deletion vectors. Fix the layout and add a selective predicate so the work is proportional to the change, not the table.
+@@ example-small-files | Handle millions of small files | Advanced
+%what A bronze table written by a streaming job every 10 seconds has 4 million files averaging 40 KB.
+%table
+Step | Action
+Stop the growth | Trigger every 1–5 minutes; optimized writes + auto compaction
+Fix the past | OPTIMIZE (by date ranges if huge), then VACUUM after the retention period
+Prevent | Predictive optimization; alert on average file size from `DESCRIBE DETAIL`
+%q
+- Why are small files bad and how do you fix them? || Each file adds listing, log and open overhead, so reads slow down. Write fewer, larger files (longer triggers, optimized writes, auto compaction), compact existing ones with OPTIMIZE, and VACUUM the old files later.
+@@ example-clustering-keys | Choose clustering columns | Advanced
+%what Pick keys from real query patterns, not guesses.
+%code sql local needs Databricks system tables
+SELECT statement_text, total_duration_ms, read_files, pruned_files
+FROM system.query.history
+WHERE statement_text ILIKE '%silver.transactions%' AND start_time > current_date() - INTERVAL 14 DAYS
+ORDER BY total_duration_ms DESC LIMIT 50;
+%table
+Rule | Reason
+Columns in WHERE and JOIN of the slowest frequent queries | They decide skipping
+Up to 4 keys, most important first | More keys dilute clustering
+Avoid columns with only a few values as the only key | Little skipping benefit
+Prefer AUTO on managed tables | Databricks adapts as queries change
+%q
+- How do you choose clustering columns? || From query history: the columns most used in filters and joins of expensive queries, up to four, most selective and most used first. On managed tables, `CLUSTER BY AUTO` lets Databricks choose and adjust them.
+@@ example-dates | Optimise date-based queries | Advanced
+%what Dashboards filter `txn_ts` by day but the table is clustered on nothing.
+%table
+Option | Detail
+Cluster by the date or timestamp column | Files hold narrow date ranges → skipping
+Generated date column | `txn_date DATE GENERATED ALWAYS AS (CAST(txn_ts AS DATE))`; filters on `txn_ts` can be rewritten to it
+Write filters as ranges | `txn_ts >= '2026-12-01' AND txn_ts < '2026-12-02'` instead of `date(txn_ts) = …`
+%q
+- How do you speed up date-range queries? || Cluster (or for very large tables partition) on the date, write predicates as ranges on the raw column or use a generated date column, and confirm in the query profile that files are pruned.
+@@ example-skipping | Troubleshoot poor data skipping | Advanced
+%what Query profile shows "files pruned: 0" for a selective filter.
+%table
+Cause | Fix
+Filter column has no stats (beyond first 32 columns) | `delta.dataSkippingStatsColumns` and recompute stats (`ANALYZE TABLE … COMPUTE DELTA STATISTICS`)
+Data not clustered: every file holds every value | Liquid clustering + OPTIMIZE
+Function on the column, or a cast mismatch | Rewrite the predicate
+Long string prefix the same in all files | Stats truncated; cluster or use a different key
+%q
+- Data skipping is not working. What do you check? || That the filter column has statistics, that files are clustered so min/max ranges are narrow, that the predicate is on the raw column without functions or casts, and the pruned-files metric in the query profile.
+@@ example-scans | Reduce unnecessary file scans | Advanced
+%what General checklist to read less data.
+%best
+- Select only needed columns (Parquet is columnar).
+- Push filters before joins; filter both sides where possible.
+- Use incremental processing (streaming tables, CDF) instead of re-reading history.
+- Replace repeated heavy queries with materialized views.
+- Keep layout healthy: clustering, compaction, predictive optimization.
+%q
+- How do you reduce file scans in a pipeline? || Process only new data (streaming, CDF, watermarks), select fewer columns, filter early, keep tables clustered and compacted so skipping works, and precompute shared results as materialized views.

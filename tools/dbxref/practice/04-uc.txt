@@ -1,0 +1,180 @@
+@@ uc-three-level | Create catalog, schema and table | Beginner | unity catalog, ddl | unity-catalog#object-model
+%ask Create catalog `bank`, schema `bank.gold` and managed table `bank.gold.daily_spend (txn_date DATE, channel STRING, spend DECIMAL(14,2))`. Then list the tables in the schema.
+%hint Objects are addressed as catalog.schema.object.
+%solution sql local needs Databricks with Unity Catalog
+CREATE CATALOG IF NOT EXISTS bank;
+CREATE SCHEMA IF NOT EXISTS bank.gold COMMENT 'Business-ready aggregates';
+CREATE TABLE IF NOT EXISTS bank.gold.daily_spend (txn_date DATE, channel STRING, spend DECIMAL(14,2));
+SHOW TABLES IN bank.gold;
+%expect
+database | tableName | isTemporary
+gold | daily_spend | false
+%explain With no LOCATION the table is managed: Unity Catalog stores it under the schema's (or catalog's, or metastore's) managed location.
+%prod Create catalogs per environment or domain (`bank_dev`, `bank_prod`) and keep table names identical across them.
+
+@@ uc-grant-analysts | Give analysts read access to gold | Beginner | unity catalog, grants | unity-catalog/access#privileges
+%ask Group `analysts` must query every table in `bank.gold`, including tables created later, and nothing else. Write the grants and show them.
+%hint SELECT on a table is not enough: the group also needs USE CATALOG and USE SCHEMA.
+%hint A grant on a schema is inherited by its current and future tables.
+%solution sql local needs Databricks with Unity Catalog
+GRANT USE CATALOG ON CATALOG bank TO `analysts`;
+GRANT USE SCHEMA, SELECT ON SCHEMA bank.gold TO `analysts`;
+SHOW GRANTS `analysts` ON SCHEMA bank.gold;
+%expect
+Principal | ActionType | ObjectType | ObjectKey
+analysts | SELECT | SCHEMA | bank.gold
+analysts | USE SCHEMA | SCHEMA | bank.gold
+%explain Privileges inherit downward, so SELECT on the schema covers future tables; USE CATALOG and USE SCHEMA only let the group reach the objects.
+%prod Grant to groups, never to individual users, and manage grants in code (Terraform or a bundle job) so reviews show every change.
+
+@@ uc-row-filter | Branch managers see their region only | Intermediate | unity catalog, row filter | unity-catalog/access#row-filters
+%ask `bank.silver.accounts` has a `region` column. Members of `risk_admins` see all rows; members of `west_managers` see only region 'WEST'; everyone else sees nothing. Add a row filter.
+%hint A row filter is a SQL function returning BOOLEAN, attached with `ALTER TABLE ... SET ROW FILTER`.
+%hint `is_account_group_member('group')`.
+%solution sql local needs Databricks with Unity Catalog
+CREATE OR REPLACE FUNCTION bank.gov.region_filter(region STRING)
+RETURN is_account_group_member('risk_admins')
+    OR (is_account_group_member('west_managers') AND region = 'WEST');
+
+ALTER TABLE bank.silver.accounts SET ROW FILTER bank.gov.region_filter ON (region);
+%expect
+user in group | rows returned by SELECT * FROM bank.silver.accounts
+risk_admins | all rows
+west_managers | only region = 'WEST'
+neither | 0 rows
+%explain The filter runs at query time for every reader; the data itself is unchanged.
+%prod For many tables, prefer an ABAC row-filter policy on a governed tag over attaching the same function table by table.
+
+@@ uc-column-mask | Mask card numbers | Intermediate | unity catalog, column mask | unity-catalog/access#column-masks
+%ask Mask column `pan` of `bank.silver.cards` so that only group `pci_ops` sees the full number; others see `XXXX-XXXX-XXXX-` plus the last 4 digits.
+%hint A mask function takes the column value and returns the same type.
+%solution sql local needs Databricks with Unity Catalog
+CREATE OR REPLACE FUNCTION bank.gov.mask_pan(pan STRING)
+RETURN CASE WHEN is_account_group_member('pci_ops') THEN pan
+            ELSE concat('XXXX-XXXX-XXXX-', right(pan, 4)) END;
+
+ALTER TABLE bank.silver.cards ALTER COLUMN pan SET MASK bank.gov.mask_pan;
+%expect
+user | pan shown
+in pci_ops | 4111-1111-1111-1234
+not in pci_ops | XXXX-XXXX-XXXX-1234
+%explain The mask applies to every query, view and export over the table, so no copy of the raw value leaks through reports.
+%prod Masks can't be bypassed by readers but can slow queries; keep the function simple and deterministic.
+
+@@ mask-logic-test | Test mask logic before attaching it | Beginner | unity catalog, sql | unity-catalog/access#column-masks
+%ask Before attaching a mask, test its expression on sample data. Given `cards`, return card_id and masked pan (`XXXX-XXXX-XXXX-` + last 4) as if the reader is not privileged (`is_pci = false`), ordered by card_id.
+%data cards | card_id INT, pan STRING
+1, '4111-1111-1111-1234'
+2, '5500-0000-0000-0004'
+%hint `CASE WHEN is_pci THEN pan ELSE concat(...) END` with a literal flag.
+%solution sql run
+SELECT card_id,
+       CASE WHEN false THEN pan ELSE concat('XXXX-XXXX-XXXX-', right(pan, 4)) END AS pan
+FROM cards ORDER BY card_id;
+%alt python run
+is_pci = False
+masked = F.col("pan") if is_pci else F.concat(F.lit("XXXX-XXXX-XXXX-"), F.expr("right(pan, 4)"))
+out = spark.table("cards").select("card_id", masked.alias("pan")).orderBy("card_id")
+%explain The literal stands in for `is_account_group_member('pci_ops')`, which only exists on Databricks.
+%prod Keep a unit test like this in CI for every governance function so a bad edit can't expose raw values.
+
+@@ uc-external-location | Register an S3 landing bucket | Intermediate | unity catalog, storage | unity-catalog#credentials-locations
+%ask The landing bucket `s3://bank-raw/landing` is reachable with storage credential `bank_raw_cred`. Register it as external location `raw_landing` and let service principal `ingest-sp` read files from it.
+%hint `CREATE EXTERNAL LOCATION ... URL ... WITH (STORAGE CREDENTIAL ...)`.
+%hint The privilege is READ FILES.
+%solution sql local needs Databricks with Unity Catalog and an IAM role
+CREATE EXTERNAL LOCATION IF NOT EXISTS raw_landing
+URL 's3://bank-raw/landing'
+WITH (STORAGE CREDENTIAL bank_raw_cred)
+COMMENT 'Raw files dropped by core banking';
+
+GRANT READ FILES ON EXTERNAL LOCATION raw_landing TO `ingest-sp`;
+%expect
+check | result
+DESCRIBE EXTERNAL LOCATION raw_landing | url s3://bank-raw/landing, credential bank_raw_cred
+LIST 's3://bank-raw/landing' as ingest-sp | file listing
+LIST as a user without READ FILES | PERMISSION_DENIED
+%explain The storage credential wraps an IAM role; the external location limits it to one path and carries the grants.
+%prod On Azure the credential is an access connector (managed identity) and the URL is abfss://; on GCP a service account and gs://.
+
+@@ uc-volume-files | Land files in a volume | Beginner | unity catalog, volumes | unity-catalog#volumes
+%ask Create managed volume `bank.raw.landing`, copy a local CSV into it and list it.
+%hint Volume paths look like `/Volumes/<catalog>/<schema>/<volume>/`.
+%solution python local needs Databricks with Unity Catalog
+spark.sql("CREATE VOLUME IF NOT EXISTS bank.raw.landing")
+dbutils.fs.cp("file:/tmp/branch_targets.csv", "/Volumes/bank/raw/landing/branch_targets.csv")
+display(dbutils.fs.ls("/Volumes/bank/raw/landing/"))
+%expect
+path | name | size
+/Volumes/bank/raw/landing/branch_targets.csv | branch_targets.csv | size of the file in bytes
+%explain Volumes govern files with the same grants as tables (READ VOLUME, WRITE VOLUME) and replace DBFS mounts.
+%prod Use volumes for landing zones, libraries and ML artifacts; keep tables for anything you query.
+
+@@ pii-tag-inventory | Find PII columns from tags | Intermediate | unity catalog, tags | unity-catalog/lineage-sharing#tags-discovery
+%ask `column_tags` is an export of `information_schema.column_tags`. List table and column for every column tagged `pii`, with the tag value, ordered by table then column.
+%data column_tags | schema_name STRING, table_name STRING, column_name STRING, tag_name STRING, tag_value STRING
+'silver', 'customers', 'email', 'pii', 'email'
+'silver', 'customers', 'city', 'domain', 'geo'
+'silver', 'cards', 'pan', 'pii', 'card'
+'gold', 'daily_spend', 'spend', 'domain', 'finance'
+%hint Filter on tag_name.
+%solution sql run
+SELECT concat(schema_name, '.', table_name) AS table, column_name, tag_value
+FROM column_tags WHERE tag_name = 'pii'
+ORDER BY table, column_name;
+%alt python run
+out = (spark.table("column_tags").where("tag_name = 'pii'")
+       .select(F.concat_ws(".", "schema_name", "table_name").alias("table"), "column_name", "tag_value")
+       .orderBy("table", "column_name"))
+%explain On Databricks run the same query against `bank.information_schema.column_tags`; tags are set with `ALTER TABLE ... ALTER COLUMN ... SET TAGS ('pii' = 'email')`.
+%prod With governed tags and ABAC, the same tag that lists a column can also mask it.
+
+@@ lineage-impact | Which tables break if a column changes | Intermediate | unity catalog, lineage, system tables | unity-catalog/lineage-sharing#lineage
+%ask Before changing `bank.silver.txn`, list every table that read from it in the last 30 days and the last time it did.
+%hint `system.access.table_lineage` has source_table_full_name, target_table_full_name and event_time.
+%solution sql local needs Databricks with system tables enabled
+SELECT target_table_full_name, max(event_time) AS last_read
+FROM system.access.table_lineage
+WHERE source_table_full_name = 'bank.silver.txn'
+  AND target_table_full_name IS NOT NULL
+  AND event_time >= current_date() - INTERVAL 30 DAYS
+GROUP BY target_table_full_name
+ORDER BY last_read DESC;
+%expect
+target_table_full_name | last_read
+bank.gold.daily_channel_spend | most recent pipeline update
+bank.gold.customer_360 | most recent job run
+%explain Lineage is captured from queries run on Unity Catalog compute; rows with a null target are reads into notebooks or dashboards.
+%prod Make this query part of the change checklist for any silver schema change.
+
+@@ share-gold | Share a gold table with a partner | Intermediate | unity catalog, delta sharing | unity-catalog/lineage-sharing#delta-sharing
+%ask Share `bank.gold.daily_spend` read-only with a partner that also uses Databricks (sharing identifier `aws:us-east-1:<metastore-id>`).
+%hint Share, then recipient, then GRANT SELECT ON SHARE.
+%solution sql local needs Databricks with Unity Catalog (Delta Sharing)
+CREATE SHARE IF NOT EXISTS partner_reports;
+ALTER SHARE partner_reports ADD TABLE bank.gold.daily_spend;
+CREATE RECIPIENT IF NOT EXISTS partner_x USING ID 'aws:us-east-1:<metastore-id>';
+GRANT SELECT ON SHARE partner_reports TO RECIPIENT partner_x;
+%expect
+step | result
+SHOW ALL IN SHARE partner_reports | bank.gold.daily_spend
+partner side | creates a catalog from the share and queries it read-only
+%explain Data is not copied: the partner reads the same files through short-lived credentials. Non-Databricks partners use open sharing with an activation link.
+%prod Share views or gold tables, never silver with PII; add `WITH HISTORY` only if the partner needs time travel or CDF.
+
+@@ billing-by-job | Daily DBUs per job | Intermediate | unity catalog, system tables, cost | unity-catalog/lineage-sharing#system-tables
+%ask Show DBUs consumed per job per day for the last 7 days from `system.billing.usage`, highest first.
+%hint The job id is in `usage_metadata.job_id`; quantity is `usage_quantity`.
+%solution sql local needs Databricks with system tables enabled
+SELECT usage_date, usage_metadata.job_id AS job_id, sku_name,
+       sum(usage_quantity) AS dbus
+FROM system.billing.usage
+WHERE usage_metadata.job_id IS NOT NULL
+  AND usage_date >= current_date() - INTERVAL 7 DAYS
+GROUP BY ALL
+ORDER BY dbus DESC;
+%expect
+usage_date | job_id | sku_name | dbus
+recent date | job id | a jobs or serverless SKU | DBUs used that day
+%explain Join `system.billing.list_prices` on sku_name and time range to turn DBUs into list-price cost; your contract price may differ.
+%prod Schedule this as a dashboard with an alert when a job's daily DBUs jump well above its usual level.

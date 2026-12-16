@@ -1,0 +1,306 @@
+@@ scd2-merge | SCD Type 2 with MERGE | Advanced | production, scd2, merge | delta-lake/dml#merge-clauses
+%ask `dim_accounts` keeps status history. Apply `updates` as SCD Type 2: close the current row when status changes (end_date = eff_date, is_current = false) and insert the new version; insert new accounts; ignore unchanged ones. Return the table ordered by acct_id, start_date.
+%data dim_accounts | acct_id STRING, status STRING, start_date DATE, end_date DATE, is_current BOOLEAN
+'A100', 'ACTIVE', DATE'2024-01-15', NULL, TRUE
+'A300', 'ACTIVE', DATE'2026-02-11', NULL, TRUE
+%data updates | acct_id STRING, status STRING, eff_date DATE
+'A100', 'ACTIVE', DATE'2026-12-05'
+'A300', 'DORMANT', DATE'2026-12-05'
+'A500', 'ACTIVE', DATE'2026-12-05'
+%hint One MERGE can't both update and insert for the same source row, so stage each changed row twice: once with a merge key (to close) and once with a NULL key (to insert).
+%hint Match on `t.acct_id = s.merge_key AND t.is_current`.
+%solution sql run
+MERGE INTO dim_accounts t
+USING (
+  SELECT u.acct_id AS merge_key, u.* FROM updates u
+  UNION ALL
+  SELECT NULL AS merge_key, u.* FROM updates u
+  JOIN dim_accounts d ON u.acct_id = d.acct_id AND d.is_current AND d.status <> u.status
+) s
+ON t.acct_id = s.merge_key AND t.is_current
+WHEN MATCHED AND t.status <> s.status THEN
+  UPDATE SET is_current = false, end_date = s.eff_date
+WHEN NOT MATCHED THEN
+  INSERT (acct_id, status, start_date, end_date, is_current)
+  VALUES (s.acct_id, s.status, s.eff_date, NULL, true);
+SELECT * FROM dim_accounts ORDER BY acct_id, start_date;
+%alt python run
+from delta.tables import DeltaTable
+u = spark.table("updates")
+d = spark.table("dim_accounts").where("is_current")
+changed = (u.alias("u").join(d.alias("d"), F.expr("u.acct_id = d.acct_id AND d.status <> u.status"))
+           .select(F.lit(None).cast("string").alias("merge_key"), "u.*"))
+staged = u.select(F.col("acct_id").alias("merge_key"), "*").unionByName(changed)
+(DeltaTable.forName(spark, "dim_accounts").alias("t")
+   .merge(staged.alias("s"), "t.acct_id = s.merge_key AND t.is_current")
+   .whenMatchedUpdate("t.status <> s.status", {"is_current": "false", "end_date": "s.eff_date"})
+   .whenNotMatchedInsert(values={"acct_id": "s.acct_id", "status": "s.status", "start_date": "s.eff_date",
+                                 "end_date": "null", "is_current": "true"})
+   .execute())
+out = spark.table("dim_accounts").orderBy("acct_id", "start_date")
+%explain A100 is unchanged, A300's ACTIVE row is closed and a DORMANT row opened, A500 is new. The NULL-key copy never matches, so it always inserts.
+%prod Deduplicate updates to one row per key first, and in a Lakeflow pipeline prefer AUTO CDC with `STORED AS SCD TYPE 2`.
+
+@@ reconcile-counts | Reconcile bronze and silver counts | Intermediate | production, reconciliation | lakeflow/medallion#design
+%ask Compare row counts per load_date between `bronze` and `silver` and return only the dates that differ, with both counts and the gap.
+%data bronze | txn_id INT, load_date DATE
+1, DATE'2026-12-01'
+2, DATE'2026-12-01'
+3, DATE'2026-12-02'
+4, DATE'2026-12-02'
+%data silver | txn_id INT, load_date DATE
+1, DATE'2026-12-01'
+2, DATE'2026-12-01'
+3, DATE'2026-12-02'
+%hint Aggregate each side, then FULL OUTER JOIN so dates missing on one side still show.
+%solution sql run
+WITH b AS (SELECT load_date, count(*) AS n FROM bronze GROUP BY load_date),
+     s AS (SELECT load_date, count(*) AS n FROM silver GROUP BY load_date)
+SELECT coalesce(b.load_date, s.load_date) AS load_date,
+       coalesce(b.n, 0) AS bronze_rows, coalesce(s.n, 0) AS silver_rows,
+       coalesce(b.n, 0) - coalesce(s.n, 0) AS gap
+FROM b FULL OUTER JOIN s ON b.load_date = s.load_date
+WHERE coalesce(b.n, 0) <> coalesce(s.n, 0)
+ORDER BY load_date;
+%alt python run
+b = spark.table("bronze").groupBy("load_date").agg(F.count("*").alias("bronze_rows"))
+s = spark.table("silver").groupBy("load_date").agg(F.count("*").alias("silver_rows"))
+out = (b.join(s, "load_date", "full").na.fill(0, ["bronze_rows", "silver_rows"])
+       .withColumn("gap", F.col("bronze_rows") - F.col("silver_rows"))
+       .where("gap <> 0").orderBy("load_date"))
+%explain A gap is expected when rows are dropped by quality rules; compare it with the quarantine count before raising an alarm.
+%prod Store each run's result in an audit table so trends are visible, and fail the job only when the unexplained gap passes a threshold.
+
+@@ freshness-check | Flag stale tables | Beginner | production, monitoring | workflows#monitoring-jobs
+%ask `load_status` holds the last ingestion time per table. As of 2026-12-05 10:00, return each table with minutes since its last load and `stale` = true when it is over 60 minutes, ordered by table_name.
+%data load_status | table_name STRING, last_loaded TIMESTAMP
+'bronze.txn', TIMESTAMP'2026-12-05 09:45:00'
+'bronze.cards', TIMESTAMP'2026-12-05 07:30:00'
+'silver.accounts', TIMESTAMP'2026-12-05 09:00:00'
+%hint `timestampdiff(MINUTE, start, end)`.
+%solution sql run
+SELECT table_name,
+       timestampdiff(MINUTE, last_loaded, TIMESTAMP'2026-12-05 10:00:00') AS minutes_behind,
+       timestampdiff(MINUTE, last_loaded, TIMESTAMP'2026-12-05 10:00:00') > 60 AS stale
+FROM load_status ORDER BY table_name;
+%alt python run
+now = F.lit("2026-12-05 10:00:00").cast("timestamp")
+mins = ((now.cast("long") - F.col("last_loaded").cast("long")) / 60).cast("long")
+out = (spark.table("load_status").select("table_name", mins.alias("minutes_behind"))
+       .withColumn("stale", F.col("minutes_behind") > 60).orderBy("table_name"))
+%explain In production replace the literal with `current_timestamp()`; it is fixed here so the output is stable.
+%prod Run it as a Databricks SQL alert every 15 minutes; on Databricks, table history or `system.access.table_lineage` can give the last write time.
+
+@@ dq-summary | One-pass data quality summary | Beginner | production, quality | lakeflow#expectations
+%ask Return one row with total rows and counts of: missing acct_id, missing amount, and status not in SUCCESS/FAILED.
+%data txns | txn_id INT, acct_id STRING, amount DECIMAL(12,2), status STRING
+1, 'A100', -120.00, 'SUCCESS'
+2, NULL, -50.00, 'SUCCESS'
+3, 'A200', NULL, 'PENDING'
+4, 'A300', 900.00, 'FAILED'
+%hint `count_if(condition)` counts rows where the condition is true.
+%solution sql run
+SELECT count(*) AS total,
+       count_if(acct_id IS NULL) AS missing_acct,
+       count_if(amount IS NULL) AS missing_amount,
+       count_if(status NOT IN ('SUCCESS', 'FAILED')) AS bad_status
+FROM txns;
+%alt python run
+cnt = lambda c: F.sum(F.when(c, 1).otherwise(0))
+out = spark.table("txns").agg(F.count("*").alias("total"),
+                              cnt(F.col("acct_id").isNull()).alias("missing_acct"),
+                              cnt(F.col("amount").isNull()).alias("missing_amount"),
+                              cnt(~F.col("status").isin("SUCCESS", "FAILED")).alias("bad_status"))
+%explain One scan computes every rule, which matters on big tables.
+%prod `status NOT IN (...)` is null for a null status and is not counted; add a separate rule for missing status.
+
+@@ foreachbatch-merge | Stream upserts with foreachBatch | Advanced | production, streaming, merge | delta-lake/dml#merge-upsert
+%ask Stream balance updates from `bank.bronze.balance_events` and upsert the latest per account into `bank.silver.balances`, running every minute.
+%hint MERGE isn't a streaming sink: do it in `foreachBatch`, deduplicating each micro-batch first.
+%solution python local needs a running stream on Databricks or a Spark cluster
+from delta.tables import DeltaTable
+from pyspark.sql import Window
+
+def upsert(batch, batch_id):
+    latest = (batch.withColumn("rn", F.row_number().over(Window.partitionBy("acct_id").orderBy(F.desc("event_ts"))))
+                   .where("rn = 1").drop("rn"))
+    (DeltaTable.forName(batch.sparkSession, "bank.silver.balances").alias("t")
+       .merge(latest.alias("s"), "t.acct_id = s.acct_id")
+       .whenMatchedUpdateAll("s.event_ts > t.event_ts")
+       .whenNotMatchedInsertAll()
+       .execute())
+
+(spark.readStream.table("bank.bronze.balance_events")
+   .writeStream.foreachBatch(upsert)
+   .option("checkpointLocation", "/Volumes/bank/ops/checkpoints/balances")
+   .trigger(processingTime="1 minute")
+   .start())
+%expect
+check | result
+each micro-batch | one MERGE commit on bank.silver.balances
+older event arriving late | ignored by the event_ts condition
+restart after failure | resumes from the checkpoint; the batch is re-run and MERGE gives the same result
+%explain The `event_ts` guard makes replays and late events safe; deduplication avoids the multiple-source-rows MERGE error.
+%prod Liquid clustering on acct_id keeps each MERGE from rewriting the whole table.
+
+@@ idempotent-txn-write | Skip a batch that was already written | Advanced | production, idempotency | delta-lake#concurrency
+%ask Append `batch` to `target` twice with the same application id and version, as a retry would, and show that the rows land once. Return target ordered by txn_id.
+%data target | txn_id INT, amount DECIMAL(12,2)
+1, -120.00
+%data batch | txn_id INT, amount DECIMAL(12,2)
+2, -300.00
+3, 900.00
+%hint Delta's `txnAppId` and `txnVersion` writer options record which versions were committed.
+%solution python run
+for attempt in range(2):
+    (spark.table("batch").write.format("delta").mode("append")
+       .option("txnAppId", "daily-load").option("txnVersion", 20261202)
+       .saveAsTable("target"))
+out = spark.table("target").orderBy("txn_id")
+%explain The second write sees that version 20261202 of `daily-load` is already committed and does nothing.
+%prod Use it inside `foreachBatch` with the batch id as the version, so a re-run batch doesn't duplicate rows in a second table.
+
+@@ schema-drift | Detect schema drift between loads | Intermediate | production, schema | delta-lake/schema#evolution
+%ask Compare the schemas of `v1` and `v2` and return column, change (added, removed, type changed), old_type and new_type, ordered by column.
+%data v1 | acct_id STRING, balance DECIMAL(12,2), branch STRING
+'A100', 100.00, 'PUNE'
+%data v2 | acct_id STRING, balance DECIMAL(14,2), ifsc STRING
+'A100', 100.00, 'BANK0001'
+%hint Turn each schema into a dict of name → `dataType.simpleString()`.
+%solution python run
+o = {f.name: f.dataType.simpleString() for f in spark.table("v1").schema}
+n = {f.name: f.dataType.simpleString() for f in spark.table("v2").schema}
+rows = ([(c, "added", None, n[c]) for c in n if c not in o]
+        + [(c, "removed", o[c], None) for c in o if c not in n]
+        + [(c, "type changed", o[c], n[c]) for c in o if c in n and o[c] != n[c]])
+out = spark.createDataFrame(rows, "column STRING, change STRING, old_type STRING, new_type STRING").orderBy("column")
+%explain Run this before a load that uses schema evolution, so widening or dropped columns are a reviewed change, not a surprise.
+%prod Alert on removed or narrowed columns, and allow added ones automatically.
+
+@@ late-dedupe-watermark | Drop duplicate events in a stream | Advanced | production, streaming | spark:streaming
+%ask Card authorisation events can be sent twice within 10 minutes. Deduplicate the stream on auth_id without keeping state forever.
+%hint `withWatermark` plus `dropDuplicatesWithinWatermark` (Spark 3.5+).
+%solution python local needs a running stream
+deduped = (spark.readStream.table("bank.bronze.card_auth_parsed")
+           .withWatermark("event_ts", "10 minutes")
+           .dropDuplicatesWithinWatermark(["auth_id"]))
+%expect
+event | result
+X1 at 10:00, X1 again at 10:04 | second copy dropped
+X1 again at 10:30 | treated as new (state for X1 expired)
+%explain State for each auth_id is kept until the watermark passes, so memory stays bounded.
+%prod Choose the delay from measured duplicate gaps; too short lets duplicates through, too long grows state.
+
+@@ incremental-gold-merge | Recompute only affected days | Intermediate | production, incremental, merge | delta-lake/dml#merge-upsert
+%ask `daily_spend` is a gold table. The latest batch touched the dates in `batch_dates`. Recompute spend for only those dates from `silver` and upsert them. Return gold ordered by txn_date.
+%data silver | txn_date DATE, amount DECIMAL(12,2)
+DATE'2026-12-01', -100.00
+DATE'2026-12-01', -50.00
+DATE'2026-12-02', -300.00
+DATE'2026-12-03', -20.00
+%data daily_spend | txn_date DATE, spend DECIMAL(12,2)
+DATE'2026-12-01', 100.00
+DATE'2026-12-02', 300.00
+%data batch_dates | txn_date DATE
+DATE'2026-12-01'
+DATE'2026-12-03'
+%hint Aggregate silver for the batch dates, then MERGE on txn_date.
+%solution sql run
+MERGE INTO daily_spend g
+USING (SELECT txn_date, -sum(amount) AS spend FROM silver
+       WHERE txn_date IN (SELECT txn_date FROM batch_dates) GROUP BY txn_date) s
+ON g.txn_date = s.txn_date
+WHEN MATCHED THEN UPDATE SET spend = s.spend
+WHEN NOT MATCHED THEN INSERT (txn_date, spend) VALUES (s.txn_date, s.spend);
+SELECT * FROM daily_spend ORDER BY txn_date;
+%alt python run
+from delta.tables import DeltaTable
+s = (spark.table("silver").join(spark.table("batch_dates"), "txn_date", "left_semi")
+     .groupBy("txn_date").agg((-F.sum("amount")).alias("spend")))
+(DeltaTable.forName(spark, "daily_spend").alias("g").merge(s.alias("s"), "g.txn_date = s.txn_date")
+   .whenMatchedUpdate(set={"spend": "s.spend"}).whenNotMatchedInsertAll().execute())
+out = spark.table("daily_spend").orderBy("txn_date")
+%explain 12-01 picks up the late -50.00 (150.00), 12-03 is new (20.00), 12-02 is untouched.
+%prod Get batch dates from the change data feed of silver, so only changed days are recomputed.
+
+@@ hash-pii | Pseudonymise emails for analytics | Intermediate | production, pii | unity-catalog/access#column-masks
+%ask Analysts need to count distinct customers by email without seeing emails. Return cust_id and a salted SHA-256 of the trimmed, lower-cased email, ordered by cust_id.
+%data customers | cust_id STRING, email STRING
+'C1', ' Asha@Example.com'
+'C2', 'asha@example.com'
+'C3', NULL
+%hint `sha2(concat(salt, lower(trim(email))), 256)`.
+%solution sql run
+SELECT cust_id, sha2(concat('demo-salt', lower(trim(email))), 256) AS email_hash
+FROM customers ORDER BY cust_id;
+%alt python run
+salt = "demo-salt"   # on Databricks: dbutils.secrets.get("bank-prod", "pii-salt")
+out = (spark.table("customers")
+       .select("cust_id", F.sha2(F.concat(F.lit(salt), F.lower(F.trim("email"))), 256).alias("email_hash"))
+       .orderBy("cust_id"))
+%explain C1 and C2 get the same hash because the email is normalised first; a null email gives a null hash.
+%prod Keep the salt in a secret scope, never in code, and rotate it only with a planned re-hash.
+
+@@ duplicate-file-loads | Find files loaded twice | Beginner | production, ingestion | ingestion/recipes#dedupe
+%ask In `bronze`, find source files whose rows were loaded more than once. Return source_file, rows and distinct txn_ids.
+%data bronze | txn_id INT, source_file STRING
+1, 'txn_0001.json'
+2, 'txn_0001.json'
+3, 'txn_0002.json'
+3, 'txn_0002.json'
+4, 'txn_0002.json'
+4, 'txn_0002.json'
+%hint Compare `count(*)` with `count(DISTINCT txn_id)` per file.
+%solution sql run
+SELECT source_file, count(*) AS rows, count(DISTINCT txn_id) AS distinct_txns
+FROM bronze GROUP BY source_file
+HAVING count(*) > count(DISTINCT txn_id)
+ORDER BY source_file;
+%alt python run
+out = (spark.table("bronze").groupBy("source_file")
+       .agg(F.count("*").alias("rows"), F.countDistinct("txn_id").alias("distinct_txns"))
+       .where("rows > distinct_txns").orderBy("source_file"))
+%explain Duplicates usually come from a reset checkpoint or a manual reload; Auto Loader and COPY INTO don't reload a file on their own.
+%prod Deduplicate in silver on the business key anyway, because sources also resend data.
+
+@@ velocity-check | Flag rapid transactions | Intermediate | production, windows | sql/engineering#windows
+%ask For fraud review, return each transaction where its account made 3 or more transactions in the 10 minutes up to and including it: acct_id, txn_ts and txns_10m.
+%data txns | acct_id STRING, txn_ts TIMESTAMP
+'A100', TIMESTAMP'2026-12-05 10:00:00'
+'A100', TIMESTAMP'2026-12-05 10:03:00'
+'A100', TIMESTAMP'2026-12-05 10:07:00'
+'A100', TIMESTAMP'2026-12-05 10:30:00'
+'A200', TIMESTAMP'2026-12-05 10:00:00'
+'A200', TIMESTAMP'2026-12-05 10:20:00'
+%hint A RANGE window frame over time: `RANGE BETWEEN INTERVAL 10 MINUTES PRECEDING AND CURRENT ROW`.
+%solution sql run
+SELECT acct_id, txn_ts, txns_10m FROM (
+  SELECT acct_id, txn_ts,
+         count(*) OVER (PARTITION BY acct_id ORDER BY txn_ts
+                        RANGE BETWEEN INTERVAL 10 MINUTES PRECEDING AND CURRENT ROW) AS txns_10m
+  FROM txns)
+WHERE txns_10m >= 3
+ORDER BY acct_id, txn_ts;
+%alt python run
+from pyspark.sql import Window
+w = Window.partitionBy("acct_id").orderBy(F.col("txn_ts").cast("long")).rangeBetween(-600, 0)
+out = (spark.table("txns").withColumn("txns_10m", F.count("*").over(w))
+       .where("txns_10m >= 3").select("acct_id", "txn_ts", "txns_10m").orderBy("acct_id", "txn_ts"))
+%explain Only A100 at 10:07 has 3 transactions in its 10-minute window (10:00, 10:03, 10:07).
+%prod In streaming, the same rule needs a windowed aggregation with a watermark instead of an unbounded window.
+
+@@ job-failures | Failed job runs this week | Intermediate | production, monitoring, system tables | workflows#monitoring-jobs
+%ask List jobs with failed runs in the last 7 days, with failure count and last failure time.
+%hint `system.lakeflow.job_run_timeline` has job_id, run_id, result_state and period_end_time.
+%solution sql local needs Databricks with system tables enabled
+SELECT job_id, count(DISTINCT run_id) AS failed_runs, max(period_end_time) AS last_failure
+FROM system.lakeflow.job_run_timeline
+WHERE result_state IN ('FAILED', 'TIMED_OUT')
+  AND period_start_time >= current_date() - INTERVAL 7 DAYS
+GROUP BY job_id
+ORDER BY failed_runs DESC;
+%expect
+job_id | failed_runs | last_failure
+job id | number of failed runs | time of the latest failure
+%explain Join `system.lakeflow.jobs` on job_id for job names; long runs appear as several rows per hour, so count distinct run_id.
+%prod Put it on an operations dashboard next to the DBU-per-job query from `system.billing.usage`.

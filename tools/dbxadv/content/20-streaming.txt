@@ -1,0 +1,116 @@
+#page streaming | Advanced streaming on Databricks | 6 | Streaming patterns
+#intro Databricks-specific streaming: Kafka, Auto Loader and Delta sources, streaming tables, change data feed streams, streaming MERGE with foreachBatch, checkpoints, state, watermarks, joins, schema evolution and the limits of exactly-once.
+#revise
+- One checkpoint per query, never shared, never moved casually; it holds offsets, commits and state.
+- foreachBatch + MERGE + idempotent writes (txnAppId/txnVersion) = streaming upserts.
+- Watermark = how late data may be; bounds state for aggregations, dedupe and joins.
+- Exactly-once covers source offsets → Delta sink; side effects (APIs, MongoDB) need idempotency.
+- `availableNow` = batch-style incremental runs; continuous = always on; real-time mode for very low latency where supported.
+#link spark:streaming | Structured Streaming fundamentals (Spark guide)
+#link streaming/end-to-end | Next: Kafka CDC to MongoDB end to end
+@@ sources-sinks | Kafka, Auto Loader and Delta as streaming sources | Advanced
+%what The three most common Databricks streaming sources and what they need.
+%table
+Source | Offsets tracked by | Notes
+Kafka | Topic partition offsets in the checkpoint | Set `maxOffsetsPerTrigger`; Kafka retention must exceed worst outage
+Auto Loader (`cloudFiles`) | Discovered files in RocksDB in the checkpoint | Exactly-once file ingestion; schema location for inference
+Delta table | Table version + file index | Append-only by default; `skipChangeCommits` to ignore updates/deletes; use CDF to stream changes
+Delta CDF (`readChangeFeed`) | Version | Streams inserts, updates, deletes
+%bad
+- Streaming from a Delta table that gets UPDATE/MERGE without `skipChangeCommits` or CDF: the stream fails.
+%q
+- How do you stream from a Delta table that receives updates? || Either read its change data feed (`readChangeFeed`) to process inserts, updates and deletes, or set `skipChangeCommits` to ignore non-append commits if only new rows matter.
+%doc
+structured-streaming/delta-lake | Delta Lake streaming
+@@ foreachbatch-merge | Streaming MERGE with foreachBatch | Advanced
+%what Structured Streaming cannot MERGE directly; `foreachBatch` gives each micro-batch as a DataFrame so you can deduplicate and MERGE it.
+%code python run
+spark.sql("CREATE TABLE txn_src (txn_id INT, acct_id STRING, amount INT, seq INT) USING DELTA")
+spark.sql("CREATE TABLE txn_tgt (txn_id INT, acct_id STRING, amount INT, seq INT) USING DELTA")
+spark.sql("INSERT INTO txn_src VALUES (1, 'A100', 500, 1), (2, 'A101', 300, 1), (1, 'A100', 550, 2)")
+
+def upsert(batch, batch_id):
+    latest = (batch.withColumn("rn", F.row_number().over(Window.partitionBy("txn_id").orderBy(F.desc("seq"))))
+                   .where("rn = 1").drop("rn"))
+    (DeltaTable.forName(batch.sparkSession, "txn_tgt").alias("t")
+        .merge(latest.alias("s"), "t.txn_id = s.txn_id")
+        .whenMatchedUpdateAll(condition="s.seq > t.seq")
+        .whenNotMatchedInsertAll()
+        .execute())
+
+def run():
+    (spark.readStream.table("txn_src").writeStream.foreachBatch(upsert)
+          .option("checkpointLocation", "chk/txn_tgt").trigger(availableNow=True).start().awaitTermination())
+
+run()
+spark.sql("INSERT INTO txn_src VALUES (2, 'A101', 320, 2), (3, 'A200', 900, 1)")
+run()                                                   # second run: only the new rows are read
+spark.table("txn_tgt").orderBy("txn_id").show()
+%how The checkpoint remembers which source versions were processed, so the second run reads only the new commit. Within a batch, the latest row per key wins; across batches, the `seq` condition stops older data overwriting newer.
+%bad
+- Non-idempotent side effects inside foreachBatch: a retried batch runs them twice.
+- Writing to several tables in foreachBatch without `txnAppId`/`txnVersion`: partial retries duplicate data.
+%q
+- How do you upsert a stream into Delta? || With foreachBatch: deduplicate the micro-batch by key and sequence, then MERGE into the target with a condition that ignores older versions. For appends to several tables inside foreachBatch, use `txnAppId` and `txnVersion = batch_id` to make retries idempotent.
+%doc
+structured-streaming/foreach | foreachBatch
+@@ checkpoints-state | Checkpoints, state and recovery | Advanced
+%what The checkpoint folder holds source offsets, commit log, metadata and state store files (RocksDB on Databricks). It is the query's memory.
+%table
+Change | Safe with the existing checkpoint?
+Add a filter or projection | Usually yes
+Change aggregation keys, watermark, join type, number of stateful operators | No: new checkpoint and replay
+Change source (topic name, table) | No
+Change the sink table | No
+Restart after failure | Yes: resumes from the last committed batch
+%table
+Recovery case | Action
+Job failed | Restart; checkpoint resumes
+Checkpoint corrupted or lost | New checkpoint; start from a known offset/version (`startingOffsets`, `startingVersion`, or timestamp) and rely on idempotent MERGE to absorb overlap
+Logic changed (state incompatible) | New checkpoint; replay from bronze or source retention; backfill gold
+Migrate checkpoint to a new location/workspace | Copy the whole folder while the query is stopped; same paths for source and sink; test first
+%best
+- RocksDB state store with changelog checkpointing for large state; monitor state rows and memory.
+- Store checkpoints in a volume or path per query with a naming convention: `/Volumes/<cat>/ops/checkpoints/<query>`.
+%q
+- How do you recover a streaming job whose checkpoint is lost? || Start with a new checkpoint from a known safe point (offset, version or timestamp) slightly before the last processed data, and let idempotent writes (MERGE on keys, dedupe) absorb the overlap; then reconcile counts against the source.
+%doc
+structured-streaming/query-recovery | Recovery after changes in a streaming query
+structured-streaming/rocksdb-state-store | RocksDB state store
+@@ watermarks-joins | Watermarks, deduplication and streaming joins | Advanced
+%what Watermarks tell Spark how late events can be, so it can drop old state and finalise results.
+%code python local needs a streaming source
+dedup = (events.withWatermark("event_ts", "30 minutes")
+               .dropDuplicatesWithinWatermark(["txn_id"]))
+velocity = (dedup.groupBy(F.window("event_ts", "10 minutes"), "acct_id")
+                 .agg(F.count("*").alias("txns"), F.sum("amount").alias("total")))
+auths = auth_stream.withWatermark("auth_ts", "10 minutes")
+caps = capture_stream.withWatermark("cap_ts", "2 hours")
+matched = auths.join(caps, F.expr("auth_id = cap_auth_id AND cap_ts BETWEEN auth_ts AND auth_ts + INTERVAL 2 HOURS"), "leftOuter")
+%table
+Join | State | Needs
+Stream–static (Delta dimension) | None | Static side re-read each micro-batch (latest version)
+Stream–stream inner | Both sides buffered | Watermarks + time-range condition to bound state
+Stream–stream outer | Both sides | Watermarks + time range (required); results emitted after the watermark passes
+%bad
+- Watermark too short: legitimate late events are dropped silently.
+- Stream–stream join with no time bound: state grows forever.
+%q
+- What does a watermark do? || It sets how late data may arrive relative to the latest event time seen. Spark keeps state only within that delay, so aggregations, deduplication and joins can finalise and drop old state; events later than the watermark are dropped.
+@@ exactly-once-modes | Exactly-once limits, schema evolution and trigger modes | Advanced
+%what What the engine guarantees, and what you must add.
+%table
+Guarantee | Provided by
+Each source record processed once into a Delta sink | Replayable source + checkpoint + transactional Delta commit
+Exactly-once into several tables | foreachBatch with `txnAppId`/`txnVersion`
+Exactly-once to external systems (MongoDB, APIs) | Not guaranteed: use idempotent upserts by key
+Business exactly-once (no double counting after replays) | Dedupe on business keys + MERGE
+%table
+Mode | Use
+`availableNow=True` | Scheduled incremental batch; cheapest
+`processingTime="1 minute"` | Steady micro-batches
+Continuous Lakeflow pipeline | Always-on low latency
+Real-time mode (where available) | Sub-second latency for supported operations; check docs and limits
+%how Schema evolution: Auto Loader adds new columns (`addNewColumns`) by stopping the stream once; restart picks up the new schema. Delta sinks need `mergeSchema` for new columns.
+%q
+- Is Structured Streaming exactly-once? || End to end into Delta, yes: replayable source, checkpointed offsets and idempotent transactional commits. Not automatically for external sinks or side effects; those need idempotent writes keyed by business id, and multi-table writes need txnAppId/txnVersion.

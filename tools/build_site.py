@@ -85,8 +85,8 @@ GUIDE_PAL = dict(page='#fcf8f1', card='#efe3d2', border='#e3d3bd', accent='#a947
 GUIDES = [
  ('Hadoop HDFS Reference.html', 'Hadoop &amp; HDFS', 'Big data fundamentals, HDFS architecture, replication and fault tolerance, Hive and its evolution.', ['HDFS', 'YARN', 'Hive'], ['data-engineering']),
  ('Apache Spark Reference.html', 'Apache Spark &amp; PySpark', 'Spark internals, the PySpark API, Spark SQL, performance tuning, cluster sizing, Structured Streaming, production troubleshooting, coding practice, interview questions, projects and cheat sheets.', ['PySpark', 'Tuning', 'Interview'], ['data-engineering']),
- ('Spark Databricks Reference.html', 'Spark &amp; Databricks', 'DataFrames, joins, tuning and salting, cluster sizing, Delta, Auto Loader, Lakeflow and production Databricks.', ['PySpark', 'Databricks', 'Tuning'], ['data-engineering']),
- ('Databricks Advanced Reference.html', 'Databricks Advanced', 'Unity Catalog grants, row filters and masks, SCD Type 2 with Delta MERGE and Lakeflow AUTO CDC, declarative pipelines, streaming, performance, Asset Bundles and a quick-reference table.', ['Unity Catalog', 'SCD2', 'Lakeflow'], ['data-engineering']),
+ ('Spark Databricks Reference.html', 'Databricks &amp; Delta Lake', 'Complete Lakehouse &amp; Data Engineering Reference. Master Databricks, Delta Lake, Unity Catalog, Auto Loader, Lakeflow, workflows and production data pipelines through concise explanations and practical examples.', ['Databricks', 'Delta Lake', 'Unity Catalog'], ['data-engineering']),
+ ('Databricks Advanced Reference.html', 'Databricks Advanced &amp; Architecture', 'Enterprise Architecture, Optimization &amp; Production Engineering. Delta internals, performance, cost, governance, CDC and SCD, streaming, security, CI/CD, production incidents and system design for senior engineers and architects.', ['Databricks', 'Architecture', 'Delta internals'], ['data-engineering']),
  ('Streaming Kafka Kinesis Reference.html', 'Apache Kafka &amp; Stream Processing', 'Kafka internals, producers and consumers with verified defaults, delivery guarantees, security, Connect, Debezium CDC and Spark Structured Streaming.', ['Kafka', 'Spark', 'CDC'], ['data-engineering']),
  ('Data Architecture Patterns Reference.html', 'Data Architecture Patterns', 'Lambda vs Kappa with worked examples, medallion, lakehouse, data mesh, CDC and outbox, streaming reliability and reference architectures.', ['Lambda', 'Kappa', 'Data Mesh'], ['data-engineering']),
  ('Data Architect Reference.html', 'Enterprise Data Architect', 'Architecture styles, table formats, governance, security and lineage across clouds, plus implementing lakes, warehouses, lakehouses and data mesh, and modernising legacy systems.', ['Architecture', 'Governance', 'Modernisation'], ['data-engineering']),
@@ -818,7 +818,9 @@ SITE_JS += TECHSHOT_JS
 import build_courses
 import build_pyref
 import build_sparkref
-STATIC_HUBS = {build_pyref.HUB: build_pyref, build_sparkref.HUB: build_sparkref}   # guides built from tools/, not from a template
+import build_dbxref, legacy_guides
+legacy_guides.NS = globals()       # the old Spark & Databricks page is split into 'In depth' chapters with the helpers of this file
+STATIC_HUBS = {build_pyref.HUB: build_pyref, build_sparkref.HUB: build_sparkref, **build_dbxref.HUBS}   # guides built from tools/, not from a template
 SITE_CSS += build_courses.COURSE_CSS
 SITE_JS += build_courses.COURSE_JS
 import interview_hub as _ih
@@ -1515,6 +1517,12 @@ SPPAGES, _spsearch = build_sparkref.build(globals())
 QPAGES = QPAGES + SPPAGES
 QSEARCH += _spsearch
 build_guides.STATS[build_sparkref.HUB] = dict(build_sparkref.STATS, minutes=build_sparkref.hub_minutes())
+# Databricks guides (tools/dbxref/, tools/dbxadv/, tools/build_dbxref.py)
+DBPAGES, _dbsearch = build_dbxref.build(globals())
+QPAGES = QPAGES + DBPAGES
+QSEARCH += _dbsearch
+for _g in build_dbxref.GUIDES:
+    build_guides.STATS[_g.HUB] = dict(_g.STATS, minutes=_g.hub_minutes())
 _seen = set()
 for _r in search_index():                       # guides, questions, practice, courses: one row each, before the sections
     _u = _r['url']

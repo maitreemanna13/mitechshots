@@ -1,0 +1,84 @@
+#page delta-internals | The Delta transaction log | 1 | Transaction log
+#intro What is inside `_delta_log`, how a snapshot is rebuilt from commits and checkpoints, and how protocol versions and table features control compatibility.
+#revise
+- `_delta_log/NNNNNNNNNNNNNNNNNNNN.json` = one commit; actions: protocol, metaData, add, remove, commitInfo (plus cdc, txn, domainMetadata).
+- Snapshot of version N = latest checkpoint ≤ N + replay of later JSON commits.
+- `add` carries path, size, partition values and column statistics (min, max, null count) for data skipping.
+- `remove` makes a file invisible to new snapshots; the file stays on storage until VACUUM.
+- Table features (reader/writer protocol 3/7) let clients support features one by one.
+#link delta-internals/concurrency | Next: concurrency and conflicts
+#link other:delta-lake#transaction-log | Transaction log basics (Databricks & Delta Lake guide)
+@@ log-layout | _delta_log directory structure | Advanced
+%what Every Delta table has a `_delta_log` folder next to its data files.
+%code text
+s3://bank-prod/silver/accounts/
+├── part-00000-3f1c….snappy.parquet          data files (Parquet), never modified
+├── part-00001-a91e….snappy.parquet
+└── _delta_log/
+    ├── 00000000000000000000.json              commit 0 (create)
+    ├── 00000000000000000001.json              commit 1
+    ├── …
+    ├── 00000000000000000010.checkpoint.parquet  checkpoint: full state at version 10
+    ├── _last_checkpoint                       pointer to the latest checkpoint
+    └── 00000000000000000011.crc               optional checksum / table stats per version
+%how Version numbers are zero-padded to 20 digits. Writers create the next JSON file with put-if-absent semantics; on S3, Delta uses S3's conditional writes or a commit coordinator, so two writers cannot both create the same version.
+%bad
+- Copying a table by copying only data files, or only `_delta_log`.
+%q
+- What is in the _delta_log folder? || One JSON file per commit, periodic Parquet checkpoints holding the full table state, a `_last_checkpoint` pointer and optional checksum files. The data files themselves sit beside it and are never modified.
+%doc
+https://github.com/delta-io/delta/blob/master/PROTOCOL.md | Delta transaction protocol
+@@ log-actions | Log actions: add, remove, metaData, protocol, commitInfo | Advanced
+%what Each commit is a list of actions, one JSON object per line.
+%table
+Action | Meaning
+`protocol` | Minimum reader/writer versions and table features required
+`metaData` | Schema, partition columns, table properties, table id
+`add` | A data file is now part of the table (path, size, partitionValues, stats, optional deletion vector)
+`remove` | A data file is no longer part of the table (path, deletionTimestamp, dataChange)
+`commitInfo` | Operation, parameters, user, job, metrics (informational)
+`cdc` | Change data files written for change data feed
+`txn` | Application transaction id + version, used for idempotent writes
+`domainMetadata` | Feature-specific configuration (for example clustering columns)
+%code json
+{"add":{"path":"part-00000-3f1c.snappy.parquet","partitionValues":{},"size":1843,"modificationTime":1764583200000,"dataChange":true,
+  "stats":"{\"numRecords\":2,\"minValues\":{\"acct_id\":\"A100\",\"balance\":8000.00},\"maxValues\":{\"acct_id\":\"A101\",\"balance\":52000.00},\"nullCount\":{\"acct_id\":0,\"balance\":0}}"}}
+{"remove":{"path":"part-00000-77b2.snappy.parquet","deletionTimestamp":1764669600000,"dataChange":true,"extendedFileMetadata":true,"size":1790}}
+{"commitInfo":{"timestamp":1764669600000,"operation":"UPDATE","operationParameters":{"predicate":"[\"(acct_id = 'A200')\"]"},"isBlindAppend":false}}
+%how `dataChange: false` marks rewrites that do not change content (OPTIMIZE): streaming readers skip them.
+%q
+- What actions does a Delta commit contain? || protocol and metaData when they change, add for new files (with stats), remove for files dropped from the table, commitInfo with operation details, and optionally cdc, txn and domainMetadata actions.
+@@ snapshots | Snapshots and reconstruction | Advanced
+%what A snapshot is the table state at one version: protocol, metadata and the set of live files.
+%flow
+Find latest checkpoint ≤ N (from _last_checkpoint) -> Read checkpoint Parquet: live files at that version -> Replay JSON commits after it up to N -> Live files = adds − removes
+%table
+Checkpoint type | Description
+Classic (single or multi-part Parquet) | Full state every N commits (open-source default every 10 commits)
+V2 checkpoints with sidecars | Large tables: manifest + sidecar files, written incrementally
+%bad
+- Very many tiny commits (one per streaming micro-batch of a few rows) without checkpoints keeping up: slow snapshot loading.
+%q
+- How does Delta find the files of version N? || Read the latest checkpoint at or before N, replay the later JSON commits up to N, and apply adds and removes; the remaining adds are the live files, each with its statistics for data skipping.
+@@ protocol-features | Protocol versions and table features | Advanced
+%what The protocol says what a client must support to read or write the table. Since reader v3 / writer v7, tables list **table features** individually (deletionVectors, columnMapping, rowTracking, timestampNtz, v2Checkpoint, clustering...).
+%table
+Feature | Reader needs it | Writer needs it
+deletionVectors | Yes | Yes
+columnMapping | Yes | Yes
+appendOnly, invariants, checkConstraints | No | Yes
+changeDataFeed, generatedColumns, identityColumns | No | Yes
+rowTracking, domainMetadata, clustering | No | Yes
+%how Enabling some features upgrades the protocol, and older clients (other engines, old runtimes) can no longer read or write the table. Some features can be dropped later with `ALTER TABLE … DROP FEATURE`.
+%code sql run
+CREATE TABLE pf (id INT) USING DELTA;
+ALTER TABLE pf SET TBLPROPERTIES ('delta.enableChangeDataFeed' = 'true');
+DESCRIBE DETAIL pf;
+%bad
+- Enabling deletion vectors or column mapping on a table that an external reader (old Trino, Athena) must read.
+%best
+- Before enabling a feature, check every reader and writer of the table.
+%q
+- What are reader and writer protocol versions? || The minimum capabilities a client needs to read or write a table. Modern tables use table features listed explicitly; enabling one (for example deletion vectors) can stop older engines from reading the table, so check all consumers first.
+%doc
+delta/feature-compatibility | Delta feature compatibility and protocols

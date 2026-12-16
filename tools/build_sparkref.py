@@ -17,6 +17,7 @@ import hashlib, html, json, os, re, sys, urllib.parse
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, 'sparkref'))
 import build_pyref as pr
+import legacy_guides
 import slib as lib
 
 HUB = 'Apache Spark Reference.html'
@@ -237,6 +238,8 @@ def tab_pages():
     t[9] = [('All questions', 'spark/interview/', None)]
     t[10] = [('All projects', 'spark/projects/', None)] + [(p['title'], f'spark/projects/{p["slug"]}/', None) for p in PROJECTS]
     t[11] = [('All cheat sheets', 'spark/cheat-sheets/', None)]
+    for slug, title, tab, _, _ in legacy_guides.SPARK:                # chapters of the old Spark & Databricks page, kept in full
+        t[tab].append(('In depth: ' + title.replace(' in depth', ''), f'{legacy_guides.SPARK_BASE}{slug}/', None))
     return t
 
 TAB_PAGES = tab_pages()
@@ -369,6 +372,16 @@ def build(ns):
                                       image=BASE_URL + 'assets/og-image.png', datePublished='2026-12-15'))
         pages.append((path, f'tools/sparkref/content/{s["file"]}'))
         search.append(dict(title=f'Spark: {s["title"]}', desc=', '.join(plain(t['title']) for t in s['topics'])[:400], topics=['Spark', TABS[s['tab']][0]], url=path, track='Apache Spark guide', key='de', q=1))
+
+    # ------------------------------------------------------------------------------------ in-depth chapters of the old page
+    for grp in legacy_guides.SPARK:
+        path = f'{legacy_guides.SPARK_BASE}{grp[0]}/'
+        body, toc, _ = legacy_guides.body(ns, grp, NAME, HUB_URL)
+        desc = f'{grp[1]}: {grp[4]}'
+        page(path, f'{grp[1]} · Apache Spark & PySpark · {SITE}', desc, grp[2], body, [(TABS[grp[2]][0], TABS[grp[2]][1]), (grp[1], path)],
+             toc=toc, ld_obj=resource(grp[1], desc, path, 'TechArticle', headline=grp[1], image=BASE_URL + 'assets/og-image.png', datePublished='2026-12-15'))
+        pages.append((path, 'tools/guides/' + legacy_guides.OLD))
+        search.append(dict(title=f'Spark in depth: {grp[1]}', desc=grp[4], topics=['Spark', TABS[grp[2]][0]], url=path, track='Apache Spark guide', key='de', q=1))
 
     # ------------------------------------------------------------------------------------ function directory
     path = 'spark/pyspark-api/directory/'

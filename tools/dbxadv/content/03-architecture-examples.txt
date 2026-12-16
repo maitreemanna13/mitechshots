@@ -1,0 +1,89 @@
+#page architecture/examples | Five enterprise architecture examples | 0 | Architecture examples
+#intro Five reference designs on AWS: banking risk analytics, insurance claims, real-time payments, customer 360, and a Hadoop migration. Each says why a component is there and when to leave it out.
+#revise
+- Risk: certified gold, lineage and reconciliation matter more than speed.
+- Claims: documents + structured data; workflow states as SCD2.
+- Real-time payments: Kafka → streaming tables → low-latency serving; exactly-once business outcome via idempotent writes.
+- Customer 360: identity resolution in silver, golden record in gold, served to apps.
+- Hadoop migration: move data first (Parquet → Delta), then jobs by priority, run in parallel, reconcile, then cut over.
+#link architecture/platform | Previous: platform design
+#link delta-internals | Next tab: Delta Lake internals
+#link databricks-advanced/case-studies/ | All 20 system design case studies
+@@ risk-platform | Banking risk analytics platform | Advanced
+%what Daily credit and market risk metrics (exposure, PD, LGD, RWA) from many source systems, with regulatory reporting and full lineage.
+%flow
+Core banking, loans, treasury, market data -> Lakeflow Connect, JDBC, files -> Bronze (S3, Delta)
+Bronze (S3, Delta) -> Silver: conformed counterparty, facility, exposure -> Gold: risk marts, certified CDE tables
+Gold: risk marts, certified CDE tables -> Regulatory reports, Power BI, Delta Sharing to group risk
+Unity Catalog + Collibra: glossary, CDEs, lineage -> all layers
+%table
+Component | Why | Avoid when
+Kafka | Intraday trades and limits | Daily batch only
+Airflow | Orchestrates mainframe extracts and downstream report tools | Everything runs in Databricks
+dbt | Risk analysts maintain SQL models with tests | The team uses Lakeflow pipelines
+Collibra / DataHub | CDE register, business glossary, stewardship across systems | Small estate, Unity Catalog tags suffice
+%use BCBS 239: one certified exposure table feeds every report; reconciliation jobs compare it to the general ledger.
+%q
+- How would you design a risk analytics platform on Databricks? || Ingest sources into bronze, conform counterparties and exposures in silver, compute certified risk measures in gold with Lakeflow, govern with Unity Catalog (tags, lineage, row filters by legal entity), register CDEs and definitions in an enterprise catalogue, and reconcile gold against the ledger before reports publish.
+@@ claims-platform | Insurance claims processing platform | Advanced
+%what Claims arrive as forms, documents and events; the platform tracks each claim's status, fraud score and settlement.
+%flow
+Claims portal events (Kafka), policy DB (CDC), documents (S3) -> Bronze -> Silver: claim, policy, party; claim status as SCD2
+Documents -> AI functions: extract fields -> Silver
+Silver -> Gold: claims KPIs, fraud features -> Dashboards, fraud model serving, MongoDB case view
+%table
+Decision | Reason
+Claim status as SCD Type 2 | Regulators and auditors ask what was known at each point in time
+Document extraction in the pipeline | One governed copy of extracted fields with lineage
+MongoDB serving | Case handlers need one-document claim views in milliseconds
+%q
+- Why SCD2 for claim status? || Each status change must be reconstructable for audits and cycle-time analysis; SCD2 keeps every state with effective dates and makes "as of" queries simple.
+@@ payments-platform | Real-time financial transaction platform | Advanced
+%what Card and UPI transactions scored for fraud and aggregated for monitoring within seconds, with exactly-once business results.
+%flow
+Payment switch -> Kafka (transactions, partitioned by account) -> Streaming table: bronze
+Streaming table: bronze -> Silver: dedupe by txn_id, enrich with account (stream-static join) -> Gold: velocity aggregates (windowed)
+Silver -> Fraud model serving -> Alerts (Kafka topic)
+Gold: velocity aggregates (windowed) -> MongoDB / Lakebase for apps; SQL warehouse for ops dashboards
+%table
+Concern | Design
+Duplicates | Deduplicate on `txn_id` with a watermark; MERGE on keys in foreachBatch
+Late events | Watermark sized to the source's real lateness; late corrections handled by a batch reconciliation job
+Latency | Continuous pipeline or real-time mode where supported; fixed-size compute
+Recovery | Checkpoints per query; Kafka retention longer than the worst outage
+%q
+- How do you get exactly-once results from Kafka to Delta? || Structured Streaming with checkpoints gives exactly-once into Delta for the sink write. Business exactly-once also needs idempotent logic: deduplicate on the event key and MERGE (or `txnVersion`/`txnAppId` options) so replays never double-count.
+@@ customer-360 | Customer 360 platform | Advanced
+%what One trusted view of each customer across products and channels, used by service, marketing and risk.
+%flow
+CRM, core banking, cards, digital events, call centre -> Bronze
+Bronze -> Silver: standardise names, addresses, phones -> Identity resolution: match and merge rules -> Silver: customer master (golden record, SCD2)
+Silver: customer master (golden record, SCD2) -> Gold: customer 360 (products, balances, interactions, segments) -> CRM, apps (MongoDB), Genie
+%table
+Topic | Choice
+Matching | Deterministic keys first (national ID, account), then fuzzy rules with scores; keep match evidence
+PII | Column masks and ABAC by tag; tokenised IDs for analytics
+Consent | Consent table joined in gold; row filters for opted-out marketing
+%q
+- How do you build a golden customer record? || Standardise attributes in silver, match records with deterministic then probabilistic rules, assign a master ID with stored evidence, keep the master as SCD2, and publish a gold 360 view with PII masked by policy.
+@@ hadoop-migration | Migrating from Hadoop to Databricks | Advanced
+%what Move HDFS data and Hive, Spark, Sqoop and Oozie jobs to S3, Delta, Unity Catalog and Lakeflow, without a big-bang cut-over.
+%table
+Phase | Work
+Assess | Inventory tables, jobs, SLAs, dependencies; classify lift-and-shift vs rewrite
+Data | Copy HDFS to S3 (DistCp, AWS DataSync, Snowball for very large volumes); `CONVERT TO DELTA` for Parquet; register in Unity Catalog
+Code | Spark jobs: mostly config changes; Hive SQL: Databricks SQL; Sqoop: JDBC or Lakeflow Connect; Oozie: Lakeflow Jobs
+Run in parallel | Both platforms run; reconcile counts, sums and hashes daily
+Cut over | Per domain; keep Hadoop read-only until sign-off; then decommission
+%code sql local needs Databricks and data copied to S3
+CONVERT TO DELTA parquet.`s3://bank-migrated/warehouse/txn` PARTITIONED BY (txn_date DATE);
+%bad
+- Rewriting everything before moving any data.
+- Moving HDFS small-file problems to S3 unchanged: compact on conversion.
+%best
+- Migrate by domain with automated reconciliation; tune after it works.
+%q
+- How would you migrate a Hadoop platform to Databricks? || Assess and prioritise, move data to S3 and convert to Delta under Unity Catalog, port jobs (Spark mostly as is, Hive to Databricks SQL, Oozie to Lakeflow Jobs), run both platforms in parallel with automated reconciliation, cut over domain by domain, then decommission.
+%doc
+migration/ | Migrate to Databricks
+sql/language-manual/delta-convert-to-delta | CONVERT TO DELTA

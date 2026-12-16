@@ -1,0 +1,134 @@
+#page ingestion/auto-loader | Auto Loader | 4 | Auto Loader
+#intro Incremental file ingestion with `cloudFiles`: schema inference and evolution, rescued data, file discovery modes, triggers and checkpoints.
+#revise
+- `spark.readStream.format("cloudFiles")` with `cloudFiles.format` and `cloudFiles.schemaLocation`.
+- Each file is processed exactly once; progress lives in the checkpoint.
+- Schema evolution default `addNewColumns`: the stream stops once on a new column, then restarts with it.
+- Bad or unexpected values go to `_rescued_data` instead of being lost.
+- `trigger(availableNow=True)` = process everything new, then stop (cheap scheduled runs).
+- File discovery: directory listing, or file events (managed file events on Unity Catalog external locations).
+#link ingestion | Previous: ingestion options
+#link ingestion/recipes | Next: ingestion recipes
+#link databricks/in-depth/ingestion-notes/ | In depth: incremental ingestion and Auto Loader notes
+@@ basics | Auto Loader in one example | Beginner
+%what Auto Loader is a Structured Streaming source (`cloudFiles`) that discovers new files in cloud storage and loads each exactly once.
+%why Listing a bucket and tracking "already loaded" files yourself is error-prone and slow at scale. Auto Loader keeps that state in a checkpoint (RocksDB) and scales to millions of files.
+%code python local needs Databricks (Auto Loader is Databricks only)
+bronze = (spark.readStream.format("cloudFiles")
+          .option("cloudFiles.format", "json")
+          .option("cloudFiles.schemaLocation", "/Volumes/bank/ops/schemas/card_auth")
+          .option("cloudFiles.inferColumnTypes", "true")
+          .load("/Volumes/bank/raw/cards_landing/")
+          .select("*", F.col("_metadata.file_path").alias("source_file"),
+                  F.current_timestamp().alias("ingested_at")))
+
+(bronze.writeStream
+    .option("checkpointLocation", "/Volumes/bank/ops/checkpoints/card_auth_bronze")
+    .trigger(availableNow=True)                 # load what is new, then stop
+    .toTable("bank.bronze.card_auth"))
+%code sql local needs Databricks (Lakeflow streaming table with Auto Loader)
+CREATE OR REFRESH STREAMING TABLE bank.bronze.card_auth AS
+SELECT *, _metadata.file_path AS source_file, current_timestamp() AS ingested_at
+FROM STREAM read_files('/Volumes/bank/raw/cards_landing/', format => 'json');
+%how The checkpoint records which files were committed to the table; the schema location stores the inferred schema and its versions. `read_files` inside `STREAM` uses Auto Loader.
+%use Card switch drops JSON files every few minutes; an availableNow job every 15 minutes (or a continuous pipeline) loads them into bronze.
+%bad
+- Deleting or sharing the checkpoint: the stream reprocesses everything or corrupts progress.
+- Pointing two streams at one checkpoint.
+%best
+- One checkpoint and one schema location per stream, in a volume, never deleted casually.
+%q
+- What is Auto Loader and why use it? || A Databricks streaming source (`cloudFiles`) that incrementally and exactly-once ingests new files from cloud storage, tracking processed files in a checkpoint, with schema inference, evolution and rescued data. It replaces hand-written listing and bookkeeping and scales to millions of files.
+%doc
+ingestion/cloud-object-storage/auto-loader/ | What is Auto Loader?
+@@ schema-evolution | Schema inference and evolution | Intermediate
+%what Auto Loader samples files to infer a schema, stores it in `cloudFiles.schemaLocation`, and reacts to new columns according to `cloudFiles.schemaEvolutionMode`.
+%table
+Mode | On a new column
+`addNewColumns` (default) | Stream fails once with UnknownFieldException; on restart the new column is in the schema
+`rescue` | Schema never changes; new columns go into `_rescued_data`
+`failOnNewColumns` | Stream fails until you change the schema yourself
+`none` | New columns ignored (dropped)
+%code python local needs Databricks
+(spark.readStream.format("cloudFiles")
+   .option("cloudFiles.format", "csv")
+   .option("cloudFiles.schemaLocation", "/Volumes/bank/ops/schemas/txn_csv")
+   .option("cloudFiles.schemaHints", "amount DECIMAL(12,2), txn_ts TIMESTAMP")   # pin key types
+   .option("cloudFiles.schemaEvolutionMode", "addNewColumns")
+   .option("header", "true")
+   .load("/Volumes/bank/raw/txn_csv/"))
+%how Without `inferColumnTypes`, JSON and CSV columns are inferred as strings: safest for bronze. Schema hints fix the types you care about.
+%bad
+- Expecting `addNewColumns` to never fail: the first failure is by design; jobs need retries so the restart picks up the new schema.
+%best
+- Run Auto Loader streams in jobs with retries (or in Lakeflow pipelines, which restart automatically).
+%q
+- What happens when a new column appears in files Auto Loader is reading? || With the default `addNewColumns`, the stream stops with an UnknownFieldException after recording the new schema; when restarted (job retry) it continues with the column added. Other modes rescue the data, fail until you act, or ignore the column.
+%doc
+ingestion/cloud-object-storage/auto-loader/schema | Schema inference and evolution
+@@ rescued-data | Rescued data | Intermediate
+%what Values that do not fit the schema (wrong type, unexpected column, different case) are kept as JSON in the `_rescued_data` column instead of being dropped or failing the stream.
+%code python run
+import json, os
+os.makedirs("landing", exist_ok=True)
+with open("landing/auth.json", "w") as f:
+    f.write(json.dumps({"auth_id": "X1", "amount": 120.5}) + "\n")
+    f.write(json.dumps({"auth_id": "X2", "amount": "twelve", "terminal": "T9"}) + "\n")
+df = (spark.read.schema("auth_id STRING, amount DOUBLE, _corrupt_record STRING")
+      .option("columnNameOfCorruptRecord", "_corrupt_record")   # open-source Spark's nearest equivalent
+      .json("landing/auth.json"))
+df.show(truncate=False)
+%code python local needs Databricks (rescuedDataColumn and Auto Loader are Databricks only)
+df = (spark.readStream.format("cloudFiles").option("cloudFiles.format", "json")
+      .option("cloudFiles.schemaLocation", "/Volumes/bank/ops/schemas/auth")
+      .schema("auth_id STRING, amount DOUBLE")
+      .option("rescuedDataColumn", "_rescued_data")
+      .load("/Volumes/bank/raw/auth/"))
+# X2 loads with amount = null and _rescued_data = {"amount":"twelve","terminal":"T9","_file_path":"..."}
+%how Open-source Spark keeps the whole bad line in `_corrupt_record` and nulls the row. Auto Loader's `_rescued_data` keeps only the fields that did not fit (plus the file path), so the rest of the row loads normally.
+%bad
+- Never looking at `_rescued_data`: problems pile up silently.
+%best
+- Monitor the count of rows with non-null `_rescued_data` in bronze; alert above a threshold.
+%q
+- How does Auto Loader avoid losing malformed data? || The rescued data column collects fields that do not match the schema (type mismatches, new columns, case differences) as JSON with the source file path, so rows still load and bad values can be fixed and replayed.
+%doc
+ingestion/cloud-object-storage/auto-loader/schema | Rescued data column
+@@ file-discovery | File discovery: listing vs file events | Advanced
+%what Auto Loader finds new files by **directory listing** (lists the path, incrementally where possible) or by **file events** from the cloud (queues and notifications). With **managed file events**, an external location's file events are set up once by Unity Catalog and shared by all streams.
+%table
+Mode | How | When
+Directory listing | Lists the input path | Small to medium volumes, simplest
+Managed file events (`cloudFiles.useManagedFileEvents`) | Unity Catalog external location with file events enabled | Recommended for large volumes on Unity Catalog
+Legacy notifications (`cloudFiles.useNotifications`) | Auto Loader creates SNS/SQS (or Event Grid, Pub/Sub) per stream | Older setups
+%avail `useManagedFileEvents` needs an external location with file events enabled; it defaults to `if_available` on DBR 18.1+, the stream must run at least once every 7 days, and it reads up to about 2,000 files per second. It cannot be combined with `useNotifications`, `backfillInterval`, `pathRewrites` or `resourceTag`.
+%bad
+- Legacy notification mode with dozens of streams: dozens of queues and permissions to manage.
+%best
+- Enable file events on the external location and let streams use managed file events.
+%q
+- How does Auto Loader discover new files at scale? || Directory listing for moderate volumes; for large ones, file events: on Unity Catalog, managed file events on the external location (one setup shared by all streams); in older setups, notification mode with a queue per stream.
+%doc
+ingestion/cloud-object-storage/auto-loader/file-detection-modes | File detection modes
+@@ stream-triggers | Triggers and scheduling | Intermediate
+%what The trigger decides when a stream runs. Auto Loader streams are usually run either continuously or as scheduled "catch-up" runs.
+%table
+Trigger | Behaviour | Cost profile
+`availableNow=True` | Process all new files in batches, then stop | Pay per run; schedule every N minutes
+`processingTime="1 minute"` | Micro-batch every minute, runs forever | Always-on compute
+Continuous pipeline mode | Lakeflow keeps it running | Lowest latency
+%code python local needs Databricks
+(spark.readStream.format("cloudFiles").option("cloudFiles.format", "parquet")
+   .option("cloudFiles.schemaLocation", "/Volumes/bank/ops/schemas/fx")
+   .option("cloudFiles.maxFilesPerTrigger", 500)          # batch size per micro-batch
+   .load("/Volumes/bank/raw/fx_rates/")
+   .writeStream.option("checkpointLocation", "/Volumes/bank/ops/checkpoints/fx")
+   .trigger(availableNow=True).toTable("bank.bronze.fx_rates"))
+%bad
+- `trigger(once=True)`: deprecated; it processes everything in one huge batch. Use availableNow.
+%best
+- availableNow in a scheduled job for latency of minutes or more; continuous only when seconds matter.
+%q
+- availableNow vs a continuous stream? || availableNow processes everything available in rate-limited batches and stops, so compute runs only during the job: cheap for periodic loads. A continuously running stream gives lower latency but keeps compute running.
+%doc
+structured-streaming/triggers | Trigger intervals

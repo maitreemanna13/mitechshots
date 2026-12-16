@@ -1,0 +1,117 @@
+#page unity-catalog/lineage-sharing | Lineage, audit, system tables and sharing | 3 | Lineage and sharing
+#intro What Unity Catalog records for you (lineage, audit, usage), how to query it with system tables, tags for discovery, and how to share or federate data.
+#revise
+- Lineage is captured automatically down to columns for queries run on Unity Catalog compute.
+- System tables (`system.access.audit`, `system.billing.usage`, `system.access.table_lineage`…) are queryable Delta tables.
+- Tags and comments make data discoverable and drive ABAC.
+- Delta Sharing shares live tables with other organisations without copying.
+- Lakehouse Federation queries external databases through Unity Catalog.
+#link unity-catalog/access | Previous: access control
+#link ingestion | Next tab: data ingestion
+@@ lineage | Lineage | Intermediate
+%what Unity Catalog records which tables and columns each query or job read and wrote. Catalog Explorer shows it as a graph; system tables expose it to SQL.
+%code sql local needs Databricks system tables
+-- what feeds gold.customer_360, and which jobs wrote it in the last week?
+SELECT source_table_full_name, target_table_full_name, entity_type, entity_id, event_time
+FROM system.access.table_lineage
+WHERE target_table_full_name = 'bank.gold.customer_360'
+  AND event_date >= current_date() - INTERVAL 7 DAYS
+ORDER BY event_time DESC;
+%use Before changing `silver.accounts.status` values, the team queries column lineage to find every downstream table and dashboard that uses the column.
+%bad
+- Expecting lineage for work done outside Unity Catalog (Hive tables, direct path reads): it is not captured.
+%best
+- Read and write tables by name so lineage is complete; check lineage before schema changes.
+%q
+- How do you find the impact of changing a column? || Use Unity Catalog column lineage (Catalog Explorer or `system.access.column_lineage`) to list downstream tables, views, jobs and dashboards that read it, then notify or update them.
+%doc
+data-governance/unity-catalog/data-lineage | Data lineage
+@@ system-tables | System tables | Intermediate
+%what Databricks-managed tables in the `system` catalog with account-wide operational data: billing, audit, lineage, compute, jobs, queries and more. Admins grant access like any other table.
+%table
+Table | Answers
+`system.billing.usage` | DBUs by SKU, workspace, job, cluster and tag
+`system.billing.list_prices` | List price per SKU over time
+`system.access.audit` | Who did what, when (logins, grants, table reads)
+`system.access.table_lineage`, `column_lineage` | What reads and writes what
+`system.compute.clusters`, `node_timeline` | Cluster configs and utilisation
+`system.lakeflow.jobs`, `job_run_timeline`, `job_task_run_timeline` | Job definitions and run history
+`system.query.history` | SQL warehouse and serverless query history
+`system.storage.predictive_optimization_operations_history` | What predictive optimization did
+%code sql local needs Databricks system tables
+-- jobs that failed most in the last 30 days
+SELECT job_id, count(*) AS failed_runs
+FROM system.lakeflow.job_run_timeline
+WHERE result_state = 'FAILED' AND period_start_time >= current_date() - INTERVAL 30 DAYS
+GROUP BY job_id ORDER BY failed_runs DESC LIMIT 10;
+
+-- who read the PII table this week
+SELECT event_time, user_identity.email, action_name
+FROM system.access.audit
+WHERE request_params.full_name_arg = 'bank.core.customers'
+  AND event_date >= current_date() - INTERVAL 7 DAYS;
+%bad
+- Building your own cost scrapers from APIs: the billing tables already have it.
+%best
+- Build a small ops dashboard on system tables: cost by team, failed jobs, slow queries, PII access.
+%q
+- How do you monitor Databricks cost and reliability? || With system tables: `system.billing.usage` joined to list prices and tags for cost, `system.lakeflow.job_run_timeline` for failures and durations, `system.query.history` for slow queries, and alerts on top of them.
+%doc
+admin/system-tables/ | System tables
+@@ tags-discovery | Tags, comments and discovery | Beginner
+%what Comments and tags on catalogs, schemas, tables and columns make data searchable in Catalog Explorer and drive ABAC policies. Governed tags have an allowed list of values and controlled assignment.
+%code sql run
+CREATE TABLE kyc (cust_id STRING COMMENT 'Customer id', pan STRING COMMENT 'Tax id, PII')
+COMMENT 'KYC documents per customer';
+COMMENT ON TABLE kyc IS 'KYC documents per customer (owner: onboarding team)';
+DESCRIBE TABLE EXTENDED kyc;
+%code sql local needs Unity Catalog (tags)
+ALTER TABLE bank.core.kyc SET TAGS ('domain' = 'onboarding', 'contains_pii' = 'true');
+ALTER TABLE bank.core.kyc ALTER COLUMN pan SET TAGS ('pii' = 'tax_id');
+SELECT * FROM bank.information_schema.column_tags WHERE tag_name = 'pii';
+%bad
+- Free-text tags with ten spellings of "pii": use governed tags.
+%best
+- Comment every gold table and column; tag PII columns at creation in the DDL.
+%q
+- How do you make data discoverable in Databricks? || Comments and tags on tables and columns (searchable in Catalog Explorer), owners set to teams, certified or deprecated markers via tags, and lineage. Governed tags keep vocabularies consistent and also drive access policies.
+%doc
+database-objects/tags | Apply tags
+@@ delta-sharing | Delta Sharing | Intermediate
+%what An open protocol for sharing live tables, views, volumes and models with other organisations. Recipients read the current data without copies; they can use Databricks (Databricks-to-Databricks sharing) or open clients such as pandas, Spark or Power BI (open sharing with a token or OIDC).
+%code sql local needs Unity Catalog with Delta Sharing enabled
+CREATE SHARE IF NOT EXISTS partner_merchant_stats COMMENT 'Daily merchant aggregates for the acquiring partner';
+ALTER SHARE partner_merchant_stats ADD TABLE bank.gold.merchant_daily
+  PARTITION (region = 'IN-MH');                       -- share only part of the table
+CREATE RECIPIENT IF NOT EXISTS acquirer_x;            -- open sharing: gives an activation link
+GRANT SELECT ON SHARE partner_merchant_stats TO RECIPIENT acquirer_x;
+%use A bank shares daily merchant aggregates with an acquiring partner instead of sending CSV files by SFTP.
+%bad
+- Sharing raw tables with PII: share an aggregated or masked view.
+%best
+- Share gold views; audit recipient access in `system.access.audit`; set token lifetimes for open sharing.
+%q
+- How would you share data with another company securely? || Delta Sharing: create a share with only the needed tables or views (or partitions), create a recipient, grant the share, and audit access. No copies, always current, and revocable at any time.
+%doc
+delta-sharing/ | What is Delta Sharing?
+@@ federation | Lakehouse Federation | Advanced
+%what Query external databases (PostgreSQL, MySQL, SQL Server, Snowflake, Redshift, BigQuery and others) through Unity Catalog as **foreign catalogs**, with the same grants and lineage, without copying the data first.
+%code sql local needs Unity Catalog and a reachable PostgreSQL server
+CREATE CONNECTION core_pg TYPE postgresql
+OPTIONS (host 'core-db.internal', port '5432',
+         user secret('bank-prod', 'pg-user'), password secret('bank-prod', 'pg-password'));
+
+CREATE FOREIGN CATALOG core_pg_cat USING CONNECTION core_pg OPTIONS (database 'corebank');
+SELECT * FROM core_pg_cat.public.branches LIMIT 10;
+%table
+Use federation for | Ingest instead when
+Ad hoc queries, small lookups, proofs of concept | Data is large or queried often
+Data that must stay in the source | You need history, joins at scale or low source load
+%bad
+- Heavy dashboards on federated tables: every refresh queries the source database.
+%best
+- Federate to explore; ingest with Lakeflow Connect for production workloads.
+%q
+- When would you use Lakehouse Federation instead of ingesting data? || For occasional queries, small reference data, or data that must not be copied. For large or frequently used data, ingest it (Lakeflow Connect or CDC) so queries do not load the source system.
+%doc
+query-federation/ | Lakehouse Federation
