@@ -338,6 +338,7 @@ class Site:
     <div class="{grid}">{side}<div class="py-body">
 {body}
     </div>{toc_html}</div>
+    <p class="qz-disclaimer aw-unofficial" role="note"><strong>Unofficial study material.</strong> MiTechShots is not affiliated with or endorsed by Amazon Web Services. Exam details are summarised from the official AWS exam guides; always confirm them on the AWS Certification site.</p>
   </div>
 </main>
 <script>window.MT_PAGE = {mtp}; window.MT_PYREF = {{ v: "{v}", key: "{store or (c["store"] if c else "mt_awsarch_v1")}", name: "AWS", items: ".py-topic, .py-q" }};
