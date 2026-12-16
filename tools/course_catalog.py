@@ -387,6 +387,19 @@ MODULES = [
 
 # chapter (module slug, chapter slug) -> content module in tools/courses/data-architecture/ and its status
 CONTENT = {
+    ('platform-system-design', 'sla-slo-sli'): ('ch_dataslo', 'review'),
+    ('platform-system-design', 'capacity-planning-method'): ('ch_capacity', 'review'),
+    ('platform-system-design', 'requirements-to-design'): ('ch_reqdesign', 'review'),
+    ('platform-system-design', 'scalability-elasticity-ha'): ('ch_scaling', 'review'),
+    ('platform-system-design', 'multi-region-dr'): ('ch_multiregion', 'review'),
+    ('platform-system-design', 'workload-separation-isolation'): ('ch_isolation', 'review'),
+    ('platform-system-design', 'serving-layer-design'): ('ch_serving', 'review'),
+    ('platform-system-design', 'semantic-layer-sharing'): ('ch_semantic_share', 'review'),
+    ('platform-system-design', 'design-100gb-1tb'): ('ch_design_1tb', 'review'),
+    ('platform-system-design', 'design-5tb-10tb'): ('ch_design_10tb', 'review'),
+    ('platform-system-design', 'design-petabyte-streaming'): ('ch_design_pb', 'review'),
+    ('platform-system-design', 'operations-support-model'): ('ch_support', 'review'),
+    ('platform-system-design', 'ten-tb-platform-case-study'): ('ch_tentb_case', 'review'),
     ('distributed-systems-internals', 'available-platform-case-study'): ('ch_availcase', 'review'),
     ('distributed-systems-internals', 'failure-detection-recovery'): ('ch_failure', 'review'),
     ('distributed-systems-internals', 'distributed-query-execution'): ('ch_queryexec', 'review'),
