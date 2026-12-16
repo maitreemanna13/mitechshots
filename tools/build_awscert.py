@@ -162,7 +162,7 @@ class Site:
         seen = {}
         for c in COURSES:
             for q in self.practice[c['key']] + [q for qs in self.mocks[c['key']].values() for q in qs]:
-                k = re.sub(r'\W+', ' ', q['q'].lower()).strip()
+                k = re.sub(r'\W+', ' ', (q.get('problem', '') + ' ' + q['q']).lower()).strip()     # scenario text + stem: shared stems are fine
                 if k in seen:
                     errs.append(f'{q["id"]}: same question as {seen[k]}')
                 seen[k] = q['id']

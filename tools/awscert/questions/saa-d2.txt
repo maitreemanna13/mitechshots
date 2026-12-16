@@ -1,0 +1,641 @@
+@@ saa-p-048 | saa | 2.1 | sqs, ec2 | Easy | single | decoupling
+%problem An order website writes orders directly to a processing service. During sales, the processing service is overwhelmed and orders are lost.
+%q What should a solutions architect add?
+%o
+A larger processing instance
+* An SQS queue between the website and the processing service
+A second website
+Route 53 weighted routing
+%why A queue buffers orders so the processor consumes them at its own pace without losing any.
+%wrong
+A larger instance still has a limit and fails at higher peaks.
+More web servers send even more load to the processor.
+DNS routing does not buffer work.
+%kw decouple, buffer, queue
+%ref queues-topics
+
+@@ saa-p-049 | saa | 2.1 | sns, sqs | Medium | single | fan-out
+%problem When a customer signs up, three services (email, CRM sync and analytics) must each process the event independently, even if one is temporarily down.
+%q Which design meets this requirement?
+%o
+One SQS queue read by all three services
+* An SNS topic with an SQS queue for each service subscribed
+Direct API calls from the signup service to each service
+A DynamoDB table polled by each service
+%why SNS fans out copies; each SQS queue durably holds messages for its service.
+%wrong
+With one queue, each message goes to only one consumer.
+Direct calls fail when a service is down.
+Polling a table adds latency and custom logic.
+%kw fan-out, durable, independent consumers
+%ref queues-topics
+
+@@ saa-p-050 | saa | 2.1 | sqs | Medium | single | sqs
+%problem Workers take up to 8 minutes to process each SQS message. Some messages are processed twice.
+%q What is the most likely fix?
+%o
+Use short polling
+* Increase the queue's visibility timeout above the maximum processing time
+Reduce the message retention period
+Add more workers
+%why If processing exceeds the visibility timeout, the message becomes visible again and another worker picks it up.
+%wrong
+Polling mode does not affect duplicate processing.
+Retention controls how long messages are kept.
+More workers increase the chance of duplicates.
+%kw visibility timeout, duplicates
+%ref queues-topics
+
+@@ saa-p-051 | saa | 2.1 | sqs | Medium | single | ordering
+%problem A banking app must process account transactions in the exact order they occur for each account, with no duplicates. Different accounts can be processed in parallel.
+%q Which solution should be used?
+%o
+SQS standard queue
+* SQS FIFO queue using the account ID as the message group ID
+SNS standard topic
+EventBridge rule
+%why FIFO preserves order within each message group and deduplicates; different groups process in parallel.
+%wrong
+Standard queues do not guarantee order and can deliver duplicates.
+SNS standard has no ordering.
+EventBridge does not guarantee order.
+%kw FIFO, message group, ordering
+%ref queues-topics
+
+@@ saa-p-052 | saa | 2.1 | eventbridge, lambda | Medium | single | events
+%problem A company wants to run a Lambda function whenever any EC2 instance in the account changes to the stopped state, and also react to events from its Zendesk SaaS account.
+%q What is the best service to route these events?
+%o
+SNS
+SQS
+* Amazon EventBridge with rules
+CloudWatch Logs subscriptions
+%why EventBridge receives AWS service and SaaS partner events and routes by rules.
+%wrong
+SNS does not receive EC2 state changes or SaaS events directly.
+SQS is a queue, not an event router.
+Log subscriptions are for log data.
+%kw event bus, SaaS events, rules
+%ref queues-topics
+
+@@ saa-p-053 | saa | 2.1 | lambda, s3 | Easy | single | serverless
+%problem Images uploaded to S3 must be resized into thumbnails within seconds. Uploads are unpredictable, from zero to thousands per minute.
+%q Which solution has the least operational overhead?
+%o
+An EC2 instance polling the bucket every minute
+* S3 event notifications invoking a Lambda function
+An EMR cluster
+A Step Functions workflow started by a cron job
+%why Event-driven Lambda scales with uploads and needs no servers.
+%wrong
+Polling adds delay and servers to manage.
+EMR is for big data, too heavy here.
+Cron-started workflows add delay and complexity.
+%kw event-driven, serverless, thumbnails
+%ref serverless-compute
+
+@@ saa-p-054 | saa | 2.1 | ecs, fargate | Medium | single | containers
+%problem A team has a containerised web API that runs continuously. It wants to avoid managing servers or Kubernetes.
+%q What should it use?
+%o
+Lambda
+EKS on EC2
+* ECS with the Fargate launch type behind an ALB
+EC2 with Docker installed
+%why ECS on Fargate runs containers without servers or Kubernetes management.
+%wrong
+Lambda is for functions, not long-running containers.
+EKS adds Kubernetes and EC2 node management.
+EC2 requires managing servers.
+%kw Fargate, containers, serverless
+%ref serverless-compute
+
+@@ saa-p-055 | saa | 2.1 | step-functions, lambda | Medium | single | orchestration
+%problem An insurance claim process calls five services in order, needs retries on failure, a branch for large claims and a human approval step that can take days.
+%q Which service should coordinate the process?
+%o
+A Lambda function that calls the others in sequence
+SQS queues between each service
+* AWS Step Functions Standard workflow
+EventBridge Scheduler
+%why Step Functions provides state, retries, branching and wait-for-callback for long approvals.
+%wrong
+One Lambda function is limited to 15 minutes and cannot wait days.
+Queues do not model branching or approvals.
+Scheduler triggers on time, not workflow state.
+%kw orchestration, human approval, retries
+%ref workflows
+
+@@ saa-p-056 | saa | 2.1 | api-gateway | Medium | single | api
+%problem A company sells API access to partners in three tiers. Each partner must have a request quota and throttling based on its tier.
+%q What should be used?
+%o
+An ALB with listener rules
+* API Gateway REST API with API keys and usage plans
+CloudFront with geo restriction
+WAF IP sets
+%why Usage plans set throttling and quotas per API key.
+%wrong
+ALBs do not provide per-client quotas.
+Geo restriction controls country access.
+IP sets cannot enforce quotas.
+%kw usage plans, throttling, API keys
+%ref api-frontdoor
+
+@@ saa-p-057 | saa | 2.1 | elasticache, dynamodb, auto-scaling | Medium | single | stateless
+%problem A web application stores user sessions in instance memory. When Auto Scaling removes instances, users are logged out.
+%q What is the best fix?
+%o
+Enable sticky sessions on the ALB
+Disable scale-in
+* Store sessions in ElastiCache or DynamoDB
+Use larger instances
+%why External session state lets any instance serve any user and survives instance termination.
+%wrong
+Sticky sessions still lose sessions when the instance ends.
+Disabling scale-in wastes money.
+Instance size does not solve state loss.
+%kw stateless, session store
+%ref horizontal-scaling
+
+@@ saa-p-058 | saa | 2.1 | auto-scaling | Medium | single | scaling
+%problem Traffic to an online learning platform triples every weekday at 09:00 and instances take 7 minutes to be ready.
+%q How can capacity be ready in time?
+%o
+Target tracking on CPU only
+* Scheduled scaling (or predictive scaling) to add capacity before 09:00
+Step scaling with larger steps
+Manual scaling each morning
+%why Scheduled or predictive scaling adds instances ahead of a known pattern.
+%wrong
+Reactive policies add instances after load rises, too late with slow start-up.
+Step scaling is still reactive.
+Manual scaling is error-prone.
+%kw scheduled scaling, predictive scaling
+%ref horizontal-scaling
+
+@@ saa-p-059 | saa | 2.1 | cloudfront, elasticache | Medium | single | caching
+%problem A news site's database is overloaded by repeated reads of the same popular articles. Articles change a few times per hour.
+%q What reduces database load most effectively?
+%o
+Multi-AZ deployment
+Larger database storage
+* Cache article queries in ElastiCache with a TTL and serve pages through CloudFront
+Add more application servers
+%why Caching serves repeated reads without hitting the database; TTLs keep content reasonably fresh.
+%wrong
+Multi-AZ improves availability, not read capacity.
+Storage size does not improve read throughput.
+More app servers send more queries to the database.
+%kw caching, read-heavy, TTL
+%ref caching
+
+@@ saa-p-060 | saa | 2.1 | sqs, auto-scaling | Hard | single | scaling
+%problem Workers in an Auto Scaling group process messages from SQS. Each worker processes 20 messages per minute. The business wants any backlog cleared within 5 minutes.
+%q Which scaling approach is best?
+%o
+Scale on average CPU of 70%
+* Target tracking on backlog per instance with a target of 100 messages
+Scale on the number of messages sent per minute
+Fixed group of 50 instances
+%why Backlog per instance (visible messages / instances) divided by processing rate gives clearing time; 100 / 20 = 5 minutes.
+%wrong
+CPU may not reflect queue backlog.
+Messages sent does not show the backlog waiting.
+A fixed fleet wastes money or falls behind.
+%kw backlog per instance, SQS scaling
+%ref horizontal-scaling
+
+@@ saa-p-061 | saa | 2.1 | api-gateway, lambda | Medium | single | real-time
+%problem A chat application needs persistent two-way connections between browsers and a serverless backend.
+%q Which option fits?
+%o
+API Gateway REST API with polling
+* API Gateway WebSocket API with Lambda integrations
+SQS long polling from browsers
+ALB with sticky sessions
+%why WebSocket APIs keep connections open and route messages to backends.
+%wrong
+Polling adds latency and load.
+Browsers should not poll SQS directly.
+ALB with sticky sessions requires servers and does not provide WebSocket routing to Lambda.
+%kw WebSocket, real-time
+%ref api-frontdoor
+
+@@ saa-p-062 | saa | 2.1 | sqs, lambda | Medium | single | dlq
+%problem Some messages in a queue always fail processing because of bad data, and they keep blocking workers.
+%q What should be configured?
+%o
+Longer retention period
+* A dead-letter queue with a maxReceiveCount on the source queue
+FIFO queue
+Larger messages
+%why After repeated failures the message moves to a DLQ for investigation, so it stops consuming workers.
+%wrong
+Retention keeps bad messages longer.
+FIFO adds ordering, not error handling.
+Message size is unrelated.
+%kw dead-letter queue, poison message
+%ref queues-topics
+
+@@ saa-p-063 | saa | 2.1 | lambda | Medium | single | serverless-limits
+%problem A nightly report job takes about 45 minutes to run and uses 4 GB of memory.
+%q Which compute option is suitable with the least management?
+%o
+A Lambda function with maximum timeout
+* An ECS task on Fargate started by EventBridge Scheduler
+Lambda with provisioned concurrency
+API Gateway
+%why Lambda has a 15-minute maximum; Fargate runs long tasks without servers.
+%wrong
+The maximum Lambda timeout is 15 minutes.
+Provisioned concurrency does not extend runtime.
+API Gateway is not compute.
+%kw 15-minute limit, Fargate
+%ref serverless-compute
+
+@@ saa-p-064 | saa | 2.1 | kinesis-streams | Medium | single | streams
+%problem Clickstream events must be processed by a real-time fraud detector and, separately, by an analytics application. Both need to reprocess the last 24 hours when bugs are fixed.
+%q What should be used?
+%o
+SQS standard queue
+SNS topic
+* Kinesis Data Streams with two consumer applications
+EventBridge
+%why Streams support multiple independent consumers and replay within retention.
+%wrong
+SQS delivers each message to one consumer and deletes it after processing.
+SNS does not retain messages.
+EventBridge archives can replay but is not a high-throughput ordered stream for this use.
+%kw stream, replay, multiple consumers
+%ref queues-topics
+
+@@ saa-p-065 | saa | 2.1 | mq | Medium | single | legacy
+%problem A company is moving an application that uses JMS with Apache ActiveMQ to AWS and cannot change code.
+%q Which service should it use?
+%o
+SQS
+SNS
+* Amazon MQ for ActiveMQ
+Kinesis
+%why Amazon MQ runs ActiveMQ with the same protocols.
+%wrong
+SQS needs code changes from JMS broker APIs (without adapters).
+SNS is pub/sub, not a JMS broker.
+Kinesis is a stream service.
+%kw JMS, ActiveMQ, no code change
+%ref queues-topics
+
+@@ saa-p-066 | saa | 2.1 | dynamodb, lambda | Hard | multi | serverless
+%problem A startup is building a serverless order API with unpredictable traffic. It wants no servers, automatic scaling and the least operations.
+%q Which TWO services should it use for compute and data? (Choose two.)
+%o
+* AWS Lambda behind API Gateway
+EC2 Auto Scaling group
+* DynamoDB with on-demand capacity
+RDS provisioned instance
+Self-managed Cassandra on EC2
+%why Lambda and on-demand DynamoDB scale automatically with no servers.
+%wrong
+EC2 requires managing instances.
+A provisioned RDS instance needs sizing and management.
+Self-managed Cassandra adds heavy operations.
+%kw serverless, on-demand, least overhead
+%ref serverless-compute
+
+@@ saa-p-067 | saa | 2.1 | sns | Easy | single | filtering
+%problem An SNS topic publishes all orders. The fraud service should receive only orders over $5,000.
+%q What is the simplest solution?
+%o
+Create a second topic and change the publisher
+* Add a subscription filter policy on the fraud service's subscription
+Filter in the fraud service's code
+Use an SQS FIFO queue
+%why Filter policies deliver only matching messages to that subscriber.
+%wrong
+Changing the publisher adds coupling.
+Code filtering still delivers and processes unneeded messages.
+FIFO does not filter.
+%kw filter policy
+%ref queues-topics
+
+@@ saa-p-068 | saa | 2.2 | elb, auto-scaling, rds | Easy | single | ha
+%problem A web app runs on one EC2 instance with a single-AZ RDS database. The business wants it highly available.
+%q Which design is best?
+%o
+A larger EC2 instance and Provisioned IOPS
+* An Auto Scaling group across two AZs behind an ALB, and RDS Multi-AZ
+Two instances in the same AZ
+Hourly snapshots
+%why Spreading every tier across AZs with automatic failover gives high availability.
+%wrong
+A bigger instance is still a single point of failure.
+One AZ fails together.
+Snapshots support recovery, not availability.
+%kw Multi-AZ, high availability
+%ref multi-az
+
+@@ saa-p-069 | saa | 2.2 | rds | Medium | single | database-ha
+%problem During a planned maintenance test, the team wants database failover to be automatic and the application to reconnect using the same endpoint.
+%q Which RDS feature provides this?
+%o
+Read replica in another AZ
+* Multi-AZ deployment
+Cross-Region snapshot copy
+Database Activity Streams
+%why Multi-AZ fails over automatically and keeps the same DNS endpoint.
+%wrong
+Read replicas require manual promotion and a new endpoint.
+Snapshots require restore.
+Activity streams are for auditing.
+%kw Multi-AZ, automatic failover
+%ref db-resilience
+
+@@ saa-p-070 | saa | 2.2 | route53 | Medium | single | dns
+%problem A company has a primary site in us-east-1 and a static maintenance page in S3. Users should see the maintenance page automatically if the primary fails.
+%q Which Route 53 configuration should be used?
+%o
+Weighted records 50/50
+Latency records
+* Failover records with a health check on the primary
+Geolocation records
+%why Failover routing returns the secondary when the primary health check fails.
+%wrong
+Weighted routing always sends some users to the page.
+Latency routing ignores health without checks and is for performance.
+Geolocation routes by location.
+%kw failover routing, health check
+%ref dns-failover
+
+@@ saa-p-071 | saa | 2.2 | backup, s3 | Easy | single | dr
+%problem An internal application can tolerate 24 hours of downtime and 12 hours of data loss in a Regional disaster. Cost must be minimal.
+%q Which DR strategy fits?
+%o
+Warm standby
+Multi-site active-active
+* Backup and restore with cross-Region backup copies
+Pilot light
+%why Backup and restore is the cheapest strategy and meets hours-level RTO and RPO.
+%wrong
+Warm standby costs more than needed.
+Active-active is the most expensive.
+Pilot light is faster and more expensive than required.
+%kw RTO, RPO, backup and restore
+%ref dr-strategies
+
+@@ saa-p-072 | saa | 2.2 | aurora, route53 | Medium | single | dr
+%problem An e-commerce app requires RTO under 15 minutes and RPO under 1 minute across Regions while keeping costs lower than a full second site.
+%q Which strategy fits best?
+%o
+Backup and restore
+* Warm standby with Aurora Global Database and a scaled-down stack in the second Region
+Single Region Multi-AZ
+Multi-site active-active at full scale
+%why A running scaled-down copy with live replication meets minutes RTO and near-real-time RPO at lower cost than active-active.
+%wrong
+Backups take too long to restore.
+Multi-AZ does not protect against Region failure.
+Full active-active exceeds the cost goal.
+%kw warm standby, Aurora Global Database
+%ref dr-strategies
+
+@@ saa-p-073 | saa | 2.2 | dynamodb | Medium | single | backup
+%problem A bug deleted thousands of items from a DynamoDB table 30 minutes ago.
+%q How can the data be recovered with the least effort, if point-in-time recovery is enabled?
+%o
+Restore from the global table replica
+* Restore the table to a time just before the bug into a new table, then copy the items back
+Use DynamoDB Streams to replay deletions
+Use DAX to read cached items
+%why PITR restores any second within the retention window into a new table.
+%wrong
+Global tables replicate the deletions too.
+Streams show changes but cannot recreate deleted data reliably beyond 24 hours and need custom code.
+DAX is a cache, not a backup.
+%kw point-in-time recovery
+%ref backup-recovery
+
+@@ saa-p-074 | saa | 2.2 | ec2, auto-scaling | Hard | single | fault-tolerance
+%problem An app must have at least 6 instances running at all times, even if one AZ fails. It is deployed in three AZs.
+%q What is the minimum number of instances to run?
+%o
+6
+* 9
+12
+18
+%why With 3 per AZ, losing an AZ leaves 6.
+%wrong
+6 across three AZs leaves 4 after an AZ failure.
+12 meets the need but is not the minimum.
+18 is far more than needed.
+%kw fault tolerant, static stability
+%ref multi-az
+
+@@ saa-p-075 | saa | 2.2 | vpc | Medium | single | nat
+%problem Private subnets in two AZs share one NAT gateway in AZ a. During an outage of AZ a, instances in AZ b lose internet access.
+%q What should be changed?
+%o
+Use a larger NAT gateway
+* Create a NAT gateway in each AZ and route each private subnet to its own AZ's NAT gateway
+Use an internet gateway in the private subnets
+Add a second route to the same NAT gateway
+%why NAT gateways are zonal; one per AZ removes the cross-AZ dependency.
+%wrong
+Size does not fix the AZ dependency.
+Internet gateways would make the subnets public.
+A second route to the same NAT still depends on AZ a.
+%kw NAT per AZ, zonal dependency
+%ref multi-az
+
+@@ saa-p-076 | saa | 2.2 | elb, auto-scaling | Medium | single | health-checks
+%problem An Auto Scaling group keeps instances whose web server has crashed because EC2 status checks still pass.
+%q What should be done?
+%o
+Increase the desired capacity
+* Configure the group to use ELB health checks
+Add a CloudWatch dashboard
+Enable detailed monitoring
+%why ELB health checks test the application; failing instances are replaced.
+%wrong
+More capacity does not replace broken instances.
+Dashboards do not take action.
+Detailed monitoring increases metric frequency only.
+%kw ELB health checks, self-healing
+%ref multi-az
+
+@@ saa-p-077 | saa | 2.2 | rds | Medium | single | read-replica
+%problem A company needs an offsite copy of an RDS MySQL database in another Region that can be promoted to standalone if the primary Region fails.
+%q What should be created?
+%o
+A Multi-AZ standby in the other Region
+* A cross-Region read replica
+A manual snapshot each week
+An RDS Proxy
+%why Cross-Region read replicas replicate asynchronously and can be promoted.
+%wrong
+Multi-AZ standbys stay in the same Region.
+Weekly snapshots give a very high RPO.
+RDS Proxy manages connections.
+%kw cross-Region replica, promotion
+%ref db-resilience
+
+@@ saa-p-078 | saa | 2.2 | drs | Medium | single | dr
+%problem A company wants DR in AWS for 50 on-premises servers with RPO in seconds and RTO in minutes, without running full copies.
+%q Which service fits?
+%o
+AWS Backup only
+* AWS Elastic Disaster Recovery
+AWS DataSync
+AWS Snowball
+%why DRS replicates continuously to low-cost staging and launches recovery instances quickly.
+%wrong
+Backups give hours of RPO and slower restore.
+DataSync copies files, not running servers.
+Snowball is offline transfer.
+%kw Elastic Disaster Recovery, continuous replication
+%ref dr-strategies
+
+@@ saa-p-079 | saa | 2.2 | fis, cloudwatch | Medium | single | testing
+%problem A team wants to prove its application survives instance failures in one AZ, with an automatic stop if customer errors rise.
+%q What should it use?
+%o
+Manually terminating instances
+* AWS Fault Injection Service with a CloudWatch alarm as a stop condition
+AWS Trusted Advisor
+Route 53 health checks only
+%why FIS runs controlled experiments and stops when the alarm fires.
+%wrong
+Manual tests lack safety limits and repeatability.
+Trusted Advisor does not inject faults.
+Health checks detect but do not test.
+%kw chaos engineering, FIS
+%ref chaos-observability
+
+@@ saa-p-080 | saa | 2.2 | s3 | Medium | single | replication
+%problem Objects in a bucket in eu-west-1 must have a copy in eu-central-1 within minutes for DR, including new uploads.
+%q What should be configured?
+%o
+A lifecycle rule
+* S3 Cross-Region Replication (with versioning on both buckets)
+Transfer Acceleration
+A gateway endpoint
+%why CRR copies new objects asynchronously to another Region; versioning is required.
+%wrong
+Lifecycle rules change storage class or expire objects.
+Transfer Acceleration speeds uploads.
+Endpoints affect network path.
+%kw cross-Region replication
+%ref backup-recovery
+
+@@ saa-p-081 | saa | 2.2 | aurora | Medium | single | aurora
+%problem An Aurora MySQL cluster has one writer. The team wants failover to complete quickly when the writer fails.
+%q What should be configured?
+%o
+A larger writer instance
+* At least one Aurora replica in a different AZ
+A cross-Region snapshot copy
+Enable Backtrack
+%why Aurora promotes a replica automatically, typically within a minute.
+%wrong
+Size does not remove the single point of failure.
+Snapshots need a restore.
+Backtrack rewinds data, not failover.
+%kw Aurora replica, failover
+%ref db-resilience
+
+@@ saa-p-082 | saa | 2.2 | route53 | Medium | single | routing
+%problem A company wants to send 5% of users to a new version of its application to test it before full release.
+%q Which Route 53 routing policy should be used?
+%o
+Failover
+Geolocation
+* Weighted
+Multivalue answer
+%why Weighted routing splits traffic by the assigned weights.
+%wrong
+Failover is active-passive.
+Geolocation routes by location.
+Multivalue returns several healthy records evenly.
+%kw weighted routing, canary
+%ref dns-failover
+
+@@ saa-p-083 | saa | 2.2 | efs, ec2 | Medium | single | ha-storage
+%problem A content management system on EC2 stores uploaded files on an EBS volume. The team wants to run instances in two AZs.
+%q How should file storage change?
+%o
+Attach the same EBS volume to both instances
+* Move files to Amazon EFS (or S3) shared by instances in both AZs
+Copy files between instances every minute
+Use instance store
+%why EFS is a Regional shared file system accessible from multiple AZs.
+%wrong
+EBS volumes are zonal and Multi-Attach is limited to one AZ.
+Copying causes inconsistency.
+Instance store is ephemeral.
+%kw shared storage, multi-AZ
+%ref multi-az
+
+@@ saa-p-084 | saa | 2.2 | backup | Hard | multi | ransomware
+%problem A company worries that an attacker with administrator access could delete backups.
+%q Which TWO measures protect backups? (Choose two.)
+%o
+* Copy backups to a vault in a separate account
+* Apply AWS Backup Vault Lock in compliance mode
+Increase backup frequency in the same account
+Encrypt backups with the AWS managed key
+Store backups in the same Region only
+%why Isolation in another account and immutability with Vault Lock prevent deletion.
+%wrong
+More frequent backups in the same account can all be deleted.
+Encryption does not prevent deletion.
+Region choice does not stop deletion.
+%kw immutable backups, isolation, Vault Lock
+%ref backup-recovery
+
+@@ saa-p-085 | saa | 2.2 | cloudwatch | Easy | single | monitoring
+%problem The operations team wants to be notified when the ALB's 5xx error count exceeds 50 in 5 minutes.
+%q What should be configured?
+%o
+CloudTrail trail
+* A CloudWatch alarm on the HTTPCode_Target_5XX_Count metric with an SNS notification
+AWS Config rule
+VPC Flow Logs
+%why CloudWatch alarms watch metrics and notify through SNS.
+%wrong
+CloudTrail logs API calls.
+Config evaluates configuration.
+Flow Logs capture network traffic.
+%kw CloudWatch alarm, 5xx
+%ref chaos-observability
+
+@@ saa-p-086 | saa | 2.2 | global-accelerator | Medium | single | multi-region
+%problem A TCP application runs in two Regions. Clients cache DNS for long periods, so DNS-based failover is slow.
+%q What improves failover time?
+%o
+Lower Route 53 TTLs only
+* AWS Global Accelerator with endpoints in both Regions
+CloudFront
+VPC peering
+%why Global Accelerator uses static anycast IPs and shifts traffic without DNS changes.
+%wrong
+Clients that ignore TTLs still cache old answers.
+CloudFront is for HTTP content.
+Peering does not route client traffic.
+%kw static IPs, fast failover
+%ref dns-failover
+
+@@ saa-p-087 | saa | 2.2 | rds-proxy, aurora | Medium | single | resilience
+%problem During an Aurora failover, a Lambda-based API sees errors for longer than the failover itself because clients reconnect slowly.
+%q What reduces the impact?
+%o
+Increase Lambda memory
+* Connect through RDS Proxy
+Use instance endpoints
+Disable Multi-AZ
+%why RDS Proxy keeps client connections and quickly reconnects to the new writer.
+%wrong
+Memory does not affect reconnection.
+Instance endpoints point to a specific instance that may have failed.
+Disabling Multi-AZ removes resilience.
+%kw RDS Proxy, failover
+%ref db-resilience
