@@ -1,0 +1,64 @@
+#page data-analytics | Data ingestion, transformation and analytics | 3 | Data and analytics
+#intro How to ingest streaming and batch data, transform it, store it in a data lake and query or visualise it with the right analytics service.
+#revise
+- Streaming ingest: Kinesis Data Streams (custom consumers, replay, ordering per shard), Amazon Data Firehose (fully managed delivery to S3, Redshift, OpenSearch, with buffering and conversion), MSK (Kafka).
+- Data lake: S3 + Glue Data Catalog + Lake Formation permissions. Query in place: Athena. Data warehouse: Redshift. Big data frameworks: EMR.
+- ETL: Glue (serverless Spark), Glue DataBrew (visual), Managed Service for Apache Flink (streaming SQL or Java).
+- Columnar formats (Parquet, ORC), partitioning and compression make Athena faster and cheaper.
+- Dashboards: Amazon Quick Sight. Log search: OpenSearch Service.
+#link svc:athena | Amazon Athena service guide
+
+@@ streaming-ingest | Streaming ingestion | 3.5 | kinesis-streams, firehose, msk, managed-flink
+%what Streaming services accept continuous records from many producers and deliver or process them in near real time.
+%why "Ingest clickstream data and store it in S3 with the least management" is a Firehose question; "process in real time with several consumer applications" is Kinesis Data Streams.
+%table
+Need | Choose
+Load streams into S3, Redshift, OpenSearch or HTTP endpoints, no code | Amazon Data Firehose
+Custom real-time consumers, ordering by key, replay up to 365 days | Kinesis Data Streams
+Apache Kafka compatibility | Amazon MSK (provisioned or serverless)
+Real-time analytics with SQL or Flink applications | Managed Service for Apache Flink
+%how Kinesis Data Streams: on-demand or provisioned shards; each record's partition key picks a shard; enhanced fan-out gives each consumer its own throughput. Firehose buffers by size or time, can convert JSON to Parquet and call Lambda for transformation.
+%keywords clickstream, real time, near real time, shard, partition key, buffer, Kafka
+%tip Firehose is near real time (buffered); "milliseconds" or "custom consumers" means Data Streams.
+%check IoT devices send JSON readings that must land in S3 as Parquet for Athena, with no servers to manage. What should be used? || Kinesis Data Streams with an EC2 consumer ;; *Amazon Data Firehose with record format conversion to Parquet ;; SQS with Lambda writing files ;; MSK with Kafka Connect on EC2 || Firehose delivers to S3 and converts to Parquet using a Glue Data Catalog schema.
+%doc https://docs.aws.amazon.com/firehose/latest/dev/what-is-this-service.html | What is Amazon Data Firehose?
+
+@@ data-lake | Building a data lake on S3 | 3.5 | s3, glue, lake-formation, athena
+%what A data lake stores raw and processed data in S3, with a catalogue describing tables and fine-grained permissions on top.
+%why Questions ask for "query data in S3 without loading it" and "column-level permissions for analysts".
+%how Glue crawlers infer schemas into the Data Catalog; Glue jobs transform raw data into curated, partitioned Parquet. Lake Formation grants table, column, row and cell-level access across Athena, Redshift Spectrum and EMR. Zones: raw, cleaned, curated.
+%flow
+Sources -> S3 raw zone -> Glue ETL -> S3 curated zone: Parquet, partitioned -> Glue Data Catalog -> Athena, Redshift, EMR, Quick Sight
+%keywords data lake, Glue crawler, Data Catalog, Lake Formation, column-level security, partitioning
+%tip "Analysts may see only some columns of tables in S3": Lake Formation permissions.
+%check A team must give analysts access to only the non-PII columns of a data lake table queried through Athena. What is the simplest way? || Create a copy of the data without PII ;; S3 bucket policy per prefix ;; *Lake Formation column-level permissions ;; Separate IAM users per column || Lake Formation enforces column-level grants for integrated engines.
+%doc https://docs.aws.amazon.com/lake-formation/latest/dg/what-is-lake-formation.html | What is AWS Lake Formation?
+
+@@ analytics-choice | Querying and analysing data | 3.5 | athena, redshift, emr, opensearch, quicksight
+%what Pick the analytics engine by query pattern: ad hoc SQL on S3, repeated complex BI queries, big data frameworks, or search and log analytics.
+%table
+Need | Choose
+Ad hoc SQL on S3, pay per query | Athena
+Data warehouse, complex joins, many concurrent BI users | Redshift (provisioned or Serverless)
+Spark, Hive, Presto, HBase with control over clusters | EMR (on EC2, EKS or Serverless)
+Full-text search, log analytics, dashboards on logs | OpenSearch Service
+Business dashboards | Amazon Quick Sight
+%how Athena cost is based on data scanned, so Parquet, compression and partitions reduce both cost and time. Redshift Spectrum queries S3 data from Redshift.
+%keywords ad hoc, serverless SQL, data warehouse, BI, log analytics, Spark
+%tip "Occasional queries on data in S3, no infrastructure": Athena.
+%check Analysts run a few ad hoc SQL queries each week on 10 TB of logs in S3. What is the most cost-effective option? || A Redshift provisioned cluster ;; An always-on EMR cluster ;; *Athena with partitioned, compressed Parquet data ;; OpenSearch Service || Athena charges only for data scanned and needs no cluster.
+%doc https://docs.aws.amazon.com/athena/latest/ug/what-is.html | What is Amazon Athena?
+
+@@ etl-transform | Transforming data | 3.5 | glue, emr, lambda, appflow
+%what Transform data between formats and structures with Glue (serverless Spark ETL), Glue DataBrew (no-code), EMR (managed frameworks), Lambda (small event-based transforms) and AppFlow (SaaS data flows).
+%table
+Need | Choose
+Serverless ETL jobs, catalogue integration | AWS Glue
+Visual data preparation for analysts | Glue DataBrew
+Existing Spark or Hadoop code needing cluster control | EMR
+Pull data from Salesforce or other SaaS on a schedule | AppFlow
+Convert CSV to Parquet on upload, small files | Lambda (or Glue for large volumes)
+%keywords ETL, format conversion, serverless Spark, SaaS integration
+%tip "Transfer Salesforce data to S3 without code": AppFlow.
+%check A company runs nightly Spark ETL on an always-on EMR cluster used 2 hours a day. It wants less management and cost. What should it do? || Move to larger EMR instances ;; *Run the jobs as AWS Glue ETL jobs (or EMR Serverless) ;; Rewrite them as Lambda functions ;; Use Kinesis Data Streams || Serverless Spark removes the idle cluster and its management.
+%doc https://docs.aws.amazon.com/glue/latest/dg/what-is-glue.html | What is AWS Glue?

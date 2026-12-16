@@ -1,0 +1,67 @@
+#page cost-compute | Cost-optimised compute | 4 | Compute cost
+#intro How to choose purchasing options, right-size, use Spot safely, pick the cheapest compute model and govern spend with cost tools.
+#revise
+- On-Demand: no commitment. Savings Plans (Compute or EC2 Instance) and Reserved Instances: 1 or 3 year commitments for steady use. Spot: spare capacity at a large discount, can be interrupted with a 2-minute notice.
+- Compute Savings Plans also cover Fargate and Lambda and any Region, family or OS.
+- Right-size first (Compute Optimizer), then commit to the steady baseline, then Spot for flexible work, On-Demand for the rest.
+- Turn off non-production at night (Instance Scheduler, Auto Scaling schedules). Graviton often lowers cost.
+- Cost tools: Cost Explorer (analyse), Budgets (alert and act), Cost Anomaly Detection, Cost and Usage Reports / Data Exports, cost allocation tags.
+#link svc:savings-plans | Savings Plans service guide
+
+@@ purchase-options | EC2 purchasing options | 4.2 | ec2, savings-plans
+%what You can pay for the same instance in several ways. The cheapest mix matches each part of the workload to the right model.
+%why "Steady, 24/7 for three years" versus "fault-tolerant batch" versus "short unpredictable" are classic purchase option questions.
+%table
+Option | Commitment | Best for
+On-Demand | None | Short, unpredictable, cannot be interrupted
+Compute Savings Plans | Spend per hour for 1 or 3 years | Steady use that may change family, Region, or move to Fargate or Lambda
+EC2 Instance Savings Plans | Spend per hour on a family in a Region | Steady use on one family, bigger discount
+Reserved Instances (Standard or Convertible) | Instance attributes for 1 or 3 years | Steady use; also capacity reservation when zonal
+Spot Instances | None, interruptible | Fault-tolerant, flexible: batch, CI, big data, stateless web
+On-Demand Capacity Reservations | None (pay whether used or not) | Guaranteed capacity in an AZ for an event
+Dedicated Hosts | Per host | Per-socket or per-core licences (BYOL), compliance
+%keywords Savings Plans, Reserved Instances, Spot, On-Demand, capacity reservation, Dedicated Host, BYOL
+%tip "Must reuse existing per-core server licences": Dedicated Hosts.
+%traps
+- Savings Plans and RIs give a discount, not guaranteed capacity (except zonal RIs and capacity reservations).
+%check A company runs a steady fleet of web servers 24/7 and plans to move part of it to Fargate next year. Which option gives savings without blocking that move? || Standard Reserved Instances for 3 years ;; EC2 Instance Savings Plan ;; *Compute Savings Plan ;; Spot Instances || Compute Savings Plans apply across EC2, Fargate and Lambda.
+%doc https://docs.aws.amazon.com/savingsplans/latest/userguide/what-is-savings-plans.html | What are Savings Plans?
+
+@@ spot-design | Designing for Spot | 4.2 | ec2, auto-scaling, batch
+%what Spot Instances use spare EC2 capacity at steep discounts but can be reclaimed with a two-minute warning. Workloads must tolerate interruption.
+%how Diversify across many instance types and AZs; use the price-capacity-optimised allocation strategy; handle the interruption notice (EventBridge or instance metadata) to checkpoint or drain; keep a small On-Demand base in a mixed instances group.
+%use Use Spot for batch, CI/CD, rendering, big data, containers and stateless web tiers behind a load balancer.
+%avoid Avoid Spot for databases or anything that cannot be interrupted or restarted.
+%keywords Spot, interruption, two-minute notice, diversification, price-capacity-optimized, mixed instances policy
+%tip "Fault-tolerant, can restart, lowest cost": Spot.
+%check A nightly rendering job can be restarted from checkpoints and must cost as little as possible. What should run it? || On-Demand instances ;; Reserved Instances ;; *Spot Instances across several instance types with checkpointing ;; Dedicated Hosts || Interruptions only cost re-run time from the last checkpoint.
+%doc https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/spot-best-practices.html | Best practices for Amazon EC2 Spot
+
+@@ right-size | Right-sizing and the cheapest compute model | 4.2 | compute-optimizer, lambda, fargate, ec2
+%what Most savings come from not paying for unused capacity: smaller instances, scheduled shutdowns, and serverless for idle-heavy workloads.
+%table
+Situation | Cheaper approach
+CPU under 10% all month | Smaller size (Compute Optimizer)
+Dev and test idle nights and weekends | Schedule stop and start
+Traffic a few minutes per hour | Lambda or Fargate instead of always-on instances
+x86 workload on a supported runtime | Graviton instances
+Licensed OS cost | Linux or license-included choices; BYOL on Dedicated Hosts
+%keywords right-sizing, idle, Graviton, schedule, serverless cost
+%check An internal tool receives requests for 10 minutes each hour and runs on two m5.large instances all day. How can cost be cut most? || Buy Reserved Instances ;; Move to larger instances ;; *Rebuild it on Lambda (or scale to zero with Fargate) ;; Use Dedicated Hosts || Paying per request removes the cost of idle instances.
+%doc https://docs.aws.amazon.com/compute-optimizer/latest/ug/what-is-compute-optimizer.html | What is AWS Compute Optimizer?
+
+@@ cost-governance | Cost visibility and governance | 4.1, 4.2, 4.3, 4.4 | cost-explorer, budgets, cost-anomaly, cur, organizations
+%what Control spend with visibility (who spends what), alerts and guardrails.
+%table
+Need | Tool
+Analyse and forecast spend, RI and Savings Plans recommendations | Cost Explorer
+Alert or act when spend or usage passes a threshold | AWS Budgets (with budget actions)
+Detect unusual spend automatically | Cost Anomaly Detection
+Detailed billing data for analysis in Athena or Quick Sight | Cost and Usage Report (CUR 2.0) via Data Exports
+Charge costs to teams | Cost allocation tags, cost categories
+Consolidated billing and shared discounts | AWS Organizations
+Restrict expensive instance types | SCPs or IAM conditions
+%keywords cost allocation tag, budget, anomaly, chargeback, consolidated billing
+%tip "Stop developers launching instances when the monthly budget is exceeded": Budgets with a budget action (apply an IAM or SCP policy).
+%check Finance needs each department's monthly AWS cost from shared accounts. What is required first? || Separate VPCs ;; *Activate cost allocation tags and tag resources by department ;; Enable CloudTrail ;; Buy Savings Plans per department || Activated tags appear in Cost Explorer and billing data for grouping.
+%doc https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/cost-alloc-tags.html | Organizing and tracking costs using cost allocation tags

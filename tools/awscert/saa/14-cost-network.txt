@@ -1,0 +1,46 @@
+#page cost-network | Cost-optimised network architectures | 4 | Network cost
+#intro How data transfer is charged, and how NAT, endpoints, CloudFront, AZ placement and connectivity choices change the network bill.
+#revise
+- Data into AWS from the internet is free; out to the internet is charged; between AZs is charged in both directions; within one AZ using private IPs is free.
+- NAT gateways charge per hour and per GB processed: use S3 and DynamoDB gateway endpoints (free) for that traffic.
+- CloudFront reduces origin data transfer and cost for global downloads; transfer from AWS origins to CloudFront is not charged.
+- Direct Connect has lower data transfer out rates than the internet for large steady volumes.
+- VPC peering is cheaper per GB than Transit Gateway; Transit Gateway also charges per attachment hour and per GB.
+#link svc:vpc | Amazon VPC service guide
+
+@@ transfer-charges | How data transfer is charged | 4.4 | vpc, ec2, s3
+%what AWS charges for data leaving a Region to the internet, between Regions, and between AZs; most inbound traffic is free.
+%why Cost questions often hide cross-AZ or NAT traffic as the real cost driver.
+%table
+Path | Charge
+Internet to AWS | Free
+AWS to internet | Charged per GB (tiered)
+Between AZs in a Region | Charged per GB each direction
+Same AZ, private IP | Free
+Between Regions | Charged per GB
+S3 to CloudFront | Free
+%keywords data transfer out, inter-AZ, inter-Region, egress
+%tip Chatty services spread across AZs can cost more in transfer than compute; keep high-volume traffic in the same AZ when resilience allows.
+%check Which traffic is normally free? || EC2 in AZ a to EC2 in AZ b using private IPs ;; *Uploads from the internet into S3 ;; Downloads from S3 to the internet ;; Replication from us-east-1 to eu-west-1 || Data transfer into AWS from the internet is not charged.
+%doc https://docs.aws.amazon.com/cur/latest/userguide/cur-data-transfers-charges.html | Understanding data transfer charges
+
+@@ nat-endpoints-cost | NAT gateway and endpoint costs | 4.4 | vpc, privatelink, s3, dynamodb
+%what NAT gateways bill per hour and per GB processed. Traffic from private subnets to AWS services through NAT can be the largest network cost.
+%how Gateway endpoints for S3 and DynamoDB are free and remove that NAT processing. Interface endpoints charge per hour per AZ and per GB, usually less than NAT per GB for heavy traffic to one service. One NAT gateway per AZ costs more but avoids cross-AZ traffic and gives AZ independence.
+%keywords NAT gateway processing, gateway endpoint, interface endpoint, egress cost
+%tip "High NAT gateway charges, traffic mostly to S3": add an S3 gateway endpoint.
+%check An analytics fleet in private subnets reads 50 TB a month from S3 through a NAT gateway. How can cost be cut with no code change? || Move the fleet to public subnets ;; *Add an S3 gateway VPC endpoint to the private route tables ;; Use Transfer Acceleration ;; Use an interface endpoint for EC2 || Gateway endpoints carry S3 traffic at no charge and bypass the NAT gateway.
+%doc https://docs.aws.amazon.com/vpc/latest/userguide/nat-gateway-pricing.html | Pricing for NAT gateways
+
+@@ delivery-cost | Content delivery and connectivity cost | 4.4 | cloudfront, direct-connect, transit-gateway, vpn
+%what Choose delivery and connectivity options partly on cost per GB and fixed hourly charges.
+%table
+Need | Lower-cost choice
+Many users downloading the same content | CloudFront (cache hits avoid origin transfer)
+Large steady hybrid traffic | Direct Connect (lower transfer out rate)
+Low or occasional hybrid traffic | Site-to-Site VPN
+Two VPCs exchanging a lot of data | VPC peering (no per-attachment or processing fee)
+Many VPCs needing central routing | Transit Gateway (simpler, but per attachment and per GB)
+%keywords CloudFront cost, Direct Connect cost, peering vs Transit Gateway
+%check Two VPCs in the same Region exchange 200 TB a month and no other VPCs connect to them. What is the cheapest connectivity? || Transit Gateway ;; Site-to-Site VPN between them ;; *VPC peering ;; PrivateLink || Peering has no hourly fee and no processing charge, only standard data transfer.
+%doc https://docs.aws.amazon.com/whitepapers/latest/building-scalable-secure-multi-vpc-network-infrastructure/vpc-peering.html | VPC peering

@@ -1,0 +1,77 @@
+#page network-performance | High-performing networks | 3 | Networking
+#intro How to design VPC addressing, connect many VPCs and on-premises networks, and deliver content and applications to users worldwide with low latency.
+#revise
+- Plan non-overlapping CIDR blocks; AWS reserves 5 addresses in each subnet.
+- Few VPCs: peering (not transitive). Many VPCs and on-premises: Transit Gateway hub. Expose one service privately: PrivateLink.
+- CloudFront caches HTTP content at the edge. Global Accelerator gives two static anycast IPs and fast failover for TCP and UDP.
+- Direct Connect for consistent bandwidth; VPN for quick, encrypted, internet-based links.
+- Load balancers: ALB (HTTP, path and host routing), NLB (TCP/UDP, static IPs, extreme performance), GWLB (inline appliances).
+#link svc:vpc | Amazon VPC service guide
+
+@@ vpc-addressing | VPC addressing and subnet design | 3.4 | vpc
+%what A VPC has one or more IPv4 CIDR blocks (between /16 and /28) and optional IPv6. Subnets are carved from it, one AZ each.
+%why CIDR and overlap questions appear in Domain 3 and in hybrid designs.
+%how Each subnet loses 5 addresses (network, VPC router, DNS, reserved, broadcast). Plan ranges that do not overlap with other VPCs and on-premises networks so they can be connected later. IPv6 with an egress-only internet gateway gives outbound-only IPv6 access.
+%keywords CIDR, subnet size, overlapping, reserved addresses, IPv6, egress-only
+%tip A /24 subnet has 251 usable addresses, not 256.
+%check How many IP addresses can be assigned to instances in a /28 subnet? || 16 ;; 14 ;; *11 ;; 8 || 16 addresses minus the 5 AWS reserves.
+%doc https://docs.aws.amazon.com/vpc/latest/userguide/subnet-sizing.html | Subnet CIDR blocks
+
+@@ vpc-connectivity | Connecting VPCs and networks | 3.4 | transit-gateway, privatelink, vpc, vpc-lattice
+%what Connect VPCs one-to-one with peering, many-to-many through a Transit Gateway hub, or expose a single service with PrivateLink without joining networks.
+%why The number of VPCs and whether routing must be transitive decides the answer.
+%table
+Need | Choose
+Two or a few VPCs, lowest cost per GB | VPC peering
+Dozens to thousands of VPCs plus VPN and Direct Connect, central routing | Transit Gateway
+Share one service with many consumer VPCs, overlapping CIDRs allowed | PrivateLink (endpoint service behind an NLB)
+Service-to-service connectivity and auth across VPCs and accounts at the application layer | VPC Lattice
+%how Peering is not transitive: A-B and B-C does not give A-C. Transit Gateway route tables can segment traffic (for example production cannot reach development).
+%keywords peering, transitive, hub and spoke, Transit Gateway, PrivateLink, overlapping CIDR
+%tip "Overlapping CIDR blocks" rules out peering and Transit Gateway routing between those VPCs: use PrivateLink.
+%check A company has 80 VPCs in several accounts and needs them all to reach a shared services VPC and on-premises over one Direct Connect. What is the simplest design? || Full mesh of VPC peering ;; *Transit Gateway with VPC attachments and a Direct Connect gateway ;; PrivateLink from each VPC ;; A VPN from each VPC || Transit Gateway is a regional hub for many VPCs and hybrid links, with central route control.
+%doc https://docs.aws.amazon.com/vpc/latest/tgw/what-is-transit-gateway.html | What is a transit gateway?
+
+@@ load-balancers | Load balancer selection | 3.4 | elb
+%what Elastic Load Balancing offers three current types, chosen by protocol and features.
+%why ALB vs NLB is one of the most tested choices.
+%table
+Need | Choose
+HTTP/HTTPS, path or host routing, WAF, Lambda targets, authentication | Application Load Balancer
+TCP, UDP or TLS, millions of requests per second, static IP per AZ, preserve client IP | Network Load Balancer
+Insert third-party firewalls or inspection appliances transparently | Gateway Load Balancer
+%how Cross-zone load balancing spreads traffic evenly across all targets in all AZs (on by default for ALB). NLB can have Elastic IPs and be a PrivateLink endpoint service.
+%keywords ALB, NLB, GWLB, path-based routing, static IP, UDP
+%tip "Clients whitelist fixed IP addresses": NLB with Elastic IPs, or Global Accelerator in front of an ALB.
+%check A multiplayer game uses UDP and needs static IP addresses per AZ. Which load balancer? || ALB ;; *NLB ;; GWLB ;; Classic Load Balancer || NLB supports UDP and Elastic IP addresses.
+%doc https://docs.aws.amazon.com/elasticloadbalancing/latest/userguide/how-elastic-load-balancing-works.html | How Elastic Load Balancing works
+
+@@ global-delivery | Global delivery: CloudFront and Global Accelerator | 3.4 | cloudfront, global-accelerator
+%what CloudFront is a CDN that caches and serves HTTP content from edge locations. Global Accelerator routes TCP and UDP traffic onto the AWS network at the nearest edge and sends it to healthy regional endpoints through two static anycast IPs.
+%why Both reduce latency for global users; the exam tests which fits the protocol and caching need.
+%table
+Need | Choose
+Cache static and dynamic web content, edge functions | CloudFront
+Non-HTTP traffic (gaming, VoIP, IoT) | Global Accelerator
+Fixed IPs for a multi-Region app with fast regional failover | Global Accelerator
+Signed URLs, geo restriction, origin protection | CloudFront
+%how CloudFront functions and Lambda@Edge run code at the edge; origin shield adds a caching layer to reduce origin load. Global Accelerator health checks shift traffic between Regions within seconds, without DNS caching delays.
+%keywords CDN, edge location, cache hit ratio, anycast, static IP, failover
+%tip DNS-based failover can be delayed by client DNS caching; Global Accelerator failover is not.
+%check A global TCP application in two Regions needs fixed entry IPs and regional failover in seconds. What should be used? || CloudFront ;; Route 53 latency records ;; *AWS Global Accelerator ;; Transit Gateway inter-Region peering || Global Accelerator provides static anycast IPs and fast, health-based failover for TCP and UDP.
+%doc https://docs.aws.amazon.com/global-accelerator/latest/dg/what-is-global-accelerator.html | What is AWS Global Accelerator?
+
+@@ hybrid-network | Hybrid network performance | 3.4 | direct-connect, vpn, transit-gateway
+%what Direct Connect provides dedicated (1, 10, 100, 400 Gbps) or hosted connections from a Direct Connect location to AWS; Site-to-Site VPN runs over the internet.
+%why Questions combine bandwidth, latency consistency, lead time and resilience.
+%how Use a Direct Connect gateway to reach VPCs in many Regions; attach to a Transit Gateway with a transit virtual interface. For maximum resilience, two connections at two different locations. Accelerated Site-to-Site VPN uses Global Accelerator edges for better performance.
+%table
+Requirement | Choose
+Consistent latency, high steady throughput | Direct Connect
+Needed this week, encrypted | Site-to-Site VPN
+Backup for Direct Connect at low cost | Site-to-Site VPN
+Highest resilience for critical workloads | Two Direct Connect connections at separate locations (maximum resiliency model)
+%keywords Direct Connect, dedicated connection, hosted connection, Direct Connect gateway, lead time
+%tip Direct Connect takes weeks to provision; when the question says "immediately", start with VPN.
+%check A company needs a hybrid link now and consistent performance within three months. What should they do? || Order Direct Connect and wait ;; *Set up a Site-to-Site VPN now, order Direct Connect, keep the VPN as backup ;; Use CloudFront ;; Use VPC peering to on-premises || VPN is available quickly; Direct Connect adds consistent performance once provisioned.
+%doc https://docs.aws.amazon.com/directconnect/latest/UserGuide/Welcome.html | What is AWS Direct Connect?

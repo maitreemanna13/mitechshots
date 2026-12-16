@@ -1,0 +1,111 @@
+#page resilient | Highly available and fault-tolerant architectures | 2 | Resilience and DR
+#intro How to keep applications running through instance, Availability Zone and Region failures: Multi-AZ design, health checks, database failover, Route 53 routing, backups and the four disaster recovery strategies with their RTO and RPO.
+#revise
+- High availability = survive an AZ failure: at least two AZs for every tier (ALB, Auto Scaling group, Multi-AZ database).
+- RTO = how long you can be down. RPO = how much data you can lose.
+- DR strategies by cost and speed: backup and restore (hours) < pilot light (tens of minutes) < warm standby (minutes) < multi-site active-active (near zero).
+- Multi-AZ RDS = availability (synchronous standby). Read replicas = read scale (asynchronous), can be promoted.
+- Aurora Global Database: cross-Region replication typically under a second, Region failover in about a minute. DynamoDB global tables: multi-Region active-active.
+#link svc:route53 | Amazon Route 53 service guide
+
+@@ multi-az | Designing across Availability Zones | 2.2 | ec2, elb, auto-scaling, vpc
+%what An Availability Zone is one or more data centres with independent power and networking. Spreading every tier across at least two AZs means a single AZ failure does not take the application down.
+%why Nearly every "highly available" answer has Multi-AZ in it; single-AZ options are usually the distractors.
+%how The ALB spans subnets in several AZs and sends traffic only to healthy targets. The Auto Scaling group spans the same AZs, replaces unhealthy instances and rebalances. Use ELB health checks in the Auto Scaling group so an instance that fails the application check is replaced.
+%flow
+Route 53 -> ALB: AZ a and AZ b -> Auto Scaling group: instances in AZ a and AZ b -> RDS Multi-AZ: primary AZ a, standby AZ b
+%resilience
+- Size for an AZ loss: with two AZs, each must handle full load (or run three AZs at 50% each).
+- NAT gateways are per AZ: create one in each AZ and route each private subnet to its own AZ's NAT.
+%keywords Availability Zone, Multi-AZ, health check, fault tolerant, static stability
+%tip "Fault tolerant with no reduction in capacity after an AZ failure" means capacity pre-provisioned in the remaining AZs, not just Auto Scaling replacing it later.
+%traps
+- A single NAT gateway is an AZ-level single point of failure for outbound traffic.
+%check An app must keep 4 instances running even if an AZ fails. It runs in two AZs. What is the minimum Auto Scaling group size to meet this without waiting for replacements? || 4 ;; 6 ;; *8 ;; 2 || 4 in each AZ: losing one AZ still leaves 4. With three AZs, 6 (2 per AZ) would leave 4.
+%doc https://docs.aws.amazon.com/wellarchitected/latest/reliability-pillar/use-fault-isolation-to-protect-your-workload.html | Reliability pillar: use fault isolation to protect your workload
+
+@@ db-resilience | Database availability and replication | 2.2, 3.3 | rds, aurora, dynamodb
+%what Databases are the hardest tier to make highly available. RDS Multi-AZ keeps a synchronous standby and fails over automatically; read replicas copy asynchronously for reads; Aurora stores six copies across three AZs and fails over to a replica; DynamoDB is Multi-AZ by default.
+%why Questions test the difference between Multi-AZ (availability) and read replicas (scaling), and cross-Region options.
+%table
+Option | Purpose | Replication | Failover
+RDS Multi-AZ instance | Availability | Synchronous | Automatic, typically 1 to 2 minutes
+RDS Multi-AZ DB cluster | Availability plus readable standbys | Semi-synchronous | Automatic, faster
+RDS read replica | Read scaling, DR copy | Asynchronous | Manual promotion
+Aurora replicas | Reads and failover target | Shared storage | Automatic
+Aurora Global Database | Cross-Region DR and local reads | Storage-level, typically under 1 second | Managed failover to a secondary Region
+DynamoDB global tables | Multi-Region active-active | Asynchronous multi-writer (or strong consistency mode) | No failover needed
+%use Multi-AZ for every production relational database; cross-Region replicas or Aurora Global Database when Region failure matters.
+%mistakes
+- Sending read traffic to the Multi-AZ instance standby: it is not readable.
+%keywords Multi-AZ, read replica, failover, Aurora Global Database, global tables, synchronous
+%tip "RPO of about a second and RTO of about a minute across Regions for a relational database": Aurora Global Database.
+%check A reporting workload slows down the production RDS MySQL instance. What reduces the impact with the least change? || Enable Multi-AZ and point reports at the standby ;; *Create a read replica and point reports at it ;; Increase provisioned IOPS ;; Take hourly snapshots || The Multi-AZ standby cannot serve reads; a read replica offloads read queries.
+%doc https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Concepts.MultiAZ.html | Configuring and managing a Multi-AZ deployment
+
+@@ dns-failover | Route 53 routing and failover | 2.2, 3.4 | route53
+%what Route 53 is a DNS service whose routing policies decide which endpoint answers a query, and whose health checks remove unhealthy endpoints.
+%why Routing policy selection is one of the most predictable exam question types.
+%table
+Policy | Answers with
+Simple | One record set, no health-based choice
+Failover | Primary while healthy, else secondary (active-passive)
+Weighted | Endpoints in proportion to weights (canary, blue/green)
+Latency | The Region with the lowest latency for the user
+Geolocation | Based on the user's country or continent (compliance, localisation)
+Geoproximity | Based on distance, with a bias to shift traffic
+Multivalue answer | Up to 8 healthy records (simple client-side spread)
+IP-based | Based on the client's IP range
+%how Alias records point to AWS resources (ALB, CloudFront, S3 website) and work at the zone apex. Health checks can monitor endpoints, other health checks, or CloudWatch alarms.
+%keywords failover routing, latency routing, geolocation, weighted, alias record, health check
+%tip "Users in Germany must be served only from eu-central-1": geolocation, not latency.
+%check A company wants to send 10% of traffic to a new version of the application in another environment. Which routing policy? || Failover ;; Latency ;; *Weighted ;; Geolocation || Weighted records split traffic by the weights you set.
+%doc https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/routing-policy.html | Choosing a routing policy
+
+@@ dr-strategies | Disaster recovery strategies: RTO and RPO | 2.2 | backup, drs, route53, aurora, s3
+%what Four standard strategies trade cost against recovery speed. Choose the cheapest one that meets the required RTO and RPO.
+%why DR questions give RTO and RPO numbers and a budget; you must match them to a strategy.
+%table
+Strategy | What runs in the DR Region | Typical RTO | Typical RPO | Cost
+Backup and restore | Only backups (snapshots, S3 copies) | Hours | Hours (since last backup) | Lowest
+Pilot light | Core data replicated live; compute off or minimal | Tens of minutes | Minutes or less | Low
+Warm standby | Scaled-down full copy, running | Minutes | Seconds to minutes | Medium
+Multi-site active-active | Full copy serving traffic | Near zero | Near zero | Highest
+%flow
+Backup and restore: Primary Region -> AWS Backup cross-Region copy -> DR Region: restore when needed
+Pilot light: Primary Region: full stack -> data replication -> DR Region: database replica only, compute started on failover
+Warm standby: Primary Region: full stack -> replication -> DR Region: small running stack, scaled up on failover
+Active-active: Route 53 latency or weighted -> Region A and Region B both serving, data replicated both ways
+%how AWS Elastic Disaster Recovery (DRS) continuously replicates servers to a low-cost staging area and launches them on failover (RPO seconds, RTO minutes). Infrastructure as code (CloudFormation) makes rebuilding the DR stack repeatable.
+%use Pick from the required RTO and RPO, then the lowest cost.
+%mistakes
+- Choosing active-active when the requirement is "RTO of 4 hours at the lowest cost".
+- Forgetting that backups in the same Region do not protect against a Region failure.
+%keywords RTO, RPO, pilot light, warm standby, backup and restore, active-active, Elastic Disaster Recovery
+%tip "Minimal cost, RTO of hours": backup and restore. "Database always replicated, servers started only in a disaster": pilot light.
+%check A company needs an RTO of 10 minutes and RPO of 1 minute for a web app in another Region, at the lowest cost. Which strategy? || Backup and restore ;; Multi-site active-active ;; *Warm standby (or pilot light if servers start fast enough) ;; Single Region Multi-AZ || A scaled-down running copy with live replication meets minutes-level RTO and RPO without paying for full active-active capacity.
+%scenario An on-premises SQL Server and 20 application servers need DR in AWS with RPO in seconds and RTO under 30 minutes, without running full capacity. || AWS Elastic Disaster Recovery: continuous block replication to a staging subnet, launch recovery instances on failover, run drills with non-disruptive tests.
+%doc https://docs.aws.amazon.com/whitepapers/latest/disaster-recovery-workloads-on-aws/disaster-recovery-options-in-the-cloud.html | Disaster recovery options in the cloud
+
+@@ backup-recovery | Backups and point-in-time recovery | 2.2 | backup, rds, dynamodb, s3
+%what Backups protect against deletion, corruption and ransomware, not just hardware failure. Use automated backups with point-in-time recovery for databases and AWS Backup to manage policies across services and accounts.
+%why "Recover the table to its state 5 minutes before a bad update" is answered by point-in-time recovery, not Multi-AZ (which replicates the bad update too).
+%table
+Service | Recovery option
+RDS and Aurora | Automated backups with point-in-time restore (to a new instance); Aurora Backtrack for MySQL-compatible clusters
+DynamoDB | Point-in-time recovery (up to 35 days), on-demand backups
+S3 | Versioning, Replication, Object Lock
+EBS | Snapshots (incremental), copied across Regions
+%how AWS Backup plans define schedules, retention and cross-Region or cross-account copies; a backup policy in Organizations applies them to every account.
+%keywords point-in-time recovery, snapshot, AWS Backup, cross-Region copy, ransomware
+%tip Replication copies mistakes instantly; only backups or versions let you go back in time.
+%check A developer accidentally deleted items from a DynamoDB table 2 hours ago. PITR is enabled. How are they recovered? || Fail over to the global table replica ;; *Restore the table to a point in time before the deletion, into a new table ;; Use DAX to read cached items ;; Restore from the DynamoDB stream || PITR restores to any second in the retention window, into a new table.
+%doc https://docs.aws.amazon.com/aws-backup/latest/devguide/whatisbackup.html | What is AWS Backup?
+
+@@ chaos-observability | Observability and testing resilience | 2.2 | cloudwatch, xray, fis
+%what You cannot rely on recovery you have never tested. CloudWatch alarms and dashboards show health, X-Ray traces requests across services, and AWS Fault Injection Service runs controlled failure experiments.
+%why Questions ask how to detect failures quickly and how to prove the design survives an AZ outage.
+%how Alarm on user-facing metrics (ALB 5xx, latency p99) and on saturation (queue age, CPU). Use composite alarms to reduce noise. Run FIS experiments such as stopping instances in one AZ with stop conditions tied to alarms.
+%keywords alarm, tracing, game day, fault injection, chaos engineering
+%check A team must prove the application survives the loss of an AZ, in a controlled way with automatic stop if errors rise. What should they use? || Manually terminate instances in production ;; *AWS Fault Injection Service with stop conditions on CloudWatch alarms ;; AWS Trusted Advisor ;; Route 53 health checks || FIS runs controlled experiments and stops when the alarm fires.
+%doc https://docs.aws.amazon.com/fis/latest/userguide/what-is.html | What is AWS FIS?

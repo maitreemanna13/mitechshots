@@ -1,0 +1,86 @@
+#page storage-performance | High-performing storage | 3 | Storage
+#intro How to choose between object, block and file storage, pick the right EBS volume type and S3 storage class for performance, and move large amounts of data fast.
+#revise
+- Object (S3): unlimited, HTTP access, any scale. Block (EBS): one instance (Multi-Attach for io1/io2 only), lowest latency. File (EFS for Linux, FSx for Windows, Lustre, ONTAP, OpenZFS): shared by many.
+- EBS: gp3 general purpose (IOPS and throughput set independently), io2 Block Express for highest IOPS and durability, st1 throughput HDD, sc1 cold HDD. Instance store: fastest, but lost on stop.
+- S3 throughput scales per prefix; use multipart upload for large objects and Transfer Acceleration or CloudFront for distance.
+- HPC scratch with S3 integration: FSx for Lustre. Windows SMB with AD: FSx for Windows File Server.
+#link svc:s3 | Amazon S3 service guide
+
+@@ storage-types | Object, block or file? | 3.1 | s3, ebs, efs, fsx-windows, fsx-lustre
+%what The first storage decision is the access model. Object storage stores whole objects over an API; block storage presents a disk to one server; file storage presents a shared file system to many servers.
+%why Many questions are solved once you identify "shared by many instances", "boot volume" or "store millions of images".
+%table
+Requirement | Choose
+Static assets, backups, data lake, any scale | S3
+Boot volume or database disk for one instance | EBS
+Shared POSIX file system for Linux instances, containers, Lambda | EFS
+Windows file shares (SMB) with Active Directory | FSx for Windows File Server
+HPC or ML scratch, hundreds of GB/s, linked to S3 | FSx for Lustre
+NFS and SMB together, NetApp features, migration of NetApp | FSx for NetApp ONTAP
+Lift-and-shift ZFS workloads | FSx for OpenZFS
+Temporary, highest IOPS, data can be lost | Instance store
+%keywords object, block, file, shared file system, SMB, NFS, POSIX
+%tip "Several EC2 instances in different AZs need the same files": EFS (Linux) or FSx (Windows), never one EBS volume.
+%check A Linux web fleet across three AZs must share uploaded images with read-after-write access through a file system path. What should be used? || One EBS gp3 volume with Multi-Attach ;; Instance store with rsync ;; *Amazon EFS ;; FSx for Windows File Server || EFS is a regional, multi-AZ NFS file system for Linux. EBS Multi-Attach is limited to one AZ and io1/io2.
+%doc https://docs.aws.amazon.com/whitepapers/latest/aws-overview/storage-services.html | AWS storage services overview
+
+@@ ebs-types | EBS volume types and performance | 3.1 | ebs, ec2
+%what EBS volumes differ in media and performance model. SSD types are measured in IOPS (small random I/O); HDD types in throughput (large sequential I/O).
+%why Questions give an IOPS or throughput need and expect the cheapest type that meets it.
+%table
+Type | Best for | Key point
+gp3 | Most workloads, boot volumes | Baseline 3,000 IOPS and 125 MiB/s; add IOPS and throughput independently of size
+gp2 | Legacy general purpose | IOPS grow with size; migrate to gp3 for lower cost
+io2 Block Express | Critical databases needing highest IOPS, sub-millisecond latency | Provisioned IOPS, highest durability, Multi-Attach
+st1 | Big data, logs, sequential throughput | Cannot be a boot volume
+sc1 | Rarely accessed sequential data | Lowest cost, cannot be a boot volume
+%how Performance also depends on the instance's EBS bandwidth: use EBS-optimised (Nitro) instances large enough for the volume's throughput.
+%mistakes
+- Increasing gp2 volume size only to get IOPS, instead of switching to gp3.
+%keywords IOPS, throughput, gp3, io2, provisioned IOPS, sequential, random
+%tip "Need 10,000 IOPS on a 100 GiB volume at the lowest cost": gp3 with provisioned IOPS (io2 only when gp3's limits or durability are not enough).
+%check A log-processing job reads large files sequentially and needs high throughput at low cost. The data does not need to be on the boot volume. Which volume? || io2 ;; gp3 ;; *st1 ;; sc1 || st1 is throughput-optimised HDD for frequent sequential access; sc1 is for infrequent access.
+%doc https://docs.aws.amazon.com/ebs/latest/userguide/ebs-volume-types.html | Amazon EBS volume types
+
+@@ s3-performance | S3 performance at scale | 3.1 | s3, cloudfront
+%what S3 scales automatically but there are patterns for high request rates, large objects and distant users.
+%why Questions about slow uploads from other continents or huge files test multipart upload and Transfer Acceleration.
+%how S3 supports at least 3,500 write and 5,500 read requests per second per prefix, so spreading keys over prefixes scales further. Multipart upload sends parts in parallel and is recommended above 100 MB. Byte-range fetches download parts in parallel. Transfer Acceleration routes uploads through edge locations. S3 Express One Zone gives single-digit millisecond access in one AZ for the most latency-sensitive workloads.
+%table
+Problem | Fix
+Slow uploads of large files | Multipart upload
+Users far from the bucket's Region uploading | Transfer Acceleration
+Global downloads | CloudFront
+Very high request rates | Spread across prefixes
+Lowest latency for frequently accessed data near compute | S3 Express One Zone (directory buckets)
+%keywords multipart upload, Transfer Acceleration, prefix, byte-range, Express One Zone
+%tip Transfer Acceleration helps uploads over long distances; CloudFront helps downloads.
+%check Users in Australia upload 2 GB files to a bucket in us-east-1 and uploads are slow. What improves speed most? || Enable versioning ;; *Enable S3 Transfer Acceleration and use multipart upload ;; Use S3 One Zone-IA ;; Add a gateway endpoint || Acceleration uses the nearest edge location and the AWS backbone; multipart uploads parts in parallel.
+%doc https://docs.aws.amazon.com/AmazonS3/latest/userguide/optimizing-performance.html | Best practices design patterns: optimizing Amazon S3 performance
+
+@@ file-performance | File system performance: EFS and FSx | 3.1 | efs, fsx-lustre, fsx-windows
+%what EFS and FSx have performance modes and throughput settings that decide how fast they serve many clients.
+%why Questions describe HPC, media rendering or Windows applications and expect the right file service and mode.
+%how EFS throughput modes: Elastic (scales automatically with workload, default and recommended for spiky use), Provisioned (set throughput independent of size), Bursting (scales with size). EFS storage classes Standard, Infrequent Access and Archive with lifecycle management. FSx for Lustre: scratch (temporary, cheapest) or persistent file systems; links to an S3 bucket to lazy-load and export data.
+%keywords Elastic throughput, Lustre, HPC, scratch, persistent, SMB
+%tip "HPC job processes data that lives in S3, needs sub-millisecond latency and very high throughput, results go back to S3": FSx for Lustre linked to the bucket.
+%check A genomics pipeline runs for 6 hours on 500 instances reading input from S3, and only the results need to persist. What is the most cost-effective high-performance file system? || EFS with Provisioned throughput ;; *FSx for Lustre scratch file system linked to the S3 bucket ;; FSx for Windows File Server ;; EBS io2 with Multi-Attach || Scratch Lustre is designed for short-lived, high-throughput processing and exports results to S3.
+%doc https://docs.aws.amazon.com/fsx/latest/LustreGuide/what-is.html | What is Amazon FSx for Lustre?
+
+@@ hybrid-storage | Hybrid storage and data transfer | 3.1, 4.1 | storage-gateway, datasync, snow, transfer-family
+%what Move or extend on-premises storage into AWS. Storage Gateway gives on-premises applications local caches of cloud storage; DataSync copies data online, fast and verified; Snowball devices move data offline; Transfer Family provides SFTP, FTPS, FTP and AS2 endpoints on S3 or EFS.
+%why Migration and hybrid questions depend on volume, bandwidth, timeline and protocol.
+%table
+Need | Choose
+On-premises apps use NFS or SMB shares backed by S3 | S3 File Gateway
+Replace tape backups with virtual tapes in S3 Glacier | Tape Gateway
+Block volumes for on-premises with cloud backups | Volume Gateway
+One-time or scheduled online transfer of files (NFS, SMB, HDFS, other clouds) | DataSync
+Tens of TB or more with limited bandwidth, or no network | Snowball Edge
+Partners must keep using SFTP | Transfer Family
+%how Rule of thumb: transfer time = data / usable bandwidth. 100 TB over a 1 Gbps link at 80% use takes about 12 days; when that is too long, ship devices.
+%keywords hybrid, file gateway, tape, DataSync, Snowball, SFTP, offline transfer
+%tip "Must keep SFTP for partners without changing their scripts": Transfer Family.
+%check A company must copy 50 TB of files from an on-premises NAS to S3 within 2 weeks over a 1 Gbps line that is mostly idle, and keep them in sync until cut-over. What fits best? || Snowball Edge, then nothing until cut-over ;; *AWS DataSync with scheduled incremental tasks ;; S3 File Gateway ;; aws s3 cp from one server || 50 TB at about 0.8 Gbps takes about 6 days, and DataSync re-runs incrementally to stay in sync until cut-over.
+%doc https://docs.aws.amazon.com/datasync/latest/userguide/what-is-datasync.html | What is AWS DataSync?
