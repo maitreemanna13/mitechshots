@@ -221,4 +221,5 @@ def public(q, titles, sections):
     return {'id': q['id'], 'tech': q['tech'], 'topic': q['topic'], 'sub': q['subtopic'], 'level': q['level'], 'type': q['type'],
             'q': q['q'], 'o': q['options'], 'a': q['answer'], 'x': q['explain'], 'code': q['code'], 'mono': q.get('mono', False),
             'art': art, 'roles': q['roles'], 'certs': q['certs'], 'domain': q['domain'], 'secs': q['secs'],
-            'review': q['review'], 'updated': q['updated'], 'src': q['source']}
+            'review': q['review'], 'updated': q['updated'], 'src': q['source'],
+            **({'svc': q['svc']} if q.get('svc') else {}), **({'task': q['task']} if q.get('task') else {})}

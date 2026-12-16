@@ -228,6 +228,88 @@ def build(ns, exams, sections, quizzes, existing_certs):
         qdata = json.dumps(qcfg, ensure_ascii=False).replace('</', '<' + chr(92) + '/')
         final = ''.join(f'<li><label class="cx-tick"><input type="checkbox" data-chk="{k}"><span>{esc(t)}</span></label></li>' for k, t in FINAL_CHECKS)
         others = ''.join(card(x) for x in exams if x is not e)
+        P = {}
+        P['ready'] = f"""    <div class="rm-progress cx-ready" id="readiness" data-cert='{esc(json.dumps(spec(e)), quote=True)}'>
+      <div class="rm-progress-top"><strong>Readiness <span data-ready-label>· Early days</span></strong><span data-ready-pct>0%</span></div>
+      <span class="dash-track" role="progressbar" aria-label="Exam readiness" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span style="width: 0%"></span></span>
+      <ul class="cx-doms" data-ready-doms></ul>
+      <div class="rm-actions">
+        <a class="btn btn-rust" href="{page}#practice">Mock exam and practice</a>
+        <a class="btn btn-line" href="{page}#plan">Daily study plan</a>
+      </div>
+      <p class="rm-saved">Readiness is an estimate from your checklist (40%) and your last practice score in each domain (60%), weighted like the exam.
+        It is not a prediction of your result. Everything is saved in this browser only.</p>
+    </div>
+
+"""
+        P['disc'] = f"""    {disclaimer(e)}
+
+"""
+        P['glance'] = f"""    <section class="cx-sec"><div class="section-head"><div><span class="kicker">The exam</span><h2 class="display">At a glance</h2></div>
+      <p><a href="{e['guide']}" rel="noopener" target="_blank">{esc(e['guide_note'])}</a></p></div>
+      <dl class="cx-facts">{facts}</dl></section>
+
+"""
+        P['check'] = f"""    <section class="cx-sec" id="checklist"><div class="section-head"><div><span class="kicker">Topic-wise tracking</span><h2 class="display">Domains and topic checklist</h2></div>
+      <p>The domains and weightings come from the official guide. Tick a topic when you can explain it without notes.</p></div>
+      {dom_html}</section>
+
+"""
+        P['goal'] = f"""    <div class="rm-box cx-goal" id="goal"><strong>Daily goal</strong>
+      <div class="qc-pills">{''.join(f'<label class="qc-pill"><input type="radio" name="cx-goal" value="{m}"><span>{m} min</span></label>' for m in (30, 60, 90))}</div>
+      <p class="cx-goalnow" data-goal-now>Pick a daily study goal. Time on this site's study pages counts towards it.</p>
+      <span class="dash-track" aria-hidden="true"><span style="width: 0%"></span></span></div>
+
+"""
+        P['plan'] = f"""    <section class="cx-sec" id="plan"><div class="section-head"><div><span class="kicker">15, 30 or 60 days · about an hour a day</span><h2 class="display">Daily study plan</h2></div>
+      <p>Time is shared out by domain weight. Choose a length and a start date to see each day's date and today's task.</p></div>
+      <div class="rm-box cx-start"><fieldset class="cx-len"><legend><strong>Plan length</strong></legend><div class="qc-pills">{len_html}</div></fieldset>
+        <label for="cx-date"><strong>Start date</strong></label>
+        <input type="date" id="cx-date"> <button type="button" class="btn btn-rust" data-plan-start>Start my plan</button>
+        <button type="button" class="btn btn-line" data-plan-reset hidden>Reset the plan</button>
+        <p class="cx-today" data-today hidden></p></div>
+      {plans_html}</section>
+
+"""
+        P['practice'] = f"""    <section class="cx-sec" id="practice"><div class="section-head"><div><span class="kicker">Mock exams and domain practice</span><h2 class="display">Practice questions</h2></div>
+      <p>Original questions tagged with this exam's domains. Take a timed mock, practise one domain, or retry the ones you got wrong.
+        Your domain scores feed the readiness estimate above.</p></div>
+      {app_html(qcfg, e['nq'], [(d, sum(1 for q in ns['QBANK'] if e['cert_name'] in q['certs'] and q['domain'] == d)) for d in sorted({q['domain'] for q in ns['QBANK'] if e['cert_name'] in q['certs']})], icon)}
+      <p class="cx-fixed">Prefer a fixed order? The <a href="{e['practice']}">{e['nq']}-question practice set</a> has the same questions on one page, with the optional timer.</p></section>
+
+"""
+        P['flash'] = f"""    <section class="cx-sec" id="flashcards"><div class="section-head"><div><span class="kicker">{len(flash)} cards</span><h2 class="display">Flashcards</h2></div>
+      <p>One card per checklist topic. Say the answer out loud, then flip.</p></div>
+      <div class="cx-fc" data-cards="{esc(json.dumps(flash, ensure_ascii=False), quote=True)}">
+        <p class="cx-fcmeta" data-fc-meta>Loading cards…</p>
+        <div class="cx-card-fc" data-fc-card tabindex="0" aria-live="polite"></div>
+        <div class="qc-actions"><button type="button" class="btn btn-line" data-fc="flip">Flip</button>
+          <button type="button" class="btn btn-line" data-fc="again">Again</button>
+          <button type="button" class="btn btn-rust" data-fc="know">I knew it</button>
+          <label class="cx-fcopt"><input type="checkbox" data-fc-only> Only cards I don't know yet</label></div></div></section>
+
+"""
+        P['rev'] = f"""    <section class="cx-sec" id="revision"><div class="section-head"><div><span class="kicker">One page</span><h2 class="display">Revision notes</h2></div>
+      <p>Every topic in a single sheet, for the last days before the exam.</p></div>
+      <details class="rm-box cx-rev"><summary>Open the revision sheet</summary><div class="cx-revbody">{revision}</div>
+        <p><button type="button" class="btn btn-line" onclick="window.print()">Print the sheet</button></p></details></section>
+
+"""
+        P['notes'] = f"""    <section class="cx-sec" id="notes"><div class="section-head"><div><span class="kicker">Only you can see these</span><h2 class="display">My notes</h2></div>
+      <p>Saved in this browser and shown on My learning too.</p></div>
+      <form class="rm-box cx-notes"><label for="cx-note" class="dash-muted">Add a note for this exam</label>
+        <textarea id="cx-note" rows="3" maxlength="4000"></textarea>
+        <button type="submit" class="btn btn-rust">Save note</button><ul class="cx-notelist" data-notes></ul></form></section>
+
+"""
+        P['day'] = f"""    <section class="cx-sec" id="exam-day"><div class="section-head"><div><span class="kicker">Before you sit it</span><h2 class="display">Exam-day revision checklist</h2></div></div>
+      <ul class="rm-box cx-final">{final}</ul></section>
+
+"""
+        P['rel'] = f"""    <section class="rm-related"><div class="section-head"><div><span class="kicker">Keep going</span><h2 class="display">Related</h2></div></div>
+      <p class="rm-home-all"><a class="btn btn-line" href="{e['roadmap']}">The matching learning roadmap</a> <a class="btn btn-line" href="{HUB}">All certifications</a></p>
+      <div class="guides rm-hubgrid">{others}</div></section>
+"""
         body = f"""
 <main id="main" class="rm cx">
   <div class="container">
@@ -243,77 +325,12 @@ def build(ns, exams, sections, quizzes, existing_certs):
       <li><strong>Free</strong>, no sign-up</li>
     </ul>
 
-    <div class="rm-progress cx-ready" id="readiness" data-cert='{esc(json.dumps(spec(e)), quote=True)}'>
-      <div class="rm-progress-top"><strong>Readiness <span data-ready-label>· Early days</span></strong><span data-ready-pct>0%</span></div>
-      <span class="dash-track" role="progressbar" aria-label="Exam readiness" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span style="width: 0%"></span></span>
-      <ul class="cx-doms" data-ready-doms></ul>
-      <div class="rm-actions">
-        <a class="btn btn-rust" href="{page}#practice">Mock exam and practice</a>
-        <a class="btn btn-line" href="{page}#plan">Daily study plan</a>
-      </div>
-      <p class="rm-saved">Readiness is an estimate from your checklist (40%) and your last practice score in each domain (60%), weighted like the exam.
-        It is not a prediction of your result. Everything is saved in this browser only.</p>
-    </div>
-
-    {disclaimer(e)}
-
-    <section class="cx-sec"><div class="section-head"><div><span class="kicker">The exam</span><h2 class="display">At a glance</h2></div>
-      <p><a href="{e['guide']}" rel="noopener" target="_blank">{esc(e['guide_note'])}</a></p></div>
-      <dl class="cx-facts">{facts}</dl></section>
-
-    <section class="cx-sec" id="checklist"><div class="section-head"><div><span class="kicker">Topic-wise tracking</span><h2 class="display">Domains and topic checklist</h2></div>
-      <p>The domains and weightings come from the official guide. Tick a topic when you can explain it without notes.</p></div>
-      {dom_html}</section>
-
-    <div class="rm-box cx-goal" id="goal"><strong>Daily goal</strong>
-      <div class="qc-pills">{''.join(f'<label class="qc-pill"><input type="radio" name="cx-goal" value="{m}"><span>{m} min</span></label>' for m in (30, 60, 90))}</div>
-      <p class="cx-goalnow" data-goal-now>Pick a daily study goal. Time on this site's study pages counts towards it.</p>
-      <span class="dash-track" aria-hidden="true"><span style="width: 0%"></span></span></div>
-
-    <section class="cx-sec" id="plan"><div class="section-head"><div><span class="kicker">15, 30 or 60 days · about an hour a day</span><h2 class="display">Daily study plan</h2></div>
-      <p>Time is shared out by domain weight. Choose a length and a start date to see each day's date and today's task.</p></div>
-      <div class="rm-box cx-start"><fieldset class="cx-len"><legend><strong>Plan length</strong></legend><div class="qc-pills">{len_html}</div></fieldset>
-        <label for="cx-date"><strong>Start date</strong></label>
-        <input type="date" id="cx-date"> <button type="button" class="btn btn-rust" data-plan-start>Start my plan</button>
-        <button type="button" class="btn btn-line" data-plan-reset hidden>Reset the plan</button>
-        <p class="cx-today" data-today hidden></p></div>
-      {plans_html}</section>
-
-    <section class="cx-sec" id="practice"><div class="section-head"><div><span class="kicker">Mock exams and domain practice</span><h2 class="display">Practice questions</h2></div>
-      <p>Original questions tagged with this exam's domains. Take a timed mock, practise one domain, or retry the ones you got wrong.
-        Your domain scores feed the readiness estimate above.</p></div>
-      {app_html(qcfg, e['nq'], [(d, sum(1 for q in ns['QBANK'] if e['cert_name'] in q['certs'] and q['domain'] == d)) for d in sorted({q['domain'] for q in ns['QBANK'] if e['cert_name'] in q['certs']})], icon)}
-      <p class="cx-fixed">Prefer a fixed order? The <a href="{e['practice']}">{e['nq']}-question practice set</a> has the same questions on one page, with the optional timer.</p></section>
-
-    <section class="cx-sec" id="flashcards"><div class="section-head"><div><span class="kicker">{len(flash)} cards</span><h2 class="display">Flashcards</h2></div>
-      <p>One card per checklist topic. Say the answer out loud, then flip.</p></div>
-      <div class="cx-fc" data-cards="{esc(json.dumps(flash, ensure_ascii=False), quote=True)}">
-        <p class="cx-fcmeta" data-fc-meta>Loading cards…</p>
-        <div class="cx-card-fc" data-fc-card tabindex="0" aria-live="polite"></div>
-        <div class="qc-actions"><button type="button" class="btn btn-line" data-fc="flip">Flip</button>
-          <button type="button" class="btn btn-line" data-fc="again">Again</button>
-          <button type="button" class="btn btn-rust" data-fc="know">I knew it</button>
-          <label class="cx-fcopt"><input type="checkbox" data-fc-only> Only cards I don't know yet</label></div></div></section>
-
-    <section class="cx-sec" id="revision"><div class="section-head"><div><span class="kicker">One page</span><h2 class="display">Revision notes</h2></div>
-      <p>Every topic in a single sheet, for the last days before the exam.</p></div>
-      <details class="rm-box cx-rev"><summary>Open the revision sheet</summary><div class="cx-revbody">{revision}</div>
-        <p><button type="button" class="btn btn-line" onclick="window.print()">Print the sheet</button></p></details></section>
-
-    <section class="cx-sec" id="notes"><div class="section-head"><div><span class="kicker">Only you can see these</span><h2 class="display">My notes</h2></div>
-      <p>Saved in this browser and shown on My learning too.</p></div>
-      <form class="rm-box cx-notes"><label for="cx-note" class="dash-muted">Add a note for this exam</label>
-        <textarea id="cx-note" rows="3" maxlength="4000"></textarea>
-        <button type="submit" class="btn btn-rust">Save note</button><ul class="cx-notelist" data-notes></ul></form></section>
-
-    <section class="cx-sec" id="exam-day"><div class="section-head"><div><span class="kicker">Before you sit it</span><h2 class="display">Exam-day revision checklist</h2></div></div>
-      <ul class="rm-box cx-final">{final}</ul></section>
-
-    <section class="rm-related"><div class="section-head"><div><span class="kicker">Keep going</span><h2 class="display">Related</h2></div></div>
-      <p class="rm-home-all"><a class="btn btn-line" href="{e['roadmap']}">The matching learning roadmap</a> <a class="btn btn-line" href="{HUB}">All certifications</a></p>
-      <div class="guides rm-hubgrid">{others}</div></section>
-  </div>
+{"".join(P.values())}  </div>
 </main>"""
+        aws = ns.get('AWS_SITE')
+        if aws and e['slug'] in aws.course_slugs:
+            pages += aws.cert_pages(e, P, qcfg, page)
+            continue
         desc = (f'Free, unofficial {e["short"]} ({e["code"]}) preparation: 15, 30 and 60-day study plans, a checklist for every exam domain, '
                 f'a timed {e["nq"]}-question mock exam, flashcards and a readiness score.')
         ld_obj = {'@context': 'https://schema.org', '@type': 'LearningResource', 'name': f'{e["short"]} study plan',
@@ -382,8 +399,9 @@ CERT_JS = r'''
     a.querySelector('[data-cx-status]').textContent = r.started ? 'Readiness ' + r.pct + '% · ' + label(r.pct) : 'Not started';
     if (r.started) a.classList.add('is-started');
   });
-  var box = document.querySelector('.cx-ready');
+  var box = document.querySelector('.cx-ready') || document.querySelector('[data-cert-page]');   // course pages split across several URLs
   if (!box) return;
+  var hasReady = box.classList.contains('cx-ready');
   var S = spec(box), slug = S.slug;
   function pad(n) { return (n < 10 ? '0' : '') + n; }
   function iso(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
@@ -404,6 +422,7 @@ CERT_JS = r'''
     planBox = document.querySelector('.cx-plan[data-len="' + key + '"]');
     var radio = document.querySelector('input[name=cx-len][value="' + key + '"]'); if (radio) radio.checked = true;
     // readiness
+    if (hasReady) {
     box.querySelector('[data-ready-pct]').textContent = r.pct + '%';
     box.querySelector('[data-ready-label]').textContent = '· ' + label(r.pct);
     var tr = box.querySelector('.dash-track'); tr.setAttribute('aria-valuenow', String(r.pct)); tr.firstChild.style.width = r.pct + '%';
@@ -413,6 +432,7 @@ CERT_JS = r'''
         ' · practice ' + (d.quiz === null ? 'not taken' : Math.round(100 * d.quiz) + '%') + '</small></span>' +
         '<span class="dash-track" aria-hidden="true"><span style="width: ' + p + '%"></span></span></li>';
     }).join('');
+    }
     // weakest domains for the final-week days (lowest score, ties broken by weight)
     var weak = r.domains.slice().sort(function (a, b) { return a.score - b.score || b.w - a.w; });
     Array.prototype.forEach.call(document.querySelectorAll('[data-weak]'), function (el) {
@@ -427,6 +447,7 @@ CERT_JS = r'''
     Array.prototype.forEach.call(document.querySelectorAll('[data-chk]'), function (i) { i.checked = !!c.chk[i.getAttribute('data-chk')]; i.closest('li').classList.toggle('is-done', i.checked); });
     Array.prototype.forEach.call(document.querySelectorAll('[data-plan]'), function (i) { i.checked = !!c.plan[i.getAttribute('data-plan')]; i.closest('li').classList.toggle('is-done', i.checked); });
     // plan dates and today
+    if (!planBox || !dateIn) return;
     var start = c.start && parse(c.start), now = new Date(); now.setHours(0, 0, 0, 0);
     var todayN = start ? Math.floor((now - start) / 86400000) + 1 : 0;
     dateIn.value = c.start || iso(now);
@@ -466,8 +487,8 @@ CERT_JS = r'''
     else return;
     paint();
   });
-  startBtn.addEventListener('click', function () { if (dateIn.value) { P.certStart(slug, dateIn.value); paint(); openToday(); } });
-  resetBtn.addEventListener('click', function () {
+  if (startBtn) startBtn.addEventListener('click', function () { if (dateIn.value) { P.certStart(slug, dateIn.value); paint(); openToday(); } });
+  if (resetBtn) resetBtn.addEventListener('click', function () {
     if (window.confirm('Clear the start date and the ticked plan days? Your topic checklist is kept.')) { P.certStart(slug, null); paint(); }
   });
   // daily goal: minutes of study today (counted on study pages) against the chosen goal

@@ -1,0 +1,57 @@
+#page iam-access | Secure access: IAM, roles and federation | 1 | IAM and access
+#intro Who can do what in AWS. Users, groups, roles and policies, how a request is evaluated, temporary credentials and federation for people and workloads.
+#revise
+- Use roles for workloads and IAM Identity Center for people; avoid long-term access keys.
+- Explicit Deny beats Allow; no Allow means deny.
+- SCPs set the maximum permissions for accounts in an organization; they never grant.
+#link svc:iam | IAM service guide
+
+@@ policy-evaluation | How IAM evaluates a request | 1.1 | iam, organizations
+%what Every API call is checked against all the policies that apply. An explicit Deny anywhere ends the evaluation; otherwise the request needs an Allow from the policies that apply, and every limiting policy (SCP, permissions boundary, session policy) must also allow it.
+%why Exam questions often show two policies that seem to conflict. Knowing the order tells you the answer in seconds.
+%how Within one account an Allow in either the identity policy or the resource policy is enough. Across accounts both sides must allow: the caller's identity policy and the resource policy (or the role trust policy).
+%flow
+Request -> Explicit Deny in any policy?: deny -> SCP and RCP allow?: else deny -> Resource or identity policy allows?: else deny -> Boundary and session allow?: allow
+%table
+Policy type | Attached to | Grants? | Typical use
+Identity-based | User, group or role | Yes | What a principal can do
+Resource-based | S3 bucket, KMS key, SQS queue and more | Yes | Who can use a resource, including other accounts
+Permissions boundary | User or role | No, limits only | Delegated admins creating roles safely
+Service control policy | OU or account | No, limits only | Guardrails across an organization
+Session policy | An assumed-role session | No, limits only | Narrowing a session further
+%tip If the question says a user "has AdministratorAccess but still cannot" do something, look for an SCP, a permissions boundary or an explicit Deny.
+%traps
+- SCPs do not affect the management account.
+- SCPs do not grant: an account still needs IAM policies that allow the action.
+%mistakes
+- Forgetting the resource policy side in cross-account access.
+%keywords explicit deny, SCP, permissions boundary, cross-account
+%check An SCP on an OU allows only `s3:*`. A user in an account in that OU has `AdministratorAccess`. What can the user do? || Everything, because AdministratorAccess allows all actions ;; *Only Amazon S3 actions ;; Nothing, because SCPs deny by default ;; Only IAM actions || The SCP sets the maximum: the identity policy allows everything, the SCP allows only S3, so only S3 actions work.
+%doc https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic.html | Policy evaluation logic
+
+@@ roles-temp | Roles and temporary credentials | 1.1 | iam, sts
+%what An IAM role is an identity with permissions but no long-term password or keys. A trusted principal assumes it through AWS STS and receives temporary credentials that expire, by default after one hour.
+%why Roles remove stored secrets. On the exam, any option that puts access keys on an instance, in code or in a container image is the wrong answer when a role would work.
+%how The role's trust policy says who may assume it. EC2 gets the role through an instance profile and the instance metadata service; Lambda and ECS tasks get an execution or task role; another account assumes the role with `sts:AssumeRole`.
+%use Use roles for every workload, for cross-account access and for temporary elevated access.
+%avoid Do not create IAM users for applications.
+%code json Trust policy that lets one account assume the role
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Principal": {"AWS": "arn:aws:iam::111122223333:root"},
+    "Action": "sts:AssumeRole",
+    "Condition": {"Bool": {"aws:MultiFactorAuthPresent": "true"}}
+  }]
+}
+%deep Instance metadata
+Use IMDSv2 (session-oriented) on EC2 so a server-side request forgery bug cannot read the role's credentials with a simple GET.
+%example A CI pipeline in a tools account assumes a deploy role in each workload account. Nothing is stored in the pipeline; each run gets fresh credentials scoped to that account.
+%security
+- Add conditions such as `aws:SourceIdentity`, MFA or external ID for third parties.
+%keywords assume role, trust policy, instance profile, external ID
+%scenario A partner's SaaS needs read access to one bucket in your account. How? || Create a role trusted by the partner's account with an external ID condition and a policy that allows read on that bucket only.
+%see
+svc:iam | IAM service guide
+%doc https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles.html | IAM roles
