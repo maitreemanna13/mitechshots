@@ -1,0 +1,603 @@
+<!doctype html>
+<html lang="en">
+<head>
+<base href="/">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Modernising ETL: From Cursor Loops to Set-Based, Idempotent Pipelines</title>
+<meta name="description" content="Rewriting row-by-row procedures as set-based, idempotent SQL, proving equivalence, and choosing what to rewrite, convert or retire.">
+<meta name="theme-color" content="#f6ede1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<script>(function (d) { var t; try { t = localStorage.getItem('mt_theme') || localStorage.getItem('mt_py_theme');
+if (localStorage.getItem('mt_py_side') === '0') d.setAttribute('data-py-side', '0'); } catch (e) {}
+if (t !== 'dark' && t !== 'light') t = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+d.setAttribute('data-theme', t); if (t === 'dark') { var m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = '#1b1510'; }
+})(document.documentElement);</script>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=Fraunces:opsz,wght,SOFT@9..144,600..800,0..100&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/site.css?v=f9751a5950">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23a9471f'/%3E%3Ctext x='16' y='23' font-family='Georgia' font-weight='700' font-size='19' fill='%23f6ede1' text-anchor='middle'%3EM%3C/text%3E%3C/svg%3E">
+<link rel="canonical" href="https://mitechshots.com/courses/data-architecture/migration-modernisation/etl-modernisation/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="MiTechShots">
+<meta property="og:title" content="Modernising ETL: From Cursor Loops to Set-Based, Idempotent Pipelines · MiTechShots">
+<meta property="og:description" content="Rewriting row-by-row procedures as set-based, idempotent SQL, proving equivalence, and choosing what to rewrite, convert or retire.">
+<meta property="og:url" content="https://mitechshots.com/courses/data-architecture/migration-modernisation/etl-modernisation/">
+<meta property="og:locale" content="en_GB">
+<meta property="og:image" content="https://mitechshots.com/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="MiTechShots: data engineering, cloud and AI study guides and interview practice">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Modernising ETL: From Cursor Loops to Set-Based, Idempotent Pipelines · MiTechShots">
+<meta name="twitter:description" content="Rewriting row-by-row procedures as set-based, idempotent SQL, proving equivalence, and choosing what to rewrite, convert or retire.">
+<meta name="twitter:image" content="https://mitechshots.com/assets/og-image.png">
+<meta name="twitter:image:alt" content="MiTechShots: data engineering, cloud and AI study guides and interview practice">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Modernising ETL: From Cursor Loops to Set-Based, Idempotent Pipelines", "description": "Rewriting row-by-row procedures as set-based, idempotent SQL, proving equivalence, and choosing what to rewrite, convert or retire.", "url": "https://mitechshots.com/courses/data-architecture/migration-modernisation/etl-modernisation/", "mainEntityOfPage": "https://mitechshots.com/courses/data-architecture/migration-modernisation/etl-modernisation/", "inLanguage": "en", "datePublished": "2026-12-16", "dateModified": "2026-12-16", "proficiencyLevel": "Advanced", "author": {"@type": "Organization", "name": "MiTechShots", "url": "https://mitechshots.com/"}, "publisher": {"@type": "Organization", "name": "MiTechShots", "url": "https://mitechshots.com/"}, "isPartOf": {"@type": "Course", "name": "Data Architecture, Advanced Data Engineering & Agentic AI Masterclass", "url": "https://mitechshots.com/courses/data-architecture/"}}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://mitechshots.com/"}, {"@type": "ListItem", "position": 2, "name": "Courses", "item": "https://mitechshots.com/courses/"}, {"@type": "ListItem", "position": 3, "name": "Data Architecture Masterclass", "item": "https://mitechshots.com/courses/data-architecture/"}, {"@type": "ListItem", "position": 4, "name": "Enterprise Migration and Modernisation", "item": "https://mitechshots.com/courses/data-architecture/migration-modernisation/"}, {"@type": "ListItem", "position": 5, "name": "Modernising ETL: From Cursor Loops to Set-Based, Idempotent Pipelines", "item": "https://mitechshots.com/courses/data-architecture/migration-modernisation/etl-modernisation/"}]}</script>
+<meta name="robots" content="noindex">
+<script>window.goatcounter = { endpoint: "https://mitechshots.goatcounter.com/count" };</script>
+<script async src="https://gc.zgo.at/count.js"></script>
+<script>window.MT_AUTH = {"key": "pk_test_aHVtb3JvdXMtamVubmV0LTI5MTEuY2xlcmsuYWNjb3VudHMuZGV2JA", "free": 0};</script><script src="assets/auth.js?v=f9751a5950" defer></script>
+</head>
+<body data-track="de" class="py-page cr-page" data-chapter="courses/data-architecture/migration-modernisation/etl-modernisation/" data-title="Modernising ETL: From Cursor Loops to Set-Based, Idempotent Pipelines">
+<a class="skip" href="courses/data-architecture/migration-modernisation/etl-modernisation/#main">Skip to content</a>
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="index.html" aria-label="MiTechShots home"><span class="brand-name">MiTech<b>Shots</b></span><span class="brand-sub">Study guides</span></a>
+    <nav class="mn" id="site-nav" aria-label="Main"><ul class="mn-list"><li class="mn-item" data-sec="learn"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-learn">Learn<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-learn"><ul><li><a href="data-engineering.html">Data Engineering<small>Pipelines, Spark, streaming, lakehouses and warehouses</small></a></li><li><a href="advanced-data-engineering.html">Advanced Data Engineering<small>A complete programme: SQL to GenAI, with tested examples</small></a></li><li><a href="cloud.html">Cloud Platforms<small>AWS and Azure services for data teams</small></a></li><li><a href="data-science.html">Data Science &amp; ML<small>Python, machine learning and deep learning</small></a></li><li><a href="gen-ai.html">Generative AI<small>LLMs, prompting, RAG and AI engineering</small></a></li><li><a href="devops.html">DevOps<small>Git, CI/CD, containers and Kubernetes</small></a></li></ul><a class="mn-all" href="index.html#tracks">All learning tracks <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="courses"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-courses">Courses<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-courses"><ul><li><a href="courses/data-architecture/">Data Architecture, Advanced DE and Agentic AI Masterclass<small>Learn to engineer, think like an architect, build with AI</small></a></li><li><a href="courses/data-architecture/learning-paths/">Learning paths<small>Five role-based paths and a diagnostic</small></a></li><li><a href="courses/data-architecture/practice/">Course practice questions<small>Filter by level, format and topic</small></a></li><li><a href="courses/data-architecture/projects/">Capstone projects<small>Six end-to-end projects</small></a></li><li><a href="courses/data-architecture/progress/">My course progress<small>Saved in this browser</small></a></li></ul><a class="mn-all" href="courses/">All courses <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="roadmaps"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-roadmaps">Roadmaps<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-roadmaps"><ul><li><a href="roadmaps/data-engineer/">Data Engineer</a></li><li><a href="roadmaps/senior-data-engineer/">Senior Data Engineer</a></li><li><a href="roadmaps/lead-data-engineer/">Lead Data Engineer</a></li><li><a href="roadmaps/data-architect/">Data Architect</a></li><li><a href="roadmaps/data-engineering-manager/">Data Engineering Manager</a></li><li><a href="roadmaps/cloud-data-engineer/">Cloud Data Engineer</a></li><li><a href="roadmaps/generative-ai-engineer/">Generative AI Engineer</a></li></ul><a class="mn-all" href="roadmaps/">All 12 roadmaps <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="practice"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-practice">Practice<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-practice"><ul><li><a href="practice/sql-exercises/">SQL playground<small>Write real SQL in the browser, checked against expected results</small></a></li><li><a href="practice/python/exercises/">Python exercises<small>Write functions, run them in the browser against test cases</small></a></li><li><a href="challenges/#archive">Production challenges<small>Debug and design problems from real pipelines</small></a></li><li><a href="challenges/">Daily tech challenge<small>A new problem every day, the same for everyone</small></a></li><li><a href="practice/spark-cluster-sizing/">Spark cluster calculator<small>Size executors and workers from data volume</small></a></li></ul><a class="mn-all" href="practice/">All practice <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="quizzes"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-quizzes">Quizzes<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-quizzes"><ul><li><a href="quizzes/sql/">SQL</a></li><li><a href="quizzes/python/">Python</a></li><li><a href="quizzes/pyspark/">PySpark</a></li><li><a href="quizzes/databricks/">Databricks</a></li><li><a href="quizzes/aws/">AWS</a></li><li><a href="quizzes/kafka/">Kafka</a></li><li><a href="quizzes/airflow/">Airflow</a></li><li><a href="quizzes/data-architecture/">Data architecture</a></li><li><a href="quizzes/generative-ai/">Generative AI</a></li><li><a href="quizzes/mixed/">Mixed technical quiz</a></li></ul><a class="mn-all" href="quizzes/">Quiz centre <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="certifications"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-certifications">Certifications<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-certifications"><ul><li><a href="certifications/aws-solutions-architect-associate/">AWS Solutions Architect Associate<small>SAA-C03</small></a></li><li><a href="certifications/aws-solutions-architect-professional/">AWS Solutions Architect Professional<small>SAP-C03</small></a></li><li><a href="certifications/databricks-data-engineer-associate/">Databricks Data Engineer Associate</a></li><li><a href="certifications/databricks-data-engineer-professional/">Databricks Data Engineer Professional</a></li></ul><a class="mn-all" href="certifications/">Certification centre <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="interview"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-interview">Interview Prep<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-interview"><ul><li><a href="interview-prep.html#technology">By technology</a></li><li><a href="interview-prep.html#roles">By role</a></li><li><a href="interview-prep.html#scenarios">Scenario-based questions</a></li><li><a href="interview-prep.html#troubleshooting">Production troubleshooting</a></li><li><a href="interview-prep.html#design">Architecture and system design</a></li><li><a href="interview-prep.html#mock">Mock interviews</a></li></ul><a class="mn-all" href="interview-prep.html">Interview prep home <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item mn-mob" data-sec="me"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-me">My learning<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-me"><ul><li><a href="my-learning.html">My dashboard</a></li><li><a href="my-learning.html#progress">My learning progress</a></li><li><a href="my-learning.html#bookmarks">My bookmarks</a></li><li><a href="my-learning.html#quizzes">My quiz results</a></li><li><a href="my-learning.html#certifications">My certifications</a></li></ul></div></li></ul></nav>
+    <a class="mn-search" href="index.html#search" aria-label="Search the site" title="Search"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></a><div class="mn-item mn-prof"><button type="button" class="mn-top my-link" aria-expanded="false" aria-controls="mn-profile" aria-label="My learning menu"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/><path d="M9 7h6"/></svg><span>My learning</span><svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-right" id="mn-profile"><ul><li><a href="my-learning.html">My dashboard</a></li><li><a href="my-learning.html#progress">My learning progress</a></li><li><a href="my-learning.html#bookmarks">My bookmarks</a></li><li><a href="my-learning.html#quizzes">My quiz results</a></li><li><a href="my-learning.html#certifications">My certifications</a></li></ul><p class="mn-note">Saved in this browser. Sign in is optional.</p></div></div><button type="button" class="hd-theme" data-theme-toggle title="Light or dark mode"><span class="th-d"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg><span class="py-vh">Dark mode</span></span><span class="th-l"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><span class="py-vh">Light mode</span></span></button><button type="button" class="menu-btn mn-burger" aria-expanded="false" aria-controls="site-nav" aria-label="Menu"><svg class="icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+    <div id="mt-user"></div>
+  </div>
+</header>
+
+<main id="main" class="cr cr-chapter py pf">
+  <div class="container">
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="index.html">Home</a><span aria-hidden="true">/</span><a href="courses/">Courses</a><span aria-hidden="true">/</span><a href="courses/data-architecture/">Data Architecture Masterclass</a><span aria-hidden="true">/</span><a href="courses/data-architecture/migration-modernisation/">Module 12</a><span aria-hidden="true">/</span><span aria-current="page">Modernising ETL: From Cursor Loops to Set-Based, Idempotent Pipelines</span></nav>
+    <nav class="py-tabs" aria-label="Section pages"><ul><li><a href="courses/data-architecture/" aria-current=page>Course overview</a></li><li><a href="courses/data-architecture/learning-paths/">Learning paths</a></li><li><a href="courses/data-architecture/practice/">Practice questions</a></li><li><a href="courses/data-architecture/projects/">Projects</a></li><li><a href="courses/data-architecture/progress/">My progress</a></li></ul></nav>
+    <div class="py-tools">
+      <button type="button" class="py-tool py-sidebtn" aria-controls="py-side" aria-expanded="true" hidden>☰ Topics</button>
+      <div class="py-search"><label class="py-vh" for="py-find">Search this site</label>
+        <input id="py-find" type="search" placeholder="Search topics, questions and code ( / )" data-index="assets/learn-index.json" data-near="courses/data-architecture/" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="py-found" aria-autocomplete="list" disabled>
+        <ul id="py-found" role="listbox" aria-label="Search results" hidden></ul></div>
+    </div>
+    <div class="py-grid has-side has-toc"><nav class="py-side" id="py-side" aria-label="Module 12: Enterprise Migration and Modernisation"><button type="button" class="py-sideclose" aria-label="Close the topic list">×</button><p class="pf-sh">Module 12: Enterprise Migration and Modernisation</p><h2>Chapters</h2><ol><li><a href="courses/data-architecture/migration-modernisation/legacy-assessment/"><span>1</span> Assessing a legacy data platform</a></li><li><a href="courses/data-architecture/migration-modernisation/migration-strategies/"><span>2</span> Migration strategies and how to choose</a></li><li><a href="courses/data-architecture/migration-modernisation/dependency-discovery-waves/"><span>3</span> Dependency discovery and migration waves</a></li><li><a href="courses/data-architecture/migration-modernisation/backfill-incremental-cdc/"><span>4</span> Historical backfill, incremental sync and CDC-based migration</a></li><li><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/"><span>5</span> Schema and data type conversion</a></li><li><a href="courses/data-architecture/migration-modernisation/parallel-runs-reconciliation/"><span>6</span> Parallel runs and source-to-target reconciliation</a></li><li><a href="courses/data-architecture/migration-modernisation/etl-modernisation/" aria-current=page><span>7</span> Modernising ETL</a></li><li><a href="courses/data-architecture/migration-modernisation/benchmarking-performance/"><span>8</span> Performance benchmarking during migration</a></li><li><a href="courses/data-architecture/migration-modernisation/cutover-rollback/"><span>9</span> Cutover planning, rollback and minimising downtime</a></li><li><a href="courses/data-architecture/migration-modernisation/migration-security-compliance/"><span>10</span> Security and compliance during migration</a></li><li><a href="courses/data-architecture/migration-modernisation/decommissioning-risk-cost/"><span>11</span> Decommissioning, migration risk and cost estimation</a></li><li><a href="courses/data-architecture/migration-modernisation/hundred-tb-migration-case-study/"><span>12</span> Case study: a 100 TB migration to AWS and Databricks</a></li></ol></nav><div class="pf-body">
+
+      <article class="cr-art">
+        <span class="kicker">Module 12 · Enterprise Migration and Modernisation</span>
+        <h1 class="display cr-h1">Modernising ETL: From Cursor Loops to Set-Based, Idempotent Pipelines</h1>
+        <p class="cr-meta"><span class="cr-lv cr-lv-A">Advanced</span><span>About 12 min read</span><span>Lab about 40 min</span>
+        <span>3 scenarios</span><span>15 questions</span><span>Updated 2026-12-16</span></p>
+        <p class="cr-banner" role="note"><strong>In technical review.</strong> This chapter is complete and being reviewed before publication. It is not listed in search engines yet.</p>
+        <div class="cr-actions"><button type="button" class="cr-b" id="cr-complete" aria-pressed="false">Mark chapter complete</button>
+        <button type="button" class="cr-b" id="cr-bookmark" aria-pressed="false">Bookmark chapter</button>
+        <a class="cr-b" href="courses/data-architecture/progress/">My progress</a></div>
+        
+<details class="py-otp"><summary>On this page</summary><ul><li><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#overview">Overview</a></li><li><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#concepts">Concepts</a></li><li><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#diagrams">Diagrams</a></li><li><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#lab">Hands-on lab</a></li><li><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#scenarios">Production scenarios</a></li><li><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#practice">Practice questions</a></li><li><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#mistakes">Common mistakes</a></li><li><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#decision">Decision guide</a></li><li><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#assessment">Assessment</a></li><li><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#revision">Revision notes</a></li><li><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#references">References</a></li></ul></details>
+<section id="overview" class="cr-s"><h2 class="display">Overview</h2>
+  <p>Calder Mutual's nightly balance job is a PL/SQL cursor loop. It sends three statements for every staging row, and the operations team has a rule: never rerun it after a failure, fix the data by hand.</p><p>The lab runs the same job both ways on 3,000 and then 1,000 transactions. The cursor loop sends 9,001 and 3,001 statements; the set-based rewrite sends 3 each time. After two days, all 400 policy balances are identical. When day 2 is rerun after a failure, the cursor loop writes 1,000 duplicate ledger rows and corrupts 368 balances: one policy shows 1,586.62 instead of 980.63. The rewrite leaves every balance unchanged.</p>
+  <div class="cr-cols">
+    <div><h3>You will be able to</h3><ul class="cr-list"><li>Recognise legacy ETL patterns that do not translate: cursor loops, running totals, append-only reruns.</li><li>Rewrite row-by-row logic as set-based SQL.</li><li>Make jobs idempotent so a rerun after failure changes nothing.</li><li>Prove equivalence between old and new jobs before switching.</li><li>Choose between automated conversion, rewrite and retirement per job.</li></ul></div>
+    <div><h3>Prerequisites</h3><ul class="cr-list"><li>Parallel runs and data reconciliation (this module).</li><li>Assessing a legacy data platform (this module).</li></ul>
+         <h3>Useful for</h3><p>Data Engineer, Data Architect, Migration Lead</p>
+         <h3>What you take away</h3><ul class="cr-list"><li>A set-based rewrite.</li><li>An idempotency test.</li><li>An equivalence proof.</li></ul></div>
+  </div>
+</section><section id="concepts" class="cr-s"><h2 class="display">Concepts</h2><p class="cr-note">Four depths: read as far as you need, or jump to your level.</p><div class="cr-depth" id="concepts-simple"><h3>Simple explanation</h3><ul><li><strong>Row by row</strong>: a loop that reads one row and updates one row at a time. Slow on any engine, and very slow on Spark.</li><li><strong>Set-based</strong>: one statement describes the result for all rows (INSERT … SELECT, MERGE).</li><li><strong>Idempotent</strong>: running a job twice gives the same result as running it once.</li><li><strong>Equivalence</strong>: old and new jobs produce the same output from the same input.</li></ul></div><div class="cr-depth" id="concepts-intermediate"><h3>Intermediate</h3>
+<p><strong>Patterns to replace.</strong> Cursor loops become joins and aggregations. Running totals updated in place (<code>balance := balance + amount</code>) become recomputation from a keyed ledger, or window functions. Temporary tables reused between steps become views or staged tables with clear ownership. Sequence-generated keys become deterministic or identity keys; DECODE and NVL become CASE and COALESCE.</p>
+<p><strong>Idempotency patterns.</strong> Load facts by a natural or transaction key with insert-if-absent; recompute derived values from facts for the affected keys; overwrite whole partitions for a batch date; and record what each run processed. In the lab, the ledger is keyed by txn_id and balances are recomputed for touched policies.</p></div><div class="cr-depth" id="concepts-advanced"><h3>Advanced</h3>
+<p><strong>Prove equivalence, then switch.</strong> Run both jobs on the same inputs, including awkward days: late data, refunds, corrections, empty batches. Compare outputs with the reconciliation layers from the previous chapter. The lab compares 400 balances and last dates with a half-cent tolerance.</p>
+<p><strong>On Databricks.</strong> The same rewrite is a Delta <code>MERGE</code> keyed on the transaction ID, followed by a recompute of affected aggregates, or a Lakeflow declarative pipeline with a streaming table and a materialised view. Partition overwrite with <code>replaceWhere</code> suits whole-day reloads.</p>
+<p><strong>Conversion tools.</strong> Tools convert syntax (PL/SQL to Spark SQL, Informatica mappings to code), but they convert loops into loops. Use them for volume, then refactor the hot paths by hand: the 10% of jobs that use most of the time and cause most incidents.</p></div><div class="cr-depth" id="concepts-architect"><h3>Architect perspective</h3>
+<p><strong>Triage every job.</strong> Retire idle ones (the assessment chapter found 28 of 60 scripts idle); convert simple ones automatically; rewrite complex, high-value ones; and rebuild orchestration rather than porting schedulers job by job.</p>
+<p><strong>Change the contract carefully.</strong> A set-based rewrite can change ordering, rounding and tie-breaks. Record each difference, decide it with the owner, and test for it.</p>
+<p><strong>Design for reruns from day one.</strong> Every modern job should be safe to rerun for any batch date. That single property removes most manual operations runbooks.</p></div></section><section id="diagrams" class="cr-s"><h2 class="display">Diagrams</h2><figure class="cr-fig" id="diagram-stmts"><div class="cr-svg"><svg viewBox="0 0 640 170" role="img" aria-labelledby="st-t st-d" class="dg">
+<title id="st-t">Statements per batch</title>
+<desc id="st-d">For 3,000 rows the cursor loop sends 9,001 statements, the set-based job 3. For 1,000 rows, 3,001 against 3.</desc>
+<g class="dg-mut"><text x="10" y="44">cursor loop, 3,000 rows</text><text x="10" y="84">set-based, 3,000 rows</text><text x="10" y="124">cursor loop, 1,000 rows</text><text x="10" y="164">set-based, 1,000 rows</text></g>
+<rect class="dg-warn" x="200" y="30" width="400" height="20"/><rect class="dg-acc" x="200" y="70" width="2" height="20"/><rect class="dg-warn" x="200" y="110" width="133" height="20"/><rect class="dg-acc" x="200" y="150" width="2" height="20"/>
+<g class="dg-txt"><text x="540" y="25">9,001</text><text x="210" y="86">3</text><text x="340" y="126">3,001</text><text x="210" y="166">3</text></g></svg></div><figcaption><strong>Statements per batch.</strong> From the lab: 3 statements per row against 3 per batch.</figcaption></figure><figure class="cr-fig" id="diagram-rerun"><div class="cr-svg"><svg viewBox="0 0 640 160" role="img" aria-labelledby="rr-t rr-d" class="dg">
+<title id="rr-t">Rerun behaviour</title>
+<desc id="rr-d">The cursor loop appends 1,000 duplicate ledger rows and adds amounts again, corrupting 368 balances. The set-based job ignores existing transaction keys and recomputes balances, leaving 0 wrong.</desc>
+<rect class="dg-warn" x="10" y="20" width="300" height="120" rx="6"/><rect class="dg-acc" x="330" y="20" width="300" height="120" rx="6"/>
+<g class="dg-txt"><text x="20" y="45">cursor loop</text><text x="340" y="45">set-based, keyed</text></g>
+<g class="dg-mut"><text x="20" y="72">ledger: 5,000 rows (1,000 duplicates)</text><text x="20" y="96">balance := balance + amount</text><text x="20" y="120">368 balances wrong</text>
+<text x="340" y="72">ledger: 4,000 rows</text><text x="340" y="96">insert if absent, recompute</text><text x="340" y="120">0 balances wrong</text></g></svg></div><figcaption><strong>What a rerun does.</strong> Rerunning day 2: append and add, against insert-if-absent and recompute.</figcaption></figure></section>
+<section id="lab" class="cr-s"><h2 class="display">Hands-on lab</h2>
+  <p class="cr-lab-meta"><span>About 40 minutes</span><span>Python 3.10, SQLite 3.24+ (upsert). Delta MERGE and Lakeflow equivalents as of 2026-12-16, untested here.</span></p>
+  <p><strong>Goal:</strong> Compare a cursor-loop job with its set-based, idempotent rewrite.</p>
+  <h3>Setup</h3><p>Python 3.10 or later; standard library only (sqlite3 with upsert support, SQLite 3.24 or later).</p>
+  <h3>Steps</h3><ol class="cr-list"><li><strong>Run</strong> <code>python etl_lab.py</code>. Where exactly does the legacy job double-count?</li><li><strong>Time</strong> both jobs with 100,000 rows using <code>time.perf_counter</code>. How does the gap grow?</li><li><strong>Make</strong> the cursor loop idempotent without changing its row-by-row shape. What did it take?</li><li><strong>Add</strong> a correction batch that reverses one earlier transaction. Do both jobs agree?</li><li><strong>Rewrite</strong> <code>modern_set</code> as a Delta MERGE (on paper, or on a free Databricks workspace).</li><li><strong>List</strong> three jobs in your estate that are unsafe to rerun.</li></ol>
+  <h3>Code</h3>
+  <p class="cr-note">Labels: <strong>Tested</strong> code is run by the course test suite and the output shown is the
+  recorded output; <strong>Illustrative</strong> code shows a pattern to adapt.</p>
+  <figure class="cr-codefig"><figcaption class="cr-code-h"><span>etl.py: cursor loop and set-based rewrite</span><span class="cr-file">etl.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;ETL modernisation: a row-by-row cursor procedure, rewritten as set-based, idempotent SQL.
+
+The legacy job loops over staging rows, adds each amount to a running balance and appends to a ledger, the way many
+PL/SQL and T-SQL procedures do. Rerunning it after a failure double-counts. The rewrite loads the ledger by
+transaction key (insert-if-absent) and recomputes affected balances from the ledger, so reruns change nothing.
+SQLite&#x27;s trace callback counts the statements each approach sends to the database.
+&quot;&quot;&quot;
+import sqlite3
+
+
+class Rng:
+    def __init__(self, seed):
+        self.x = seed
+
+    def next(self, n):
+        self.x = (self.x * 1103515245 + 12345) % 2 ** 31
+        return (self.x &gt;&gt; 16) % n   # high bits: the low bits of an LCG repeat quickly
+
+
+def staging(n=3000, policies=400, seed=3, start_id=1):
+    r = Rng(seed)
+    return [(start_id + i, f&#x27;P{r.next(policies):04d}&#x27;, f&#x27;2026-11-{1 + r.next(28):02d}&#x27;,
+             (&#x27;premium&#x27;, &#x27;premium&#x27;, &#x27;premium&#x27;, &#x27;refund&#x27;)[r.next(4)], 1 + r.next(50000) / 100) for i in range(n)]
+
+
+def database():
+    db = sqlite3.connect(&#x27;:memory:&#x27;, isolation_level=None)
+    db.executescript(&#x27;&#x27;&#x27;
+        CREATE TABLE stg_txn (txn_id INTEGER, policy TEXT, txn_date TEXT, kind TEXT, amount REAL);
+        CREATE TABLE ledger (txn_id INTEGER, policy TEXT, txn_date TEXT, signed REAL);
+        CREATE TABLE balance (policy TEXT PRIMARY KEY, amount REAL, last_txn TEXT);&#x27;&#x27;&#x27;)
+    return db
+
+
+class Counter:
+    def __init__(self, db):
+        self.n, self.db = 0, db
+
+    def __enter__(self):
+        self.db.set_trace_callback(self._count)
+        return self
+
+    def _count(self, sql):
+        if not sql.lstrip().upper().startswith((&#x27;BEGIN&#x27;, &#x27;COMMIT&#x27;)):
+            self.n += 1
+
+    def __exit__(self, *exc):
+        self.db.set_trace_callback(None)
+
+
+def legacy_cursor(db):
+    &quot;&quot;&quot;Row by row, like a PL/SQL cursor loop. Not idempotent: balance := balance + amount.&quot;&quot;&quot;
+    for txn_id, policy, day, kind, amount in db.execute(&#x27;SELECT * FROM stg_txn ORDER BY txn_id&#x27;).fetchall():
+        signed = round(amount if kind == &#x27;premium&#x27; else -amount, 2)
+        db.execute(&#x27;INSERT INTO ledger VALUES (?,?,?,?)&#x27;, (txn_id, policy, day, signed))
+        row = db.execute(&#x27;SELECT amount, last_txn FROM balance WHERE policy = ?&#x27;, (policy,)).fetchone()
+        if row:
+            db.execute(&#x27;UPDATE balance SET amount = round(amount + ?, 2), last_txn = max(last_txn, ?) WHERE policy = ?&#x27;,
+                       (signed, day, policy))
+        else:
+            db.execute(&#x27;INSERT INTO balance VALUES (?,?,?)&#x27;, (policy, signed, day))
+
+
+def modern_set(db):
+    &quot;&quot;&quot;Set-based and idempotent: ledger keyed by txn_id, balances recomputed from the ledger for touched policies.&quot;&quot;&quot;
+    db.execute(&#x27;CREATE UNIQUE INDEX IF NOT EXISTS ledger_key ON ledger (txn_id)&#x27;)
+    db.execute(&#x27;&#x27;&#x27;INSERT INTO ledger (txn_id, policy, txn_date, signed)
+                  SELECT txn_id, policy, txn_date, round(CASE kind WHEN &#x27;premium&#x27; THEN amount ELSE -amount END, 2)
+                  FROM stg_txn WHERE true
+                  ON CONFLICT (txn_id) DO NOTHING&#x27;&#x27;&#x27;)
+    db.execute(&#x27;&#x27;&#x27;INSERT INTO balance (policy, amount, last_txn)
+                  SELECT policy, round(sum(signed), 2), max(txn_date) FROM ledger
+                  WHERE policy IN (SELECT policy FROM stg_txn) GROUP BY policy
+                  ON CONFLICT (policy) DO UPDATE SET amount = excluded.amount, last_txn = excluded.last_txn&#x27;&#x27;&#x27;)
+
+
+def load(db, rows):
+    db.execute(&#x27;DELETE FROM stg_txn&#x27;)
+    db.executemany(&#x27;INSERT INTO stg_txn VALUES (?,?,?,?,?)&#x27;, rows)
+
+
+def balances(db):
+    return {p: (a, t) for p, a, t in db.execute(&#x27;SELECT policy, amount, last_txn FROM balance&#x27;)}
+
+
+def run(job, batches):
+    &quot;&quot;&quot;Runs a job over batches (each a list of rows); returns (db, statements per batch).&quot;&quot;&quot;
+    db, counts = database(), []
+    for rows in batches:
+        load(db, rows)
+        with Counter(db) as c:
+            job(db)
+        counts.append(c.n)
+    return db, counts
+
+
+def compare(a, b):
+    &quot;&quot;&quot;Policies whose balance or last date differ beyond half a cent.&quot;&quot;&quot;
+    keys = a.keys() | b.keys()
+    return sorted(k for k in keys if k not in a or k not in b or abs(a[k][0] - b[k][0]) &gt; 0.005 or a[k][1] != b[k][1])</code></pre></div></figure><figure class="cr-codefig"><figcaption class="cr-code-h"><span>etl_lab.py</span><span class="cr-file">etl_lab.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Module 12 lab: a cursor-loop job against its set-based, idempotent rewrite.&quot;&quot;&quot;
+import etl as E
+
+
+def main():
+    day1, day2 = E.staging(3000, seed=3), E.staging(1000, seed=4, start_id=3001)
+    print(&#x27;1. Statements sent to the database per batch&#x27;)
+    for job in (E.legacy_cursor, E.modern_set):
+        _, counts = E.run(job, [day1, day2])
+        print(f&#x27;   {job.__name__:&lt;14} day 1 ({len(day1):,} rows): {counts[0]:&gt;5,}   day 2 ({len(day2):,} rows): {counts[1]:&gt;5,}&#x27;)
+
+    legacy, _ = E.run(E.legacy_cursor, [day1, day2])
+    modern, _ = E.run(E.modern_set, [day1, day2])
+    a, b = E.balances(legacy), E.balances(modern)
+    print(f&#x27;\n2. Equivalence after two days: {len(a)} policies each, {len(E.compare(a, b))} differ&#x27;)
+
+    print(&#x27;\n3. Day 2 fails after loading and is rerun&#x27;)
+    correct = E.balances(modern)
+    for job in (E.legacy_cursor, E.modern_set):
+        db, _ = E.run(job, [day1, day2, day2])
+        wrong = E.compare(E.balances(db), correct)
+        rows = db.execute(&#x27;SELECT count(*) FROM ledger&#x27;).fetchone()[0]
+        print(f&#x27;   {job.__name__:&lt;14} ledger rows {rows:&gt;5,}   policies with a wrong balance: {len(wrong)}&#x27;)
+    p = E.compare(E.balances(E.run(E.legacy_cursor, [day1, day2, day2])[0]), correct)[0]
+    before = correct[p][0]
+    after = E.balances(E.run(E.legacy_cursor, [day1, day2, day2])[0])[p][0]
+    print(f&#x27;   example {p}: correct {before:,.2f}, legacy after rerun {after:,.2f}&#x27;)
+
+
+if __name__ == &#x27;__main__&#x27;:
+    main()</code></pre></div><div class="cr-out"><div class="cr-code-h"><span>Recorded output</span></div><pre><code>1. Statements sent to the database per batch
+   legacy_cursor  day 1 (3,000 rows): 9,001   day 2 (1,000 rows): 3,001
+   modern_set     day 1 (3,000 rows):     3   day 2 (1,000 rows):     3
+
+2. Equivalence after two days: 400 policies each, 0 differ
+
+3. Day 2 fails after loading and is rerun
+   legacy_cursor  ledger rows 5,000   policies with a wrong balance: 368
+   modern_set     ledger rows 4,000   policies with a wrong balance: 0
+   example P0000: correct 980.63, legacy after rerun 1,586.62</code></pre></div></figure><figure class="cr-codefig"><figcaption class="cr-code-h"><span>test_etl.py</span><span class="cr-file">test_etl.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">import unittest
+
+import etl as E
+
+
+class Etl(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.day1, cls.day2 = E.staging(3000, seed=3), E.staging(1000, seed=4, start_id=3001)
+        cls.correct = E.balances(E.run(E.modern_set, [cls.day1, cls.day2])[0])
+
+    def test_equivalent_on_clean_runs(self):
+        legacy = E.balances(E.run(E.legacy_cursor, [self.day1, self.day2])[0])
+        self.assertEqual(E.compare(legacy, self.correct), [])
+
+    def test_modern_rerun_is_idempotent(self):
+        db, _ = E.run(E.modern_set, [self.day1, self.day2, self.day2])
+        self.assertEqual(E.compare(E.balances(db), self.correct), [])
+        self.assertEqual(db.execute(&#x27;SELECT count(*) FROM ledger&#x27;).fetchone()[0], 4000)
+
+    def test_legacy_rerun_double_counts(self):
+        db, _ = E.run(E.legacy_cursor, [self.day1, self.day2, self.day2])
+        self.assertGreater(len(E.compare(E.balances(db), self.correct)), 0)
+
+    def test_statement_counts(self):
+        self.assertEqual(E.run(E.legacy_cursor, [self.day2])[1], [3 * 1000 + 1])
+        self.assertEqual(E.run(E.modern_set, [self.day2])[1], [3])
+
+
+if __name__ == &#x27;__main__&#x27;:
+    unittest.main()</code></pre></div></figure><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Delta MERGE equivalent (untested)</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-sql">MERGE INTO ledger t
+USING (SELECT txn_id, policy, txn_date,
+              CASE kind WHEN &#x27;premium&#x27; THEN amount ELSE -amount END AS signed
+       FROM stg_txn) s
+ON t.txn_id = s.txn_id
+WHEN NOT MATCHED THEN INSERT *;
+
+MERGE INTO balance t
+USING (SELECT policy, round(sum(signed), 2) AS amount, max(txn_date) AS last_txn
+       FROM ledger WHERE policy IN (SELECT policy FROM stg_txn) GROUP BY policy) s
+ON t.policy = s.policy
+WHEN MATCHED THEN UPDATE SET *
+WHEN NOT MATCHED THEN INSERT *;</code></pre></div></figure>
+  <h3>Check your results</h3><ul><li>9,001 against 3 statements for 3,000 rows.</li><li>0 of 400 balances differ after two clean days.</li><li>Rerun: legacy 368 wrong, rewrite 0.</li></ul>
+  <h3>Go further</h3><ul><li>Add a run log table recording batch IDs processed.</li><li>Partition the ledger by date and overwrite a day atomically.</li></ul>
+</section><section id="scenarios" class="cr-s"><h2 class="display">Production scenarios</h2><p class="cr-note">Simulated scenarios: realistic and built from common failure patterns, but not accounts of a specific organisation. Figures in them are illustrative.</p><details class="cr-scn" id="sc-norerun" open><summary><span class="cr-sim">Simulated scenario</span><strong>The job nobody may rerun</strong><small>Insurance · Idempotency</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>PL/SQL balance job.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Oracle batch.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>Failures fixed by hand.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>Manual runbooks.</li><li>Occasional double counts.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Operational risk.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Read the procedure.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>Running totals updated in place.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Manual checks.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Keyed ledger and recomputed balances; reruns become safe.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Key facts.</li><li>Recompute derived values.</li><li>Test reruns.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Test</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-python">run(job, [day1, day2, day2]) == run(job, [day1, day2])</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>Partition overwrite.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>Recompute cost.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>Rerun test.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Duplicate keys.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;Design every job to be rerun.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Modernising%20ETL%3A%20From%20Cursor%20Loops%20to%20Set-Based%2C%20Idempotent%20Pipelines%3A%20scenario%20sc-norerun&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/etl-modernisation/%0AItem%3A%20scenario%20sc-norerun%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details><details class="cr-scn" id="sc-converted"><summary><span class="cr-sim">Simulated scenario</span><strong>Converted, but still slow</strong><small>Banking · Conversion</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>Tool converted PL/SQL to PySpark.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Databricks.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Millions of rows.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>Jobs slower than on Oracle.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>collect() and loops in driver.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Missed SLAs.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Profiled jobs.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>Loops converted into loops.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Bigger clusters.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Rewrite hot paths set-based; keep tool output for simple jobs.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Rank by runtime.</li><li>Rewrite top 10%.</li><li>Prove equivalence.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Smell</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-python">for row in df.collect():   # row-by-row on the driver: rewrite as a join or MERGE</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>Different tool.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>Manual effort.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>Runtime and reconciliation.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Job durations.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;Tools convert loops into loops.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Modernising%20ETL%3A%20From%20Cursor%20Loops%20to%20Set-Based%2C%20Idempotent%20Pipelines%3A%20scenario%20sc-converted&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/etl-modernisation/%0AItem%3A%20scenario%20sc-converted%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details><details class="cr-scn" id="sc-ties"><summary><span class="cr-sim">Simulated scenario</span><strong>Same logic, different rows</strong><small>Retail · Equivalence</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>Deduplication rewritten with window functions.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Spark SQL.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>Different rows kept on ties.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>Small reconciliation differences.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>User distrust.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Compared tie cases.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>Cursor order implied a tie-break.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Added explicit order.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Make tie-breaks explicit and agree them with owners.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Find ties.</li><li>Agree rule.</li><li>Test.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Explicit</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-sql">row_number() OVER (PARTITION BY customer_id ORDER BY updated_at DESC, source_rank, record_id)</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>Keep all with flags.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>None.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>Tie tests.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Duplicate checks.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;Make implicit order explicit.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Modernising%20ETL%3A%20From%20Cursor%20Loops%20to%20Set-Based%2C%20Idempotent%20Pipelines%3A%20scenario%20sc-ties&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/etl-modernisation/%0AItem%3A%20scenario%20sc-ties%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details></section><section id="practice" class="cr-s"><h2 class="display">Practice questions</h2><p class="cr-note">15 questions: 4 easy, 4 intermediate, 4 advanced, 3 expert. Try each before revealing the solution.</p><div class="cr-qfilter" role="group" aria-label="Filter by difficulty"><button type="button" class="cr-b" data-lv="" aria-pressed="true">All</button><button type="button" class="cr-b" data-lv="Easy" aria-pressed="false">Easy</button><button type="button" class="cr-b" data-lv="Intermediate" aria-pressed="false">Intermediate</button><button type="button" class="cr-b" data-lv="Advanced" aria-pressed="false">Advanced</button><button type="button" class="cr-b" data-lv="Expert" aria-pressed="false">Expert</button></div><ol class="cr-qs">
+<li class="cr-q" id="q1" data-key="courses/data-architecture/migration-modernisation/etl-modernisation/#q1" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#set</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What is set-based processing?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>All rows.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>One statement describes the result for all rows, instead of looping row by row.</p>
+    <h4>Why this works</h4><p>Performance.</p>
+    <h4>Alternatives</h4><p>Vectorised code.</p>
+    <h4>Common mistakes</h4><p>Loops.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">One statement for all rows.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Modernising%20ETL%3A%20From%20Cursor%20Loops%20to%20Set-Based%2C%20Idempotent%20Pipelines%3A%20question%20q1&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/etl-modernisation/%0AItem%3A%20question%20q1%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q2" data-key="courses/data-architecture/migration-modernisation/etl-modernisation/#q2" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Multiple choice</span>
+  <span class="cr-qtags">#idem</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Which job is idempotent?</p><ol class="cr-opts" type="A"><li>balance := balance + amount</li><li>Keyed insert and recompute</li><li>Append to ledger</li><li>Truncate target only on Mondays</li></ol>
+  <details class="cr-hint"><summary>Hint</summary><p>Twice equals once.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p><strong>Answer: B.</strong></p><p>Insert by key if absent, then recompute balances from the ledger.</p>
+    <h4>Why this works</h4><p>Safety.</p>
+    <h4>Alternatives</h4><p>Partition overwrite.</p>
+    <h4>Common mistakes</h4><p>balance + amount.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Keyed insert and recompute.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Modernising%20ETL%3A%20From%20Cursor%20Loops%20to%20Set-Based%2C%20Idempotent%20Pipelines%3A%20question%20q2&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/etl-modernisation/%0AItem%3A%20question%20q2%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q3" data-key="courses/data-architecture/migration-modernisation/etl-modernisation/#q3" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#decode</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What do DECODE and NVL become?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Standard SQL.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>CASE and COALESCE.</p>
+    <h4>Why this works</h4><p>Portability.</p>
+    <h4>Alternatives</h4><p>UDFs.</p>
+    <h4>Common mistakes</h4><p>Leaving vendor functions.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">CASE, COALESCE.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Modernising%20ETL%3A%20From%20Cursor%20Loops%20to%20Set-Based%2C%20Idempotent%20Pipelines%3A%20question%20q3&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/etl-modernisation/%0AItem%3A%20question%20q3%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q4" data-key="courses/data-architecture/migration-modernisation/etl-modernisation/#q4" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#loop</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Why are cursor loops worse on Spark than on Oracle?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Distribution.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Each row is a round trip or a driver operation; Spark is built for parallel set operations.</p>
+    <h4>Why this works</h4><p>Engine fit.</p>
+    <h4>Alternatives</h4><p>Pandas UDFs.</p>
+    <h4>Common mistakes</h4><p>Bigger clusters.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Built for sets.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Modernising%20ETL%3A%20From%20Cursor%20Loops%20to%20Set-Based%2C%20Idempotent%20Pipelines%3A%20question%20q4&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/etl-modernisation/%0AItem%3A%20question%20q4%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q5" data-key="courses/data-architecture/migration-modernisation/etl-modernisation/#q5" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>SQL</span>
+  <span class="cr-qtags">#sql</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Recompute balances for policies in today&#x27;s staging.</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Group by.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <pre class="cr-sol-code"><code>INSERT INTO balance (policy, amount, last_txn)
+SELECT policy, round(sum(signed), 2), max(txn_date) FROM ledger
+WHERE policy IN (SELECT policy FROM stg_txn) GROUP BY policy
+ON CONFLICT (policy) DO UPDATE SET amount = excluded.amount, last_txn = excluded.last_txn</code></pre><h4>Expected output</h4><pre class="cr-sol-code"><code>Running it twice leaves all balances unchanged.</code></pre>
+    <h4>Why this works</h4><p>Idempotent.</p>
+    <h4>Alternatives</h4><p>MERGE.</p>
+    <h4>Common mistakes</h4><p>Adding increments.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Recompute, upsert.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Modernising%20ETL%3A%20From%20Cursor%20Loops%20to%20Set-Based%2C%20Idempotent%20Pipelines%3A%20question%20q5&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/etl-modernisation/%0AItem%3A%20question%20q5%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q6" data-key="courses/data-architecture/migration-modernisation/etl-modernisation/#q6" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Debugging</span>
+  <span class="cr-qtags">#rerun</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Balances are too high after a rerun. Why?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Increments.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>The job adds amounts to the existing balance and appends ledger rows, so a rerun applies them twice.</p>
+    <h4>Why this works</h4><p>Diagnosis.</p>
+    <h4>Alternatives</h4><p>Run log.</p>
+    <h4>Common mistakes</h4><p>Blaming data.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Non-idempotent increments.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Modernising%20ETL%3A%20From%20Cursor%20Loops%20to%20Set-Based%2C%20Idempotent%20Pipelines%3A%20question%20q6&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/etl-modernisation/%0AItem%3A%20question%20q6%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q7" data-key="courses/data-architecture/migration-modernisation/etl-modernisation/#q7" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Scenario</span>
+  <span class="cr-qtags">#equiv</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">How do you prove a rewrite is equivalent?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Compare.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Run both on the same inputs, including awkward days, and reconcile outputs with agreed tolerances.</p>
+    <h4>Why this works</h4><p>Evidence.</p>
+    <h4>Alternatives</h4><p>Code review only.</p>
+    <h4>Common mistakes</h4><p>Trusting tests on clean data.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Parallel comparison.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Modernising%20ETL%3A%20From%20Cursor%20Loops%20to%20Set-Based%2C%20Idempotent%20Pipelines%3A%20question%20q7&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/etl-modernisation/%0AItem%3A%20question%20q7%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q8" data-key="courses/data-architecture/migration-modernisation/etl-modernisation/#q8" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Configuration</span>
+  <span class="cr-qtags">#partition</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">How do you make a daily load idempotent on Delta?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Overwrite.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Overwrite the batch date partition atomically (replaceWhere) or MERGE by key.</p>
+    <h4>Why this works</h4><p>Pattern.</p>
+    <h4>Alternatives</h4><p>Dynamic partition overwrite.</p>
+    <h4>Common mistakes</h4><p>Append.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">replaceWhere or MERGE.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Modernising%20ETL%3A%20From%20Cursor%20Loops%20to%20Set-Based%2C%20Idempotent%20Pipelines%3A%20question%20q8&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/etl-modernisation/%0AItem%3A%20question%20q8%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q9" data-key="courses/data-architecture/migration-modernisation/etl-modernisation/#q9" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Scenario</span>
+  <span class="cr-qtags">#tools</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">A tool converts 2,000 procedures. What next?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Hot paths.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Rank by runtime and incidents; rewrite the top 10% set-based; accept tool output for simple jobs after reconciliation.</p>
+    <h4>Why this works</h4><p>Focus.</p>
+    <h4>Alternatives</h4><p>Rewrite all.</p>
+    <h4>Common mistakes</h4><p>Accepting all.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Rewrite hot paths.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Modernising%20ETL%3A%20From%20Cursor%20Loops%20to%20Set-Based%2C%20Idempotent%20Pipelines%3A%20question%20q9&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/etl-modernisation/%0AItem%3A%20question%20q9%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q10" data-key="courses/data-architecture/migration-modernisation/etl-modernisation/#q10" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Scenario</span>
+  <span class="cr-qtags">#ties</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">The rewrite keeps different rows on ties. Fix?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Order.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Make the tie-break explicit (extra ORDER BY columns) and agree it with the owner.</p>
+    <h4>Why this works</h4><p>Determinism.</p>
+    <h4>Alternatives</h4><p>Keep all.</p>
+    <h4>Common mistakes</h4><p>Ignoring.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Explicit tie-breaks.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Modernising%20ETL%3A%20From%20Cursor%20Loops%20to%20Set-Based%2C%20Idempotent%20Pipelines%3A%20question%20q10&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/etl-modernisation/%0AItem%3A%20question%20q10%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q11" data-key="courses/data-architecture/migration-modernisation/etl-modernisation/#q11" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Scenario</span>
+  <span class="cr-qtags">#orchestration</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Port the scheduler job by job?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Rebuild.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>No: rebuild orchestration around data dependencies (from the lineage graph) in the new platform.</p>
+    <h4>Why this works</h4><p>Design.</p>
+    <h4>Alternatives</h4><p>Lift the scheduler.</p>
+    <h4>Common mistakes</h4><p>One-to-one port.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Rebuild.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Modernising%20ETL%3A%20From%20Cursor%20Loops%20to%20Set-Based%2C%20Idempotent%20Pipelines%3A%20question%20q11&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/etl-modernisation/%0AItem%3A%20question%20q11%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q12" data-key="courses/data-architecture/migration-modernisation/etl-modernisation/#q12" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Scenario</span>
+  <span class="cr-qtags">#running</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Replace a running total updated in place.</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Compute.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Window functions over a keyed fact table, or recompute affected keys from the ledger.</p>
+    <h4>Why this works</h4><p>Pattern.</p>
+    <h4>Alternatives</h4><p>Snapshots.</p>
+    <h4>Common mistakes</h4><p>In-place updates.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Window or recompute.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Modernising%20ETL%3A%20From%20Cursor%20Loops%20to%20Set-Based%2C%20Idempotent%20Pipelines%3A%20question%20q12&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/etl-modernisation/%0AItem%3A%20question%20q12%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q13" data-key="courses/data-architecture/migration-modernisation/etl-modernisation/#q13" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Architecture design</span>
+  <span class="cr-qtags">#design</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Plan Calder Mutual&#x27;s ETL modernisation.</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Triage.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Retire idle jobs; convert simple ones; rewrite complex, high-value jobs set-based and idempotent; rebuild orchestration from lineage; prove equivalence in parallel runs.</p>
+    <h4>Why this works</h4><p>Plan.</p>
+    <h4>Alternatives</h4><p>Big-bang rewrite.</p>
+    <h4>Common mistakes</h4><p>Tool only.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Triage, rewrite, prove.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Modernising%20ETL%3A%20From%20Cursor%20Loops%20to%20Set-Based%2C%20Idempotent%20Pipelines%3A%20question%20q13&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/etl-modernisation/%0AItem%3A%20question%20q13%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q14" data-key="courses/data-architecture/migration-modernisation/etl-modernisation/#q14" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Open-ended</span>
+  <span class="cr-qtags">#contract</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What can change in outputs when you rewrite, and how do you handle it?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Semantics.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Ordering, rounding, tie-breaks and NULL handling; record each difference, decide with owners, and test.</p>
+    <h4>Why this works</h4><p>Governance.</p>
+    <h4>Alternatives</h4><p>Freeze outputs.</p>
+    <h4>Common mistakes</h4><p>Silent changes.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Record and decide.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Modernising%20ETL%3A%20From%20Cursor%20Loops%20to%20Set-Based%2C%20Idempotent%20Pipelines%3A%20question%20q14&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/etl-modernisation/%0AItem%3A%20question%20q14%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q15" data-key="courses/data-architecture/migration-modernisation/etl-modernisation/#q15" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Technology selection</span>
+  <span class="cr-qtags">#select</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Spark SQL, PySpark or Lakeflow declarative pipelines for rewritten jobs?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Fit.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>SQL for set logic most teams can read; PySpark where logic needs code; declarative pipelines where incremental processing and dependencies should be managed for you.</p>
+    <h4>Why this works</h4><p>Choice.</p>
+    <h4>Alternatives</h4><p>dbt.</p>
+    <h4>Common mistakes</h4><p>One tool for all.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">By job type.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Modernising%20ETL%3A%20From%20Cursor%20Loops%20to%20Set-Based%2C%20Idempotent%20Pipelines%3A%20question%20q15&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/etl-modernisation/%0AItem%3A%20question%20q15%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li></ol></section><section id="mistakes" class="cr-s"><h2 class="display">Common mistakes</h2><div class="cr-mistakes"><div class="cr-mk"><h3>Converting loops into loops</h3><dl><dt>Why it happens</dt><dd>Fast conversion.</dd><dt>How to detect it</dt><dd>Slow jobs.</dd><dt>Do this instead</dt><dd>Rewrite hot paths.</dd><dt>Exception</dt><dd>Tiny jobs.</dd></dl></div><div class="cr-mk"><h3>In-place running totals</h3><dl><dt>Why it happens</dt><dd>Familiar.</dd><dt>How to detect it</dt><dd>Unsafe reruns.</dd><dt>Do this instead</dt><dd>Recompute from facts.</dd><dt>Exception</dt><dd>None.</dd></dl></div><div class="cr-mk"><h3>Switching without equivalence</h3><dl><dt>Why it happens</dt><dd>Confidence.</dd><dt>How to detect it</dt><dd>Surprises.</dd><dt>Do this instead</dt><dd>Parallel comparison.</dd><dt>Exception</dt><dd>Retired outputs.</dd></dl></div><div class="cr-mk"><h3>Porting schedulers</h3><dl><dt>Why it happens</dt><dd>Less design.</dd><dt>How to detect it</dt><dd>Fragile chains.</dd><dt>Do this instead</dt><dd>Rebuild from lineage.</dd><dt>Exception</dt><dd>Simple estates.</dd></dl></div></div></section><section id="decision" class="cr-s"><h2 class="display">Decision guide</h2><p>What to do with each job?</p><div class="cr-table"><table><thead><tr><th scope="col">Situation</th><th scope="col">Choose</th><th scope="col">Why</th></tr></thead><tbody><tr><td>Idle</td><td><strong>Retire</strong></td><td>No users.</td></tr><tr><td>Simple, stable</td><td><strong>Convert automatically</strong></td><td>Volume.</td></tr><tr><td>Complex, high value</td><td><strong>Rewrite set-based</strong></td><td>Performance.</td></tr><tr><td>Unsafe to rerun</td><td><strong>Make idempotent first</strong></td><td>Operations.</td></tr></tbody></table></div></section>
+<section id="assessment" class="cr-s"><h2 class="display">Assessment</h2>
+  <p class="cr-note">Different from the practice questions. Answer all 6, then check: pass mark 4 of 6.
+  Your best score is saved in this browser.</p>
+  <form class="cr-assess" data-slug="courses/data-architecture/migration-modernisation/etl-modernisation/" data-pass="4"><fieldset class="cr-aq" data-answer="1" data-topic="Count"><legend>1. Statements for 3,000 rows in the cursor loop?</legend><label><input type="radio" name="a0" value="0"> 3</label><label><input type="radio" name="a0" value="1"> 9,001</label><label><input type="radio" name="a0" value="2"> 3,000</label><label><input type="radio" name="a0" value="3"> 6,000</label><p class="cr-aq-ex" hidden>3 per row plus 1.</p></fieldset><fieldset class="cr-aq" data-answer="2" data-topic="Set"><legend>2. Statements in the set-based job?</legend><label><input type="radio" name="a1" value="0"> 1</label><label><input type="radio" name="a1" value="1"> 3,001</label><label><input type="radio" name="a1" value="2"> 3</label><label><input type="radio" name="a1" value="3"> 400</label><p class="cr-aq-ex" hidden>Per batch.</p></fieldset><fieldset class="cr-aq" data-answer="0" data-topic="Equal"><legend>3. Balances differing after two clean days?</legend><label><input type="radio" name="a2" value="0"> 0</label><label><input type="radio" name="a2" value="1"> 368</label><label><input type="radio" name="a2" value="2"> 400</label><label><input type="radio" name="a2" value="3"> 1,000</label><p class="cr-aq-ex" hidden>Equivalent.</p></fieldset><fieldset class="cr-aq" data-answer="3" data-topic="Wrong"><legend>4. Balances wrong after the legacy rerun?</legend><label><input type="radio" name="a3" value="0"> 0</label><label><input type="radio" name="a3" value="1"> 1,000</label><label><input type="radio" name="a3" value="2"> 400</label><label><input type="radio" name="a3" value="3"> 368</label><p class="cr-aq-ex" hidden>Double counts.</p></fieldset><fieldset class="cr-aq" data-answer="0" data-topic="Ledger"><legend>5. Legacy ledger rows after rerun?</legend><label><input type="radio" name="a4" value="0"> 5,000</label><label><input type="radio" name="a4" value="1"> 4,000</label><label><input type="radio" name="a4" value="2"> 3,000</label><label><input type="radio" name="a4" value="3"> 6,000</label><p class="cr-aq-ex" hidden>Duplicates.</p></fieldset><fieldset class="cr-aq" data-answer="2" data-topic="Key"><legend>6. What makes the rewrite idempotent?</legend><label><input type="radio" name="a5" value="0"> Faster SQL</label><label><input type="radio" name="a5" value="1"> Indexes</label><label><input type="radio" name="a5" value="2"> Keyed insert and recompute</label><label><input type="radio" name="a5" value="3"> Transactions alone</label><p class="cr-aq-ex" hidden>Design.</p></fieldset>
+    <button type="submit" class="btn btn-rust">Check my answers</button>
+    <div class="cr-assess-out" aria-live="polite"></div>
+  </form>
+  <h3>Assignment</h3><p>Take one row-by-row or non-idempotent job. Rewrite it set-based and idempotent, prove equivalence on at least three batches including a correction, and show a rerun changes nothing.</p>
+  <h3>Scoring</h3><p>Quiz: 6 points. Assignment: rewrite 3, idempotency 3, equivalence 2, explanation 2. Pass: 4 of 6 and 7 of 10.</p>
+</section>
+<section id="revision" class="cr-s"><h2 class="display">Revision notes</h2>
+  <div class="cr-cols"><div><h3>Key points</h3><ul class="cr-list"><li>Loops become sets.</li><li>Reruns must be safe.</li><li>Recompute, do not increment.</li><li>Prove equivalence.</li><li>Rewrite hot paths, convert the rest.</li><li>Explicit tie-breaks.</li></ul>
+  <h3>Best practices</h3><ul class="cr-list"><li>Rerun tests in CI.</li><li>Run logs.</li><li>Equivalence in parallel runs.</li><li>Rebuild orchestration.</li></ul>
+  <h3>Interview talking points</h3><ul class="cr-list"><li>Design every job to be rerun.</li><li>Tools convert loops into loops.</li><li>Make implicit order explicit.</li></ul></div>
+  <div><h3>Terms</h3><dl class="cr-terms"><dt>Set-based</dt><dd>One statement for all rows.</dd><dt>Idempotent</dt><dd>Twice equals once.</dd><dt>Equivalence</dt><dd>Same outputs from same inputs.</dd><dt>Upsert</dt><dd>Insert or update by key.</dd><dt>Hot path</dt><dd>Jobs with most runtime or incidents.</dd></dl></div></div>
+  <h3>Quick reference</h3>
+  <div class="cr-table"><table><thead><tr><th scope="col">Item</th><th scope="col">Value</th><th scope="col">Note</th></tr></thead><tbody>
+  <tr><td><code>ledger_key</code></td><td>etl.py</td><td>Unique transaction key</td></tr><tr><td><code>ON CONFLICT</code></td><td>modern_set</td><td>Upsert</td></tr><tr><td><code>Counter</code></td><td>etl.py</td><td>Statement counting</td></tr></tbody></table></div>
+</section>
+<section id="references" class="cr-s"><h2 class="display">References</h2>
+  <ul class="cr-reflist"><li><a href="https://www.sqlite.org/lang_upsert.html" rel="noopener" target="_blank">SQLite UPSERT</a><small>3.24+ · Lab upsert.</small></li><li><a href="https://docs.delta.io/delta-update/" rel="noopener" target="_blank">Delta Lake: MERGE INTO</a><small>current · Target pattern.</small></li><li><a href="https://docs.databricks.com/aws/en/delta/selective-overwrite" rel="noopener" target="_blank">Databricks: selectively overwrite data with replaceWhere</a><small>current · Partition reloads.</small></li></ul>
+  <p class="cr-note">Versions: Python 3.10, SQLite 3.24+ (upsert). Delta MERGE and Lakeflow equivalents as of 2026-12-16, untested here. Chapter version 1.0, last updated 2026-12-16, technically reviewed 2026-12-16.
+  <a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Modernising%20ETL%3A%20From%20Cursor%20Loops%20to%20Set-Based%2C%20Idempotent%20Pipelines%3A%20chapter&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/etl-modernisation/%0AItem%3A%20chapter%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p>
+</section>
+        <nav class="cr-pn" aria-label="Chapter navigation"><a href="courses/data-architecture/migration-modernisation/parallel-runs-reconciliation/"><small>Previous available chapter</small>Parallel Runs and Data Reconciliation: Counts, Aggregates, Row Hashes and Exit Criteria</a><a class="cr-pn-next" href="courses/data-architecture/migration-modernisation/benchmarking-performance/"><small>Next available chapter</small>Performance Benchmarking During Migration: Fair Tests, Percentiles and the Real Workload</a></nav>
+      </article>
+  
+    </div><aside class="py-toc" aria-label="On this page"><h2>On this page</h2><ul><li><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#overview">Overview</a></li><li><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#concepts">Concepts</a></li><li><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#diagrams">Diagrams</a></li><li><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#lab">Hands-on lab</a></li><li><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#scenarios">Production scenarios</a></li><li><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#practice">Practice questions</a></li><li><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#mistakes">Common mistakes</a></li><li><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#decision">Decision guide</a></li><li><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#assessment">Assessment</a></li><li><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#revision">Revision notes</a></li><li><a href="courses/data-architecture/migration-modernisation/etl-modernisation/#references">References</a></li></ul></aside></div>
+  </div>
+</main>
+<footer class="site-footer">
+  <div class="container">
+    <div class="grid">
+      <div>
+        <a class="brand" href="index.html"><span class="brand-name">MiTech<b>Shots</b></span><span class="brand-sub">Study guides</span></a>
+        <p>Free, practical study guides for data engineering, cloud, data science, generative AI and DevOps, with tested code and interview questions.</p>
+      </div>
+      <div><h4>Tracks</h4><ul><li><a href="data-engineering.html">Data Engineering</a></li><li><a href="advanced-data-engineering.html">Advanced Data Engineering</a></li><li><a href="cloud.html">Cloud Platforms</a></li><li><a href="data-science.html">Data Science &amp; ML</a></li><li><a href="gen-ai.html">Generative AI</a></li><li><a href="devops.html">DevOps</a></li><li><a href="interview-prep.html">Interview Prep</a></li></ul></div>
+      <div><h4>Popular guides</h4><ul><li><a href="SQL%20Interview%20Questions%20Reference.html">SQL Interview Questions</a></li><li><a href="Spark%20Databricks%20Reference.html">Databricks &amp; Delta Lake</a></li><li><a href="Delta%20Lake%20Reference.html">Delta Lake</a></li><li><a href="Data%20Architect%20Reference.html">Enterprise Data Architect</a></li><li><a href="Generative%20AI%20Reference.html">Generative AI</a></li><li><a href="Kubernetes%20Reference.html">Kubernetes</a></li></ul></div>
+      <div><h4>Start here</h4><ul><li><a href="SQL%20Interview%20Questions%20Reference.html">SQL interview traps</a></li><li><a href="DE%20Interview%20Questions%20Reference.html">DE interview questions</a></li><li><a href="Data%20Modelling%20Reference.html">Data modelling</a></li><li><a href="dbt%20Reference.html">dbt on Databricks</a></li><li><a href="courses/">Courses</a></li><li><a href="roadmaps/">Learning roadmaps</a></li><li><a href="challenges/">Daily tech challenge</a></li><li><a href="certifications/">Certification preparation</a></li><li><a href="quizzes/">Quiz centre</a></li><li><a href="interview-prep.html#hub">Interview prep by category</a></li><li><a href="questions/sql/">SQL question bank</a></li><li><a href="practice/">Practice: quizzes and calculators</a></li></ul></div>
+    </div>
+    <div class="ft-products"><h4>Our products</h4><p><a href="https://www.miresumebuilder.com/?utm_source=mitechshots&utm_medium=referral&utm_campaign=resume_builder&utm_content=footer" target="_blank" rel="noopener">MiResumeBuilder</a> — Create professional resumes and check ATS compatibility.</p></div>
+    <small><span>© 2026 MiTechShots · <a href="privacy/">Privacy</a></span><span>Built for learners preparing for data and AI roles</span></small>
+  </div>
+</footer>
+<script src="assets/progress.js?v=f9751a5950" defer></script>
+<script src="assets/site.js?v=f9751a5950" defer></script>
+</body>
+</html>

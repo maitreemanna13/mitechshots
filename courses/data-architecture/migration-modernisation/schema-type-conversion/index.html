@@ -1,0 +1,694 @@
+<!doctype html>
+<html lang="en">
+<head>
+<base href="/">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Schema and Data Type Conversion: Oracle and Teradata to Spark and Delta Without Silent Loss</title>
+<meta name="description" content="Mapping Oracle and Teradata types to Delta, and testing the values that break: unbounded NUMBER, DATE with time, time zones, CHAR and empty strings.">
+<meta name="theme-color" content="#f6ede1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<script>(function (d) { var t; try { t = localStorage.getItem('mt_theme') || localStorage.getItem('mt_py_theme');
+if (localStorage.getItem('mt_py_side') === '0') d.setAttribute('data-py-side', '0'); } catch (e) {}
+if (t !== 'dark' && t !== 'light') t = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+d.setAttribute('data-theme', t); if (t === 'dark') { var m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = '#1b1510'; }
+})(document.documentElement);</script>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=Fraunces:opsz,wght,SOFT@9..144,600..800,0..100&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/site.css?v=f9751a5950">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23a9471f'/%3E%3Ctext x='16' y='23' font-family='Georgia' font-weight='700' font-size='19' fill='%23f6ede1' text-anchor='middle'%3EM%3C/text%3E%3C/svg%3E">
+<link rel="canonical" href="https://mitechshots.com/courses/data-architecture/migration-modernisation/schema-type-conversion/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="MiTechShots">
+<meta property="og:title" content="Schema and Data Type Conversion: Oracle and Teradata to Spark and Delta Without Silent Loss · MiTechShots">
+<meta property="og:description" content="Mapping Oracle and Teradata types to Delta, and testing the values that break: unbounded NUMBER, DATE with time, time zones, CHAR and empty strings.">
+<meta property="og:url" content="https://mitechshots.com/courses/data-architecture/migration-modernisation/schema-type-conversion/">
+<meta property="og:locale" content="en_GB">
+<meta property="og:image" content="https://mitechshots.com/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="MiTechShots: data engineering, cloud and AI study guides and interview practice">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Schema and Data Type Conversion: Oracle and Teradata to Spark and Delta Without Silent Loss · MiTechShots">
+<meta name="twitter:description" content="Mapping Oracle and Teradata types to Delta, and testing the values that break: unbounded NUMBER, DATE with time, time zones, CHAR and empty strings.">
+<meta name="twitter:image" content="https://mitechshots.com/assets/og-image.png">
+<meta name="twitter:image:alt" content="MiTechShots: data engineering, cloud and AI study guides and interview practice">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Schema and Data Type Conversion: Oracle and Teradata to Spark and Delta Without Silent Loss", "description": "Mapping Oracle and Teradata types to Delta, and testing the values that break: unbounded NUMBER, DATE with time, time zones, CHAR and empty strings.", "url": "https://mitechshots.com/courses/data-architecture/migration-modernisation/schema-type-conversion/", "mainEntityOfPage": "https://mitechshots.com/courses/data-architecture/migration-modernisation/schema-type-conversion/", "inLanguage": "en", "datePublished": "2026-12-16", "dateModified": "2026-12-16", "proficiencyLevel": "Advanced", "author": {"@type": "Organization", "name": "MiTechShots", "url": "https://mitechshots.com/"}, "publisher": {"@type": "Organization", "name": "MiTechShots", "url": "https://mitechshots.com/"}, "isPartOf": {"@type": "Course", "name": "Data Architecture, Advanced Data Engineering & Agentic AI Masterclass", "url": "https://mitechshots.com/courses/data-architecture/"}}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://mitechshots.com/"}, {"@type": "ListItem", "position": 2, "name": "Courses", "item": "https://mitechshots.com/courses/"}, {"@type": "ListItem", "position": 3, "name": "Data Architecture Masterclass", "item": "https://mitechshots.com/courses/data-architecture/"}, {"@type": "ListItem", "position": 4, "name": "Enterprise Migration and Modernisation", "item": "https://mitechshots.com/courses/data-architecture/migration-modernisation/"}, {"@type": "ListItem", "position": 5, "name": "Schema and Data Type Conversion: Oracle and Teradata to Spark and Delta Without Silent Loss", "item": "https://mitechshots.com/courses/data-architecture/migration-modernisation/schema-type-conversion/"}]}</script>
+<meta name="robots" content="noindex">
+<script>window.goatcounter = { endpoint: "https://mitechshots.goatcounter.com/count" };</script>
+<script async src="https://gc.zgo.at/count.js"></script>
+<script>window.MT_AUTH = {"key": "pk_test_aHVtb3JvdXMtamVubmV0LTI5MTEuY2xlcmsuYWNjb3VudHMuZGV2JA", "free": 0};</script><script src="assets/auth.js?v=f9751a5950" defer></script>
+</head>
+<body data-track="de" class="py-page cr-page" data-chapter="courses/data-architecture/migration-modernisation/schema-type-conversion/" data-title="Schema and Data Type Conversion: Oracle and Teradata to Spark and Delta Without Silent Loss">
+<a class="skip" href="courses/data-architecture/migration-modernisation/schema-type-conversion/#main">Skip to content</a>
+<header class="site-header">
+  <div class="container">
+    <a class="brand" href="index.html" aria-label="MiTechShots home"><span class="brand-name">MiTech<b>Shots</b></span><span class="brand-sub">Study guides</span></a>
+    <nav class="mn" id="site-nav" aria-label="Main"><ul class="mn-list"><li class="mn-item" data-sec="learn"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-learn">Learn<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-learn"><ul><li><a href="data-engineering.html">Data Engineering<small>Pipelines, Spark, streaming, lakehouses and warehouses</small></a></li><li><a href="advanced-data-engineering.html">Advanced Data Engineering<small>A complete programme: SQL to GenAI, with tested examples</small></a></li><li><a href="cloud.html">Cloud Platforms<small>AWS and Azure services for data teams</small></a></li><li><a href="data-science.html">Data Science &amp; ML<small>Python, machine learning and deep learning</small></a></li><li><a href="gen-ai.html">Generative AI<small>LLMs, prompting, RAG and AI engineering</small></a></li><li><a href="devops.html">DevOps<small>Git, CI/CD, containers and Kubernetes</small></a></li></ul><a class="mn-all" href="index.html#tracks">All learning tracks <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="courses"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-courses">Courses<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-courses"><ul><li><a href="courses/data-architecture/">Data Architecture, Advanced DE and Agentic AI Masterclass<small>Learn to engineer, think like an architect, build with AI</small></a></li><li><a href="courses/data-architecture/learning-paths/">Learning paths<small>Five role-based paths and a diagnostic</small></a></li><li><a href="courses/data-architecture/practice/">Course practice questions<small>Filter by level, format and topic</small></a></li><li><a href="courses/data-architecture/projects/">Capstone projects<small>Six end-to-end projects</small></a></li><li><a href="courses/data-architecture/progress/">My course progress<small>Saved in this browser</small></a></li></ul><a class="mn-all" href="courses/">All courses <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="roadmaps"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-roadmaps">Roadmaps<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-roadmaps"><ul><li><a href="roadmaps/data-engineer/">Data Engineer</a></li><li><a href="roadmaps/senior-data-engineer/">Senior Data Engineer</a></li><li><a href="roadmaps/lead-data-engineer/">Lead Data Engineer</a></li><li><a href="roadmaps/data-architect/">Data Architect</a></li><li><a href="roadmaps/data-engineering-manager/">Data Engineering Manager</a></li><li><a href="roadmaps/cloud-data-engineer/">Cloud Data Engineer</a></li><li><a href="roadmaps/generative-ai-engineer/">Generative AI Engineer</a></li></ul><a class="mn-all" href="roadmaps/">All 12 roadmaps <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="practice"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-practice">Practice<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-practice"><ul><li><a href="practice/sql-exercises/">SQL playground<small>Write real SQL in the browser, checked against expected results</small></a></li><li><a href="practice/python/exercises/">Python exercises<small>Write functions, run them in the browser against test cases</small></a></li><li><a href="challenges/#archive">Production challenges<small>Debug and design problems from real pipelines</small></a></li><li><a href="challenges/">Daily tech challenge<small>A new problem every day, the same for everyone</small></a></li><li><a href="practice/spark-cluster-sizing/">Spark cluster calculator<small>Size executors and workers from data volume</small></a></li></ul><a class="mn-all" href="practice/">All practice <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="quizzes"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-quizzes">Quizzes<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-quizzes"><ul><li><a href="quizzes/sql/">SQL</a></li><li><a href="quizzes/python/">Python</a></li><li><a href="quizzes/pyspark/">PySpark</a></li><li><a href="quizzes/databricks/">Databricks</a></li><li><a href="quizzes/aws/">AWS</a></li><li><a href="quizzes/kafka/">Kafka</a></li><li><a href="quizzes/airflow/">Airflow</a></li><li><a href="quizzes/data-architecture/">Data architecture</a></li><li><a href="quizzes/generative-ai/">Generative AI</a></li><li><a href="quizzes/mixed/">Mixed technical quiz</a></li></ul><a class="mn-all" href="quizzes/">Quiz centre <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="certifications"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-certifications">Certifications<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-wide" id="mn-certifications"><ul><li><a href="certifications/aws-solutions-architect-associate/">AWS Solutions Architect Associate<small>SAA-C03</small></a></li><li><a href="certifications/aws-solutions-architect-professional/">AWS Solutions Architect Professional<small>SAP-C03</small></a></li><li><a href="certifications/databricks-data-engineer-associate/">Databricks Data Engineer Associate</a></li><li><a href="certifications/databricks-data-engineer-professional/">Databricks Data Engineer Professional</a></li></ul><a class="mn-all" href="certifications/">Certification centre <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item" data-sec="interview"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-interview">Interview Prep<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-interview"><ul><li><a href="interview-prep.html#technology">By technology</a></li><li><a href="interview-prep.html#roles">By role</a></li><li><a href="interview-prep.html#scenarios">Scenario-based questions</a></li><li><a href="interview-prep.html#troubleshooting">Production troubleshooting</a></li><li><a href="interview-prep.html#design">Architecture and system design</a></li><li><a href="interview-prep.html#mock">Mock interviews</a></li></ul><a class="mn-all" href="interview-prep.html">Interview prep home <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a></div></li><li class="mn-item mn-mob" data-sec="me"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-me">My learning<svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel" id="mn-me"><ul><li><a href="my-learning.html">My dashboard</a></li><li><a href="my-learning.html#progress">My learning progress</a></li><li><a href="my-learning.html#bookmarks">My bookmarks</a></li><li><a href="my-learning.html#quizzes">My quiz results</a></li><li><a href="my-learning.html#certifications">My certifications</a></li></ul></div></li></ul></nav>
+    <a class="mn-search" href="index.html#search" aria-label="Search the site" title="Search"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></a><div class="mn-item mn-prof"><button type="button" class="mn-top my-link" aria-expanded="false" aria-controls="mn-profile" aria-label="My learning menu"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/><path d="M9 7h6"/></svg><span>My learning</span><svg class="mn-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mn-panel mn-right" id="mn-profile"><ul><li><a href="my-learning.html">My dashboard</a></li><li><a href="my-learning.html#progress">My learning progress</a></li><li><a href="my-learning.html#bookmarks">My bookmarks</a></li><li><a href="my-learning.html#quizzes">My quiz results</a></li><li><a href="my-learning.html#certifications">My certifications</a></li></ul><p class="mn-note">Saved in this browser. Sign in is optional.</p></div></div><button type="button" class="hd-theme" data-theme-toggle title="Light or dark mode"><span class="th-d"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg><span class="py-vh">Dark mode</span></span><span class="th-l"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><span class="py-vh">Light mode</span></span></button><button type="button" class="menu-btn mn-burger" aria-expanded="false" aria-controls="site-nav" aria-label="Menu"><svg class="icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+    <div id="mt-user"></div>
+  </div>
+</header>
+
+<main id="main" class="cr cr-chapter py pf">
+  <div class="container">
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="index.html">Home</a><span aria-hidden="true">/</span><a href="courses/">Courses</a><span aria-hidden="true">/</span><a href="courses/data-architecture/">Data Architecture Masterclass</a><span aria-hidden="true">/</span><a href="courses/data-architecture/migration-modernisation/">Module 12</a><span aria-hidden="true">/</span><span aria-current="page">Schema and Data Type Conversion: Oracle and Teradata to Spark and Delta Without Silent Loss</span></nav>
+    <nav class="py-tabs" aria-label="Section pages"><ul><li><a href="courses/data-architecture/" aria-current=page>Course overview</a></li><li><a href="courses/data-architecture/learning-paths/">Learning paths</a></li><li><a href="courses/data-architecture/practice/">Practice questions</a></li><li><a href="courses/data-architecture/projects/">Projects</a></li><li><a href="courses/data-architecture/progress/">My progress</a></li></ul></nav>
+    <div class="py-tools">
+      <button type="button" class="py-tool py-sidebtn" aria-controls="py-side" aria-expanded="true" hidden>☰ Topics</button>
+      <div class="py-search"><label class="py-vh" for="py-find">Search this site</label>
+        <input id="py-find" type="search" placeholder="Search topics, questions and code ( / )" data-index="assets/learn-index.json" data-near="courses/data-architecture/" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="py-found" aria-autocomplete="list" disabled>
+        <ul id="py-found" role="listbox" aria-label="Search results" hidden></ul></div>
+    </div>
+    <div class="py-grid has-side has-toc"><nav class="py-side" id="py-side" aria-label="Module 12: Enterprise Migration and Modernisation"><button type="button" class="py-sideclose" aria-label="Close the topic list">×</button><p class="pf-sh">Module 12: Enterprise Migration and Modernisation</p><h2>Chapters</h2><ol><li><a href="courses/data-architecture/migration-modernisation/legacy-assessment/"><span>1</span> Assessing a legacy data platform</a></li><li><a href="courses/data-architecture/migration-modernisation/migration-strategies/"><span>2</span> Migration strategies and how to choose</a></li><li><a href="courses/data-architecture/migration-modernisation/dependency-discovery-waves/"><span>3</span> Dependency discovery and migration waves</a></li><li><a href="courses/data-architecture/migration-modernisation/backfill-incremental-cdc/"><span>4</span> Historical backfill, incremental sync and CDC-based migration</a></li><li><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/" aria-current=page><span>5</span> Schema and data type conversion</a></li><li><a href="courses/data-architecture/migration-modernisation/parallel-runs-reconciliation/"><span>6</span> Parallel runs and source-to-target reconciliation</a></li><li><a href="courses/data-architecture/migration-modernisation/etl-modernisation/"><span>7</span> Modernising ETL</a></li><li><a href="courses/data-architecture/migration-modernisation/benchmarking-performance/"><span>8</span> Performance benchmarking during migration</a></li><li><a href="courses/data-architecture/migration-modernisation/cutover-rollback/"><span>9</span> Cutover planning, rollback and minimising downtime</a></li><li><a href="courses/data-architecture/migration-modernisation/migration-security-compliance/"><span>10</span> Security and compliance during migration</a></li><li><a href="courses/data-architecture/migration-modernisation/decommissioning-risk-cost/"><span>11</span> Decommissioning, migration risk and cost estimation</a></li><li><a href="courses/data-architecture/migration-modernisation/hundred-tb-migration-case-study/"><span>12</span> Case study: a 100 TB migration to AWS and Databricks</a></li></ol></nav><div class="pf-body">
+
+      <article class="cr-art">
+        <span class="kicker">Module 12 · Enterprise Migration and Modernisation</span>
+        <h1 class="display cr-h1">Schema and Data Type Conversion: Oracle and Teradata to Spark and Delta Without Silent Loss</h1>
+        <p class="cr-meta"><span class="cr-lv cr-lv-A">Advanced</span><span>About 12 min read</span><span>Lab about 35 min</span>
+        <span>3 scenarios</span><span>15 questions</span><span>Updated 2026-12-16</span></p>
+        <p class="cr-banner" role="note"><strong>In technical review.</strong> This chapter is complete and being reviewed before publication. It is not listed in search engines yet.</p>
+        <div class="cr-actions"><button type="button" class="cr-b" id="cr-complete" aria-pressed="false">Mark chapter complete</button>
+        <button type="button" class="cr-b" id="cr-bookmark" aria-pressed="false">Bookmark chapter</button>
+        <a class="cr-b" href="courses/data-architecture/progress/">My progress</a></div>
+        
+<details class="py-otp"><summary>On this page</summary><ul><li><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#overview">Overview</a></li><li><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#concepts">Concepts</a></li><li><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#diagrams">Diagrams</a></li><li><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#lab">Hands-on lab</a></li><li><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#scenarios">Production scenarios</a></li><li><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#practice">Practice questions</a></li><li><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#mistakes">Common mistakes</a></li><li><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#decision">Decision guide</a></li><li><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#assessment">Assessment</a></li><li><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#revision">Revision notes</a></li><li><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#references">References</a></li></ul></details>
+<section id="overview" class="cr-s"><h2 class="display">Overview</h2>
+  <p>Calder Mutual's first converted schema compiled and loaded without errors. Weeks later, actuaries found reserve rates rounded to ten decimal places and claim opening times all set to midnight.</p><p>The lab converts an 11-column Oracle table and a 7-column Teradata table. The rules produce 11 warnings, each needing a decision. Value tests then show the damage the warnings predict. A default DECIMAL(38,10) turns 0.000000123456789012 into 0.0000001235. An Oracle DATE mapped to DATE drops 14:32:05. Two timestamps with different offsets become the same UTC instant. A padded CHAR that is equal in Oracle is unequal in Spark, and an empty string that Oracle stores as NULL stays an empty string on Delta.</p>
+  <div class="cr-cols">
+    <div><h3>You will be able to</h3><ul class="cr-list"><li>Map Oracle and Teradata types to Spark and Delta types with explicit rules.</li><li>Choose precision and scale for unbounded NUMBER from profiled values.</li><li>Explain the semantic traps: Oracle DATE, time zones, CHAR padding, empty strings and floating point.</li><li>Turn every mapping warning into a decision and a test.</li><li>Convert DDL automatically and review it by exception.</li></ul></div>
+    <div><h3>Prerequisites</h3><ul class="cr-list"><li>Backfill, incremental loads and CDC (this module).</li><li>SQL data types and NULL semantics (basic).</li></ul>
+         <h3>Useful for</h3><p>Data Engineer, Data Architect, Database Administrator</p>
+         <h3>What you take away</h3><ul class="cr-list"><li>A type mapping table.</li><li>Converted DDL with decisions.</li><li>Value tests for each risk.</li></ul></div>
+  </div>
+</section><section id="concepts" class="cr-s"><h2 class="display">Concepts</h2><p class="cr-note">Four depths: read as far as you need, or jump to your level.</p><div class="cr-depth" id="concepts-simple"><h3>Simple explanation</h3><ul><li><strong>Every source type needs a target type</strong>: NUMBER(14,2) becomes DECIMAL(14,2), VARCHAR2 becomes STRING, RAW becomes BINARY.</li><li><strong>Compiling is not converting</strong>: a schema can load without errors and still change values.</li><li><strong>Warnings are decisions</strong>: every risky mapping needs an owner's choice and a test.</li><li><strong>Money is DECIMAL</strong>, never DOUBLE.</li></ul></div><div class="cr-depth" id="concepts-intermediate"><h3>Intermediate</h3>
+<p><strong>Numbers.</strong> NUMBER(p,0) up to 9 digits fits INT, up to 18 fits BIGINT; otherwise DECIMAL(p,s). Spark DECIMAL allows at most 38 digits. Unbounded NUMBER (no precision) is the classic trap: a default like DECIMAL(38,10) rounds anything with more than ten decimals. Profile the values and choose (the lab suggests DECIMAL(22,18) for the reserve rates). Negative scale (NUMBER(7,-3)) means values rounded to thousands; map to DECIMAL(10,0).</p>
+<p><strong>Dates and times.</strong> Oracle DATE holds a date and a time to the second, with no time zone: map it to TIMESTAMP_NTZ, not DATE. TIMESTAMP WITH TIME ZONE becomes a Spark TIMESTAMP, an instant shown in the session time zone; the original offset is lost unless you keep it in its own column. Teradata DATE is a date only.</p></div><div class="cr-depth" id="concepts-advanced"><h3>Advanced</h3>
+<p><strong>Strings.</strong> Oracle treats an empty string as NULL, so <code>WHERE status = ''</code> never matches there; after migration, empty strings can appear and queries change meaning. Normalise empty strings to NULL on load if that is the agreed rule. CHAR is blank-padded and comparisons ignore trailing spaces in Oracle and Teradata; in Spark they do not. Trim on load or pad consistently.</p>
+<p><strong>Teradata specifics.</strong> PERIOD(DATE) becomes a begin and end pair (end exclusive); INTERVAL becomes a count of its smallest unit with the unit in the column name; DECIMAL above 38 digits needs a decision (scale down, split, or store as string with care). Case-insensitive (NOT CASESPECIFIC) columns change join and filter behaviour unless collation is handled.</p>
+<p><strong>Automate, then review by exception.</strong> Convert DDL with rules, emit warnings per column, and have owners sign off decisions. Keep the mapping in version control; it is reused by the reconciliation and test suites.</p></div><div class="cr-depth" id="concepts-architect"><h3>Architect perspective</h3>
+<p><strong>Make the mapping a contract.</strong> The mapping table (source type, target type, rule, warning, decision, test) is reviewed once and drives DDL generation, loading code and reconciliation. Changing it is a change to every table that uses the rule.</p>
+<p><strong>Test with real edge values.</strong> Profile each risky column: max integer digits, max scale, min and max dates, presence of time parts, empty strings, trailing spaces, non-UTF-8 bytes. Synthetic tests catch rule errors; profiles catch data surprises.</p>
+<p><strong>Do not redesign during conversion.</strong> Keep names and types faithful in the first copy so reconciliation is possible; rename and remodel in a later, separate step.</p></div></section><section id="diagrams" class="cr-s"><h2 class="display">Diagrams</h2><figure class="cr-fig" id="diagram-traps"><div class="cr-svg"><svg viewBox="0 0 640 220" role="img" aria-labelledby="tp-t tp-d" class="dg">
+<title id="tp-t">Conversion traps</title>
+<desc id="tp-d">Unbounded NUMBER to DECIMAL 38,10 loses digits. Oracle DATE to DATE loses the time. Time zone timestamps lose the offset. CHAR comparisons change. Empty strings were NULL in Oracle. DOUBLE gives 0.30000000000000004.</desc>
+<g class="dg-txt"><text x="10" y="30">source</text><text x="230" y="30">naive target</text><text x="400" y="30">what changes</text></g>
+<g class="dg-mut"><text x="10" y="58">NUMBER (unbounded)</text><text x="230" y="58">DECIMAL(38,10)</text><text x="400" y="58">0.000000123456789012 → 0.0000001235</text>
+<text x="10" y="86">Oracle DATE</text><text x="230" y="86">DATE</text><text x="400" y="86">14:32:05 lost</text>
+<text x="10" y="114">TIMESTAMP WITH TZ</text><text x="230" y="114">TIMESTAMP</text><text x="400" y="114">+02:00 offset lost</text>
+<text x="10" y="142">CHAR(10)</text><text x="230" y="142">STRING</text><text x="400" y="142">"PX12" ≠ "PX12      "</text>
+<text x="10" y="170">VARCHAR2 empty</text><text x="230" y="170">STRING</text><text x="400" y="170">NULL in Oracle, "" on Delta</text>
+<text x="10" y="198">FLOAT money</text><text x="230" y="198">DOUBLE</text><text x="400" y="198">0.30000000000000004</text></g></svg></div><figcaption><strong>Values that change silently.</strong> From the lab: each mapping warning, with the value test that proves it.</figcaption></figure><figure class="cr-fig" id="diagram-flow"><div class="cr-svg"><svg viewBox="0 0 640 120" role="img" aria-labelledby="cf-t cf-d" class="dg">
+<title id="cf-t">Conversion flow</title>
+<desc id="cf-d">Source DDL and profiles go into mapping rules, which produce target DDL and warnings. Owners decide each warning and value tests verify the decisions.</desc>
+<rect class="dg-box" x="10" y="35" width="130" height="50" rx="6"/><rect class="dg-acc" x="170" y="35" width="130" height="50" rx="6"/><rect class="dg-warn" x="330" y="35" width="130" height="50" rx="6"/><rect class="dg-box" x="490" y="35" width="140" height="50" rx="6"/>
+<g class="dg-txt"><text x="20" y="65">DDL + profiles</text><text x="180" y="65">mapping rules</text><text x="340" y="65">warnings</text><text x="500" y="65">decisions + tests</text></g>
+<g class="dg-line"><line x1="140" y1="60" x2="170" y2="60"/><line x1="300" y1="60" x2="330" y2="60"/><line x1="460" y1="60" x2="490" y2="60"/></g></svg></div><figcaption><strong>Conversion as a reviewed contract.</strong> Rules produce DDL and warnings; owners decide; tests prove.</figcaption></figure></section>
+<section id="lab" class="cr-s"><h2 class="display">Hands-on lab</h2>
+  <p class="cr-lab-meta"><span>About 35 minutes</span><span>Python 3.10 (decimal, datetime). Spark 3.5 / Databricks Runtime type names, including TIMESTAMP_NTZ (Spark 3.4+). Checked 2026-12-16.</span></p>
+  <p><strong>Goal:</strong> Convert Oracle and Teradata DDL to Delta and test the values behind each warning.</p>
+  <h3>Setup</h3><p>Python 3.10 or later; standard library only.</p>
+  <h3>Steps</h3><ol class="cr-list"><li><strong>Run</strong> <code>python types_lab.py</code>. Write a decision for each of the 11 warnings.</li><li><strong>Add</strong> a rule for <code>XMLTYPE</code> and <code>TIMESTAMP WITH LOCAL TIME ZONE</code>.</li><li><strong>Profile</strong> ten values of your own unbounded NUMBER column with <code>profile_decimal</code>.</li><li><strong>Add</strong> an option that trims CHAR values on load, and a test showing comparisons then match.</li><li><strong>Make</strong> <code>convert_ddl</code> keep NOT NULL constraints.</li><li><strong>Explain</strong> why mapping NUMBER(18,0) to BIGINT is safe and NUMBER(19,0) is not.</li></ol>
+  <h3>Code</h3>
+  <p class="cr-note">Labels: <strong>Tested</strong> code is run by the course test suite and the output shown is the
+  recorded output; <strong>Illustrative</strong> code shows a pattern to adapt.</p>
+  <figure class="cr-codefig"><figcaption class="cr-code-h"><span>typemap.py: rules, DDL conversion, value checks</span><span class="cr-file">typemap.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Schema and type conversion from Oracle and Teradata to Spark/Delta, with value checks.
+
+Mapping a type is the easy part; the risks are in values: unbounded NUMBER, Oracle DATE carrying a time, time zones,
+CHAR padding, empty strings that Oracle treats as NULL, and binary floating point. Rules are a teaching subset.
+&quot;&quot;&quot;
+import re
+from datetime import datetime, timezone
+from decimal import Context, Decimal, ROUND_HALF_UP, localcontext
+
+MAX_P = 38  # Spark DECIMAL precision limit
+
+
+def map_type(src, dialect=&#x27;oracle&#x27;):
+    &quot;&quot;&quot;Returns (spark_type, warnings).&quot;&quot;&quot;
+    t = src.strip().upper()
+    m = re.fullmatch(r&#x27;(NUMBER|NUMERIC|DECIMAL)\s*(?:\(\s*(\*|\d+)\s*(?:,\s*(-?\d+))?\s*\))?&#x27;, t)
+    if m:
+        p, s = m.group(2), m.group(3)
+        if p in (None, &#x27;*&#x27;):
+            return &#x27;DECIMAL(38,10)&#x27;, [&#x27;unbounded NUMBER: choose precision and scale from profiled values&#x27;]
+        p, s = int(p), int(s or 0)
+        if s &lt; 0:
+            return f&#x27;DECIMAL({min(p - s, MAX_P)},0)&#x27;, [&#x27;negative scale: values are rounded to tens or more&#x27;]
+        if p &gt; MAX_P:
+            return f&#x27;DECIMAL({MAX_P},{s})&#x27;, [f&#x27;precision {p} above {MAX_P}&#x27;]
+        if s == 0 and p &lt;= 9:
+            return &#x27;INT&#x27;, []
+        if s == 0 and p &lt;= 18:
+            return &#x27;BIGINT&#x27;, []
+        return f&#x27;DECIMAL({p},{s})&#x27;, []
+    if t in (&#x27;FLOAT&#x27;, &#x27;BINARY_DOUBLE&#x27;, &#x27;DOUBLE PRECISION&#x27;) or t.startswith(&#x27;FLOAT(&#x27;):
+        return &#x27;DOUBLE&#x27;, [&#x27;binary floating point: never use for money&#x27;]
+    if t == &#x27;BINARY_FLOAT&#x27;:
+        return &#x27;FLOAT&#x27;, []
+    if t in (&#x27;BYTEINT&#x27;,):
+        return &#x27;TINYINT&#x27;, []
+    if t in (&#x27;SMALLINT&#x27;, &#x27;INTEGER&#x27;, &#x27;INT&#x27;, &#x27;BIGINT&#x27;):
+        return {&#x27;INTEGER&#x27;: &#x27;INT&#x27;}.get(t, t), []
+    if re.fullmatch(r&#x27;(VARCHAR2?|NVARCHAR2?)\s*\(.*\)&#x27;, t) or t in (&#x27;CLOB&#x27;, &#x27;NCLOB&#x27;, &#x27;LONG&#x27;):
+        w = [&#x27;Oracle treats empty string as NULL&#x27;] if dialect == &#x27;oracle&#x27; else []
+        return &#x27;STRING&#x27;, w
+    if re.fullmatch(r&#x27;N?CHAR\s*\(.*\)&#x27;, t) or t == &#x27;CHAR&#x27;:
+        return &#x27;STRING&#x27;, [&#x27;CHAR is blank-padded: comparisons and lengths change unless trimmed or padded&#x27;]
+    if t == &#x27;DATE&#x27;:
+        return ((&#x27;TIMESTAMP_NTZ&#x27;, [&#x27;Oracle DATE has a time part and no time zone&#x27;]) if dialect == &#x27;oracle&#x27;
+                else (&#x27;DATE&#x27;, []))
+    if t.startswith(&#x27;TIMESTAMP&#x27;) and &#x27;TIME ZONE&#x27; in t:
+        return &#x27;TIMESTAMP&#x27;, [&#x27;stored as UTC instant: the original offset is lost unless kept in its own column&#x27;]
+    if t.startswith(&#x27;TIMESTAMP&#x27;):
+        return &#x27;TIMESTAMP_NTZ&#x27;, []
+    if t in (&#x27;BLOB&#x27;, &#x27;RAW&#x27;, &#x27;LONG RAW&#x27;) or t.startswith(&#x27;RAW(&#x27;) or t.startswith(&#x27;VARBYTE&#x27;):
+        return &#x27;BINARY&#x27;, []
+    if t.startswith(&#x27;PERIOD(&#x27;):
+        inner = t[7:-1]
+        return f&#x27;STRUCT&lt;begin: {inner}, end: {inner}&gt;&#x27;, [&#x27;PERIOD split into begin and end; end is exclusive&#x27;]
+    if t.startswith(&#x27;INTERVAL&#x27;):
+        return &#x27;BIGINT&#x27;, [&#x27;INTERVAL stored as a count of its smallest unit: name the unit in the column&#x27;]
+    return None, [f&#x27;no rule for {src}: decide by hand&#x27;]
+
+
+def convert_ddl(ddl, dialect=&#x27;oracle&#x27;):
+    &quot;&quot;&quot;CREATE TABLE name (col TYPE, ...) -&gt; (spark DDL, [(column, warning)]). Simple column lists only.&quot;&quot;&quot;
+    m = re.match(r&#x27;\s*CREATE\s+TABLE\s+(\S+)\s*\((.*)\)\s*;?\s*$&#x27;, ddl, re.I | re.S)
+    name, body = m.group(1), m.group(2)
+    cols, depth, cur = [], 0, &#x27;&#x27;
+    for ch in body:
+        depth += ch == &#x27;(&#x27;
+        depth -= ch == &#x27;)&#x27;
+        if ch == &#x27;,&#x27; and depth == 0:
+            cols.append(cur)
+            cur = &#x27;&#x27;
+        else:
+            cur += ch
+    cols.append(cur)
+    out, warnings = [], []
+    for c in cols:
+        col, src = c.strip().split(None, 1)
+        src = re.sub(r&#x27;\s+NOT\s+NULL$&#x27;, &#x27;&#x27;, src.strip(), flags=re.I)
+        tgt, w = map_type(src, dialect)
+        out.append(f&#x27;  {col.lower()} {tgt or &quot;?&quot;}&#x27;)
+        warnings += [(col.lower(), x) for x in w]
+    return f&#x27;CREATE TABLE {name.lower()} (\n&#x27; + &#x27;,\n&#x27;.join(out) + &#x27;\n) USING DELTA&#x27;, warnings
+
+
+def fit_decimal(value, p, s):
+    &quot;&quot;&quot;Converts to DECIMAL(p,s). Returns (converted or None if it overflows, lost digits?).&quot;&quot;&quot;
+    with localcontext(Context(prec=100)):   # the default 28 digits would round or fail before we can check
+        d = Decimal(value)
+        q = d.quantize(Decimal(1).scaleb(-s), rounding=ROUND_HALF_UP)
+    if len(q.as_tuple().digits) - max(-q.as_tuple().exponent, 0) &gt; p - s and q != 0:
+        return None, True
+    return q, q != d
+
+
+def oracle_date_as_date(value):
+    &quot;&quot;&quot;What mapping Oracle DATE to DATE would keep.&quot;&quot;&quot;
+    return value.date()
+
+
+def to_utc(local_iso):
+    &quot;&quot;&quot;TIMESTAMP WITH TIME ZONE value -&gt; UTC instant (what Delta TIMESTAMP keeps).&quot;&quot;&quot;
+    return datetime.fromisoformat(local_iso).astimezone(timezone.utc)
+
+
+def char_compare(a, b, width):
+    &quot;&quot;&quot;Oracle CHAR comparison pads both sides; a STRING comparison does not.&quot;&quot;&quot;
+    return a.ljust(width) == b.ljust(width), a == b
+
+
+def oracle_empty(value):
+    &quot;&quot;&quot;Oracle stores &#x27;&#x27; as NULL.&quot;&quot;&quot;
+    return None if value == &#x27;&#x27; else value
+
+
+def profile_decimal(values, headroom=2):
+    &quot;&quot;&quot;Suggests DECIMAL(p,s) for an unbounded NUMBER from profiled values: the widest integer part plus headroom,
+    and the largest scale seen. Returns (p, s), or None if p would exceed 38.&quot;&quot;&quot;
+    ints = scale = 0
+    for v in values:
+        t = Context(prec=100).normalize(Decimal(v)).as_tuple()   # strip trailing zeros without rounding
+        sc = max(-t.exponent, 0)
+        ints, scale = max(ints, len(t.digits) + t.exponent if t.exponent &gt; 0 else len(t.digits) - sc), max(scale, sc)
+    p = ints + headroom + scale
+    return (p, scale) if p &lt;= MAX_P else None</code></pre></div></figure><figure class="cr-codefig"><figcaption class="cr-code-h"><span>types_lab.py</span><span class="cr-file">types_lab.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">&quot;&quot;&quot;Module 12 lab: convert Oracle and Teradata DDL to Delta, then test the values that break.&quot;&quot;&quot;
+from datetime import datetime
+
+import typemap as T
+
+ORACLE = &#x27;&#x27;&#x27;CREATE TABLE CLAIMS.CLAIM (
+  CLAIM_ID NUMBER(12) NOT NULL, POLICY_NO CHAR(10), STATUS VARCHAR2(20 CHAR), AMOUNT NUMBER(14,2),
+  RESERVE_RATE NUMBER, SCORE FLOAT, OPENED DATE, UPDATED_AT TIMESTAMP(6) WITH TIME ZONE,
+  NOTES CLOB, DOC_HASH RAW(32), ROUNDED_LIMIT NUMBER(7,-3))&#x27;&#x27;&#x27;
+
+TERADATA = &#x27;&#x27;&#x27;CREATE TABLE POLICY.COVER (
+  COVER_ID INTEGER, TIER BYTEINT, PREMIUM DECIMAL(18,2), VALID PERIOD(DATE), WAIT_DAYS INTERVAL DAY(4),
+  START_DT DATE, FX_RATE DECIMAL(40,12))&#x27;&#x27;&#x27;
+
+
+def main():
+    for name, ddl, dialect in [(&#x27;Oracle&#x27;, ORACLE, &#x27;oracle&#x27;), (&#x27;Teradata&#x27;, TERADATA, &#x27;teradata&#x27;)]:
+        out, warnings = T.convert_ddl(ddl, dialect)
+        print(f&#x27;{name} DDL converted:&#x27;)
+        print(out)
+        print(f&#x27;   {len(warnings)} warnings:&#x27;)
+        for col, w in warnings:
+            print(f&#x27;   - {col}: {w}&#x27;)
+        print()
+
+    print(&#x27;Value checks&#x27;)
+    rates = [&#x27;0.0425&#x27;, &#x27;0.03125&#x27;, &#x27;1.5&#x27;, &#x27;0.000000123456789012&#x27;, &#x27;12&#x27;]
+    print(f&#x27;1. RESERVE_RATE (unbounded NUMBER) profiled from {len(rates)} values: suggested DECIMAL{T.profile_decimal(rates)}&#x27;)
+    for v in rates:
+        q, lost = T.fit_decimal(v, 38, 10)
+        print(f&#x27;   default DECIMAL(38,10): {v:&lt;22} -&gt; {q:f}{&quot;   digits lost&quot; if lost else &quot;&quot;}&#x27;)
+    q, lost = T.fit_decimal(&#x27;123456789012.34&#x27;, 14, 2)
+    print(f&#x27;   AMOUNT 123456789012.34 into DECIMAL(14,2): {q} (fits)&#x27;)
+    q, lost = T.fit_decimal(&#x27;1234567890123.40&#x27;, 14, 2)
+    print(f&#x27;   AMOUNT 1234567890123.40 into DECIMAL(14,2): {q} (overflow: reject or widen)&#x27;)
+
+    opened = datetime(2026, 3, 29, 14, 32, 5)
+    print(f&#x27;2. OPENED (Oracle DATE) {opened}: as DATE {T.oracle_date_as_date(opened)} (time lost); as TIMESTAMP_NTZ kept&#x27;)
+
+    for v in [&#x27;2026-03-29T01:30:00+00:00&#x27;, &#x27;2026-03-29T03:30:00+02:00&#x27;]:
+        print(f&#x27;3. UPDATED_AT {v} -&gt; {T.to_utc(v).isoformat()} UTC (offset not kept)&#x27;)
+
+    padded, plain = T.char_compare(&#x27;PX12&#x27;, &#x27;PX12      &#x27;, 10)
+    print(f&#x27;4. POLICY_NO CHAR(10) &quot;PX12&quot; = &quot;PX12      &quot;: Oracle {padded}, Spark STRING {plain}&#x27;)
+
+    print(f&#x27;5. STATUS &quot;&quot; in Oracle is stored as {T.oracle_empty(&quot;&quot;)}: &#x27;
+          f&#x27;WHERE status = \&#x27;\&#x27; finds nothing there; on Delta it finds empty strings&#x27;)
+
+    print(f&#x27;6. SCORE as DOUBLE: 0.1 + 0.2 = {0.1 + 0.2!r}; as DECIMAL: {T.fit_decimal(&quot;0.3&quot;, 10, 2)[0]}&#x27;)
+
+
+if __name__ == &#x27;__main__&#x27;:
+    main()</code></pre></div><div class="cr-out"><div class="cr-code-h"><span>Recorded output</span></div><pre><code>Oracle DDL converted:
+CREATE TABLE claims.claim (
+  claim_id BIGINT,
+  policy_no STRING,
+  status STRING,
+  amount DECIMAL(14,2),
+  reserve_rate DECIMAL(38,10),
+  score DOUBLE,
+  opened TIMESTAMP_NTZ,
+  updated_at TIMESTAMP,
+  notes STRING,
+  doc_hash BINARY,
+  rounded_limit DECIMAL(10,0)
+) USING DELTA
+   8 warnings:
+   - policy_no: CHAR is blank-padded: comparisons and lengths change unless trimmed or padded
+   - status: Oracle treats empty string as NULL
+   - reserve_rate: unbounded NUMBER: choose precision and scale from profiled values
+   - score: binary floating point: never use for money
+   - opened: Oracle DATE has a time part and no time zone
+   - updated_at: stored as UTC instant: the original offset is lost unless kept in its own column
+   - notes: Oracle treats empty string as NULL
+   - rounded_limit: negative scale: values are rounded to tens or more
+
+Teradata DDL converted:
+CREATE TABLE policy.cover (
+  cover_id INT,
+  tier TINYINT,
+  premium DECIMAL(18,2),
+  valid STRUCT&lt;begin: DATE, end: DATE&gt;,
+  wait_days BIGINT,
+  start_dt DATE,
+  fx_rate DECIMAL(38,12)
+) USING DELTA
+   3 warnings:
+   - valid: PERIOD split into begin and end; end is exclusive
+   - wait_days: INTERVAL stored as a count of its smallest unit: name the unit in the column
+   - fx_rate: precision 40 above 38
+
+Value checks
+1. RESERVE_RATE (unbounded NUMBER) profiled from 5 values: suggested DECIMAL(22, 18)
+   default DECIMAL(38,10): 0.0425                 -&gt; 0.0425000000
+   default DECIMAL(38,10): 0.03125                -&gt; 0.0312500000
+   default DECIMAL(38,10): 1.5                    -&gt; 1.5000000000
+   default DECIMAL(38,10): 0.000000123456789012   -&gt; 0.0000001235   digits lost
+   default DECIMAL(38,10): 12                     -&gt; 12.0000000000
+   AMOUNT 123456789012.34 into DECIMAL(14,2): 123456789012.34 (fits)
+   AMOUNT 1234567890123.40 into DECIMAL(14,2): None (overflow: reject or widen)
+2. OPENED (Oracle DATE) 2026-03-29 14:32:05: as DATE 2026-03-29 (time lost); as TIMESTAMP_NTZ kept
+3. UPDATED_AT 2026-03-29T01:30:00+00:00 -&gt; 2026-03-29T01:30:00+00:00 UTC (offset not kept)
+3. UPDATED_AT 2026-03-29T03:30:00+02:00 -&gt; 2026-03-29T01:30:00+00:00 UTC (offset not kept)
+4. POLICY_NO CHAR(10) &quot;PX12&quot; = &quot;PX12      &quot;: Oracle True, Spark STRING False
+5. STATUS &quot;&quot; in Oracle is stored as None: WHERE status = &#x27;&#x27; finds nothing there; on Delta it finds empty strings
+6. SCORE as DOUBLE: 0.1 + 0.2 = 0.30000000000000004; as DECIMAL: 0.30</code></pre></div></figure><figure class="cr-codefig"><figcaption class="cr-code-h"><span>test_typemap.py</span><span class="cr-file">test_typemap.py</span><span class="cr-st cr-st-tested" title="Run by the course test suite; the output shown is the recorded output.">Tested</span></figcaption><div class="qa-code"><pre><code class="lang-python">import unittest
+from decimal import Decimal
+
+import typemap as T
+
+
+class TypeMap(unittest.TestCase):
+    def test_numbers(self):
+        self.assertEqual(T.map_type(&#x27;NUMBER(9)&#x27;)[0], &#x27;INT&#x27;)
+        self.assertEqual(T.map_type(&#x27;NUMBER(18,0)&#x27;)[0], &#x27;BIGINT&#x27;)
+        self.assertEqual(T.map_type(&#x27;NUMBER(14,2)&#x27;)[0], &#x27;DECIMAL(14,2)&#x27;)
+        self.assertTrue(T.map_type(&#x27;NUMBER&#x27;)[1])  # unbounded always warns
+
+    def test_oracle_date_keeps_time(self):
+        self.assertEqual(T.map_type(&#x27;DATE&#x27;, &#x27;oracle&#x27;)[0], &#x27;TIMESTAMP_NTZ&#x27;)
+        self.assertEqual(T.map_type(&#x27;DATE&#x27;, &#x27;teradata&#x27;)[0], &#x27;DATE&#x27;)
+
+    def test_decimal_fit(self):
+        self.assertEqual(T.fit_decimal(&#x27;123.456&#x27;, 5, 2), (Decimal(&#x27;123.46&#x27;), True))
+        self.assertEqual(T.fit_decimal(&#x27;1234.5&#x27;, 5, 2), (None, True))
+        self.assertEqual(T.fit_decimal(&#x27;0.05&#x27;, 5, 2), (Decimal(&#x27;0.05&#x27;), False))
+
+    def test_profile(self):
+        self.assertEqual(T.profile_decimal([&#x27;0.0425&#x27;, &#x27;12&#x27;]), (8, 4))  # 2 integer + 2 headroom + 4 scale
+        self.assertEqual(T.profile_decimal([&#x27;1000&#x27;]), (6, 0))  # trailing zeros are integer digits
+        self.assertIsNone(T.profile_decimal([&#x27;1&#x27; * 40]))  # more than 28 digits: no silent rounding
+
+    def test_ddl(self):
+        out, warnings = T.convert_ddl(&#x27;CREATE TABLE a.b (X NUMBER(10,2) NOT NULL, Y CHAR(2))&#x27;)
+        self.assertIn(&#x27;x DECIMAL(10,2)&#x27;, out)
+        self.assertEqual([c for c, _ in warnings], [&#x27;y&#x27;])
+
+    def test_semantics(self):
+        self.assertEqual(T.char_compare(&#x27;A&#x27;, &#x27;A  &#x27;, 3), (True, False))
+        self.assertIsNone(T.oracle_empty(&#x27;&#x27;))
+        self.assertEqual(T.to_utc(&#x27;2026-03-29T03:30:00+02:00&#x27;), T.to_utc(&#x27;2026-03-29T01:30:00+00:00&#x27;))
+
+
+if __name__ == &#x27;__main__&#x27;:
+    unittest.main()</code></pre></div></figure>
+  <h3>Check your results</h3><ul><li>8 Oracle and 3 Teradata warnings.</li><li>RESERVE_RATE profiled as DECIMAL(22,18).</li><li>OPENED maps to TIMESTAMP_NTZ.</li><li>CHAR comparison: Oracle True, Spark False.</li></ul>
+  <h3>Go further</h3><ul><li>Generate a mapping report as CSV for owner sign-off.</li><li>Add checks for non-UTF-8 bytes in VARCHAR2 columns.</li></ul>
+</section><section id="scenarios" class="cr-s"><h2 class="display">Production scenarios</h2><p class="cr-note">Simulated scenarios: realistic and built from common failure patterns, but not accounts of a specific organisation. Figures in them are illustrative.</p><details class="cr-scn" id="sc-rates" open><summary><span class="cr-sim">Simulated scenario</span><strong>Reserve rates rounded</strong><small>Insurance · Precision</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>Unbounded NUMBER mapped to DECIMAL(38,10).</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Oracle to Delta.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Millions of rows.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>Small rates lost digits.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>Actuarial totals differ slightly.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Reserve differences.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Compared values at full precision.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>Default scale too small.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Reloaded the column.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Profile unbounded NUMBER columns and choose precision and scale per column.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Profile.</li><li>Choose type.</li><li>Test.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Profile</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-python">profile_decimal(values)   # (22, 18)</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>Store as string temporarily.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>Profiling effort.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>Exact value comparison.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Reconciliation at full precision.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;Unbounded NUMBER needs a decision.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Schema%20and%20Data%20Type%20Conversion%3A%20Oracle%20and%20Teradata%20to%20Spark%20and%20Delta%20Without%20Silent%20Loss%3A%20scenario%20sc-rates&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/schema-type-conversion/%0AItem%3A%20scenario%20sc-rates%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details><details class="cr-scn" id="sc-midnight"><summary><span class="cr-sim">Simulated scenario</span><strong>Every claim opened at midnight</strong><small>Insurance · Dates</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>Oracle DATE mapped to DATE.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Claims warehouse.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>Time of day lost.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>SLA reports wrong.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Service metrics broken.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Checked source values.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>Oracle DATE includes time.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Reloaded as TIMESTAMP_NTZ.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Map Oracle DATE to TIMESTAMP_NTZ; profile for time parts.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Fix rule.</li><li>Reload.</li><li>Test.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Check</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-sql">SELECT count(*) FROM claim WHERE opened &lt;&gt; TRUNC(opened)   -- Oracle: rows with a time part</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>DATE plus separate time column.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>None material.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>Time parts preserved.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Profile checks.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;Oracle DATE has a time.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Schema%20and%20Data%20Type%20Conversion%3A%20Oracle%20and%20Teradata%20to%20Spark%20and%20Delta%20Without%20Silent%20Loss%3A%20scenario%20sc-midnight&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/schema-type-conversion/%0AItem%3A%20scenario%20sc-midnight%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details><details class="cr-scn" id="sc-empty"><summary><span class="cr-sim">Simulated scenario</span><strong>Queries that changed meaning</strong><small>Retail · Semantics</small></summary><div class="cr-scn-b"><div class="cr-sf"><h4>Business context</h4><p>Empty strings appeared after migration.</p></div><div class="cr-sf"><h4>Existing architecture</h4><p>Oracle to Delta.</p></div><div class="cr-sf"><h4>Data volume and workload</h4><p>Illustrative.</p></div><div class="cr-sf"><h4>Problem statement</h4><p>IS NULL filters missed rows.</p></div><div class="cr-sf"><h4>Symptoms and evidence</h4><ul><li>Counts differ from Oracle reports.</li></ul></div><div class="cr-sf"><h4>Business impact</h4><p>Wrong segments.</p></div><div class="cr-sf"><h4>Investigation</h4><ol><li>Compared NULL counts.</li></ol></div><div class="cr-sf"><h4>Root cause</h4><p>Oracle stores empty string as NULL.</p></div><div class="cr-sf"><h4>Immediate mitigation</h4><p>Normalised on load.</p></div><div class="cr-sf"><h4>Permanent solution</h4><p>Agree a rule (empty as NULL), apply it on load, and test NULL counts.</p></div><div class="cr-sf"><h4>Implementation steps</h4><ol><li>Decide.</li><li>Normalise.</li><li>Reconcile NULLs.</li></ol></div><div class="cr-sf"><h4>Code or configuration</h4><figure class="cr-codefig"><figcaption class="cr-code-h"><span>Normalise</span><span class="cr-st cr-st-illustrative" title="Shows the pattern; adapt and test it in your environment before use.">Illustrative</span></figcaption><div class="qa-code"><pre><code class="lang-sql">SELECT nullif(status, &#x27;&#x27;) AS status FROM staging</code></pre></div></figure></div><div class="cr-sf"><h4>Alternative approaches</h4><ul><li>Fix queries instead.</li></ul></div><div class="cr-sf"><h4>Trade-offs</h4><p>Loses empty versus NULL distinction for new data.</p></div><div class="cr-sf"><h4>Validation and testing</h4><p>NULL counts equal.</p></div><div class="cr-sf"><h4>Monitoring and prevention</h4><p>Empty-string checks.</p></div><div class="cr-sf"><h4>Interview-ready explanation</h4><p>&quot;In Oracle, empty is NULL.&quot;</p></div><p><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Schema%20and%20Data%20Type%20Conversion%3A%20Oracle%20and%20Teradata%20to%20Spark%20and%20Delta%20Without%20Silent%20Loss%3A%20scenario%20sc-empty&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/schema-type-conversion/%0AItem%3A%20scenario%20sc-empty%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p></div></details></section><section id="practice" class="cr-s"><h2 class="display">Practice questions</h2><p class="cr-note">15 questions: 4 easy, 4 intermediate, 4 advanced, 3 expert. Try each before revealing the solution.</p><div class="cr-qfilter" role="group" aria-label="Filter by difficulty"><button type="button" class="cr-b" data-lv="" aria-pressed="true">All</button><button type="button" class="cr-b" data-lv="Easy" aria-pressed="false">Easy</button><button type="button" class="cr-b" data-lv="Intermediate" aria-pressed="false">Intermediate</button><button type="button" class="cr-b" data-lv="Advanced" aria-pressed="false">Advanced</button><button type="button" class="cr-b" data-lv="Expert" aria-pressed="false">Expert</button></div><ol class="cr-qs">
+<li class="cr-q" id="q1" data-key="courses/data-architecture/migration-modernisation/schema-type-conversion/#q1" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#num</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Map NUMBER(9), NUMBER(18,0) and NUMBER(14,2).</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Digits.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>INT, BIGINT, DECIMAL(14,2).</p>
+    <h4>Why this works</h4><p>Basics.</p>
+    <h4>Alternatives</h4><p>DECIMAL everywhere.</p>
+    <h4>Common mistakes</h4><p>DOUBLE.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">INT, BIGINT, DECIMAL.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Schema%20and%20Data%20Type%20Conversion%3A%20Oracle%20and%20Teradata%20to%20Spark%20and%20Delta%20Without%20Silent%20Loss%3A%20question%20q1&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/schema-type-conversion/%0AItem%3A%20question%20q1%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q2" data-key="courses/data-architecture/migration-modernisation/schema-type-conversion/#q2" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Multiple choice</span>
+  <span class="cr-qtags">#date</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Oracle DATE maps best to…</p><ol class="cr-opts" type="A"><li>DATE</li><li>STRING</li><li>BIGINT</li><li>TIMESTAMP_NTZ</li></ol>
+  <details class="cr-hint"><summary>Hint</summary><p>Time part.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p><strong>Answer: D.</strong></p><p>TIMESTAMP_NTZ.</p>
+    <h4>Why this works</h4><p>Semantics.</p>
+    <h4>Alternatives</h4><p>DATE plus time column.</p>
+    <h4>Common mistakes</h4><p>DATE.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">TIMESTAMP_NTZ.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Schema%20and%20Data%20Type%20Conversion%3A%20Oracle%20and%20Teradata%20to%20Spark%20and%20Delta%20Without%20Silent%20Loss%3A%20question%20q2&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/schema-type-conversion/%0AItem%3A%20question%20q2%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q3" data-key="courses/data-architecture/migration-modernisation/schema-type-conversion/#q3" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#money</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Why not DOUBLE for money?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Binary.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Binary floating point cannot represent most decimals exactly; 0.1 + 0.2 is 0.30000000000000004.</p>
+    <h4>Why this works</h4><p>Exactness.</p>
+    <h4>Alternatives</h4><p>Integers in cents.</p>
+    <h4>Common mistakes</h4><p>DOUBLE.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Use DECIMAL.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Schema%20and%20Data%20Type%20Conversion%3A%20Oracle%20and%20Teradata%20to%20Spark%20and%20Delta%20Without%20Silent%20Loss%3A%20question%20q3&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/schema-type-conversion/%0AItem%3A%20question%20q3%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q4" data-key="courses/data-architecture/migration-modernisation/schema-type-conversion/#q4" data-level="Easy">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-easy">Easy</span><span>Conceptual</span>
+  <span class="cr-qtags">#max</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">What is Spark&#x27;s DECIMAL precision limit?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Digits.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>38.</p>
+    <h4>Why this works</h4><p>Limit.</p>
+    <h4>Alternatives</h4><p>Strings for wider values.</p>
+    <h4>Common mistakes</h4><p>Assuming unlimited.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">38 digits.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Schema%20and%20Data%20Type%20Conversion%3A%20Oracle%20and%20Teradata%20to%20Spark%20and%20Delta%20Without%20Silent%20Loss%3A%20question%20q4&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/schema-type-conversion/%0AItem%3A%20question%20q4%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q5" data-key="courses/data-architecture/migration-modernisation/schema-type-conversion/#q5" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Coding</span>
+  <span class="cr-qtags">#coding</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Check that a value fits DECIMAL(p,s).</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Quantize.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <pre class="cr-sol-code"><code>from decimal import Decimal, ROUND_HALF_UP
+def fits(v, p, s):
+    q = Decimal(v).quantize(Decimal(1).scaleb(-s), rounding=ROUND_HALF_UP)
+    t = q.as_tuple()
+    return len(t.digits) - max(-t.exponent, 0) &lt;= p - s, q != Decimal(v)</code></pre><h4>Expected output</h4><pre class="cr-sol-code"><code>fits(&quot;1234.5&quot;, 5, 2) -&gt; (False, True)</code></pre>
+    <h4>Why this works</h4><p>Validation.</p>
+    <h4>Alternatives</h4><p>Spark try_cast.</p>
+    <h4>Common mistakes</h4><p>Ignoring rounding.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Integer digits and rounding.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Schema%20and%20Data%20Type%20Conversion%3A%20Oracle%20and%20Teradata%20to%20Spark%20and%20Delta%20Without%20Silent%20Loss%3A%20question%20q5&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/schema-type-conversion/%0AItem%3A%20question%20q5%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q6" data-key="courses/data-architecture/migration-modernisation/schema-type-conversion/#q6" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Scenario</span>
+  <span class="cr-qtags">#tz</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Two source rows have 03:30+02:00 and 01:30+00:00. What happens in Delta TIMESTAMP?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Instant.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Both become the same UTC instant; the offsets are lost unless stored separately.</p>
+    <h4>Why this works</h4><p>Time zones.</p>
+    <h4>Alternatives</h4><p>Keep offset column.</p>
+    <h4>Common mistakes</h4><p>Expecting offsets kept.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Same instant.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Schema%20and%20Data%20Type%20Conversion%3A%20Oracle%20and%20Teradata%20to%20Spark%20and%20Delta%20Without%20Silent%20Loss%3A%20question%20q6&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/schema-type-conversion/%0AItem%3A%20question%20q6%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q7" data-key="courses/data-architecture/migration-modernisation/schema-type-conversion/#q7" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>Debugging</span>
+  <span class="cr-qtags">#char</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Joins on policy number lose rows after migration. Why?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Padding.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Source CHAR values are blank-padded and compared ignoring trailing spaces; Spark compares exactly.</p>
+    <h4>Why this works</h4><p>Semantics.</p>
+    <h4>Alternatives</h4><p>Pad both sides.</p>
+    <h4>Common mistakes</h4><p>Blaming keys.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Trim CHAR.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Schema%20and%20Data%20Type%20Conversion%3A%20Oracle%20and%20Teradata%20to%20Spark%20and%20Delta%20Without%20Silent%20Loss%3A%20question%20q7&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/schema-type-conversion/%0AItem%3A%20question%20q7%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q8" data-key="courses/data-architecture/migration-modernisation/schema-type-conversion/#q8" data-level="Intermediate">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-intermediate">Intermediate</span><span>SQL</span>
+  <span class="cr-qtags">#empty</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Normalise empty strings to NULL on load.</p>
+  <details class="cr-hint"><summary>Hint</summary><p>nullif.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <pre class="cr-sol-code"><code>SELECT nullif(status, &#x27;&#x27;) AS status FROM staging</code></pre><h4>Expected output</h4><pre class="cr-sol-code"><code>&#x27;&#x27; becomes NULL; &#x27;open&#x27; stays &#x27;open&#x27;.</code></pre>
+    <h4>Why this works</h4><p>Consistency.</p>
+    <h4>Alternatives</h4><p>CASE WHEN.</p>
+    <h4>Common mistakes</h4><p>Leaving them.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">nullif.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Schema%20and%20Data%20Type%20Conversion%3A%20Oracle%20and%20Teradata%20to%20Spark%20and%20Delta%20Without%20Silent%20Loss%3A%20question%20q8&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/schema-type-conversion/%0AItem%3A%20question%20q8%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q9" data-key="courses/data-architecture/migration-modernisation/schema-type-conversion/#q9" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Scenario</span>
+  <span class="cr-qtags">#unbounded</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Values in an unbounded NUMBER reach 12 integer digits and 18 decimals. Type?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Profile.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>DECIMAL(32,18) with two digits headroom (12 + 2 + 18); check it stays within 38.</p>
+    <h4>Why this works</h4><p>Sizing.</p>
+    <h4>Alternatives</h4><p>Split into two columns.</p>
+    <h4>Common mistakes</h4><p>DECIMAL(38,10).</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Profiled DECIMAL.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#lab">Hands-on lab (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Schema%20and%20Data%20Type%20Conversion%3A%20Oracle%20and%20Teradata%20to%20Spark%20and%20Delta%20Without%20Silent%20Loss%3A%20question%20q9&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/schema-type-conversion/%0AItem%3A%20question%20q9%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q10" data-key="courses/data-architecture/migration-modernisation/schema-type-conversion/#q10" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Scenario</span>
+  <span class="cr-qtags">#wide</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">A Teradata DECIMAL(40,12) column. Options?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Over 38.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Profile: if values fit 38 digits, narrow; otherwise reduce scale with sign-off, or store as string with typed views.</p>
+    <h4>Why this works</h4><p>Limits.</p>
+    <h4>Alternatives</h4><p>Scaled integers.</p>
+    <h4>Common mistakes</h4><p>Silent truncation.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Profile and decide.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Schema%20and%20Data%20Type%20Conversion%3A%20Oracle%20and%20Teradata%20to%20Spark%20and%20Delta%20Without%20Silent%20Loss%3A%20question%20q10&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/schema-type-conversion/%0AItem%3A%20question%20q10%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q11" data-key="courses/data-architecture/migration-modernisation/schema-type-conversion/#q11" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Configuration</span>
+  <span class="cr-qtags">#period</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">How do you convert Teradata PERIOD(DATE)?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Two columns.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>A begin and end pair with an end-exclusive convention documented, or a struct.</p>
+    <h4>Why this works</h4><p>Structure.</p>
+    <h4>Alternatives</h4><p>String.</p>
+    <h4>Common mistakes</h4><p>Losing exclusivity.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Begin and end.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Schema%20and%20Data%20Type%20Conversion%3A%20Oracle%20and%20Teradata%20to%20Spark%20and%20Delta%20Without%20Silent%20Loss%3A%20question%20q11&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/schema-type-conversion/%0AItem%3A%20question%20q11%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q12" data-key="courses/data-architecture/migration-modernisation/schema-type-conversion/#q12" data-level="Advanced">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-advanced">Advanced</span><span>Scenario</span>
+  <span class="cr-qtags">#case</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Teradata NOT CASESPECIFIC columns. Risk?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Collation.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Comparisons were case-insensitive; in Spark they are case-sensitive unless a collation or lower() is applied consistently.</p>
+    <h4>Why this works</h4><p>Semantics.</p>
+    <h4>Alternatives</h4><p>Upper-case on load.</p>
+    <h4>Common mistakes</h4><p>Ignoring it.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Case sensitivity.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Schema%20and%20Data%20Type%20Conversion%3A%20Oracle%20and%20Teradata%20to%20Spark%20and%20Delta%20Without%20Silent%20Loss%3A%20question%20q12&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/schema-type-conversion/%0AItem%3A%20question%20q12%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q13" data-key="courses/data-architecture/migration-modernisation/schema-type-conversion/#q13" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Architecture design</span>
+  <span class="cr-qtags">#contract</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Design the conversion process for 4,000 tables.</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Scale.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Rule-based DDL generation with warnings, profiling of risky columns, owner decisions in a versioned mapping, generated value tests, reconciliation using the same mapping.</p>
+    <h4>Why this works</h4><p>Process.</p>
+    <h4>Alternatives</h4><p>Vendor converters.</p>
+    <h4>Common mistakes</h4><p>Manual per table.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Rules, decisions, tests.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Schema%20and%20Data%20Type%20Conversion%3A%20Oracle%20and%20Teradata%20to%20Spark%20and%20Delta%20Without%20Silent%20Loss%3A%20question%20q13&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/schema-type-conversion/%0AItem%3A%20question%20q13%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q14" data-key="courses/data-architecture/migration-modernisation/schema-type-conversion/#q14" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Open-ended</span>
+  <span class="cr-qtags">#redesign</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Should you rename and remodel during conversion?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Separate.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>No: keep the first copy faithful so it can be reconciled; remodel in a later step.</p>
+    <h4>Why this works</h4><p>Discipline.</p>
+    <h4>Alternatives</h4><p>Views with new names.</p>
+    <h4>Common mistakes</h4><p>Changing everything at once.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Faithful first.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Schema%20and%20Data%20Type%20Conversion%3A%20Oracle%20and%20Teradata%20to%20Spark%20and%20Delta%20Without%20Silent%20Loss%3A%20question%20q14&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/schema-type-conversion/%0AItem%3A%20question%20q14%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li>
+<li class="cr-q" id="q15" data-key="courses/data-architecture/migration-modernisation/schema-type-conversion/#q15" data-level="Expert">
+  <div class="cr-q-meta"><span class="cr-ql cr-ql-expert">Expert</span><span>Technology selection</span>
+  <span class="cr-qtags">#select</span><span class="cr-solved-mark" hidden>Solved</span></div>
+  <p class="cr-q-text">Use a vendor schema converter or your own rules?</p>
+  <details class="cr-hint"><summary>Hint</summary><p>Coverage.</p></details>
+  <details class="cr-sol"><summary>Show solution</summary>
+    <p>Use tools (AWS SCT, Databricks migration tooling) for bulk and code; keep your own mapping contract and value tests either way.</p>
+    <h4>Why this works</h4><p>Pragmatic.</p>
+    <h4>Alternatives</h4><p>Fully manual.</p>
+    <h4>Common mistakes</h4><p>Trusting tools blindly.</p>
+    <h4>Interview-ready answer</h4><p class="cr-interview">Tool plus contract.</p>
+    <h4>Related</h4><p><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#concepts">Concepts (this chapter)</a></p>
+  </details>
+  <div class="cr-pq-act"><button type="button" class="cr-b" data-act="solved" aria-pressed="false">Mark solved</button>
+  <button type="button" class="cr-b" data-act="bookmark" aria-pressed="false">Bookmark</button>
+  <button type="button" class="cr-b" data-act="retry">Retry</button><a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Schema%20and%20Data%20Type%20Conversion%3A%20Oracle%20and%20Teradata%20to%20Spark%20and%20Delta%20Without%20Silent%20Loss%3A%20question%20q15&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/schema-type-conversion/%0AItem%3A%20question%20q15%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></div>
+</li></ol></section><section id="mistakes" class="cr-s"><h2 class="display">Common mistakes</h2><div class="cr-mistakes"><div class="cr-mk"><h3>Default DECIMAL for unbounded NUMBER</h3><dl><dt>Why it happens</dt><dd>Quick.</dd><dt>How to detect it</dt><dd>Silent rounding.</dd><dt>Do this instead</dt><dd>Profile.</dd><dt>Exception</dt><dd>Integer-only columns.</dd></dl></div><div class="cr-mk"><h3>Oracle DATE to DATE</h3><dl><dt>Why it happens</dt><dd>Name match.</dd><dt>How to detect it</dt><dd>Lost times.</dd><dt>Do this instead</dt><dd>TIMESTAMP_NTZ.</dd><dt>Exception</dt><dd>Profiled date-only.</dd></dl></div><div class="cr-mk"><h3>Ignoring empty strings</h3><dl><dt>Why it happens</dt><dd>Invisible.</dd><dt>How to detect it</dt><dd>Changed queries.</dd><dt>Do this instead</dt><dd>Normalise.</dd><dt>Exception</dt><dd>Non-Oracle sources.</dd></dl></div><div class="cr-mk"><h3>Remodelling during conversion</h3><dl><dt>Why it happens</dt><dd>Saves a step.</dd><dt>How to detect it</dt><dd>Cannot reconcile.</dd><dt>Do this instead</dt><dd>Faithful first.</dd><dt>Exception</dt><dd>Retired tables.</dd></dl></div></div></section><section id="decision" class="cr-s"><h2 class="display">Decision guide</h2><p>How to handle each risky type?</p><div class="cr-table"><table><thead><tr><th scope="col">Situation</th><th scope="col">Choose</th><th scope="col">Why</th></tr></thead><tbody><tr><td>Unbounded NUMBER</td><td><strong>Profile, then DECIMAL(p,s)</strong></td><td>Precision.</td></tr><tr><td>Oracle DATE</td><td><strong>TIMESTAMP_NTZ</strong></td><td>Time part.</td></tr><tr><td>TIMESTAMP WITH TZ</td><td><strong>TIMESTAMP plus offset column if needed</strong></td><td>Offset.</td></tr><tr><td>CHAR</td><td><strong>Trim on load</strong></td><td>Comparisons.</td></tr><tr><td>Empty VARCHAR2</td><td><strong>Normalise to NULL</strong></td><td>Semantics.</td></tr></tbody></table></div></section>
+<section id="assessment" class="cr-s"><h2 class="display">Assessment</h2>
+  <p class="cr-note">Different from the practice questions. Answer all 6, then check: pass mark 4 of 6.
+  Your best score is saved in this browser.</p>
+  <form class="cr-assess" data-slug="courses/data-architecture/migration-modernisation/schema-type-conversion/" data-pass="4"><fieldset class="cr-aq" data-answer="3" data-topic="Warn"><legend>1. How many Oracle warnings did the lab report?</legend><label><input type="radio" name="a0" value="0"> 3</label><label><input type="radio" name="a0" value="1"> 11</label><label><input type="radio" name="a0" value="2"> 0</label><label><input type="radio" name="a0" value="3"> 8</label><p class="cr-aq-ex" hidden>Per column.</p></fieldset><fieldset class="cr-aq" data-answer="2" data-topic="Lost"><legend>2. What did DECIMAL(38,10) do to 0.000000123456789012?</legend><label><input type="radio" name="a1" value="0"> Kept it</label><label><input type="radio" name="a1" value="1"> Overflowed</label><label><input type="radio" name="a1" value="2"> Rounded to 0.0000001235</label><label><input type="radio" name="a1" value="3"> Made it NULL</label><p class="cr-aq-ex" hidden>Scale 10.</p></fieldset><fieldset class="cr-aq" data-answer="1" data-topic="Prof"><legend>3. Profiled type for RESERVE_RATE?</legend><label><input type="radio" name="a2" value="0"> DECIMAL(38,10)</label><label><input type="radio" name="a2" value="1"> DECIMAL(22,18)</label><label><input type="radio" name="a2" value="2"> DOUBLE</label><label><input type="radio" name="a2" value="3"> DECIMAL(18,2)</label><p class="cr-aq-ex" hidden>Headroom.</p></fieldset><fieldset class="cr-aq" data-answer="0" data-topic="TZ"><legend>4. What is lost converting TIMESTAMP WITH TIME ZONE?</legend><label><input type="radio" name="a3" value="0"> The original offset</label><label><input type="radio" name="a3" value="1"> The instant</label><label><input type="radio" name="a3" value="2"> The date</label><label><input type="radio" name="a3" value="3"> Nothing</label><p class="cr-aq-ex" hidden>UTC.</p></fieldset><fieldset class="cr-aq" data-answer="0" data-topic="Char"><legend>5. CHAR comparison in Spark…</legend><label><input type="radio" name="a4" value="0"> Does not ignore trailing spaces</label><label><input type="radio" name="a4" value="1"> Ignores them</label><label><input type="radio" name="a4" value="2"> Errors</label><label><input type="radio" name="a4" value="3"> Is case-insensitive</label><p class="cr-aq-ex" hidden>Exact.</p></fieldset><fieldset class="cr-aq" data-answer="3" data-topic="Over"><legend>6. AMOUNT 1234567890123.40 in DECIMAL(14,2)…</legend><label><input type="radio" name="a5" value="0"> Fits</label><label><input type="radio" name="a5" value="1"> Rounds</label><label><input type="radio" name="a5" value="2"> Becomes 0</label><label><input type="radio" name="a5" value="3"> Overflows</label><p class="cr-aq-ex" hidden>Integer digits.</p></fieldset>
+    <button type="submit" class="btn btn-rust">Check my answers</button>
+    <div class="cr-assess-out" aria-live="polite"></div>
+  </form>
+  <h3>Assignment</h3><p>Take three real tables. Convert their DDL with rules, list warnings, profile risky columns, record a decision per warning, and write a value test proving each decision.</p>
+  <h3>Scoring</h3><p>Quiz: 6 points. Assignment: mapping 3, profiling 2, decisions 3, tests 2. Pass: 4 of 6 and 7 of 10.</p>
+</section>
+<section id="revision" class="cr-s"><h2 class="display">Revision notes</h2>
+  <div class="cr-cols"><div><h3>Key points</h3><ul class="cr-list"><li>Compiling is not converting.</li><li>Profile unbounded NUMBER.</li><li>Oracle DATE has time.</li><li>Offsets are lost.</li><li>CHAR pads; empty is NULL.</li><li>Faithful first copy.</li></ul>
+  <h3>Best practices</h3><ul class="cr-list"><li>Warnings need owners.</li><li>Value tests per warning.</li><li>Version the mapping.</li><li>Reconcile at full precision.</li></ul>
+  <h3>Interview talking points</h3><ul class="cr-list"><li>Compiling is not converting.</li><li>Oracle DATE has a time.</li><li>Unbounded NUMBER needs a decision.</li></ul></div>
+  <div><h3>Terms</h3><dl class="cr-terms"><dt>Precision</dt><dd>Total digits.</dd><dt>Scale</dt><dd>Digits after the point.</dd><dt>TIMESTAMP_NTZ</dt><dd>Timestamp without time zone.</dd><dt>Blank padding</dt><dd>CHAR filled with spaces.</dd><dt>Mapping contract</dt><dd>Reviewed type rules.</dd></dl></div></div>
+  <h3>Quick reference</h3>
+  <div class="cr-table"><table><thead><tr><th scope="col">Item</th><th scope="col">Value</th><th scope="col">Note</th></tr></thead><tbody>
+  <tr><td><code>MAX_P</code></td><td>typemap.py</td><td>DECIMAL limit</td></tr><tr><td><code>headroom</code></td><td>profile_decimal</td><td>Spare integer digits</td></tr><tr><td><code>dialect</code></td><td>map_type</td><td>Source system</td></tr></tbody></table></div>
+</section>
+<section id="references" class="cr-s"><h2 class="display">References</h2>
+  <ul class="cr-reflist"><li><a href="https://spark.apache.org/docs/latest/sql-ref-datatypes.html" rel="noopener" target="_blank">Apache Spark SQL data types</a><small>3.5 · Target types.</small></li><li><a href="https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/Data-Types.html" rel="noopener" target="_blank">Oracle Database SQL Language Reference: data types</a><small>19c · Source types.</small></li><li><a href="https://docs.teradata.com/" rel="noopener" target="_blank">Teradata Vantage data types and literals</a><small>current · Source types.</small></li><li><a href="https://docs.python.org/3/library/decimal.html" rel="noopener" target="_blank">Python decimal module</a><small>3.10+ · Lab checks.</small></li></ul>
+  <p class="cr-note">Versions: Python 3.10 (decimal, datetime). Spark 3.5 / Databricks Runtime type names, including TIMESTAMP_NTZ (Spark 3.4+). Checked 2026-12-16. Chapter version 1.0, last updated 2026-12-16, technically reviewed 2026-12-16.
+  <a class="cr-issue" href="https://github.com/maitreemanna13/mitechshots/issues/new?title=%5BCourse%5D%20Schema%20and%20Data%20Type%20Conversion%3A%20Oracle%20and%20Teradata%20to%20Spark%20and%20Delta%20Without%20Silent%20Loss%3A%20chapter&amp;body=Page%3A%20https%3A//mitechshots.com/courses/data-architecture/migration-modernisation/schema-type-conversion/%0AItem%3A%20chapter%0A%0AWhat%20is%20wrong%2C%20and%20what%20should%20it%20say%3F%0A" rel="nofollow noopener" target="_blank">Report an issue</a></p>
+</section>
+        <nav class="cr-pn" aria-label="Chapter navigation"><a href="courses/data-architecture/migration-modernisation/backfill-incremental-cdc/"><small>Previous available chapter</small>Backfill, Incremental Loads and CDC: Moving Data While the Source Keeps Changing</a><a class="cr-pn-next" href="courses/data-architecture/migration-modernisation/parallel-runs-reconciliation/"><small>Next available chapter</small>Parallel Runs and Data Reconciliation: Counts, Aggregates, Row Hashes and Exit Criteria</a></nav>
+      </article>
+  
+    </div><aside class="py-toc" aria-label="On this page"><h2>On this page</h2><ul><li><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#overview">Overview</a></li><li><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#concepts">Concepts</a></li><li><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#diagrams">Diagrams</a></li><li><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#lab">Hands-on lab</a></li><li><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#scenarios">Production scenarios</a></li><li><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#practice">Practice questions</a></li><li><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#mistakes">Common mistakes</a></li><li><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#decision">Decision guide</a></li><li><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#assessment">Assessment</a></li><li><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#revision">Revision notes</a></li><li><a href="courses/data-architecture/migration-modernisation/schema-type-conversion/#references">References</a></li></ul></aside></div>
+  </div>
+</main>
+<footer class="site-footer">
+  <div class="container">
+    <div class="grid">
+      <div>
+        <a class="brand" href="index.html"><span class="brand-name">MiTech<b>Shots</b></span><span class="brand-sub">Study guides</span></a>
+        <p>Free, practical study guides for data engineering, cloud, data science, generative AI and DevOps, with tested code and interview questions.</p>
+      </div>
+      <div><h4>Tracks</h4><ul><li><a href="data-engineering.html">Data Engineering</a></li><li><a href="advanced-data-engineering.html">Advanced Data Engineering</a></li><li><a href="cloud.html">Cloud Platforms</a></li><li><a href="data-science.html">Data Science &amp; ML</a></li><li><a href="gen-ai.html">Generative AI</a></li><li><a href="devops.html">DevOps</a></li><li><a href="interview-prep.html">Interview Prep</a></li></ul></div>
+      <div><h4>Popular guides</h4><ul><li><a href="SQL%20Interview%20Questions%20Reference.html">SQL Interview Questions</a></li><li><a href="Spark%20Databricks%20Reference.html">Databricks &amp; Delta Lake</a></li><li><a href="Delta%20Lake%20Reference.html">Delta Lake</a></li><li><a href="Data%20Architect%20Reference.html">Enterprise Data Architect</a></li><li><a href="Generative%20AI%20Reference.html">Generative AI</a></li><li><a href="Kubernetes%20Reference.html">Kubernetes</a></li></ul></div>
+      <div><h4>Start here</h4><ul><li><a href="SQL%20Interview%20Questions%20Reference.html">SQL interview traps</a></li><li><a href="DE%20Interview%20Questions%20Reference.html">DE interview questions</a></li><li><a href="Data%20Modelling%20Reference.html">Data modelling</a></li><li><a href="dbt%20Reference.html">dbt on Databricks</a></li><li><a href="courses/">Courses</a></li><li><a href="roadmaps/">Learning roadmaps</a></li><li><a href="challenges/">Daily tech challenge</a></li><li><a href="certifications/">Certification preparation</a></li><li><a href="quizzes/">Quiz centre</a></li><li><a href="interview-prep.html#hub">Interview prep by category</a></li><li><a href="questions/sql/">SQL question bank</a></li><li><a href="practice/">Practice: quizzes and calculators</a></li></ul></div>
+    </div>
+    <div class="ft-products"><h4>Our products</h4><p><a href="https://www.miresumebuilder.com/?utm_source=mitechshots&utm_medium=referral&utm_campaign=resume_builder&utm_content=footer" target="_blank" rel="noopener">MiResumeBuilder</a> — Create professional resumes and check ATS compatibility.</p></div>
+    <small><span>© 2026 MiTechShots · <a href="privacy/">Privacy</a></span><span>Built for learners preparing for data and AI roles</span></small>
+  </div>
+</footer>
+<script src="assets/progress.js?v=f9751a5950" defer></script>
+<script src="assets/site.js?v=f9751a5950" defer></script>
+</body>
+</html>
