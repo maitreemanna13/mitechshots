@@ -218,6 +218,9 @@ LABS = {
     'genai_basics': [(['basics_lab.py'], 'basics_lab', 'numpy'), (['-m', 'unittest', 'test_basics.py'], None, 'numpy')],
     'attention': [(['tfm_lab.py'], 'tfm_lab', 'numpy'), (['-m', 'unittest', 'test_tfm.py'], None, 'numpy')],
     'embeddings': [(['emb_lab.py'], 'emb_lab', 'numpy'), (['-m', 'unittest', 'test_emb.py'], None, 'numpy')],
+    'structured_output': [(['structured_lab.py'], 'structured_lab', False), (['-m', 'unittest', 'test_structured.py'], None, False)],
+    'tool_calling': [(['tools_lab.py'], 'tools_lab', False), (['-m', 'unittest', 'test_tools.py'], None, False)],
+    'model_routing': [(['router_lab.py'], 'router_lab', False), (['-m', 'unittest', 'test_router.py'], None, False)],
 }
 
 
