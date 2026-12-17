@@ -1,0 +1,28 @@
+1. RBAC: 6 regions x 4 lines x 3 clearances = 72 roles (e.g. role_uk_retail_standard, role_us_wealth_pii)
+   adding one region adds 12 roles; tom alone needs 4 role grants
+   ABAC: 3 policies over user attributes and column tags, whatever the number of regions
+
+2. Generated SQL for each user (row filter in WHERE, masks in SELECT)
+   priya     SELECT account_id, region, line, balance, customer_name, email, risk_score FROM accounts WHERE region IN ('UK') AND line IN ('retail')
+   tom       SELECT account_id, region, line, balance, '***' AS customer_name, '***' AS email, risk_score FROM accounts WHERE region IN ('UK', 'IE') AND line IN ('retail', 'corporate')
+   lena      SELECT account_id, region, line, balance, '***' AS customer_name, '***' AS email, risk_score FROM accounts WHERE 1 = 1
+   sam       SELECT account_id, region, line, NULL AS balance, '***' AS customer_name, '***' AS email, NULL AS risk_score FROM accounts WHERE region IN ('SG') AND line IN ('markets')
+   fraud_bot SELECT account_id, region, line, balance, customer_name, email, risk_score FROM accounts WHERE 1 = 1
+
+3. What each user sees
+   priya     rows 1: 1 UK 1200.0 Asha Rao asha@example.com
+   tom       rows 3: 1 UK 1200.0 *** ***; 2 UK 980000.0 *** *** ...
+   lena      rows 6: 1 UK 1200.0 *** ***; 2 UK 980000.0 *** *** ...
+   sam       rows 1: 4 SG None *** ***
+   fraud_bot rows 6: 1 UK 1200.0 Asha Rao asha@example.com; 2 UK 980000.0 Hale Ltd ops@hale.example ...
+
+4. Verification against 12 expected decisions: 0 mismatches
+
+5. Access review: who can read PII in clear?
+   email          priya (1 rows), fraud_bot (6 rows)
+   customer_name  priya (1 rows), fraud_bot (6 rows)
+   lena reads every row but no PII: her clearance is confidential and her purpose is risk
+
+6. tom moves to servicing with pii clearance: one attribute change, no new roles
+   email readers now: priya, tom, fraud_bot; changes flagged by the expected matrix: 1
+   tom account 1 email: now visible; the access review must approve or revert

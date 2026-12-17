@@ -187,6 +187,12 @@ LABS = {
     'cde': [(['cde_lab.py'], 'cde_lab', False), (['-m', 'unittest', 'test_cde.py'], None, False)],
     'mdm_match': [(['match_lab.py'], 'match_lab', False), (['-m', 'unittest', 'test_match.py'], None, False)],
     'col_lineage': [(['lineage_lab.py'], 'lineage_lab', False), (['-m', 'unittest', 'test_lineage.py'], None, False)],
+    'classify': [(['protect_lab.py'], 'protect_lab', 'moto'), (['-m', 'unittest', 'test_protect.py'], None, 'moto')],
+    'access_policy': [(['policy_lab.py'], 'policy_lab', False), (['-m', 'unittest', 'test_policy.py'], None, False)],
+    'retention': [(['retain_lab.py'], 'retain_lab', False), (['-m', 'unittest', 'test_retain.py'], None, False)],
+    'regmap': [(['reg_lab.py'], 'reg_lab', False), (['-m', 'unittest', 'test_reg.py'], None, False)],
+    'ai_gov': [(['aigov_lab.py'], 'aigov_lab', False), (['-m', 'unittest', 'test_aigov.py'], None, False)],
+    'bank_truth': [(['truth_lab.py'], 'truth_lab', False), (['-m', 'unittest', 'test_truth.py'], None, False)],
 }
 
 

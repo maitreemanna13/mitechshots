@@ -153,7 +153,7 @@ CHAPTER = {
         'practices': ['Register in the catalogue.', 'Groups, not individuals.', 'Severity levels.', 'Annual review.'],
         'talking': ['Two owners means nobody decides.', 'Ownership decays unless joined to HR.', 'Rebalancing cannot appoint owners.']},
     'references': [
-        {'title': 'Databricks: manage Unity Catalog object ownership', 'url': 'https://docs.databricks.com/aws/en/data-governance/unity-catalog/manage-privileges/ownership', 'version': 'current', 'note': 'Owners.'},
+        {'title': 'Databricks: manage privileges and ownership in Unity Catalog', 'url': 'https://docs.databricks.com/aws/en/data-governance/unity-catalog/manage-privileges', 'version': 'current', 'note': 'Owners.'},
         {'title': 'DataHub: ownership', 'url': 'https://docs.datahub.com/docs/ownership/ownership-types', 'version': 'current', 'note': 'Ownership types.'},
         {'title': 'DAMA International: DAMA-DMBOK', 'url': 'https://www.dama.org/cpages/body-of-knowledge', 'version': '2nd edition', 'note': 'Roles.'}],
 }
