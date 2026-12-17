@@ -224,6 +224,9 @@ LABS = {
     'finetune_rag': [(['ftrag_lab.py'], 'ftrag_lab', False), (['-m', 'unittest', 'test_ftrag.py'], None, False)],
     'llm_eval': [(['evalh_lab.py'], 'evalh_lab', False), (['-m', 'unittest', 'test_evalh.py'], None, False)],
     'llm_cost': [(['llmcost_lab.py'], 'llmcost_lab', False), (['-m', 'unittest', 'test_llmcost.py'], None, False)],
+    'ai_guardrails': [(['guard_lab.py'], 'guard_lab', False), (['-m', 'unittest', 'test_guard.py'], None, False)],
+    'llm_gateway': [(['gateway_lab.py'], 'gateway_lab', False), (['-m', 'unittest', 'test_gateway.py'], None, False)],
+    'arch_recommender': [(['recommender_lab.py'], 'recommender_lab', False), (['-m', 'unittest', 'test_recommender.py'], None, False)],
 }
 
 
