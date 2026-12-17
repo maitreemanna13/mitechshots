@@ -507,7 +507,7 @@ PRACTICE_JS = r'''
       '<li><strong>Cores</strong> = tasks × seconds per task ÷ target seconds = ' + fmt(tasks) + ' × ' + secs + ' ÷ ' + fmt(target * 60) +
         ' = <strong>' + fmt(cores) + '</strong> (capped at one core per task; extra cores would sit idle).</li>' +
       '<li><strong>Waves</strong> = tasks ÷ cores, rounded up = ' + waves + ', so compute time ≈ ' + waves + ' × ' + secs + ' s = ' + dur(est) + '.</li>' +
-      '<li><strong>Memory</strong> = cores × ' + gpc + ' GB = ' + fmt(cores * gpc) + ' GB of executor heap. You never need memory equal to the data size: Spark works in waves and spills to disk.</li>' +
+      '<li><strong>Memory</strong> = cores × ' + gpc + ' GB = ' + fmt(cores * gpc) + ' GB of executor heap, a starting point. You rarely need memory equal to the data size: Spark works in waves and spills to disk. It still needs enough memory per task, enough driver memory and enough local disk for shuffles, or the job fails rather than slows down.</li>' +
       '<li><strong>Executor layout</strong> (YARN): on each ' + v + '-vCPU node keep 1 core for the OS and daemons, split the other ' + (v - 1) +
         ' into executors of 3–5 cores (' + L.k + ' × ' + L.e + '), and give each executor 90% of node memory ÷ ' + L.k + ', about 10% of it as overhead.</li>' +
       '<li><strong>Workers</strong> = cores ÷ usable cores per node, rounded up, with a minimum of 2 so the job survives one node failing.</li></ol></section>';

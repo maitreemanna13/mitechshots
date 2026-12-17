@@ -195,8 +195,11 @@ def validate(bank, sections, guide_files):
             errs.append(f'{i}: duplicate options')
         a = q.get('article')
         if a:
-            f, anchor = a
-            if f not in guide_files:
+            f, anchor = a[:2]
+            if f.endswith('/'):                                    # a lesson address (art=(path, anchor, title)); check_links.py checks the anchor
+                if len(a) < 3:
+                    errs.append(f'{i}: a lesson link needs a title: (path, anchor, title)')
+            elif f not in guide_files:
                 errs.append(f'{i}: unknown guide {f}')
             elif anchor and (f, anchor) not in sections:
                 errs.append(f'{i}: unknown section {f}#{anchor}')
@@ -205,9 +208,11 @@ def validate(bank, sections, guide_files):
 
 def public(q, titles, sections):
     """The record as shipped to the browser (no answer checks or source paths needed beyond the page link)."""
-    f, anchor = q['article'] or (None, None)
+    f, anchor = (q['article'] or (None, None))[:2]
     art = None
-    if f:
+    if f and f.endswith('/'):
+        art = {'u': f + (f'#{anchor}' if anchor else ''), 't': q['article'][2]}
+    elif f:
         label = sections.get((f, anchor)) if anchor else None
         import legacy_guides                                   # old anchors now live in a split-out guide: link there directly
         moved = legacy_guides.WANT.get(f, {}).get(anchor.split('--')[0]) if anchor else None
@@ -218,8 +223,10 @@ def public(q, titles, sections):
         else:
             art = {'u': f.replace(' ', '%20') + (f'#{anchor}' if anchor else ''),
                    't': _html.unescape(titles.get(f, f)) + (f': {label}' if label else '')}
+    import topic_links                                         # one table: question -> lesson, wider topic, similar practice
+    art, rev, sim = topic_links.resolve(q, art)
     return {'id': q['id'], 'tech': q['tech'], 'topic': q['topic'], 'sub': q['subtopic'], 'level': q['level'], 'type': q['type'],
             'q': q['q'], 'o': q['options'], 'a': q['answer'], 'x': q['explain'], 'code': q['code'], 'mono': q.get('mono', False),
-            'art': art, 'roles': q['roles'], 'certs': q['certs'], 'domain': q['domain'], 'secs': q['secs'],
+            'art': art, **({'rev': rev} if rev else {}), **({'sim': sim} if sim else {}), 'roles': q['roles'], 'certs': q['certs'], 'domain': q['domain'], 'secs': q['secs'],
             'review': q['review'], 'updated': q['updated'], 'src': q['source'],
             **({'svc': q['svc']} if q.get('svc') else {}), **({'task': q['task']} if q.get('task') else {})}

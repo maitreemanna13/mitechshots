@@ -76,7 +76,10 @@ class Guide:
         """'page#topic', 'topic', 'practice#slug', 'troubleshooting#id', 'cases#slug', 'interview', 'spark:<path>' or 'other:<ref>'."""
         if ref.startswith('spark:'):
             p = ref[6:]
-            return SPARK_HUB if p in ('', 'hub') else 'spark/' + p
+            if p in ('', 'hub'):
+                return SPARK_HUB
+            path, _, anchor = p.partition('#')            # Spark guide pages are folders: always end with '/', no redirect
+            return 'spark/' + path.rstrip('/') + '/' + (f'#{anchor}' if anchor else '')
         if ref.startswith('other:'):
             return others.ref_url(ref[6:]) if others else ''
         page, _, anchor = ref.partition('#')
@@ -474,7 +477,7 @@ class Guide:
 <label>Experience <select data-i="role"><option value="">All</option>{"".join(f'<option>{r}</option>' for r in roles)}</select></label>
 <label>Status <select data-i="state"><option value="">All</option><option value="todo">Not yet</option><option value="done">I can answer</option><option value="bm">Bookmarked</option></select></label>
 <label class="py-ftext">Text <input type="search" data-i="text" placeholder="e.g. MERGE"></label><output aria-live="polite"></output></form>
-{"".join(f'<section class="py-role sp-icat"><h2 id="{slugify(x)}">{esc(x)}</h2>' + "".join(iv(q) for q in self.INTERVIEW if q["cat"] == x) + "</section>" for x in cats)}
+{"".join(f'<section class="py-role sp-icat"><h2 id="{slugify(x) if slugify(x) not in {q["id"] for q in self.INTERVIEW} else "cat-" + slugify(x)}">{esc(x)}</h2>' + "".join(iv(q) for q in self.INTERVIEW if q["cat"] == x) + "</section>" for x in cats)}
 <p class="py-none" hidden>No question matches these filters.</p>'''
             desc = f'{len(self.INTERVIEW)} {plain(c["iv_title"])} with concise answers and detailed explanations.'
             page(path, f'{plain(c["iv_title"])} · {SITE}', desc, it, body, [(self.TABS[it][0], path)], toc=[(x, slugify(x)) for x in cats],
@@ -535,7 +538,7 @@ class Guide:
                             h += table_of(b)
                         else:
                             lines = [l for l in b.split('\n') if l.strip()]
-                            h += ('<ul>' + ''.join(f'<li>{inline(l.removeprefix("- "))}</li>' for l in lines) + '</ul>') if all(l.startswith('- ') for l in lines) else pr.paras((a + '\n' + b).strip())
+                            h += ('<ul>' + ''.join(f'<li>{inline(l.removeprefix("- "))}</li>' for l in lines) + '</ul>') if lines and all(l.startswith('- ') for l in lines) else pr.paras((a + '\n' + b).strip())
                     out.append(f'<section class="sp-part"><h2 id="{tag}">{title}</h2>{h}</section>')
                 nav = (f'<nav class="py-pn"><a href="{self.BASE}case-studies/{self.CASES[k - 1]["slug"]}/"><small>Previous</small>{esc(self.CASES[k - 1]["title"])}</a>' if k else f'<nav class="py-pn"><a href="{self.BASE}case-studies/"><small>All</small>Case studies</a>') + \
                       (f'<a class="is-next" href="{self.BASE}case-studies/{self.CASES[k + 1]["slug"]}/"><small>Next</small>{esc(self.CASES[k + 1]["title"])}</a></nav>' if k + 1 < len(self.CASES) else f'<a class="is-next" href="{self.BASE}interview/"><small>Next</small>Interview questions</a></nav>')

@@ -160,7 +160,7 @@ CHAPTER = {
         'practices': ['Independent scorers.', 'Evidence per score.', 'Pilots for thin margins.', 'Reusable criteria libraries.'],
         'talking': ['A weighted sum hides a deal-breaker.', 'Agree weights before scores.', 'Measure what you can.']},
     'references': [
-        {'title': 'AWS Prescriptive Guidance: architectural decision records', 'url': 'https://docs.aws.amazon.com/prescriptive-guidance/latest/architectural-decision-records/welcome.html', 'version': 'current', 'note': 'ADR process.'},
+        {'title': 'AWS Prescriptive Guidance: architectural decision records', 'url': 'https://docs.aws.amazon.com/prescriptive-guidance/latest/architectural-decision-records/introduction.html', 'version': 'current', 'note': 'ADR process.'},
         {'title': 'Michael Nygard: Documenting architecture decisions', 'url': 'https://cognitect.com/blog/2011/11/15/documenting-architecture-decisions', 'version': '2011', 'note': 'Original ADR format.'},
         {'title': 'Amazon Athena pricing', 'url': 'https://aws.amazon.com/athena/pricing/', 'version': 'current', 'note': 'Per-data-scanned billing.'},
         {'title': 'Amazon Redshift Serverless billing', 'url': 'https://docs.aws.amazon.com/redshift/latest/mgmt/serverless-billing.html', 'version': 'current', 'note': 'RPU-hours.'}],

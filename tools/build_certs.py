@@ -10,6 +10,7 @@ from quizbank import CERT_NAMES, SET_TECH
 from build_quizzes import app_html
 
 HUB = 'certifications/'
+CERTS_REVIEWED = '17 December 2026'      # exam codes, sections and weights compared with each official exam guide (PDF or AWS docs)
 LABELS = [(80, 'Looking ready'), (65, 'Nearly ready'), (40, 'Building up'), (0, 'Early days')]
 
 
@@ -246,7 +247,8 @@ def build(ns, exams, sections, quizzes, existing_certs):
 
 """
         P['glance'] = f"""    <section class="cx-sec"><div class="section-head"><div><span class="kicker">The exam</span><h2 class="display">At a glance</h2></div>
-      <p><a href="{e['guide']}" rel="noopener" target="_blank">{esc(e['guide_note'])}</a></p></div>
+      <p><a href="{e['guide']}" rel="noopener" target="_blank">{esc(e['guide_note'])}</a></p>
+      <p class="ce-reviewed">Sections and weights last checked against the official guide: {CERTS_REVIEWED}</p></div>
       <dl class="cx-facts">{facts}</dl></section>
 
 """

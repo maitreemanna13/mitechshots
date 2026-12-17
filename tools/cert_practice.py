@@ -18,7 +18,7 @@ DATABRICKS = dict(
     about='Databricks',
     topics=['Databricks', 'Delta Lake', 'Certification'],
     minutes=52,
-    intro=('26 original scenario questions across the seven sections of the May 2026 exam outline (exam guide updated August 2026). '
+    intro=('26 original scenario questions across the seven sections of the current exam (published 4 May 2026; guide updated 6 August 2026). '
            'Allow about 2 minutes a question for a mock run. At the end you get a score per section, so you know what to revise.'),
     disclaimer=_disclaimer('Databricks', 'Databricks Certified Data Engineer Associate',
                            'https://www.databricks.com/learn/certification/data-engineer-associate'),
@@ -83,7 +83,8 @@ DATABRICKS = dict(
              options=['The pipeline update fails', 'The row is written and only counted in the data quality metrics',
                       'The row is not written to the target, and the drop is recorded in the metrics', 'The row is sent to a quarantine table automatically'], answer=2,
              explain=('DROP ROW removes failing rows and records them in the expectation metrics. FAIL UPDATE stops the update instead, '
-                      'and with no ON VIOLATION clause the row is kept and only counted. Quarantine tables are something you build yourself.')),
+                      'and with no ON VIOLATION clause the row is kept and only counted. Quarantine tables are something you build yourself. '
+                      'Where the counts are recorded, and when they are missing: <a href="databricks/lakeflow/#event-log">the pipeline event log</a>.')),
         dict(domain='Data Transformation and Modeling',
              q='Which describes the medallion architecture correctly?',
              options=['Bronze holds aggregated KPIs, gold holds raw files',

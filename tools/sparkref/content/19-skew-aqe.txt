@@ -2,7 +2,7 @@
 #intro Find the hot key, then choose the cheapest fix.
 #revise
 - Skew: max task time far above the median in one stage.
-- Try in this order: filter nulls → broadcast → AQE skew join → salting.
+- Try in this order: broadcast → AQE skew join → salting. Null keys: split them off by join type; never drop rows the result needs.
 - AQE uses real sizes at run time. It cannot fix one huge key in an aggregation.
 @@ find-skew | Find skew | Intermediate
 %what Look at task times in the Stages tab, then count rows per key.
@@ -48,6 +48,29 @@ step1 = d.groupBy("cust", (F.col("id") % 16).alias("salt")).agg(F.sum("amt").ali
 step2 = step1.groupBy("cust").agg(F.sum("part").alias("total"))
 print(step2.filter("cust = 'BIG'").first()["total"], d.filter("cust = 'BIG'").count())
 %tip DataFrame aggregations already combine on the map side, so skew hurts them less than joins. Salt aggregations only for `collect_list` or very heavy functions.
+@@ null-keys | Null keys: skew without losing rows | Advanced
+%what With `=` a null key never matches, but every null-key row is still shuffled to the same partition. Millions of nulls make one huge task.
+%table
+Case | Null-key rows in the result | Filter nulls before?
+Inner join with `=` | Never in the result | Yes: same result, less shuffle
+Left join, nulls on the left | Kept, right-side columns null | No: split them off, add them back
+Full outer join | Kept from both sides | No: split them off, add them back
+Null-safe join (`<=>`, `eqNullSafe`) | Null matches null | No: they are real matches; treat null as a hot key (broadcast or salt)
+`groupBy` on the key | One result row for null | No: the null group is a business result; use two-step salting
+%code
+orders = spark.createDataFrame([(1, "c1", 10), (2, None, 20), (3, None, 30), (4, "c2", 40)], "order_id INT, cust STRING, amt INT")
+customers = spark.createDataFrame([("c1", "Asha"), ("c2", "Ben")], "cust STRING, name STRING")
+full = orders.join(customers, "cust", "left")
+dropped = orders.filter(F.col("cust").isNotNull()).join(customers, "cust", "left")
+nulls = orders.filter(F.col("cust").isNull()).withColumn("name", F.lit(None).cast("string"))
+kept = orders.filter(F.col("cust").isNotNull()).join(customers, "cust", "left").unionByName(nulls)
+print("left join:", full.count(), "| nulls filtered first:", dropped.count(), "| split and recombined:", kept.count())
+kept.orderBy("order_id").show()
+%how The null-key rows skip the shuffle entirely: they need no lookup, so they go straight to the `unionByName`. For a full outer join, also add back the right side's null-key rows.
+%bad
+- `filter(col.isNotNull())` before a left or full join: orders 2 and 3 silently disappear.
+- Replacing null with one placeholder such as `'UNKNOWN'`: still one hot key, and it can now match a real row.
+%tip Before changing a join, ask whether null-key rows must reach the output (audit, finance, row counts). If they must, split and recombine.
 @@ aqe | Adaptive Query Execution | Intermediate
 %what AQE re-plans the query after each shuffle stage using the real sizes. On by default since 3.2.
 %table
@@ -81,7 +104,7 @@ Broadcast that runs out of memory | Wrong estimate before run time | Remove the 
 %what Salting is the last resort. These are cheaper when they fit.
 %table
 Method | When
-Filter nulls before the join | Null keys never match anyway
+Split off null keys, add them back after the join | Many null keys (see Null keys above); drop them only in an inner join
 Broadcast the other side | It is small enough
 Split: hot keys one way, others the normal way, then `union` | A few known hot keys
 Pre-aggregate before the join | Many rows per key, only totals needed
