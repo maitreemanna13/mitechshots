@@ -180,7 +180,13 @@ LABS = {
     'mig_security': [(['secure_lab.py'], 'secure_lab', False), (['-m', 'unittest', 'test_secure.py'], None, False)],
     'decom': [(['decom_lab.py'], 'decom_lab', False), (['-m', 'unittest', 'test_decom.py'], None, False)],
     'case100tb': [(['plan_lab.py'], 'plan_lab', False), (['-m', 'unittest', 'test_plan.py'], None, False)],
+    'gov_model': [(['gov_lab.py'], 'gov_lab', False), (['-m', 'unittest', 'test_gov.py'], None, False)],
     'de_agent': [(['run_demo.py'], 'run_demo', False), (['-m', 'unittest', 'test_agent.py'], None, False)],
+    'stewardship': [(['owners_lab.py'], 'owners_lab', False), (['-m', 'unittest', 'test_owners.py'], None, False)],
+    'glossary': [(['catalog_lab.py'], 'catalog_lab', False), (['-m', 'unittest', 'test_catalog.py'], None, False)],
+    'cde': [(['cde_lab.py'], 'cde_lab', False), (['-m', 'unittest', 'test_cde.py'], None, False)],
+    'mdm_match': [(['match_lab.py'], 'match_lab', False), (['-m', 'unittest', 'test_match.py'], None, False)],
+    'col_lineage': [(['lineage_lab.py'], 'lineage_lab', False), (['-m', 'unittest', 'test_lineage.py'], None, False)],
 }
 
 
