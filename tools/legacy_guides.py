@@ -82,4 +82,64 @@ def body(ns, group, guide_name, guide_url, old=OLD):
             f'<p class="py-where">This chapter comes from the earlier one-page {"Spark &amp; Databricks" if old == OLD else "Databricks Advanced"} guide and is kept in full '
             f'({round(words / 200)} min read). For the structured version with levels, practice and interview answers, start at <a href="{guide_url}">{guide_name}</a>.</p>\n'
             f'<article class="gd">{"".join(ch[c]["html"] for c in cs)}</article>')
+    # previous and next chapter of the same old guide, in their order there
+    for groups, base in ((SPARK, SPARK_BASE), (DBX, DBX_BASE), (DBXA, DBXA_BASE)):
+        if group in groups:
+            k = groups.index(group)
+            prv, nxt = (groups[k - 1] if k else None), (groups[k + 1] if k + 1 < len(groups) else None)
+            text += ('\n<nav class="py-pn" aria-label="Chapters">'
+                     + (f'<a href="{base}{prv[0]}/"><small>Previous chapter</small>{html.escape(prv[1])}</a>' if prv else '<span></span>')
+                     + (f'<a class="is-next" href="{base}{nxt[0]}/"><small>Next chapter</small>{html.escape(nxt[1])}</a>' if nxt else '<span></span>')
+                     + '</nav>')
+            break
     return text, toc, words
+
+# ---------------------------------------------------------------- links: straight to the canonical lesson
+# Old addresses keep working (the hub page script sends Spark%20Databricks%20Reference.html#id to the new page), but the
+# site's own links should not take that detour. build_site.write() passes every file it writes through fix_links().
+_ANCHORS = {}
+def anchor_index():
+    """old page -> {every id of the old page -> new page address}"""
+    if not _ANCHORS:
+        for old, redirects in WANT.items():
+            idx = {}
+            for c, info in chapters(NS, old).items():
+                for i in [c] + info['ids']:
+                    idx.setdefault(i, redirects[c])
+            _ANCHORS[old] = idx
+    return _ANCHORS
+
+_OLD_LINK = re.compile(r'(/?)((?:Spark|Databricks)(?:%20| )(?:Databricks|Advanced)(?:%20| )Reference\.html)#([\w-]+)')
+_FRAG = re.compile(r'(<a\b[^>]*?\shref=")#([\w-]+)"')
+_SCRIPT = re.compile(r'(<script\b[^>]*>.*?</script>)', re.S)
+
+def fix_links(name, text):
+    """Links to an old one-page guide with #anchor -> the page that holds the anchor now. On pages with <base href="/">,
+    href="#x" (which the browser resolves against the base, so to the home page) -> this page#x, or the page that holds x."""
+    if NS is None or not name.endswith(('.html', '.js', '.json')):
+        return text
+    idx = anchor_index()
+    def old(m):
+        new = idx.get(m.group(2).replace('%20', ' '), {}).get(m.group(3))
+        return f'{m.group(1)}{new}#{m.group(3)}' if new else m.group(0)
+    if name.endswith('.html') and name.replace('%20', ' ') not in WANT:     # the old hubs keep their own redirect script
+        text = _OLD_LINK.sub(old, text)
+    elif name.endswith(('.js', '.json')):
+        text = _OLD_LINK.sub(old, text)
+    if name.endswith('.html') and '<base href="/">' in text[:3000] and name != 'index.html':
+        page = name[:-len('index.html')] if name.endswith('/index.html') else name.replace(' ', '%20')
+        parts = _SCRIPT.split(text)
+        ids = set(re.findall(r'\sid="([^"]+)"', text))
+        moved = {}
+        for v in idx.values():
+            for k, u in v.items():
+                moved.setdefault(k, u)
+        def frag(m):
+            a = m.group(2)
+            if a in ids:
+                return f'{m.group(1)}{page}#{a}"'
+            if a in moved:
+                return f'{m.group(1)}{moved[a]}#{a}"'
+            return m.group(0)
+        text = ''.join(p if i % 2 else _FRAG.sub(frag, p) for i, p in enumerate(parts))
+    return text

@@ -1,0 +1,49 @@
+# Builds the site for every pull request into main and fails the check when the build has a broken internal link,
+# a broken quiz answer key or an empty section. Nothing is committed or published: this only reports.
+name: Site checks
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # publication and sitemap dates come from git history
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build the site
+        run: python -u tools/build_site.py .
+
+      - name: Internal link check
+        run: python tools/check_links.py . --csv link-report.csv
+
+      - name: Content check
+        run: python tools/qa/content_checks.py .
+
+      - name: Keep the link report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: link-report
+          path: link-report.csv
+          if-no-files-found: ignore

@@ -156,7 +156,7 @@ GROUP BY obj_name;''', 'sql', 'untested'),
         'practices': ['13-month usage window.', 'Owner sign-off for retirement.', 'Pilot across complexity.', 'Ranges, not points.'],
         'talking': ['Assess from metadata; interview to explain.', 'Count constructs, not tables.', 'Do not migrate what nobody uses.']},
     'references': [
-        {'title': 'AWS Prescriptive Guidance: migration readiness and assessment', 'url': 'https://docs.aws.amazon.com/prescriptive-guidance/latest/migration-readiness/welcome.html', 'version': 'current', 'note': 'Assessment phases.'},
+        {'title': 'AWS Prescriptive Guidance: migration readiness and assessment', 'url': 'https://docs.aws.amazon.com/prescriptive-guidance/latest/evaluating-migration-readiness/introduction.html', 'version': 'current', 'note': 'Assessment phases.'},
         {'title': 'sqlglot: SQL parser and transpiler', 'url': 'https://github.com/tobymao/sqlglot', 'version': 'current', 'note': 'Parsing and dialect conversion.'},
         {'title': 'Oracle Database SQL Language Reference: hierarchical queries', 'url': 'https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/Hierarchical-Queries.html', 'version': '19c', 'note': 'CONNECT BY.'},
         {'title': 'Databricks SQL language reference', 'url': 'https://docs.databricks.com/en/sql/language-manual/index.html', 'version': 'current', 'note': 'Target dialect.'}],

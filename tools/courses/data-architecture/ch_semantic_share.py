@@ -165,5 +165,5 @@ SELECT COUNT(DISTINCT customer_id) FROM orders WHERE day BETWEEN 0 AND 29;'''),
         {'title': 'Cube: pre-aggregations', 'url': 'https://cube.dev/docs/product/caching/using-pre-aggregations', 'version': 'current', 'note': 'Aggregate routing.'},
         {'title': 'Looker: aggregate awareness', 'url': 'https://cloud.google.com/looker/docs/aggregate_awareness', 'version': 'current', 'note': 'Choosing aggregate tables.'},
         {'title': 'Delta Sharing protocol', 'url': 'https://github.com/delta-io/delta-sharing/blob/main/PROTOCOL.md', 'version': 'main', 'note': 'Open protocol for sharing tables.'},
-        {'title': 'Apache DataSketches: HyperLogLog', 'url': 'https://datasketches.apache.org/docs/HLL/HLL.html', 'version': 'current', 'note': 'Mergeable distinct count sketches.'}],
+        {'title': 'Apache DataSketches: HyperLogLog', 'url': 'https://datasketches.apache.org/docs/HLL/HllSketches.html', 'version': 'current', 'note': 'Mergeable distinct count sketches.'}],
 }

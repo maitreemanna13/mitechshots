@@ -71,10 +71,23 @@
     active = -1;
     if (!q) { list.hidden = true; input.setAttribute('aria-expanded', 'false'); return; }
     // every query word must match the start of a word (so "rag" finds RAG, not "storage")
-    var words = q.split(/\s+/).map(function (w) {
+    // acronyms and their names find each other: "uc" finds Unity Catalog, "scd type 2" finds SCD2 (same list as the learning pages)
+    var AL = [['scd2', 'scd 2', 'scd type 2', 'type 2 scd', 'slowly changing dimension type 2', 'slowly changing dimension', 'slowly changing dimensions'],
+      ['aqe', 'adaptive query execution'], ['uc', 'unity catalog'],
+      ['dlt', 'delta live tables', 'lakeflow spark declarative pipelines', 'lakeflow declarative pipelines', 'spark declarative pipelines', 'declarative pipelines', 'sdp'],
+      ['cdc', 'change data capture'], ['cdf', 'change data feed'], ['oom', 'out of memory', 'outofmemory', 'outofmemoryerror'],
+      ['de', 'data engineering', 'data engineer'], ['k8s', 'kubernetes'], ['rag', 'retrieval augmented generation']];
+    var rest = ' ' + q + ' ', groups = [];
+    AL.forEach(function (g) {
+      g.slice().sort(function (a, b) { return b.length - a.length; }).some(function (v) {
+        var i = rest.indexOf(' ' + v + ' '); if (i < 0) return false;
+        groups.push(g); rest = rest.slice(0, i) + ' ' + rest.slice(i + v.length + 1); return true;
+      });
+    });
+    var words = rest.trim().split(/\s+/).filter(Boolean).map(function (w) {
       var src = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       return { src: src, re: new RegExp('(^|[^a-z0-9])' + src) };
-    });
+    }).concat(groups.map(function (g) { var src = '(?:' + g.join('|') + ')'; return { src: src, re: new RegExp('(^|[^a-z0-9])' + src + '(?![a-z0-9])') }; }));
     function all(hay) { return words.every(function (w) { return w.re.test(hay); }); }
     var G = window.MT_GUIDES;
     function hit(g) { return all(norm(g.title + ' ' + g.desc + ' ' + g.topics.join(' ') + ' ' + g.track)); }
@@ -792,7 +805,7 @@
       '<li><strong>Cores</strong> = tasks × seconds per task ÷ target seconds = ' + fmt(tasks) + ' × ' + secs + ' ÷ ' + fmt(target * 60) +
         ' = <strong>' + fmt(cores) + '</strong> (capped at one core per task; extra cores would sit idle).</li>' +
       '<li><strong>Waves</strong> = tasks ÷ cores, rounded up = ' + waves + ', so compute time ≈ ' + waves + ' × ' + secs + ' s = ' + dur(est) + '.</li>' +
-      '<li><strong>Memory</strong> = cores × ' + gpc + ' GB = ' + fmt(cores * gpc) + ' GB of executor heap. You never need memory equal to the data size: Spark works in waves and spills to disk.</li>' +
+      '<li><strong>Memory</strong> = cores × ' + gpc + ' GB = ' + fmt(cores * gpc) + ' GB of executor heap, a starting point. You rarely need memory equal to the data size: Spark works in waves and spills to disk. It still needs enough memory per task, enough driver memory and enough local disk for shuffles, or the job fails rather than slows down.</li>' +
       '<li><strong>Executor layout</strong> (YARN): on each ' + v + '-vCPU node keep 1 core for the OS and daemons, split the other ' + (v - 1) +
         ' into executors of 3–5 cores (' + L.k + ' × ' + L.e + '), and give each executor 90% of node memory ÷ ' + L.k + ', about 10% of it as overhead.</li>' +
       '<li><strong>Workers</strong> = cores ÷ usable cores per node, rounded up, with a minimum of 2 so the job survives one node failing.</li></ol></section>';
@@ -1621,7 +1634,9 @@
         if (dd && ts) { ts.value = dd[1]; avail(); } var md = root.querySelector('[data-md]'); if (md && dd) md.value = dd[0]; }
       if (sp.get('mode') === 'diagnostic') { var db = root.querySelector('[data-m=diagnostic]'); if (db) db.closest('.qc-mcard').classList.add('is-hi'); }
     }
+    if (!route.back) { route.back = 1; if (comeBack()) return; }
     if (/^resume-/.test(h)) go('resume', h.slice(7));
+    else if (/^similar-/.test(h)) go('similar', decodeURIComponent(h.slice(8)));
     else if (['daily', 'weekly', 'wrong', 'bookmarks'].indexOf(h) > -1 || (h === 'mock' && cfg.mock)) go(h);
   }
   function go(kind, ctx) {
@@ -1650,6 +1665,13 @@
     if (kind === 'mock') return start(cfg.ctx, cfg.name + ' mock exam', shuffle(BANK).slice(0, cfg.mock.n).map(function (x) { return x.id; }), 'timed', null, cfg.mock.minutes * 60);
     if (kind === 'wrong') return start(cfg.ctx, cfg.name + ': retry wrong answers', shuffle(mine(q.wrong)).slice(0, 50), 'practice');
     if (kind === 'bookmarks') return start(cfg.ctx, cfg.name + ': bookmarked questions', shuffle(mine(q.bm)).slice(0, 50), 'practice');
+    if (kind === 'similar') {             // up to 10 questions on the same topic or AWS service; kept apart from an unfinished quiz
+      var b = BY[ctx]; if (!b) return;
+      var near = function (x) { return x.id !== b.id && x.tech === b.tech && (x.topic === b.topic || (b.svc && x.svc && x.svc.some(function (s) { return b.svc.indexOf(s) > -1; }))); };
+      var pool = BANK.filter(near);
+      if (pool.length < 3) pool = BANK.filter(function (x) { return x.id !== b.id && x.tech === b.tech; });
+      return start('similar', 'Similar to: ' + b.topic, [b.id].concat(shuffle(pool).slice(0, 9).map(function (x) { return x.id; })), 'practice');
+    }
   }
 
   // ------------------------------------------------------------------ running a quiz
@@ -1708,8 +1730,7 @@
     if (checked) {
       var ok = same(mine, q.a);
       fb = '<div class="qc-fb ' + (ok ? 'is-right' : 'is-wrong') + '" role="status"><strong>' + (ok ? 'Correct.' : 'Not quite.') + '</strong> ' +
-        (ok ? '' : 'Answer: ' + q.a.map(function (a) { return esc(q.o[a]); }).join('; ') + '. ') + q.x +
-        (q.art ? ' <a class="qc-art" href="' + q.art.u + '">Read more: ' + esc(q.art.t) + '</a>' : '') + '</div>';
+        (ok ? '' : 'Answer: ' + q.a.map(function (a) { return esc(q.o[a]); }).join('; ') + '. ') + q.x + acts(q, id, true) + '</div>';
     }
     var last = S.i === S.ids.length - 1;
     var main = practice && !checked
@@ -1767,6 +1788,30 @@
     else if (act === 'quit') { persist(); stopClock(); run.hidden = true; form.hidden = false; setupExtras(); showHistory(); }
   });
   function focusQ() { var t = document.getElementById('qc-text'); if (t) t.focus(); }
+  // under an explanation: the lesson, the wider topic, similar questions (new tab) and a bookmark (tools/topic_links.py)
+  function acts(q, id, bmBtn) {
+    var a = [];
+    if (q.art) a.push('<a class="qc-act" data-keep href="' + q.art.u + '">Read detailed explanation<small>' + esc(q.art.t) + '</small></a>');
+    if (q.rev) a.push('<a class="qc-act" data-keep href="' + q.rev.u + '">Revise this concept<small>' + esc(q.rev.t) + '</small></a>');
+    a.push('<a class="qc-act" href="' + (q.sim || location.pathname.replace(/^\//, '') + '#similar-' + encodeURIComponent(id)) +
+      '" target="_blank" rel="noopener">Practice similar questions<small>Opens in a new tab</small></a>');
+    if (bmBtn) { var on = !!P.qc().bm[id];
+      a.push('<button type="button" class="qc-act" data-act="bm" aria-pressed="' + on + '">' + (on ? 'Bookmarked' : 'Bookmark this question') + '<small>' + (on ? 'Saved in My learning' : 'Find it in My learning') + '</small></button>'); }
+    return '<div class="qc-acts">' + a.join('') + '</div>';
+  }
+  // leaving for a lesson keeps the quiz: it is saved, and coming back to this page opens the same question
+  var BACK = 'mt_qc_back';
+  root.addEventListener('click', function (e) {
+    var l = e.target.closest('a[data-keep]'); if (!l || !S) return;
+    persist();
+    try { sessionStorage.setItem(BACK, JSON.stringify({ p: location.pathname, k: S.ctxKey, t: Date.now() })); } catch (x) {}
+  });
+  function comeBack() {
+    var b; try { b = JSON.parse(sessionStorage.getItem(BACK) || 'null'); sessionStorage.removeItem(BACK); } catch (x) {}
+    if (b && b.p === location.pathname && Date.now() - b.t < 6 * 3600e3) { go('resume', b.k); return true; }
+    return false;
+  }
+  window.addEventListener('pageshow', function (e) { if (e.persisted) { try { sessionStorage.removeItem(BACK); } catch (x) {} } });
 
   // ------------------------------------------------------------------ results
   function finish(timeUp) {
@@ -1816,7 +1861,7 @@
         (q.code ? '<pre class="qc-code"><code>' + esc(q.code) + '</code></pre>' : '') +
         '<p><strong>Your answer:</strong> ' + (mine.length ? mine.map(function (a) { return esc(q.o[a]); }).join('; ') : 'not answered') + '</p>' +
         (good ? '' : '<p><strong>Correct answer:</strong> ' + q.a.map(function (a) { return esc(q.o[a]); }).join('; ') + '</p>') +
-        '<p>' + q.x + '</p>' + (q.art ? '<p><a href="' + q.art.u + '">Read more: ' + esc(q.art.t) + '</a></p>' : '') +
+        '<p>' + q.x + '</p>' + acts(q, id, false) +
         '<p class="qc-revmeta">' + esc(q.topic) + ' · ' + esc(q.level) + ' · ' + esc(cfg.types[q.type] || q.type) + ' · id ' + esc(q.id) + '</p></details>';
     }).join('');
     run.hidden = true; res.hidden = false;
@@ -3304,33 +3349,101 @@
     clear.type = 'button'; clear.className = 'py-clear'; clear.textContent = '×'; clear.hidden = true; clear.setAttribute('aria-label', 'Clear the search');
     clear.addEventListener('click', function () { find.value = ''; closeFind(); clear.hidden = true; find.focus(); });
     find.parentNode.appendChild(clear);
-    var loadIndex = function () { if (!index) index = fetch(src).then(function (r) { return r.json(); }).catch(function () { index = null; return []; }); return index; };
-    var closeFind = function () { found.hidden = true; find.setAttribute('aria-expanded', 'false'); find.removeAttribute('aria-activedescendant'); pick = -1; };
+    // Global search: this area's index first, then every other index of the site (loaded once, on first use).
+    var ALL = ['assets/learn-index.json', 'assets/pyref-index.json', 'assets/sparkref-index.json', 'assets/dbx-index.json', 'assets/dbxa-index.json', 'assets/aws-index.json'];
+    var ownSrc = src.split('?')[0];
+    var abs = function (u) { return /^(\/|https?:|#)/.test(u) ? u : '/' + u; };
+    var getJson = function (u) { return fetch(u).then(function (r) { return r.ok ? r.json() : []; }).catch(function () { return []; }); };
+    var loadIndex = function () {
+      if (!index) index = Promise.all([getJson(src)].concat(ALL.filter(function (u) { return u !== ownSrc; }).map(getJson))).then(function (lists) {
+        var seen = {}, rows = [];
+        lists.forEach(function (l, n) { l.forEach(function (r) { var u = abs(r.u); if (seen[u + '|' + r.t]) return; seen[u + '|' + r.t] = 1;
+          rows.push({ t: r.t, k: r.k || '', w: r.w || '', u: u, own: n === 0 }); }); });
+        return rows;
+      });
+      return index;
+    };
+    // the same idea under different names: a search for one finds the others
+    var ALIAS = [['scd2', 'scd 2', 'scd type 2', 'type 2 scd', 'slowly changing dimension type 2', 'slowly changing dimension', 'slowly changing dimensions'],
+      ['aqe', 'adaptive query execution'], ['uc', 'unity catalog'],
+      ['dlt', 'delta live tables', 'lakeflow spark declarative pipelines', 'lakeflow declarative pipelines', 'spark declarative pipelines', 'declarative pipelines', 'sdp'],
+      ['cdc', 'change data capture'], ['cdf', 'change data feed'], ['oom', 'out of memory', 'outofmemory', 'outofmemoryerror'],
+      ['de', 'data engineering', 'data engineer'], ['dbx', 'databricks'], ['k8s', 'kubernetes'], ['iac', 'infrastructure as code'],
+      ['rag', 'retrieval augmented generation', 'retrieval-augmented generation'], ['etl', 'extract transform load'], ['s3', 'amazon s3', 'simple storage service']];
+    var wre = function (v) { return new RegExp('(^|[^a-z0-9])' + v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?=$|[^a-z0-9])', 'i'); };
+    var parse = function (q) {
+      var groups = [], rest = ' ' + q + ' ';
+      ALIAS.forEach(function (g) {
+        var hit = g.slice().sort(function (a, b) { return b.length - a.length; }).filter(function (v) { return wre(v).test(rest); })[0];
+        if (hit) { groups.push({ typed: hit, all: g, res: g.map(wre) }); rest = rest.replace(wre(hit), ' '); }
+      });
+      return { groups: groups, words: rest.split(/\s+/).filter(Boolean) };
+    };
+    // filters: technology, kind of page, difficulty (read from the address and the label of each row)
+    var techOf = function (r) {
+      var s = (r.u + ' ' + r.k).toLowerCase();
+      return /aws|amazon|saa-c|sap-c|certifications\/aws/.test(s) ? 'AWS' : /databricks|delta%20lake|delta lake|unity|lakeflow/.test(s) ? 'Databricks'
+        : /spark|pyspark/.test(s) ? 'Spark' : /python|pyref|pandas/.test(s) ? 'Python' : /sql/.test(s) ? 'SQL'
+        : /kafka|kinesis|stream|flink/.test(s) ? 'Streaming' : /airflow|dbt|devops|git|jenkins|kubernetes/.test(s) ? 'Tools'
+        : /architect|model|warehouse|lake/.test(s) ? 'Architecture' : /ai|llm|genai|generative/.test(s) ? 'AI' : 'Other';
+    };
+    var kindOf = function (r) {
+      var s = (r.u + ' ' + r.k).toLowerCase();
+      return /certifications\/|saa-c|sap-c|exam/.test(s) ? 'Certification' : /interview/.test(s) ? 'Interview'
+        : /practice|question|exercise|lab\b|quiz|project/.test(s) ? 'Practice' : 'Reference';
+    };
+    var levelOf = function (r) { var m = /\b(beginner|easy|intermediate|advanced|expert)\b/i.exec(r.k + ' ' + r.w); return m ? m[1].replace(/^easy$/i, 'Beginner').replace(/^./, function (c) { return c.toUpperCase(); }) : ''; };
+    var panel = document.createElement('div'), bar = document.createElement('div');
+    panel.className = 'py-fpanel'; panel.hidden = true;
+    bar.className = 'py-fbar'; bar.setAttribute('role', 'group'); bar.setAttribute('aria-label', 'Filter the results');
+    var sel = function (name, opts) { return '<label class="py-vh" for="py-f-' + name + '">' + name + '</label><select id="py-f-' + name + '" data-f="' + name + '"><option value="">' + opts[0] + '</option>' +
+      opts.slice(1).map(function (o) { return '<option>' + o + '</option>'; }).join('') + '</select>'; };
+    bar.innerHTML = sel('Technology', ['All technologies', 'Python', 'SQL', 'Spark', 'Databricks', 'AWS', 'Streaming', 'Architecture', 'Tools', 'AI']) +
+      sel('Type', ['All types', 'Reference', 'Interview', 'Practice', 'Certification']) + sel('Difficulty', ['Any level', 'Beginner', 'Intermediate', 'Advanced', 'Expert']);
+    found.parentNode.insertBefore(panel, found); panel.appendChild(bar); panel.appendChild(found); found.hidden = false;
+    bar.addEventListener('change', function () { show(); });
+    var closeFind = function () { panel.hidden = true; find.setAttribute('aria-expanded', 'false'); find.removeAttribute('aria-activedescendant'); pick = -1; };
     var hl = function (t, words) {
+      if (!words.length) return esc(t);
       var re = new RegExp('(' + words.map(function (w) { return w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }).join('|') + ')', 'ig');
       return t.split(re).map(function (x, i) { return i % 2 ? '<mark>' + esc(x) + '</mark>' : esc(x); }).join('');
     };
     var show = function () {
-      var words = find.value.toLowerCase().split(/\s+/).filter(Boolean);
+      var q = find.value.toLowerCase().trim();
       clear.hidden = !find.value;
-      if (!words.length) { closeFind(); return; }
+      if (!q) { closeFind(); return; }
+      var P = parse(q), f = {};
+      $$('select', bar).forEach(function (s) { f[s.getAttribute('data-f')] = s.value; });
       loadIndex().then(function (rows) {
         var hits = [];
         rows.forEach(function (r, i) {
-          var t = r.t.toLowerCase(), all = t + ' ' + r.k.toLowerCase() + ' ' + (r.w || '').toLowerCase(), s = 0;
-          for (var j = 0; j < words.length; j++) {
-            if (all.indexOf(words[j]) < 0) return;
-            s += t.indexOf(words[j]) === 0 ? 4 : t.indexOf(' ' + words[j]) >= 0 ? 3 : t.indexOf(words[j]) >= 0 ? 2 : 0;
-          }
-          if (near && r.u.indexOf(near) === 0) s += 3;               // this guide first, then the rest of the site
-          hits.push([s + (r.u.indexOf('practice/') < 0 ? 1 : 0), i, r]);
+          var t = r.t.toLowerCase(), all = t + ' ' + r.k.toLowerCase() + ' ' + r.w.toLowerCase();
+          for (var j = 0; j < P.words.length; j++) if (all.indexOf(P.words[j]) < 0) return;
+          for (var g = 0; g < P.groups.length; g++) if (!P.groups[g].res.some(function (x) { return x.test(all); })) return;
+          if (f.Technology && techOf(r) !== f.Technology) return;
+          if (f.Type && kindOf(r) !== f.Type) return;
+          if (f.Difficulty && levelOf(r) !== f.Difficulty) return;
+          var inTitle = P.words.every(function (w) { return t.indexOf(w) >= 0; }), typed = P.groups.every(function (g) { return wre(g.typed).test(t); }),
+              viaAlias = P.groups.every(function (g) { return g.res.some(function (x) { return x.test(t); }); });
+          var exact = t.replace(/^\d+[.)]\s*/, '') === q || (P.groups.length === 1 && !P.words.length && P.groups[0].all.indexOf(t) > -1);
+          // 1 exact title, 2 every word in the title or heading, 3 the title has an acronym or synonym, then full text
+          var s = exact ? 1000 : inTitle && typed ? 600 + (t.indexOf(P.words[0] || P.groups[0].typed) === 0 ? 50 : 0) : inTitle && viaAlias ? 400 : 100;
+          var kind = kindOf(r);
+          s += kind === 'Practice' ? 30 : kind === 'Interview' ? 20 : kind === 'Reference' ? 25 : 10;   // a lesson before practice, before interview
+          if (/exercise|practice/i.test(r.k) && s < 400) s += 15;                                       // full-text matches: coding exercises first
+          if (r.own) s += 8;                                                                           // this area of the site first among equals
+          if (near && r.u.indexOf('/' + near) === 0) s += 4;
+          hits.push([s, i, r, kind]);
         });
         hits.sort(function (a, b) { return b[0] - a[0] || a[1] - b[1]; });
         pick = -1;
-        found.innerHTML = hits.slice(0, 12).map(function (h, i) {
-          return '<li role="option" id="py-f' + i + '" aria-selected="false"><a tabindex="-1" href="' + esc(h[2].u) + '">' + hl(h[2].t, words) + '<small>' + esc(h[2].k) + '</small></a></li>';
-        }).join('') || '<li><p>Nothing found. Try a shorter word.</p></li>';
-        found.hidden = false; find.setAttribute('aria-expanded', 'true');
+        var marks = P.words.concat([].concat.apply([], P.groups.map(function (g) { return g.all; })));
+        found.innerHTML = hits.slice(0, 15).map(function (h, i) {
+          return '<li role="option" id="py-f' + i + '" aria-selected="false"><a tabindex="-1" href="' + esc(h[2].u) + '">' + hl(h[2].t, marks) +
+            '<small>' + esc(h[2].k) + ' · ' + h[3] + '</small></a></li>';
+        }).join('') || '<li><p>Nothing found. Try a shorter word' + (bar.querySelector('select option:checked:not([value=""])') ? ' or clear a filter' : '') + '.</p></li>';
+        if (hits.length > 15) found.insertAdjacentHTML('beforeend', '<li><p>' + (hits.length - 15) + ' more: add a word or use a filter.</p></li>');
+        panel.hidden = false; find.setAttribute('aria-expanded', 'true');
       });
     };
     find.addEventListener('focus', loadIndex, { once: true });
@@ -3343,8 +3456,8 @@
         pick = (pick + (ev.key === 'ArrowDown' ? 1 : -1) + opts.length) % opts.length;
         opts.forEach(function (o, i) { o.setAttribute('aria-selected', String(i === pick)); });
         opts[pick].scrollIntoView({ block: 'nearest' }); find.setAttribute('aria-activedescendant', opts[pick].id);
-      } else if (ev.key === 'Enter') { var o = opts[Math.max(0, pick)]; if (o && !found.hidden) { ev.preventDefault(); $('a', o).click(); closeFind(); } }
-      else if (ev.key === 'Escape') { if (!found.hidden) ev.preventDefault(); closeFind(); }
+      } else if (ev.key === 'Enter') { var o = opts[Math.max(0, pick)]; if (o && !panel.hidden) { ev.preventDefault(); $('a', o).click(); closeFind(); } }
+      else if (ev.key === 'Escape') { if (!panel.hidden) ev.preventDefault(); closeFind(); }
     });
     found.addEventListener('click', function () { setTimeout(closeFind, 0); });
     document.addEventListener('click', function (ev) { if (!ev.target.closest('.py-search')) closeFind(); });

@@ -438,7 +438,9 @@ QUIZC_JS = r'''
         if (dd && ts) { ts.value = dd[1]; avail(); } var md = root.querySelector('[data-md]'); if (md && dd) md.value = dd[0]; }
       if (sp.get('mode') === 'diagnostic') { var db = root.querySelector('[data-m=diagnostic]'); if (db) db.closest('.qc-mcard').classList.add('is-hi'); }
     }
+    if (!route.back) { route.back = 1; if (comeBack()) return; }
     if (/^resume-/.test(h)) go('resume', h.slice(7));
+    else if (/^similar-/.test(h)) go('similar', decodeURIComponent(h.slice(8)));
     else if (['daily', 'weekly', 'wrong', 'bookmarks'].indexOf(h) > -1 || (h === 'mock' && cfg.mock)) go(h);
   }
   function go(kind, ctx) {
@@ -467,6 +469,13 @@ QUIZC_JS = r'''
     if (kind === 'mock') return start(cfg.ctx, cfg.name + ' mock exam', shuffle(BANK).slice(0, cfg.mock.n).map(function (x) { return x.id; }), 'timed', null, cfg.mock.minutes * 60);
     if (kind === 'wrong') return start(cfg.ctx, cfg.name + ': retry wrong answers', shuffle(mine(q.wrong)).slice(0, 50), 'practice');
     if (kind === 'bookmarks') return start(cfg.ctx, cfg.name + ': bookmarked questions', shuffle(mine(q.bm)).slice(0, 50), 'practice');
+    if (kind === 'similar') {             // up to 10 questions on the same topic or AWS service; kept apart from an unfinished quiz
+      var b = BY[ctx]; if (!b) return;
+      var near = function (x) { return x.id !== b.id && x.tech === b.tech && (x.topic === b.topic || (b.svc && x.svc && x.svc.some(function (s) { return b.svc.indexOf(s) > -1; }))); };
+      var pool = BANK.filter(near);
+      if (pool.length < 3) pool = BANK.filter(function (x) { return x.id !== b.id && x.tech === b.tech; });
+      return start('similar', 'Similar to: ' + b.topic, [b.id].concat(shuffle(pool).slice(0, 9).map(function (x) { return x.id; })), 'practice');
+    }
   }
 
   // ------------------------------------------------------------------ running a quiz
@@ -525,8 +534,7 @@ QUIZC_JS = r'''
     if (checked) {
       var ok = same(mine, q.a);
       fb = '<div class="qc-fb ' + (ok ? 'is-right' : 'is-wrong') + '" role="status"><strong>' + (ok ? 'Correct.' : 'Not quite.') + '</strong> ' +
-        (ok ? '' : 'Answer: ' + q.a.map(function (a) { return esc(q.o[a]); }).join('; ') + '. ') + q.x +
-        (q.art ? ' <a class="qc-art" href="' + q.art.u + '">Read more: ' + esc(q.art.t) + '</a>' : '') + '</div>';
+        (ok ? '' : 'Answer: ' + q.a.map(function (a) { return esc(q.o[a]); }).join('; ') + '. ') + q.x + acts(q, id, true) + '</div>';
     }
     var last = S.i === S.ids.length - 1;
     var main = practice && !checked
@@ -584,6 +592,30 @@ QUIZC_JS = r'''
     else if (act === 'quit') { persist(); stopClock(); run.hidden = true; form.hidden = false; setupExtras(); showHistory(); }
   });
   function focusQ() { var t = document.getElementById('qc-text'); if (t) t.focus(); }
+  // under an explanation: the lesson, the wider topic, similar questions (new tab) and a bookmark (tools/topic_links.py)
+  function acts(q, id, bmBtn) {
+    var a = [];
+    if (q.art) a.push('<a class="qc-act" data-keep href="' + q.art.u + '">Read detailed explanation<small>' + esc(q.art.t) + '</small></a>');
+    if (q.rev) a.push('<a class="qc-act" data-keep href="' + q.rev.u + '">Revise this concept<small>' + esc(q.rev.t) + '</small></a>');
+    a.push('<a class="qc-act" href="' + (q.sim || location.pathname.replace(/^\//, '') + '#similar-' + encodeURIComponent(id)) +
+      '" target="_blank" rel="noopener">Practice similar questions<small>Opens in a new tab</small></a>');
+    if (bmBtn) { var on = !!P.qc().bm[id];
+      a.push('<button type="button" class="qc-act" data-act="bm" aria-pressed="' + on + '">' + (on ? 'Bookmarked' : 'Bookmark this question') + '<small>' + (on ? 'Saved in My learning' : 'Find it in My learning') + '</small></button>'); }
+    return '<div class="qc-acts">' + a.join('') + '</div>';
+  }
+  // leaving for a lesson keeps the quiz: it is saved, and coming back to this page opens the same question
+  var BACK = 'mt_qc_back';
+  root.addEventListener('click', function (e) {
+    var l = e.target.closest('a[data-keep]'); if (!l || !S) return;
+    persist();
+    try { sessionStorage.setItem(BACK, JSON.stringify({ p: location.pathname, k: S.ctxKey, t: Date.now() })); } catch (x) {}
+  });
+  function comeBack() {
+    var b; try { b = JSON.parse(sessionStorage.getItem(BACK) || 'null'); sessionStorage.removeItem(BACK); } catch (x) {}
+    if (b && b.p === location.pathname && Date.now() - b.t < 6 * 3600e3) { go('resume', b.k); return true; }
+    return false;
+  }
+  window.addEventListener('pageshow', function (e) { if (e.persisted) { try { sessionStorage.removeItem(BACK); } catch (x) {} } });
 
   // ------------------------------------------------------------------ results
   function finish(timeUp) {
@@ -633,7 +665,7 @@ QUIZC_JS = r'''
         (q.code ? '<pre class="qc-code"><code>' + esc(q.code) + '</code></pre>' : '') +
         '<p><strong>Your answer:</strong> ' + (mine.length ? mine.map(function (a) { return esc(q.o[a]); }).join('; ') : 'not answered') + '</p>' +
         (good ? '' : '<p><strong>Correct answer:</strong> ' + q.a.map(function (a) { return esc(q.o[a]); }).join('; ') + '</p>') +
-        '<p>' + q.x + '</p>' + (q.art ? '<p><a href="' + q.art.u + '">Read more: ' + esc(q.art.t) + '</a></p>' : '') +
+        '<p>' + q.x + '</p>' + acts(q, id, false) +
         '<p class="qc-revmeta">' + esc(q.topic) + ' · ' + esc(q.level) + ' · ' + esc(cfg.types[q.type] || q.type) + ' · id ' + esc(q.id) + '</p></details>';
     }).join('');
     run.hidden = true; res.hidden = false;
@@ -712,6 +744,12 @@ QUIZC_CSS = r'''
 .qc-fb { margin: 14px 0 0; padding: 14px 16px; border-radius: 14px; border-left: 4px solid var(--olive); background: #eef0e1; font-size: 16px; }
 .qc-fb.is-wrong { border-left-color: var(--rust); background: #f6e1d5; }
 .qc-art { display: block; margin-top: 6px; font-weight: 700; color: var(--rust); }
+.qc-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.qc-act { display: inline-flex; flex-direction: column; gap: 2px; padding: 8px 14px; border: 1.5px solid var(--line); border-radius: 12px; background: var(--paper);
+  color: var(--rust); font: 700 14px var(--sans); text-decoration: none; text-align: left; cursor: pointer; min-height: 44px; justify-content: center; }
+.qc-act small { font-weight: 500; font-size: 12px; color: var(--muted, var(--ink)); opacity: .85; }
+.qc-act:hover, .qc-act:focus-visible { border-color: var(--rust); }
+.qc-act[aria-pressed="true"] { background: var(--sand); }
 .qc-nav { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
 .qc-nav .btn { border: 0; cursor: pointer; font-family: inherit; }
 .qc-nav .btn[disabled] { opacity: .45; cursor: not-allowed; transform: none; }

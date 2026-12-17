@@ -150,6 +150,9 @@ DATABRICKS = [
       'In Lakeflow Declarative Pipelines (formerly Delta Live Tables), what does an expectation with ON VIOLATION DROP ROW do?',
       ['Stops the pipeline', 'Drops rows that fail the rule and records how many were dropped in the pipeline metrics',
        'Deletes the table', 'Ignores the rule'], 1,
-      'Expectations can warn (keep the row), drop the row, or fail the update. The counts appear in the event log for monitoring.',
-      art=(D, 'lakeflow')),
+      'Expectations can warn (keep the row, count it as failed), drop the row, or fail the update. Passed, failed and dropped counts are '
+      'written to the pipeline event log, in flow_progress events (details:flow_progress.data_quality), and shown in the pipeline UI. '
+      'They can be missing: FAIL UPDATE records no metrics because the update stops, and there are none when a flow has no expectations, '
+      'writes no new data in that run, is a sink, or is a view that nothing queried.',
+      art=('databricks/lakeflow/', 'event-log', 'Lakeflow: the pipeline event log')),
 ]

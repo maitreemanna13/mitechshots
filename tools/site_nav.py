@@ -147,6 +147,20 @@ NAV_CSS = r'''
   #mt-user .mt-signin { padding: 9px 11px; letter-spacing: .06em; }
   .mn-search { width: 34px; }
 }
+/* phones: logo, search, theme, menu and Sign in must fit in one row (375 px needed ~400 px before) */
+@media (max-width: 420px) {
+  .site-header .container { gap: 6px; padding-left: 14px; padding-right: 14px; }
+  .brand-name { font-size: 21px; }
+  .brand-sub { font-size: 9px; letter-spacing: .12em; }
+  #mt-user .mt-signin { padding: 8px 9px; font-size: 11px; letter-spacing: .04em; }
+}
+@media (max-width: 350px) {
+  .site-header .container { gap: 4px; padding-left: 10px; padding-right: 10px; }
+  .brand-name { font-size: 18px; }
+  .mn-search, .hd-theme { width: 32px; height: 32px; }
+  .menu-btn { width: 38px; }
+  #mt-user .mt-signin { padding: 7px 7px; font-size: 10.5px; letter-spacing: .02em; }
+}
 '''
 
 NAV_JS = r'''

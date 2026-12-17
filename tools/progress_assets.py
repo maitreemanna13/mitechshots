@@ -820,10 +820,10 @@ PROGRESS_CSS = r'''
 .dash-bar-top small { color: var(--muted); white-space: nowrap; }
 .dash-track { display: block; height: 10px; background: var(--sand); border-radius: 999px; overflow: hidden; }
 .dash-track span { display: block; height: 100%; background: var(--tile); border-radius: 999px; }
-.dash-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.dash-list { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .dash-list li { display: flex; gap: 10px; align-items: center; }
-.dash-list a { flex: 1; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; padding: 12px 16px; background: var(--paper); border: 1px solid var(--line); border-radius: 14px; text-decoration: none; color: var(--ink); }
-.dash-list a strong { flex: 1 1 260px; font-weight: 600; }
+.dash-list a { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; padding: 12px 16px; background: var(--paper); border: 1px solid var(--line); border-radius: 14px; text-decoration: none; color: var(--ink); }
+.dash-list a strong { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
 .dash-qs a { flex-wrap: nowrap; }
 .dash-tick { flex-shrink: 0; width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--line); display: grid; place-items: center; font-weight: 700; font-size: 13px; color: #fff; }
 .is-done .dash-tick { background: var(--olive); border-color: var(--olive); }

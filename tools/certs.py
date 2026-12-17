@@ -39,7 +39,7 @@ DEA = dict(
            ('Languages', 'English, Japanese, Brazilian Portuguese, Korean'), ('Test aids', 'None allowed'),
            ('Prerequisites', 'None; related training highly recommended'),
            ('Recommended experience', 'Six months of hands-on Databricks work'), ('Validity', '2 years')],
-    intro=('For data engineers starting out on Databricks. The May 2026 outline has seven sections: ingestion with Auto Loader, COPY INTO and '
+    intro=('For data engineers starting out on Databricks. The current exam (published 4 May 2026; official guide updated 6 August 2026) has seven sections: ingestion with Auto Loader, COPY INTO and '
            'Lakeflow Connect; PySpark and SQL transformations; Lakeflow Jobs; CI/CD with Git folders and bundles; troubleshooting; and Unity Catalog governance.'),
     roadmap='roadmaps/databricks-data-engineer/',
     domains=[
@@ -746,7 +746,7 @@ DBX_SET = dict(
     ],
 )
 
-from cert_practice import DATABRICKS as DEA_SET   # the existing practice set, relabelled to the May 2026 sections
+from cert_practice import DATABRICKS as DEA_SET   # the existing practice set, labelled with the sections of the current exam guide
 EXAMS = [SAA, SAP, DEA, DBX]
 PREP_SETS = [SAA_SET, SAP_SET, DEA_SET, DBX_SET]
 for _e, _s in zip(EXAMS, PREP_SETS):
