@@ -196,14 +196,14 @@ LABS = {
     'dq_profile': [(['profile_lab.py'], 'profile_lab', False), (['-m', 'unittest', 'test_profile.py'], None, False)],
     'rule_engine': [(['engine_lab.py'], 'engine_lab', False), (['-m', 'unittest', 'test_engine.py'], None, False)],
     's2t_recon': [(['recon_lab.py'], 'recon_lab', False), (['-m', 'unittest', 'test_recon.py'], None, False)],
-    'drift': [(['drift_lab.py.py'], 'drift_lab.py', False), (['-m', 'unittest', 'test_drift.py.py'], None, False)],
-    'observability': [(['obs_lab.py.py'], 'obs_lab.py', False), (['-m', 'unittest', 'test_obs.py.py'], None, False)],
-    'missing_files': [(['files_lab.py.py'], 'files_lab.py', False), (['-m', 'unittest', 'test_files.py.py'], None, False)],
-    'audit_fw': [(['audit_lab.py.py'], 'audit_lab.py', False), (['-m', 'unittest', 'test_audit.py.py'], None, False)],
-    'incident_rca': [(['rca_lab.py.py'], 'rca_lab.py', False), (['-m', 'unittest', 'test_rca.py.py'], None, False)],
-    'recovery': [(['recover_lab.py.py'], 'recover_lab.py', False), (['-m', 'unittest', 'test_recover.py.py'], None, False)],
-    'scorecards': [(['score_lab.py.py'], 'score_lab.py', False), (['-m', 'unittest', 'test_score.py.py'], None, False)],
-    'wrong_totals': [(['case_lab.py.py'], 'case_lab.py', False), (['-m', 'unittest', 'test_case.py.py'], None, False)],
+    'drift': [(['drift_lab.py'], 'drift_lab', False), (['-m', 'unittest', 'test_drift.py'], None, False)],
+    'observability': [(['obs_lab.py'], 'obs_lab', False), (['-m', 'unittest', 'test_obs.py'], None, False)],
+    'missing_files': [(['files_lab.py'], 'files_lab', False), (['-m', 'unittest', 'test_files.py'], None, False)],
+    'audit_fw': [(['audit_lab.py'], 'audit_lab', False), (['-m', 'unittest', 'test_audit.py'], None, False)],
+    'incident_rca': [(['rca_lab.py'], 'rca_lab', False), (['-m', 'unittest', 'test_rca.py'], None, False)],
+    'recovery': [(['recover_lab.py'], 'recover_lab', False), (['-m', 'unittest', 'test_recover.py'], None, False)],
+    'scorecards': [(['score_lab.py'], 'score_lab', False), (['-m', 'unittest', 'test_score.py'], None, False)],
+    'wrong_totals': [(['case_lab.py'], 'case_lab', False), (['-m', 'unittest', 'test_case.py'], None, False)],
 }
 
 
