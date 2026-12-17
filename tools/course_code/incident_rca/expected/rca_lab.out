@@ -1,0 +1,49 @@
+Report: "8 December regulatory totals are about 15% too high."
+
+1. Severity: impact 1 (regulatory), urgency 1 (resubmission deadline) -> SEV1
+
+2. Contain: blast radius from the first asset seen to be wrong (gold.daily_totals)
+   tier 1  gold.daily_totals   notify data-platform
+   tier 1  reg_report          notify reg-reporting
+   tier 2  finance_dashboard   notify finance-analytics
+
+3. What changed between last good run (07 Dec 02:00) and first bad run (08 Dec 02:00)?
+   06 Dec 15:10  silver.txn_fx      deploy  refactor: rename columns                                outside window
+   07 Dec 09:30  gold.customer_360  deploy  add loyalty tier                                        not upstream
+   07 Dec 11:00  bronze.cards       schema  additive column device                                  CANDIDATE
+   07 Dec 14:05  platform           infra   runtime upgrade on shared job cluster                   CANDIDATE
+   07 Dec 16:40  silver.txn_fx      deploy  release r42: 8 commits                                  CANDIDATE
+   07 Dec 18:20  finance_dashboard  deploy  new chart                                               not upstream
+   07 Dec 22:00  src.fx             data    provider sent rates 1 hour late (on time for 02:00 run) CANDIDATE
+   08 Dec 09:00  silver.txn_fx      deploy  logging only                                            outside window
+
+4. Bisect release r42 by replaying a fixed sample of 7 Dec transactions
+   expected total (r41): 164,602.06 GBP
+   replay at c4: 164,602.06  good
+   replay at c6: 189,396.84  bad
+   replay at c5: 189,396.84  bad
+   first bad commit: c5 "join refunds and payments in one pass" after 3 replays (of 8 commits)
+   effect: +24,794.78 GBP (+15.1%): refunds added instead of subtracted
+
+5. Widen: the cause is in silver.txn_fx, so its blast radius is larger
+   tier 1  gold.daily_totals   notify data-platform
+   tier 1  reg_report          notify reg-reporting
+   tier 1  silver.txn_fx       notify data-platform
+   tier 2  finance_dashboard   notify finance-analytics
+   tier 2  ml.fraud_features   notify fraud-ml
+   newly in scope: ['ml.fraud_features']; not affected: gold.customer_360 (reads silver.cards only)
+
+6. Timeline
+   07 Dec 16:40  change   release r42 deployed to silver.txn_fx
+   08 Dec 02:00  impact   first run with r42 writes gold.daily_totals
+   08 Dec 07:00  impact   reg_report for 7 Dec submitted
+   09 Dec 10:15  detect   finance analyst reports totals about 15% high
+   09 Dec 10:40  triage   SEV1 declared; incident commander assigned
+   09 Dec 11:30  mitigate gold.daily_totals restored to 6 Dec version; r42 rolled back; ML team told
+   09 Dec 15:20  cause    bisect finds commit c5
+   09 Dec 17:05  resolve  fix deployed; 7-8 Dec backfilled and reconciled; resubmission filed
+   time to detect       32 h 15 min
+   time to mitigate     1 h 15 min
+   time to resolve      6 h 50 min
+   total impact window  33 h 30 min
+   with a reconciliation gate after gold.daily_totals, detection would have been minutes after 02:00 on 8 Dec

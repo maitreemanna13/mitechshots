@@ -199,6 +199,11 @@ LABS = {
     'drift': [(['drift_lab.py.py'], 'drift_lab.py', False), (['-m', 'unittest', 'test_drift.py.py'], None, False)],
     'observability': [(['obs_lab.py.py'], 'obs_lab.py', False), (['-m', 'unittest', 'test_obs.py.py'], None, False)],
     'missing_files': [(['files_lab.py.py'], 'files_lab.py', False), (['-m', 'unittest', 'test_files.py.py'], None, False)],
+    'audit_fw': [(['audit_lab.py.py'], 'audit_lab.py', False), (['-m', 'unittest', 'test_audit.py.py'], None, False)],
+    'incident_rca': [(['rca_lab.py.py'], 'rca_lab.py', False), (['-m', 'unittest', 'test_rca.py.py'], None, False)],
+    'recovery': [(['recover_lab.py.py'], 'recover_lab.py', False), (['-m', 'unittest', 'test_recover.py.py'], None, False)],
+    'scorecards': [(['score_lab.py.py'], 'score_lab.py', False), (['-m', 'unittest', 'test_score.py.py'], None, False)],
+    'wrong_totals': [(['case_lab.py.py'], 'case_lab.py', False), (['-m', 'unittest', 'test_case.py.py'], None, False)],
 }
 
 
