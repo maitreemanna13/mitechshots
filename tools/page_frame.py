@@ -19,11 +19,34 @@ PRACTICE = [('All practice', 'practice/'), ('SQL exercises', 'practice/sql-exerc
             ('Cluster sizing', 'practice/spark-cluster-sizing/'), ('Quiz centre', 'quizzes/'), ('Daily challenge', 'challenges/')]
 DAILY = [('Daily challenge', 'challenges/'), ('Daily Tech Shots', 'daily-tech-shots/'), ('Quiz centre', 'quizzes/')]
 
+# ---------------------------------------------------------------- Python practice: one home, one tab row, one way back
+PY_HOME = 'practice/python/'
+PY_PAGES = re.compile(r'practice/python/|python/practice/|quizzes/python/')   # every page that gets the Python practice tabs
+PY_GUIDES = [('Python', 'Python%20Reference.html'), ('Python for Data Engineers', 'Python%20for%20Data%20Engineers%20Reference.html')]
+
 def _python():
     import build_practice
     short = {'python-fundamentals': 'Fundamentals', 'python-oop-advanced': 'OOP and advanced', 'python-for-data-engineers': 'For data engineers', 'numpy-pandas': 'NumPy and pandas'}
-    return ([('Python reference', 'Python%20for%20Data%20Engineers%20Reference.html'), ('Coding practice', 'python/practice/'), ('Exercises', 'practice/python/exercises/')]
-            + [(short.get(z['slug'], esc(z['title'])), build_practice.quiz_url(z)) for z in NS['PYTHON_SETS']] + [('Python quiz', 'quizzes/python/')])
+    return ([('Overview', PY_HOME), ('Question bank', 'python/practice/'), ('Exercises', 'practice/python/exercises/')]
+            + [(short.get(z['slug'], esc(z['title'])), build_practice.quiz_url(z)) for z in NS['PYTHON_SETS']] + [('Quiz', 'quizzes/python/')])
+
+python_tabs = _python
+
+def python_back():
+    """'Back to the ... guide' above the Python practice tabs. It goes to the guide page the reader came from (remembered for the visit),
+    or to the Python guide when there is none."""
+    name, href = PY_GUIDES[0]
+    return ('<p class="pf-back"><a href="' + href + '" id="pf-back"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+            'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="M11 6l-6 6 6 6"/></svg>'
+            f'<span>Back to the {name} guide</span></a></p>'
+            '<script>(function () { var K = "mt_py_guide", a = document.getElementById("pf-back"), u, s;'
+            ' try { u = new URL(document.referrer); } catch (e) {}'
+            ' if (u && u.origin === location.origin && /^\\/(Python(%20| )(for(%20| )Data(%20| )Engineers(%20| ))?Reference(\\.html)?|python\\/(?!practice\\/)[^\\/]+\\/)$/.test(u.pathname))'
+            ' try { sessionStorage.setItem(K, u.pathname + u.hash); } catch (e) {}'
+            ' try { s = sessionStorage.getItem(K); } catch (e) {}'
+            ' if (!s) return; a.href = s;'
+            ' a.lastChild.textContent = "Back to the " + (/^\\/Python(%20| )Reference/.test(s) ? "Python" : "Python for Data Engineers") + " guide";'
+            ' })();</script>')
 
 def _certs():
     import build_practice
@@ -39,7 +62,7 @@ def _course():
     return [('Course overview', c), ('Learning paths', c + 'learning-paths/'), ('Practice questions', c + 'practice/'), ('Projects', c + 'projects/'), ('My progress', c + 'progress/')]
 
 def tabs_for(page):
-    for start, items in (('questions/sql/', SQL), ('practice/sql', SQL), ('practice/python/', _python), ('practice/certification/', _certs), ('practice/', PRACTICE),
+    for start, items in (('questions/sql/', SQL), ('practice/sql', SQL), ('practice/python/', _python), ('quizzes/python/', _python), ('practice/certification/', _certs), ('practice/', PRACTICE),
                          ('certifications/', _certs), ('quizzes/', _quizzes), ('challenges/', DAILY), ('daily-tech-shots/', DAILY),
                          (COURSE.get('prefix', '\0'), _course)):
         if page.startswith(start):
@@ -164,7 +187,7 @@ def frame(name, doc):
     bar = ds.toolbar(near=family.group(0) if family else '', topics=bool(side))
     grid = 'py-grid' + (' has-side' if side else '') + (' has-toc' if toc else '')
     new = (f'<main id="main" class="{((m.group(2) or "") + " py pf").strip()}">\n  <div class="container">\n    {ds.crumbs(path)}\n    '
-           f'{ds.tabs(tabs, "Section pages", current(page, tabs)) if tabs else ""}\n    {bar}\n    <div class="{grid}">{side}<div class="pf-body{width}">\n{body}\n    </div>{toc}</div>\n  ')
+           f'{python_back() if PY_PAGES.match(page) else ""}{ds.tabs(tabs, "Section pages", current(page, tabs)) if tabs else ""}\n    {bar}\n    <div class="{grid}">{side}<div class="pf-body{width}">\n{body}\n    </div>{toc}</div>\n  ')
     doc = doc[:m.start()] + new + after
     def body_tag(b):
         return b.group(0).replace(' class="', ' class="py-page ', 1) if ' class="' in b.group(0) else b.group(0)[:-1] + ' class="py-page">'

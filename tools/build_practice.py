@@ -7,6 +7,7 @@ import html, json, random, re, zlib
 import build_pyref
 
 HUB = 'practice/'
+PY_HOME = 'practice/python/'
 CALC = 'practice/spark-cluster-sizing/'
 
 def quiz_url(quiz):
@@ -57,6 +58,8 @@ def build(ns, quizzes, exercises=(), py_exercises=()):
         write(page + 'index.html', finish(doc, page))
 
     base_crumbs = [('Home', ''), ('Practice', HUB)]
+    py_crumbs = [('Home', ''), ('Python practice', PY_HOME)]          # Python practice pages: one home with its own tabs
+    is_py = lambda qz: qz.get('about') == 'Python' and not qz.get('disclaimer')
 
     # ------------------------------------------------------------------------------------------- quizzes
     for quiz in quizzes:
@@ -96,7 +99,7 @@ def build(ns, quizzes, exercises=(), py_exercises=()):
         body = f"""
 <main id="main" class="qa">
   <div class="container qa-wrap">
-    {crumbs_html(base_crumbs)}
+    {crumbs_html(py_crumbs if is_py(quiz) else base_crumbs)}
     <span class="kicker">{quiz.get('kicker', 'Quiz')} · {len(qs)} questions</span>
     <h1 class="display qa-title">{quiz['title']}</h1>
     <p class="lead qz-intro">{quiz['intro']}</p>
@@ -115,7 +118,7 @@ def build(ns, quizzes, exercises=(), py_exercises=()):
         ld_obj = {'@context': 'https://schema.org', '@type': 'Quiz', 'name': quiz['title'], 'description': desc,
                   'url': BASE_URL + page, 'inLanguage': 'en', 'educationalLevel': 'Intermediate', 'about': quiz.get('about', 'SQL'),
                   'author': ORG, 'publisher': ORG, 'isAccessibleForFree': True}
-        page_doc(f'{quiz["title"]} · {SITE}', desc, page, body, ld_obj, base_crumbs)
+        page_doc(f'{quiz["title"]} · {SITE}', desc, page, body, ld_obj, py_crumbs if is_py(quiz) else base_crumbs)
         pages.append((page, quiz.get('source', 'tools/quiz_sql.py')))
         search.append(dict(title=quiz['title'], desc=f'Practice · {len(qs)} questions' + (' · unofficial' if cert else ''),
                            topics=quiz.get('topics', ['SQL', 'Quiz', 'Practice']), url=page, track='Practice', key='interview', q=1))
@@ -178,7 +181,7 @@ def build(ns, quizzes, exercises=(), py_exercises=()):
         search += ex_search
 
     if py_exercises:
-        px_pages, px_search = build_py_exercises(ns, py_exercises, crumbs_html, finish, base_crumbs, highlight_py)
+        px_pages, px_search = build_py_exercises(ns, py_exercises, crumbs_html, finish, py_crumbs, highlight_py)
         pages += px_pages
         search += px_search
 
@@ -231,7 +234,8 @@ def build(ns, quizzes, exercises=(), py_exercises=()):
                '<small>Results saved in My learning</small></a>')
     sections = section('Quizzes', '', qc_card) + section('SQL', '', sql_cards)
     if py_cards:
-        sections += section('Python', '', py_cards, id='python')
+        sections += section('Python', f'All Python practice, with one set of tabs and a link back to the guides: <a href="{PY_HOME}">Python practice</a>.',
+                            py_cards, id='python')
     sections += section('Spark', '', spark_cards)
     if cert_cards:
         sections += section('Certification practice', 'Original questions written by MiTechShots for revision. They are not real exam '
@@ -258,6 +262,42 @@ def build(ns, quizzes, exercises=(), py_exercises=()):
         f'\n<body data-track="interview">\n{header()}{body}\n{footer()}'
     write(HUB + 'index.html', finish(doc, HUB))
     pages.insert(0, (HUB, 'tools/build_practice.py'))
+
+    # ------------------------------------------------------------------------------------------- Python practice home
+    sets = {qz['slug']: qz for qz in quizzes if is_py(qz)}
+    def step(href, badge, cls, title, blurb, prog):
+        return (f'<li><a href="{href}"><span class="lvl {cls}">{badge}</span><strong>{title}</strong><span>{blurb}</span>{prog}</a></li>')
+    def set_step(slug, badge, cls, blurb):
+        qz = sets.get(slug)
+        return step(quiz_url(qz), badge, cls, qz['title'].split(':')[0], blurb,
+                    f'<small data-quiz-best="{slug}" data-total="{len(qz["questions"])}">Not taken yet</small>') if qz else ''
+    route = (set_step('python-fundamentals', 'Start here', 'lvl-1', 'Predict what short programs print: types, strings, lists, dictionaries, loops and functions.')
+             + set_step('python-oop-advanced', 'Next', 'lvl-2', 'Classes, generators, decorators, context managers and the surprises in mutable defaults and scope.')
+             + (step(PYEX_HUB, 'Write code', 'lvl-4', 'Python exercises', f'{len(py_exercises)} problems where you write a function. It runs in your browser and is checked against tests.',
+                     f'<small data-ex-solved data-prefix="py:" data-total="{len(py_exercises)}">0 of {len(py_exercises)} solved</small>') if py_exercises else '')
+             + set_step('python-for-data-engineers', 'Data work', 'lvl-2', 'Files, JSON, dates, generators for large data and the habits of reliable pipelines.')
+             + set_step('numpy-pandas', 'Data work', 'lvl-2', 'Arrays, DataFrames, joins, group by and the pandas results people get wrong.')
+             + step('python/practice/', 'Question bank', 'lvl-3', 'Coding practice for data engineers',
+                    f'{len(bank)} questions in {len({q["sec"] for q in bank})} topics: ETL, SCD, deduplication, APIs, testing and algorithms, from easy to expert.', '<small>Progress saved in this browser</small>')
+             + step('quizzes/python/', 'Check yourself', 'lvl-3', 'Python quiz', 'Questions drawn from the whole Python bank, in practice or timed mode.', '<small>Results saved in My learning</small>'))
+    desc = ('Python practice in one place: practice sets, exercises that run in your browser, a question bank for data engineers and a quiz, '
+            'in the order to do them.')
+    body = f"""
+<main id="main" class="qa">
+  <div class="container qa-wrap pr-wrap">
+    {crumbs_html([('Home', '')])}
+    <span class="kicker">Practice</span>
+    <h1 class="display qa-title">Python practice</h1>
+    <p class="lead">Everything to practise Python, in the order that works for most people. Free, no account; your scores stay in this browser.</p>
+    <h2 class="pr-h2">A route through it</h2>
+    <ol class="pr-route">{route}</ol>
+  </div>
+</main>"""
+    ld_obj = {'@context': 'https://schema.org', '@type': 'CollectionPage', 'name': 'Python practice', 'description': desc, 'url': BASE_URL + PY_HOME}
+    page_doc(f'Python practice · {SITE}', desc, PY_HOME, body, ld_obj, [('Home', '')])
+    pages.insert(1, (PY_HOME, 'tools/build_practice.py'))
+    search.append(dict(title='Python practice', desc='Practice sets, exercises, question bank and quiz in one place',
+                       topics=['Python', 'Practice'], url=PY_HOME, track='Practice', key='interview', q=1))
     return pages, search
 
 
@@ -484,6 +524,20 @@ PRACTICE_JS = r'''
 
 PRACTICE_CSS = r'''
 /* practice hub */
+.pf-back { margin: 0 0 10px; }
+.pf-back a { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 700; text-decoration: none; }
+.pf-back a:hover span { text-decoration: underline; }
+.pr-route { list-style: none; counter-reset: step; padding: 0; margin: 12px 0 0; display: grid; gap: 12px; }
+.pr-route li { counter-increment: step; }
+.pr-route a { display: grid; grid-template-columns: 40px 1fr auto; grid-template-areas: "n badge prog" "n title prog" "n text prog"; column-gap: 14px; row-gap: 4px;
+  padding: 18px 22px; background: var(--paper); border: 1px solid var(--line); border-radius: 18px; text-decoration: none; color: var(--ink); }
+.pr-route a::before { content: counter(step); grid-area: n; align-self: center; font-family: var(--serif); font-size: 26px; color: var(--muted, #888); }
+.pr-route .lvl { grid-area: badge; justify-self: start; }
+.pr-route strong { grid-area: title; font-size: 18px; }
+.pr-route a > span:not(.lvl) { grid-area: text; color: var(--muted, inherit); }
+.pr-route small { grid-area: prog; align-self: center; font-size: 13px; white-space: nowrap; }
+.pr-route a:hover { border-color: var(--rust, currentColor); }
+@media (max-width: 640px) { .pr-route a { grid-template-columns: 32px 1fr; grid-template-areas: "n badge" "n title" "n text" "n prog"; } .pr-route small { align-self: start; } }
 .pr-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; margin-top: 8px; }
 .pr-card { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 22px 24px; background: var(--paper); border: 1px solid var(--line); border-radius: 20px; text-decoration: none; color: var(--ink); }
 .pr-card:hover, .pr-card:focus-visible { border-color: var(--rust); }

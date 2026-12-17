@@ -28,9 +28,9 @@ REL = {3: 'Daily work', 2: 'Regular use', 1: 'Good to know'}
 def practise_end(href, label):
     return f'''<section class="py-end" aria-labelledby="practise"><h2 id="practise">Practise Python</h2>
 <p>Test what you read: exercises that run in your browser, the question bank and practice sets with explanations.</p>
-<div class="py-jump"><a class="btn btn-rust" href="practice/#python">Practise Python</a><a class="btn btn-line" href="{href}">{label}</a></div></section>'''
+<div class="py-jump"><a class="btn btn-rust" href="practice/python/">Practise Python</a><a class="btn btn-line" href="{href}">{label}</a></div></section>'''
 
-TABS = [('Quick Reference', HUB_URL), ('DE Packages', 'python/packages/'), ('Coding Practice', 'python/practice/'),
+TABS = [('Quick Reference', HUB_URL), ('DE Packages', 'python/packages/'), ('Practice', 'practice/python/'),
         ('Interview Questions', 'python/interview/'), ('Cheat Sheets', 'python/cheat-sheets/')]
 PIP = {'yaml': 'pyyaml', 'confluent_kafka': 'confluent-kafka', 'botocore': 'boto3', 'psycopg': '"psycopg[binary]"', 'dateutil': 'python-dateutil',
        'pyspark': 'pyspark==3.5.*', 'delta': 'delta-spark==3.*', 'pyflink': 'apache-flink', 'airflow': 'apache-airflow', 'sklearn': 'scikit-learn',
@@ -323,7 +323,15 @@ def build(ns):
 
     def page(path, title, desc, tab, body, crumbs, side='', toc='', ld_obj=None, mt=None, file=None, ld_html=None, cls=''):
         """Writes one page. path is the public address, file the name on disk when it differs."""
-        all_crumbs = [('Home', ''), (html.unescape(track['name']), f'{track["slug"]}.html')] + crumbs
+        practice = tab == 2
+        if practice:                        # the question bank is part of Python practice
+            import page_frame
+            all_crumbs = [('Home', ''), ('Python practice', page_frame.PY_HOME)] + [c for c in crumbs if c != hub_crumb]
+            ptabs = page_frame.python_tabs()
+            tabs = page_frame.python_back() + design_system.tabs(ptabs, 'Section pages', page_frame.current(path, ptabs))
+        else:
+            all_crumbs = [('Home', ''), (html.unescape(track['name']), f'{track["slug"]}.html')] + crumbs
+            tabs = tabs_html(tab)
         crumb_html = ('<nav class="crumbs" aria-label="Breadcrumb">' + '<span aria-hidden="true">/</span>'.join(
             (f'<a href="{u or "index.html"}">{esc(n)}</a>' if i < len(all_crumbs) - 1 else f'<span aria-current="page">{esc(n)}</span>') for i, (n, u) in enumerate(all_crumbs)) + '</nav>')
         mtp = json.dumps(dict({'kind': 'guide', 'url': path, 'title': title.split(' · ')[0], 'track': 'adv'}, **(mt or {})), ensure_ascii=False).replace('</', '<\\/')
@@ -334,12 +342,12 @@ def build(ns):
         toc_html = (f'<aside class="py-toc" aria-label="On this page"><h2>On this page</h2><ul>' + ''.join(f'<li><a href="{path}#{i}">{inline(t)}</a></li>' for t, i in toc) + '</ul></aside>') if toc else ''
         grid = 'py-grid' + (' has-side' if side else '') + (' has-toc' if toc else '')
         doc = f'''{h}
-<body class="py-page {cls}" data-track="de">
+<body class="py-page {cls}" data-track="{"interview" if practice else "de"}">
 {header()}
 <main id="main" class="py">
   <div class="container">
     {crumb_html}
-    {tabs_html(tab)}
+    {tabs}
     {tools}
     <div class="{grid}">{side}<div class="py-body">
 {body}
@@ -426,7 +434,7 @@ def build(ns):
 <p class="py-none" hidden>No question matches these filters.</p>
 <nav class="py-pn"><a href="python/practice/"><small>All topics</small>Question bank</a><a class="is-next" href="python/practice/{next_s["slug"]}/"><small>Next topic</small>{esc(next_s["title"])}</a></nav>'''
         desc = f'{len(qs)} Python practice questions on {s["title"]} for data engineers, with hints, tested solutions, explanations and complexity. Runs in your browser.'
-        page(path, f'{s["title"]}: Python practice questions · {SITE}', desc, 2, body, [hub_crumb, ('Coding practice', 'python/practice/'), (s['title'], path)],
+        page(path, f'{s["title"]}: Python practice questions · {SITE}', desc, 2, body, [hub_crumb, ('Question bank', 'python/practice/'), (s['title'], path)],
              side=sidebar(s['slug'], True, counts), toc=[(f'{k}. {q["title"]}', q['slug']) for k, q in enumerate(qs, 1)],
              ld_obj=resource(f'{s["title"]}: Python practice questions', desc, path, learningResourceType='Exercise', about=s['title']))
         pages.append((path, 'tools/pyref/questions/'))
@@ -448,7 +456,7 @@ def build(ns):
 <p class="py-none" hidden>No question matches these filters.</p>
 <p class="py-doc">More practice on this site: <a href="practice/python/exercises/">short Python exercises</a> and the <a href="quizzes/">quiz centre</a>.</p>'''
     desc = f'{n_q} Python practice questions for data engineers, {n_code} of them checked in your browser: ETL, SCD, deduplication, APIs, pandas, testing and algorithms.'
-    page(path, f'Python coding practice for data engineers · {SITE}', desc, 2, body, [hub_crumb, ('Coding practice', path)], side=sidebar('', True, counts),
+    page(path, f'Python coding practice for data engineers · {SITE}', desc, 2, body, [hub_crumb, ('Question bank', path)], side=sidebar('', True, counts),
          ld_obj=resource('Python coding practice for data engineers', desc, path, 'CollectionPage', mainEntity={'@type': 'ItemList', 'itemListElement': [
              {'@type': 'ListItem', 'position': k, 'url': f'{BASE_URL}python/practice/{s["slug"]}/', 'name': s['title']} for k, s in enumerate(SECTIONS, 1)]}))
     pages.append((path, 'tools/pyref/questions/'))
@@ -526,7 +534,7 @@ def build(ns):
     body = f'''<h1 class="display">Python for Data Engineers <span>Complete Reference &amp; Coding Practice</span></h1>
 <p class="lead"><strong>{TAGLINE}</strong> {len(SECTIONS)} sections, {n_topics} topics with tested examples and {n_q} questions, with a Python playground that runs in your browser. Free, no account.</p>
 <div class="py-jump"><a class="btn btn-rust" href="python/fundamentals/">Start learning</a><a class="btn btn-line" href="python/practice/">Practise coding</a></div>
-<p class="py-doc">More in the <a href="practice/#python">Practice section</a>: <a href="practice/python/exercises/">Python exercises</a> and practice sets on
+<p class="py-doc">More in <a href="practice/python/">Python practice</a>: <a href="practice/python/exercises/">Python exercises</a> and practice sets on
 <a href="practice/python/python-fundamentals/">fundamentals</a>, <a href="practice/python/python-oop-advanced/">OOP</a>, <a href="practice/python/python-for-data-engineers/">data engineering</a> and <a href="practice/python/numpy-pandas/">NumPy and pandas</a>.</p>
 <div class="py-stats" data-total-t="{n_topics}" data-total-q="{n_q}" hidden></div>
 <span id="topics"></span><h2 id="plan">Study plan</h2>{plan}

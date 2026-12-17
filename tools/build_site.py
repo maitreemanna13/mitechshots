@@ -1084,7 +1084,7 @@ def group_of(slug, g):
     return g[5] if len(g) > 5 else ''
 
 # guides whose card also links to their part of the Practice page
-PRACTICE_LINK = {f: ('practice/#python', 'Practise Python') for f in ('Python for Data Engineers Reference.html', 'Python Reference.html')}
+PRACTICE_LINK = {f: ('practice/python/', 'Practise Python') for f in ('Python for Data Engineers Reference.html', 'Python Reference.html')}
 
 def with_practice(card, f):
     """Adds a second link to a guide card. Links cannot be nested, so the card becomes a div and the title link covers it."""
