@@ -217,12 +217,14 @@ def questions(body):
 QUIZ = [(r'kafka|kinesis|msk|streaming', 'quizzes/kafka/', 'Kafka quiz'), (r'airflow', 'quizzes/airflow/', 'Airflow quiz'), (r'^databricks|delta lake', 'quizzes/databricks/', 'Databricks quiz'),
         (r'spark', 'quizzes/pyspark/', 'PySpark quiz'), (r'^aws', 'quizzes/aws/', 'AWS quiz'), (r'sql', 'quizzes/sql/', 'SQL quiz'), (r'^python', 'quizzes/python/', 'Python quiz'),
         (r'gen ?ai|generative', 'quizzes/generative-ai/', 'Generative AI quiz'), (r'architect|data lake|warehous|modell?ing|system design', 'quizzes/data-architecture/', 'Data architecture quiz')]
-CODING = [(r'sql', 'practice/sql-exercises/', 'SQL exercises'), (r'^python', 'practice/#python', 'Python practice'), (r'spark|^databricks', 'practice/spark-cluster-sizing/', 'Cluster sizing')]
+CODING = [(r'sql', 'practice/sql-exercises/', 'SQL exercises'), (r'spark|^databricks', 'practice/spark-cluster-sizing/', 'Cluster sizing')]
 PARTS = [(r'interview(?!-ready)|rapid-fire|sample questions|behavioral', 'Interview Questions'), (r'cheat sheet|quick (?:reference|revision)', 'Cheat Sheet'),
          (r'^practice|coding exercises|hands-on', 'Practice Questions'), (r'use case|^project|walkthrough', 'Projects'), (r'troubleshoot', 'Troubleshooting'),
          (r'common mistakes', 'Common Mistakes'), (r'best practices', 'Best Practices')]
 
 def practice_links(name):
+    if re.search(r'^python', name, re.I):           # one home for Python practice: sets, exercises, question bank and quiz
+        return [('Python practice', 'practice/python/')]
     out = []
     for rules in (CODING, QUIZ):
         for pat, u, text in rules:
