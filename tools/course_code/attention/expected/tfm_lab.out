@@ -1,0 +1,33 @@
+1. Tokenizer: byte-level BPE trained on 600 lines of data-engineering text
+   vocabulary: 256 bytes + 186 merges = 442 tokens
+   "select region, sum(amount) from orders group by region;"
+   -> 8 tokens:  select |  region, |  sum(amount) |  from |  orders |  group |  by |  region;
+   decodes back exactly: True
+
+2. What costs tokens
+   SQL like the training text      55 characters  55 bytes   8 tokens  0.15 tokens per character
+   English with new words          40 characters  40 bytes  28 tokens  0.70 tokens per character
+   German sentence                 44 characters  44 bytes  35 tokens  0.80 tokens per character
+   Hindi sentence (Devanagari)     24 characters  66 bytes  67 tokens  2.79 tokens per character
+   20 rows as JSON: 941 tokens; as CSV: 326 tokens (CSV saves 65%)
+
+3. Attention by hand: "the job read orders then it failed"
+   where "it" looks: the 0.01, job 0.90, read 0.01, orders 0.01, then 0.01, it 0.01, failed 0.05
+   with a causal mask, "read" can only see: the 0.06, job 0.17, read 0.77
+   causal mask: weights above the diagonal are all zero: True
+
+4. Why divide by sqrt(d)
+   d=  4  largest weight without scaling 0.304, with scaling 0.204
+   d= 64  largest weight without scaling 0.982, with scaling 0.346
+   d=512  largest weight without scaling 1.000, with scaling 0.490
+
+5. Order: attention alone cannot see word order
+   shuffled input gives the same outputs, just shuffled: True
+   after adding positional encodings: False
+
+6. Context window budget
+   budget 400 tokens: kept ['orders schema', 'customers schema'] (291 tokens)
+   budget 800 tokens: kept ['orders schema', 'payments schema', 'customers schema'] (587 tokens)
+   KV cache for an illustrative 32-layer model, 8 KV heads of 128 dims, 16-bit values:
+        8000 tokens -> 1.05 GB per request
+      128000 tokens -> 16.78 GB per request

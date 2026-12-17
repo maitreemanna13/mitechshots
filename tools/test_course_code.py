@@ -215,6 +215,9 @@ LABS = {
     'platform_golden': [(['golden_lab.py'], 'golden_lab', False), (['-m', 'unittest', 'test_golden.py'], None, False)],
     'cost_gov': [(['cost_lab.py'], 'cost_lab', False), (['-m', 'unittest', 'test_cost.py'], None, False)],
     'deploy_framework': [(['framework_lab.py'], 'framework_lab', False), (['-m', 'unittest', 'test_framework.py'], None, False)],
+    'genai_basics': [(['basics_lab.py'], 'basics_lab', 'numpy'), (['-m', 'unittest', 'test_basics.py'], None, 'numpy')],
+    'attention': [(['tfm_lab.py'], 'tfm_lab', 'numpy'), (['-m', 'unittest', 'test_tfm.py'], None, 'numpy')],
+    'embeddings': [(['emb_lab.py'], 'emb_lab', 'numpy'), (['-m', 'unittest', 'test_emb.py'], None, 'numpy')],
 }
 
 
