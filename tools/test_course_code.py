@@ -193,6 +193,12 @@ LABS = {
     'regmap': [(['reg_lab.py'], 'reg_lab', False), (['-m', 'unittest', 'test_reg.py'], None, False)],
     'ai_gov': [(['aigov_lab.py'], 'aigov_lab', False), (['-m', 'unittest', 'test_aigov.py'], None, False)],
     'bank_truth': [(['truth_lab.py'], 'truth_lab', False), (['-m', 'unittest', 'test_truth.py'], None, False)],
+    'dq_profile': [(['profile_lab.py'], 'profile_lab', False), (['-m', 'unittest', 'test_profile.py'], None, False)],
+    'rule_engine': [(['engine_lab.py'], 'engine_lab', False), (['-m', 'unittest', 'test_engine.py'], None, False)],
+    's2t_recon': [(['recon_lab.py'], 'recon_lab', False), (['-m', 'unittest', 'test_recon.py'], None, False)],
+    'drift': [(['drift_lab.py.py'], 'drift_lab.py', False), (['-m', 'unittest', 'test_drift.py.py'], None, False)],
+    'observability': [(['obs_lab.py.py'], 'obs_lab.py', False), (['-m', 'unittest', 'test_obs.py.py'], None, False)],
+    'missing_files': [(['files_lab.py.py'], 'files_lab.py', False), (['-m', 'unittest', 'test_files.py.py'], None, False)],
 }
 
 
