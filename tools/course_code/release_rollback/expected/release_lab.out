@@ -1,0 +1,47 @@
+1. Secret scan of the repository
+   config/dev.yml     line 2  password-literal
+   deploy/key.pem     line 1  private-key
+   notebooks/load.py  line 2  aws-access-key-id
+   not flagged: the {{secrets/...}} reference and dbutils.secrets.get(...)
+
+2. Secret store: config holds references, values come at run time
+   secrets used: ['kestrel-prod/warehouse']
+   log line: connecting with warehouse_password: "[REDACTED]"
+
+3. Rotation: does the job still log in after each step?
+   safe order
+     add new credential to warehouse    job login ok: True
+     store new secret version           job login ok: True
+     revoke old credential              job login ok: True
+     disable old secret version         job login ok: True
+   unsafe order
+     revoke old credential              job login ok: False
+     add new credential to warehouse    job login ok: False
+     store new secret version           job login ok: True
+     disable old secret version         job login ok: True
+   audit entries kept: 8
+
+4. Semantic version and changelog from commits since v1.4.1
+   next version: 1.5.0
+   ## 1.5.0
+   ### Features
+   - add carrier column to fct_shipments
+   ### Fixes
+   - handle lower-case status
+   with "feat!: drop legacy weight_lb column" added: 2.0.0
+
+5. Blue-green table releases
+   live: ('1.4.1', 'fct_shipments_1_4_1') stats (2000, 10991.8)
+   1.5.0: ('released', [], '1.5.0')
+   1.5.1 (weights doubled): ('blocked before switch', ['total weight 11048.5 -> 22097.0'], '1.5.0')
+   1.5.2 (duplicate ids): ('rolled back after switch', ['20 duplicate shipment_id values'], '1.5.0')
+   consumers now read: ('1.5.0', 'fct_shipments_1_5_0') rows 2010
+
+6. Schema change: can old (1.x) and new (2.x) code both run after each step?
+   rename in one step
+     rename postcode postal_code old code ok: False new code ok: True
+   expand / contract
+     add postal_code            old code ok: True  new code ok: True
+     backfill postal_code       old code ok: True  new code ok: True
+     deploy 2.x readers         old code ok: True  new code ok: True
+     drop postcode              old code ok: False new code ok: True

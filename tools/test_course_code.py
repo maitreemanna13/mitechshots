@@ -210,6 +210,11 @@ LABS = {
     'containers': [(['k8s_lab.py'], 'k8s_lab', False), (['-m', 'unittest', 'test_k8s.py'], None, False)],
     'bundles': [(['bundle_lab.py'], 'bundle_lab', 'yaml'), (['-m', 'unittest', 'test_bundle.py'], None, 'yaml')],
     'env_isolation': [(['envs_lab.py'], 'envs_lab', False), (['-m', 'unittest', 'test_envs.py'], None, False)],
+    'pipeline_tests': [(['pipeline_lab.py'], 'pipeline_lab', False), (['-m', 'unittest', 'test_ptest.py'], None, False)],
+    'release_rollback': [(['release_lab.py'], 'release_lab', False), (['-m', 'unittest', 'test_release.py'], None, False)],
+    'platform_golden': [(['golden_lab.py'], 'golden_lab', False), (['-m', 'unittest', 'test_golden.py'], None, False)],
+    'cost_gov': [(['cost_lab.py'], 'cost_lab', False), (['-m', 'unittest', 'test_cost.py'], None, False)],
+    'deploy_framework': [(['framework_lab.py'], 'framework_lab', False), (['-m', 'unittest', 'test_framework.py'], None, False)],
 }
 
 

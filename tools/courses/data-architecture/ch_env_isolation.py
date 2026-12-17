@@ -13,7 +13,7 @@ CHAPTER = {
     'level': 'A', 'version': '1.0', 'updated': '2026-12-17', 'reviewed': '2026-12-17',
     'versions': 'Python 3.10 with SQLite (standard library). Unity Catalog bindings shown as untested snippets.',
     'lab_minutes': 40,
-    'prerequisites': ['Automating Databricks deployments (this module).', 'Data protection: classification, masking and tokenisation (Module 13) helps.'],
+    'prerequisites': ['Automating Databricks deployments (this module).', 'Classification, masking, tokenisation and encryption (Module 13) helps.'],
     'objectives': [
         'Choose isolation boundaries: accounts, workspaces, catalogs and identities per environment.',
         'Drive environment differences through configuration, and find hard-coded environment names.',
