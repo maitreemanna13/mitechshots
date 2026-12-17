@@ -1,0 +1,36 @@
+# A GitHub Actions-style workflow, run by ci.py (a local model of the runner).
+name: shipments-pipeline
+on:
+  pull_request:
+    paths: ['src/**', 'tests/**', 'workflow.yml']
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths: ['src/**', 'tests/**', 'workflow.yml']
+jobs:
+  lint:
+    steps:
+      - run: python -m py_compile src/transform.py
+  unit:
+    needs: [lint]
+    steps:
+      - run: python -m unittest -q tests.test_transform
+  data:
+    needs: [lint]
+    strategy:
+      matrix:
+        sample: [typical, edge_cases]
+    steps:
+      - run: python tests/data_check.py ${{ matrix.sample }}
+  build:
+    needs: [unit, data]
+    steps:
+      - artifact: dist/pipeline.zip
+  deploy-dev:
+    needs: [build]
+    if: github.ref == 'refs/heads/main'
+    environment: dev
+  deploy-prod:
+    needs: [build]
+    if: startsWith(github.ref, 'refs/tags/v')
+    environment: production

@@ -1,0 +1,36 @@
+Resources in dependency order: ['aws_dynamodb_table.watermarks', 'aws_s3_bucket.curated', 'aws_s3_bucket.raw', 'aws_s3_bucket_versioning.raw']
+
+1. First plan and apply for dev
+   create   aws_dynamodb_table.watermarks        
+   create   aws_s3_bucket.curated                
+   create   aws_s3_bucket.raw                    
+   create   aws_s3_bucket_versioning.raw         
+   applied 4 change(s); state serial 1
+
+2. Plan again (idempotent)
+   No changes. Infrastructure matches the configuration.
+
+3. Someone suspends versioning in the console
+   update   aws_s3_bucket_versioning.raw         status: Suspended -> Enabled  (drift: changed outside IaC)
+   applied 1 change(s); state serial 2
+
+4. Code changes: add a cost-centre tag, and change the table key
+   error    aws_dynamodb_table.watermarks        replace needed (hash_key) but prevent_destroy is set
+   update   aws_s3_bucket.raw                    tags: +cost_centre=ops-analytics
+   refused: plan has errors
+   after removing prevent_destroy in a reviewed change:
+   replace  aws_dynamodb_table.watermarks        hash_key: source -> source_id
+   update   aws_s3_bucket.raw                    tags: +cost_centre=ops-analytics
+   applied 1 change(s); state serial 3 (tag change only, key change dropped)
+
+5. Two applies at once
+   laptop apply: state locked by ci-run-44
+
+6. Workspace prod: same code, separate state
+   create   aws_dynamodb_table.watermarks        
+   create   aws_s3_bucket.curated                
+   create   aws_s3_bucket.raw                    
+   create   aws_s3_bucket_versioning.raw         
+   applied 4 change(s); state serial 1
+   state versions kept in S3: dev 3, prod 1
+   buckets: ['kestrel-dev-curated', 'kestrel-dev-raw', 'kestrel-prod-curated', 'kestrel-prod-raw', 'kestrel-tf-state']

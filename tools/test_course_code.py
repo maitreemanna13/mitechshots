@@ -204,6 +204,12 @@ LABS = {
     'recovery': [(['recover_lab.py'], 'recover_lab', False), (['-m', 'unittest', 'test_recover.py'], None, False)],
     'scorecards': [(['score_lab.py'], 'score_lab', False), (['-m', 'unittest', 'test_score.py'], None, False)],
     'wrong_totals': [(['case_lab.py'], 'case_lab', False), (['-m', 'unittest', 'test_case.py'], None, False)],
+    'git_branch': [(['gitflow_lab.py'], 'gitflow_lab', False), (['-m', 'unittest', 'test_gitflow.py'], None, False)],
+    'ci_runner': [(['ci_lab.py'], 'ci_lab', 'yaml'), (['-m', 'unittest', 'test_ci.py'], None, 'yaml')],
+    'tf_state': [(['iac_lab.py'], 'iac_lab', 'moto'), (['-m', 'unittest', 'test_iac.py'], None, 'moto')],
+    'containers': [(['k8s_lab.py'], 'k8s_lab', False), (['-m', 'unittest', 'test_k8s.py'], None, False)],
+    'bundles': [(['bundle_lab.py'], 'bundle_lab', 'yaml'), (['-m', 'unittest', 'test_bundle.py'], None, 'yaml')],
+    'env_isolation': [(['envs_lab.py'], 'envs_lab', False), (['-m', 'unittest', 'test_envs.py'], None, False)],
 }
 
 

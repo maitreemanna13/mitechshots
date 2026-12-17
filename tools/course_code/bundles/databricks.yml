@@ -1,0 +1,60 @@
+# A Databricks Asset Bundle for Kestrel Freight's shipments pipeline (resolved by bundle.py, a local model).
+bundle:
+  name: shipments
+
+variables:
+  catalog:
+    default: kestrel_dev
+  alert_email:
+    default: data-dev@kestrel.example
+  workers:
+    default: 1
+
+resources:
+  jobs:
+    shipments_daily:
+      name: shipments-daily-${bundle.target}
+      schedule:
+        quartz_cron_expression: "0 30 2 * * ?"
+        timezone_id: Europe/London
+        pause_status: UNPAUSED
+      email_notifications:
+        on_failure: ["${var.alert_email}"]
+      tasks:
+        - task_key: load
+          python_wheel_task: {package_name: shipments, entry_point: load}
+          parameters: ["--catalog", "${var.catalog}"]
+        - task_key: build_gold
+          depends_on: [{task_key: load}]
+          python_wheel_task: {package_name: shipments, entry_point: gold}
+          parameters: ["--catalog", "${var.catalog}"]
+      job_clusters:
+        - job_cluster_key: main
+          new_cluster: {spark_version: 15.4.x-scala2.12, node_type_id: m6i.xlarge, num_workers: "${var.workers}"}
+
+targets:
+  dev:
+    mode: development
+    default: true
+    workspace:
+      host: https://kestrel-dev.cloud.databricks.com
+  staging:
+    workspace:
+      host: https://kestrel-staging.cloud.databricks.com
+      root_path: /Workspace/Shared/.bundle/${bundle.name}/${bundle.target}
+    variables:
+      catalog: kestrel_staging
+      workers: 2
+    run_as:
+      service_principal_name: sp-shipments-staging
+  prod:
+    mode: production
+    workspace:
+      host: https://kestrel-prod.cloud.databricks.com
+      root_path: /Workspace/Shared/.bundle/${bundle.name}/${bundle.target}
+    variables:
+      catalog: kestrel_prod
+      alert_email: data-oncall@kestrel.example
+      workers: 6
+    run_as:
+      service_principal_name: sp-shipments-prod

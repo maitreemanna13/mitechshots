@@ -1,0 +1,58 @@
+Workflow shipments-pipeline: jobs in order ['lint', 'unit', 'data', 'build', 'deploy-dev', 'deploy-prod']
+
+1. Pull request that only changes docs
+   pull_request refs/heads/docs-update  changed ['docs/README.md']
+   workflow not run: no matching paths changed
+
+2. Pull request with a bug: minimum charge removed
+   pull_request refs/heads/feature/rates  changed ['src/transform.py']
+   lint                       success  ok
+   unit                       failure  FAILED (failures=1)
+   data [sample=typical]      success  typical ok ['42.18', '16.80', '144.00']
+   data [sample=edge_cases]   failure  AssertionError: [Decimal('0.00'), Decimal('12.00'), Decimal('0.00')]
+   build                      skipped  a needed job did not succeed
+   deploy-dev                 skipped  a needed job did not succeed
+   deploy-prod                skipped  a needed job did not succeed
+
+3. Pull request, fixed
+   pull_request refs/heads/feature/rates  changed ['src/transform.py']
+   lint                       success  ok
+   unit                       success  OK
+   data [sample=typical]      success  typical ok ['42.18', '16.80', '144.00']
+   data [sample=edge_cases]   success  edge_cases ok ['12.00', '12.00', '12.00']
+   build                      success  sha256 66beee09d879
+   deploy-dev                 skipped  if: github.ref == 'refs/heads/main'
+   deploy-prod                skipped  if: startsWith(github.ref, 'refs/tags/v')
+
+4. Merge to main
+   push refs/heads/main  changed ['src/transform.py']
+   lint                       success  ok
+   unit                       success  OK
+   data [sample=typical]      success  typical ok ['42.18', '16.80', '144.00']
+   data [sample=edge_cases]   success  edge_cases ok ['12.00', '12.00', '12.00']
+   build                      success  sha256 66beee09d879
+   deploy-dev                 success  deployed artefact 66beee09d879 to dev
+   deploy-prod                skipped  if: startsWith(github.ref, 'refs/tags/v')
+
+5. Tag v2.3.0, before approval
+   push refs/tags/v2.3.0  changed []
+   lint                       success  ok
+   unit                       success  OK
+   data [sample=typical]      success  typical ok ['42.18', '16.80', '144.00']
+   data [sample=edge_cases]   success  edge_cases ok ['12.00', '12.00', '12.00']
+   build                      success  sha256 66beee09d879
+   deploy-dev                 skipped  if: github.ref == 'refs/heads/main'
+   deploy-prod                waiting  production needs approval
+
+6. Tag v2.3.0, approved
+   push refs/tags/v2.3.0  changed []
+   lint                       success  ok
+   unit                       success  OK
+   data [sample=typical]      success  typical ok ['42.18', '16.80', '144.00']
+   data [sample=edge_cases]   success  edge_cases ok ['12.00', '12.00', '12.00']
+   build                      success  sha256 66beee09d879
+   deploy-dev                 skipped  if: github.ref == 'refs/heads/main'
+   deploy-prod                success  deployed artefact 66beee09d879 to production
+
+Deployed artefacts: {'dev': '66beee09d879', 'production': '66beee09d879'}
+Same artefact in dev and production: True

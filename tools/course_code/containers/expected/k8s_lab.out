@@ -1,0 +1,32 @@
+1. Five commits, two Dockerfiles (only src changes, except commit 4 adds a dependency)
+   COPY . first        c1:100s  c2:100s  c3:100s  c4:100s  c5:100s   rebuild time for c2-c5: 400 s
+   requirements first  c1:101s  c2:  5s  c3:  5s  c4:101s  c5:  5s   rebuild time for c2-c5: 116 s
+
+2. Scheduling by requests on 2 nodes (8 CPU, 32 GiB each)
+   spark-exec-1     Guaranteed  -> node-1
+   spark-exec-2     Guaranteed  -> node-1
+   load-shipments   Burstable   -> Pending (no node has room)
+   dedupe-events    Burstable   -> Pending (no node has room)
+   ad-hoc-notebook  BestEffort  -> node-1
+   spark-exec-3     Guaranteed  -> node-2
+   spark-exec-4     Guaranteed  -> node-2
+   free after placement: node-1 0 CPU 4 GiB, node-2 0 CPU 4 GiB
+
+3. Cluster autoscaler adds nodes for pending pods (max 4 nodes)
+   nodes added: 1; still pending: []
+   load-shipments   -> node-3
+   dedupe-events    -> node-3
+
+4. Running: limits decide the outcome
+   spark-exec-1     Completed
+   spark-exec-2     Completed
+   load-shipments   throttled (40 min instead of 20)
+   dedupe-events    OOMKilled
+   ad-hoc-notebook  no requests or limits: first to go under memory pressure (step 5)
+   spark-exec-3     Completed
+   spark-exec-4     Completed
+
+5. Memory pressure on node-1
+   pods on node-1: ['spark-exec-1', 'spark-exec-2', 'ad-hoc-notebook']
+   requested 28 GiB, actually using 33 GiB of 32
+   evicted: ['ad-hoc-notebook'] (BestEffort goes first; Guaranteed executors keep running)
