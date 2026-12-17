@@ -221,6 +221,9 @@ LABS = {
     'structured_output': [(['structured_lab.py'], 'structured_lab', False), (['-m', 'unittest', 'test_structured.py'], None, False)],
     'tool_calling': [(['tools_lab.py'], 'tools_lab', False), (['-m', 'unittest', 'test_tools.py'], None, False)],
     'model_routing': [(['router_lab.py'], 'router_lab', False), (['-m', 'unittest', 'test_router.py'], None, False)],
+    'finetune_rag': [(['ftrag_lab.py'], 'ftrag_lab', False), (['-m', 'unittest', 'test_ftrag.py'], None, False)],
+    'llm_eval': [(['evalh_lab.py'], 'evalh_lab', False), (['-m', 'unittest', 'test_evalh.py'], None, False)],
+    'llm_cost': [(['llmcost_lab.py'], 'llmcost_lab', False), (['-m', 'unittest', 'test_llmcost.py'], None, False)],
 }
 
 
