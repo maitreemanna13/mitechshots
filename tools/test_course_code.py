@@ -227,6 +227,9 @@ LABS = {
     'ai_guardrails': [(['guard_lab.py'], 'guard_lab', False), (['-m', 'unittest', 'test_guard.py'], None, False)],
     'llm_gateway': [(['gateway_lab.py'], 'gateway_lab', False), (['-m', 'unittest', 'test_gateway.py'], None, False)],
     'arch_recommender': [(['recommender_lab.py'], 'recommender_lab', False), (['-m', 'unittest', 'test_recommender.py'], None, False)],
+    'rag_basics': [(['rag_lab.py'], 'rag_lab', 'numpy'), (['-m', 'unittest', 'test_rag.py'], None, 'numpy')],
+    'doc_ingest': [(['ingest_lab.py'], 'ingest_lab', False), (['-m', 'unittest', 'test_ingest.py'], None, False)],
+    'vector_store': [(['vstore_lab.py'], 'vstore_lab', 'numpy'), (['-m', 'unittest', 'test_vstore.py'], None, 'numpy')],
 }
 
 

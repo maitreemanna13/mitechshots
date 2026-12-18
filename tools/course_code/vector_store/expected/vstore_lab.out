@@ -1,0 +1,28 @@
+1. Corpus: 150 chunks (3 sites x 10 equipment x 5 topics)
+   example: [eas-p-101-maintenance] Eastbrook: Inspect pump P-101 every 3 weeks and record the condition in the maintenance log.
+
+2. Embedding pipeline: batches of 32, retries on transient errors, cache by (model, content hash)
+   first run:   embedded 150, batches 5, retries 1, cache hits 0
+   one chunk edited, rerun: embedded 1, cache hits 149
+   stored 150 vectors of 256 dimensions as float32: 153,600 bytes
+
+3. Search quality on 60 questions that do not name a site (the site comes from the user profile)
+     k  no filter  site filter
+     1       0.27         0.98
+     3       0.92         1.00
+     5       0.98         1.00
+   "how many seal kits for UV unit U-3" for a Harlow Bay user
+     no filter:   mil-u-3-spares 0.512, har-u-3-spares 0.496, eas-u-3-spares 0.491
+     site filter: har-u-3-spares 0.496, har-u-3-startup 0.305, har-d-2-spares 0.272
+
+4. Filter before ranking, not after
+   top 3 then drop other sites: recall 0.92, 0.97 results left on average
+   filter then top 3:           recall 1.00, 3.00 results
+
+5. Never mix embedding model versions
+   guard: index holds ['tri-256-v1'], query uses tri-256-v2
+   without the guard, v2 queries against v1 vectors: recall@3 0.17 (v1 against v1: 1.00)
+
+6. Storage: float16 halves the bytes
+   float32 153,600 bytes, float16 76,800 bytes; same top result for 60 of 60 questions
+   at 1 million chunks: 1.02 GB in float32, 0.51 GB in float16 (vectors only)
