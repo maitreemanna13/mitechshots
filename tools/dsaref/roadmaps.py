@@ -43,7 +43,7 @@ DAY30 = [
     ('22-24', 'Graphs: BFS, topological sort, union-find, Dijkstra, MST', pr('GRF-01', 'GRF-02', 'GRF-03', 'GRF-04', 'GRF-05', 'GRF-06')),
     ('25-27', 'Dynamic programming', pr('DP-01', 'DP-02', 'DP-03', 'DP-04', 'DP-05', 'DP-06', 'DP-07', 'DP-08', 'DP-09')),
     ('28', 'Maths and bits', pr('MTH-01', 'MTH-02')),
-    ('29', 'Distributed and streaming follow-ups (Distributed track)', 'Scaling answers for every mock'),
+    ('29', 'Distributed and streaming follow-ups; ' + ch(D, 'three-ways-windows', 'the same problems in Python, SQL and PySpark'), 'Scaling answers for every mock; rewrite one Python solution in SQL'),
     ('30', '**Final**: ' + ch(F, 'mock-5', 'Mock 5') + ' and ' + ch(F, 'mock-9', 'Mock 9') + ' (45 minutes each)', 'Review'),
 ]
 
