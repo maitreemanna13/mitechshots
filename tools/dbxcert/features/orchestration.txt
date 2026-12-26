@@ -1,0 +1,45 @@
+@@ lakeflow-jobs | Lakeflow Jobs | Orchestration | A,P | A4.1, A4.2, A6.1, A6.2, P1.5, P1.9, P4.5, P8.2
+%purpose The Databricks orchestrator: a job is a graph of tasks (notebooks, SQL, pipelines, dashboards, Python, dbt, other jobs) with dependencies, retries, schedules and triggers.
+%what Lakeflow Jobs (formerly Databricks Workflows, or Jobs) runs tasks in a directed acyclic graph. Each task has a type, compute, parameters, retries, a timeout and a "Run if" condition on its dependencies. Control flow tasks add If/else branching and For each loops. Jobs can be created in the UI, with the Jobs API, the Databricks CLI or Declarative Automation Bundles, and every run is kept in the run history.
+%why Lakeflow Jobs is 16% of the Associate exam, and the Professional exam tests automation, monitoring and repair.
+%how A run starts from a schedule, a trigger, "Run now" or the API. Tasks start when their dependencies meet the Run if condition (All succeeded by default; also At least one succeeded, None failed, All done, At least one failed, All failed). Tasks pass small values downstream with task values (`dbutils.jobs.taskValues.set`) and dynamic value references such as `{{tasks.ingest.values.row_count}}` or `{{job.parameters.run_date}}`. A failed run can be repaired: only the failed and skipped tasks run again.
+%features
+- Task types: notebook, Python script, Python wheel, SQL (query, file, dashboard, alert), pipeline, dbt, JAR, Run Job, If/else condition, For each.
+- Retries with an interval, timeouts, notifications, maximum concurrent runs, queueing.
+- Job parameters and task parameters with dynamic value references.
+- Triggers: scheduled, file arrival, table update, continuous.
+- Run history with durations per task and the matrix view; repair runs.
+%use Use it for any production schedule on Databricks, including running pipelines.
+%mistakes
+- Running every task on one all-purpose cluster instead of job compute or serverless.
+- Rerunning the whole job after a late failure instead of repairing the run.
+%keywords Lakeflow Jobs, Workflows, Jobs, task, DAG, depends_on, Run if, retries, task values, dynamic value references, repair run, Run Job task
+%card databricks/workflows/
+%doc https://docs.databricks.com/aws/en/jobs/ | Lakeflow Jobs
+%related job-triggers, control-flow, bundles, lakeflow-pipelines
+
+@@ job-triggers | Job schedules and triggers | Orchestration | A | A4.3, A4.4
+%purpose How a job starts: a time schedule, new files arriving, source tables updating, or continuously.
+%what Scheduled triggers use a simple period or a Quartz cron expression with a time zone. A file arrival trigger starts a run when new files land in a Unity Catalog external location or volume path. A table update trigger starts a run when chosen source tables change (any or all of them). A continuous trigger keeps one run active and starts the next when it ends. A job can have up to five triggers; any active trigger that fires starts a run.
+%use Use time-based schedules when data arrives on a known timetable or consumers need fixed times; use file arrival or table update triggers when data arrives irregularly and you want to run as soon as it is ready without polling.
+%mistakes
+- Scheduling a downstream job a fixed hour after an upstream job that sometimes runs late: use a table update trigger or put both in one job.
+%limits
+- File arrival paths cannot contain wildcards; very busy paths with extraneous file changes can make the trigger time out.
+%keywords schedule, cron, Quartz, file arrival trigger, table update trigger, continuous, time-based, data-driven
+%doc https://docs.databricks.com/aws/en/jobs/triggers | Automate jobs with schedules and triggers
+%related lakeflow-jobs, volumes
+
+@@ control-flow | If/else and For each tasks | Orchestration | A,P | A4.1, P1.9
+%purpose Branching and looping inside a job without writing orchestration code.
+%what An If/else condition task compares two operands (often dynamic value references such as task values or job parameters) with `==`, `!=`, `>`, `>=`, `<`, `<=` and runs the true or false branch. A For each task runs one nested task for each item of an input list (a JSON array, a parameter or a task value), with a concurrency limit; each iteration gets the item as `{{input}}`.
+%code json A For each task in the job's JSON
+{"task_key": "load_each_region",
+ "for_each_task": {"inputs": "[\"emea\", \"amer\", \"apac\"]", "concurrency": 3,
+   "task": {"task_key": "load_region",
+            "notebook_task": {"notebook_path": "/Workspace/etl/load_region",
+                              "base_parameters": {"region": "{{input}}"}}}}}
+%use Use them to skip work when a check fails (for example no new rows) or to fan out the same notebook over a list of tables or regions.
+%keywords If/else condition task, For each task, inputs, concurrency, {{input}}, branching, looping
+%doc https://docs.databricks.com/aws/en/jobs/conditional-tasks | Add branching logic with If/else
+%related lakeflow-jobs

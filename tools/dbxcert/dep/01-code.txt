@@ -1,0 +1,444 @@
+#page code | Developing code for data processing with Python and SQL | 1 | Production code
+#intro The largest Professional domain. It assumes the Associate material (DataFrames, MERGE, Auto Loader, jobs) and asks production questions: how to structure and package a Python project, why a library fails to install on serverless, which UDF to write, when a streaming table beats a materialized view, how AUTO CDC orders changes, how stateful streaming recovers, and how to test transformations. Associate prerequisites are linked from each topic instead of repeated.
+#revise
+- Package shared code as a wheel built by the bundle; notebooks stay thin and import functions from it.
+- Serverless: dependencies go in the environment (notebook Environment panel, job `environments`, pipeline `environment`), not in init scripts or cluster libraries.
+- Prefer built-in functions; then SQL UDFs; then pandas UDFs (vectorised with Arrow); row-at-a-time Python UDFs last.
+- Streaming table: append-style incremental source, each row processed once. Materialized view: result kept correct as sources change, recomputed incrementally when possible.
+- AUTO CDC (formerly APPLY CHANGES): KEYS + SEQUENCE BY; Type 1 overwrites, Type 2 keeps __START_AT/__END_AT; out-of-order events are ordered by the sequence column.
+- Stateful streaming needs watermarks to bound state; Delta sinks support append and complete; update mode or upserts go through foreachBatch + MERGE.
+- Jobs: If/else (condition task) and For each (inputs + concurrency) run from parameters and task values; automate with the UI, REST API 2.2, CLI or SDK.
+- Test with `pyspark.testing.assertDataFrameEqual`, `assertSchemaEqual` and small functions used through `DataFrame.transform`.
+#link page:databricks-advanced/in-depth/lakeflow-pipelines/ | Databricks Advanced: Lakeflow pipelines in depth
+#link page:databricks-advanced/cicd/testing/ | Databricks Advanced: testing
+#link page:spark/streaming/ | Spark track: Structured Streaming
+
+@@ project-structure | Scalable Python project structure for bundles | 1.1 | bundles, databricks-cli
+%what A production repository keeps transformation logic in an importable Python package (under `src/`), tests beside it, job and pipeline definitions as bundle resources, and environment-specific values as bundle variables. The bundle builds the package into a wheel (an `artifacts` entry) and attaches it to tasks, so notebooks and pipeline files contain only thin entry points.
+%why The guide asks for "scalable Python project structures for Declarative Automation Bundles to support modular development and CI/CD". Questions show a messy notebook-only repo and ask what to change, or show a task that cannot import a module.
+%code text Repository layout
+bank_platform/
+  databricks.yml                 # bundle, variables, artifacts, targets
+  pyproject.toml                 # package metadata and dependencies
+  resources/
+    nightly_job.yml              # job: wheel task + pipeline task
+    cards_pipeline.yml           # Lakeflow pipeline
+  src/bank_platform/
+    __init__.py
+    config.py                    # reads parameters, never hard-coded catalogs
+    transforms/accounts.py       # pure DataFrame -> DataFrame functions
+    io.py                        # reads and writes tables
+    main.py                      # entry point for the wheel task
+  pipelines/cards.sql
+  tests/
+    conftest.py                  # SparkSession fixture
+    test_accounts.py
+  .github/workflows/deploy.yml   # validate, test, deploy with the CLI
+%code yaml databricks.yml: build and attach the wheel
+bundle:
+  name: bank_platform
+artifacts:
+  default:
+    type: whl
+    build: uv build --wheel          # or python -m build --wheel
+    path: .
+variables:
+  catalog: {default: dev_bank}
+include: [resources/*.yml]
+%code yaml resources/nightly_job.yml: a wheel task on serverless
+resources:
+  jobs:
+    nightly:
+      name: bank-nightly-${bundle.target}
+      tasks:
+        - task_key: accounts
+          python_wheel_task:
+            package_name: bank_platform
+            entry_point: main
+            parameters: ["--catalog", "${var.catalog}"]
+          environment_key: default
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "4"
+            dependencies:
+              - ../dist/*.whl
+%code python src/bank_platform/main.py: logging, parameters and errors
+import argparse, logging, sys
+from pyspark.sql import SparkSession
+from bank_platform.transforms.accounts import flag_overdrawn
+
+log = logging.getLogger("bank_platform")
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    p = argparse.ArgumentParser()
+    p.add_argument("--catalog", required=True)
+    args = p.parse_args()
+    spark = SparkSession.builder.getOrCreate()
+    try:
+        src = spark.table(f"{args.catalog}.bank.silver_accounts")
+        out = src.transform(flag_overdrawn)
+        out.write.mode("overwrite").saveAsTable(f"{args.catalog}.bank.gold_account_flags")
+        log.info("wrote %s rows", out.count())
+    except Exception:
+        log.exception("accounts job failed")
+        sys.exit(1)                  # non-zero exit marks the task failed so retries and alerts work
+%table
+Concern | Production choice | Avoid
+Shared logic | Package in src/, imported by tasks | Copy-pasted cells, %run chains across many notebooks
+Environment values | Bundle variables and job parameters | Hard-coded catalog names and paths
+Dependencies | pyproject.toml, pinned versions, wheel artifact | pip install in the middle of a notebook in production
+Errors | Log with context, then fail the task | except: pass, which reports success on failure
+Configuration-driven | A YAML/JSON or table of sources read by one generic job | One notebook per source
+%mistakes
+- Swallowing exceptions so the job shows success.
+- Building the wheel by hand and uploading it, instead of letting `bundle deploy` build and upload the artifact.
+%traps
+- A `%run` of another notebook is not packaging: it cannot be unit tested or versioned as a library.
+%keywords wheel, python_wheel_task, entry_point, artifacts, pyproject.toml, src layout, configuration-driven, logging
+%check A team wants the same transformation functions in three jobs and in unit tests. What is the best structure? || A notebook with the functions, called with %run from each job ;; *A Python package in src/ built into a wheel by the bundle and attached to each task ;; Copy the functions into each notebook ;; Store the functions in a Delta table || A package is importable by jobs and tests, versioned and built consistently by the bundle.
+%see dea:cicd#bundle-structure | Associate: bundle structure
+%see code:bundle-yaml | Bundle YAML example
+%doc https://docs.databricks.com/aws/en/dev-tools/bundles/python-wheel | Build a Python wheel file using bundles
+
+@@ dependencies | Dependency management and library conflicts | 1.2 | serverless, classic-compute, lakeflow-pipelines
+%what Where libraries come from (PyPI, private index, a wheel in a volume or workspace file, a source archive) and where they are declared depends on the compute. Classic clusters use cluster libraries, notebook-scoped `%pip` and init scripts. Serverless notebooks and jobs use an environment (version + dependency list). Serverless pipelines use the pipeline's `environment.dependencies`. The Databricks Runtime or environment version already contains many libraries, and conflicts appear when you pin a different version of one of them.
+%why Task 1.2: troubleshoot dependency conflicts and installation failures across serverless, pipeline and bundle-deployed environments.
+%table
+Compute | Declare libraries in | Typical failure
+Serverless notebook | Environment side panel, or %pip in the notebook | Package needs a native OS library that serverless cannot install
+Serverless job task | `environments[].spec.dependencies` referenced by `environment_key` | Path to wheel wrong after deploy; index not reachable
+Serverless pipeline | Pipeline `environment.dependencies` | Installing a different PySpark or delta-spark
+Classic cluster | Cluster libraries, %pip, init scripts | Version conflict with a runtime library; init script fails, cluster does not start
+Bundle deploy | `artifacts` builds the wheel, task references it | Wheel built for the wrong Python version
+%code text Reading an installation failure
+ERROR: Cannot install bank-platform==1.4.0 and numpy==1.26.4 because these package versions have conflicting dependencies.
+  bank-platform 1.4.0 depends on numpy>=2.0
+-> Fix: remove the conflicting pin or align it with the runtime; pin compatible ranges in pyproject.toml.
+
+ModuleNotFoundError: No module named 'bank_platform'
+-> Fix: the wheel was not attached to this task (check environment_key / libraries) or the package name differs from the import name.
+%code python Notebook-scoped install, then restart Python
+\%pip install /Volumes/main/bank/libs/bank_platform-1.4.0-py3-none-any.whl
+dbutils.library.restartPython()     # so already imported modules reload
+%mistakes
+- Installing pyspark from PyPI on Databricks: it shadows the runtime's Spark and breaks the session.
+- Referencing wheels on the DBFS root; use volumes or workspace files.
+- Source archives (`.tar.gz`) that compile native code: slow or failing installs; prefer wheels.
+%traps
+- Init scripts and cluster libraries are not available on serverless; the answer is the environment specification.
+%keywords environment_version, dependencies, environment_key, %pip, restartPython, wheel, sdist, version conflict, init script
+%check A job task on serverless needs an internal wheel stored in a Unity Catalog volume. Where is it declared? || In a cluster init script ;; In the cluster's Libraries tab ;; *In the job's environment specification (dependencies) used by the task ;; In spark.conf || Serverless tasks get libraries from their environment; there is no cluster to attach libraries to.
+%see dea:troubleshooting#compute-failures | Associate: library conflicts and start failures
+%doc https://docs.databricks.com/aws/en/compute/serverless/dependencies | Configure the serverless environment
+
+@@ udf-choice | UDFs: Python, pandas, SQL and Unity Catalog functions | 1.3 | udfs
+%what A UDF runs your own logic per row or per batch. Built-in functions run inside the engine (and Photon) and are always the first choice. A SQL UDF is an expression the optimizer can inline. A pandas UDF processes Arrow batches as pandas Series, far faster than a row-at-a-time Python UDF. A Unity Catalog function (created with CREATE FUNCTION in a schema) is governed, shareable and callable from SQL in any workspace.
+%why Task 1.3 asks you to pick the UDF type for given constraints: performance, reuse across teams, governance, language.
+%code sql SQL UDF and a Unity Catalog Python function
+CREATE OR REPLACE FUNCTION main.bank.risk_band(balance DECIMAL(12,2))
+RETURNS STRING
+RETURN CASE WHEN balance < 0 THEN 'overdrawn' WHEN balance < 1000 THEN 'low' ELSE 'normal' END;
+
+CREATE OR REPLACE FUNCTION main.bank.iban_country(iban STRING)
+RETURNS STRING
+LANGUAGE PYTHON
+AS $$
+return iban.replace(" ", "")[:2].upper() if iban else None
+$$;
+
+SELECT account_id, main.bank.risk_band(balance), main.bank.iban_country(iban) FROM main.bank.accounts;
+%code python Python UDF vs pandas UDF
+import pandas as pd
+from pyspark.sql import functions as F
+from pyspark.sql.functions import udf, pandas_udf
+
+@udf("double")                              # one Python call per row
+def fee_row(amount):
+    return round(amount * 0.015, 2) if amount is not None else None
+
+@pandas_udf("double")                       # one call per Arrow batch
+def fee_vec(amount: pd.Series) -> pd.Series:
+    return (amount * 0.015).round(2)
+
+txns = spark.table("main.bank.silver_transactions")
+txns.select(fee_vec("amount"))              # faster than fee_row
+txns.select(F.round(F.col("amount") * 0.015, 2))   # fastest: no UDF needed
+%table
+Type | Runs | Speed | Reuse and governance | Use when
+Built-in function | In the engine (Photon) | Fastest | Everywhere | The logic can be expressed with built-ins
+SQL UDF | Inlined expression | Near built-in | UC function, granted with EXECUTE | Reusable SQL expressions
+pandas UDF | Python, vectorised (Arrow) | Good | Session or job code | Python libraries over columns (stats, ML)
+Python UDF | Python, row by row | Slowest | Session or UC Python function | Logic that needs Python and small data
+UC Python function | Python in a sandbox | Like Python UDF | Governed, discoverable, callable from SQL | Shared, governed Python logic
+%mistakes
+- Writing a Python UDF for something `regexp_extract` or `date_trunc` already does.
+- Forgetting NULL handling in Python UDFs (TypeError on None).
+%traps
+- Python UDFs are opaque to the optimizer: no predicate pushdown through them and no Photon acceleration.
+%keywords udf, pandas_udf, Arrow, CREATE FUNCTION, LANGUAGE PYTHON, Unity Catalog function, EXECUTE, Photon
+%check Analysts in several workspaces must call the same governed masking logic from SQL. Which option fits? || A Python UDF registered in each notebook ;; *A Unity Catalog function created in a shared schema and granted with EXECUTE ;; A pandas UDF in a wheel ;; A temporary view || Unity Catalog functions are securable objects available in every workspace attached to the metastore.
+%doc https://docs.databricks.com/aws/en/udf/ | What are user-defined functions (UDFs)?
+
+@@ production-pipelines | Production streaming pipelines with Lakeflow and Auto Loader | 1.4 | lakeflow-pipelines, auto-loader, streaming-tables, expectations
+%what Lakeflow Spark Declarative Pipelines (formerly Delta Live Tables, DLT) let you declare datasets; the pipeline works out dependencies, creates checkpoints, retries failures and manages compute. A production pipeline ingests with Auto Loader into a streaming table, validates with expectations, and builds silver and gold. Triggered mode runs once per update; continuous mode keeps running for low latency. Development mode reuses compute and does not retry; production mode restarts on failures.
+%why Task 1.4. Questions describe a pipeline problem (duplicated history after a reset, a lost Kafka backlog, a slow update) and ask for the right setting.
+%code python Production pipeline in Python (pyspark.pipelines; `import dlt` still works)
+from pyspark import pipelines as dp
+from pyspark.sql import functions as F
+
+landing = spark.conf.get("landing_path")             # pipeline configuration parameter
+
+@dp.table(comment="Raw card transactions",
+          table_properties={"pipelines.reset.allowed": "false"})   # protect raw history from full refresh
+def bronze_cards():
+    return (spark.readStream.format("cloudFiles")
+            .option("cloudFiles.format", "json")
+            .option("cloudFiles.schemaHints", "amount DECIMAL(12,2)")
+            .load(landing)
+            .withColumn("_file", F.col("_metadata.file_path"))
+            .withColumn("_ingested_at", F.current_timestamp()))
+
+@dp.table
+@dp.expect_all_or_drop({"has_id": "txn_id IS NOT NULL", "positive": "amount > 0"})
+def silver_cards():
+    return spark.readStream.table("bronze_cards").dropDuplicatesWithinWatermark(["txn_id"]) \
+        .withWatermark("txn_ts", "2 hours")
+%table
+Action | Streaming table | Materialized view
+Normal update | Processes only new source data | Refreshes, incrementally when it can
+Full refresh | Truncates and reprocesses all available source data | Recomputes from sources
+Risk of full refresh | Source data already deleted (Kafka retention, cleaned landing files) is lost | None beyond cost
+Protect it | `pipelines.reset.allowed = false` table property | Not needed
+%mistakes
+- Running a full refresh on a bronze streaming table whose source files were already archived.
+- Using development mode in production (no automatic retries).
+%traps
+- "Declarative" means you do not write checkpoint paths, triggers per table or the run order: if an answer asks you to, it describes plain Structured Streaming.
+%keywords Lakeflow Spark Declarative Pipelines, Delta Live Tables, DLT, dp.table, pipelines.reset.allowed, full refresh, triggered, continuous, development mode, production mode
+%check A bronze streaming table reads Kafka with 7-day retention. Why should full refresh be blocked on it? || Full refresh is slower ;; *Full refresh truncates the table and can only reload the last 7 days still in Kafka, losing older history ;; Kafka does not support refresh ;; It changes the schema || Streaming tables reprocess from the source on full refresh; data no longer in the source is gone. pipelines.reset.allowed = false prevents it.
+%see dea:transformation#gold-objects | Associate: streaming tables and materialized views
+%see code:pipeline-sql | Pipeline example in SQL and Python
+%doc https://docs.databricks.com/aws/en/ldp/ | Lakeflow Spark Declarative Pipelines
+
+@@ st-or-mv | Streaming table or materialized view? | 1.6 | streaming-tables, materialized-views
+%what Choose by the source and the result. A streaming table reads each new source row once: ideal for append-only sources (files, Kafka, CDC feeds) and low-latency ingestion. A materialized view returns the correct result of its query at refresh time even when sources update or delete rows: ideal for joins and aggregates over changing tables. Materialized views refresh incrementally on serverless when the query allows it, otherwise fully.
+%why Task 1.6: choose for given latency, cost and refresh requirements.
+%table
+Requirement | Streaming table | Materialized view
+Append-only source, process each row once | Yes | Works, more work per refresh
+Source rows updated or deleted | Changes not reflected (needs CDC) | Reflected at next refresh
+Aggregation over all history | Only with watermarks and windows | Natural fit
+Lowest latency | Continuous mode possible | Refresh-based
+Joins with dimensions that change | Stream-static join uses the dimension version at processing time | Recomputes with current dimensions
+Cost for large history | Low: only new data | Incremental refresh keeps it low when supported
+%mistakes
+- A streaming table with a join to a customer dimension, then expecting old rows to change when the dimension changes.
+%traps
+- "Must reflect corrections in the source" → materialized view (or AUTO CDC), not a streaming table.
+%keywords streaming table, materialized view, incremental refresh, append-only, stream-static join, latency, cost
+%exercise sql | Select the correct SQL command | Daily totals per branch must stay correct when silver transactions are corrected by MERGE. Write the gold object.
+-- your statement
+---
+CREATE OR REFRESH MATERIALIZED VIEW gold_branch_daily AS
+SELECT branch_id, to_date(txn_ts) AS d, SUM(amount) AS total
+FROM silver_transactions GROUP BY ALL;
+---
+A materialized view reflects updates and deletes in its source at each refresh; a streaming table would only see appended rows.
+%check Card transactions are appended to a Kafka topic and must land in Delta within a minute, each event processed once. Which dataset type? || Materialized view ;; *Streaming table ;; View ;; Metric view || Append-only, low-latency ingestion processes each row once: a streaming table.
+%see compare:st-vs-mv | Comparison: streaming table vs materialized view
+%doc https://docs.databricks.com/aws/en/ldp/streaming-tables | Streaming tables
+
+@@ auto-cdc-api | AUTO CDC APIs (formerly APPLY CHANGES) in depth | 1.7 | auto-cdc
+%what `AUTO CDC INTO` in SQL and `dp.create_auto_cdc_flow` in Python apply a change feed to a target streaming table. KEYS identify the row; SEQUENCE BY orders changes for a key, so late or out-of-order events are handled; APPLY AS DELETE WHEN turns delete events into deletes; APPLY AS TRUNCATE WHEN (Type 1 only) empties the table; COLUMNS / except_column_list choose stored columns; STORED AS SCD TYPE 1 or 2 (stored_as_scd_type) chooses overwrite or history; TRACK HISTORY ON limits which column changes create a new Type 2 version. For full snapshots instead of change events, use create_auto_cdc_from_snapshot_flow.
+%why Task 1.7 and 2.2. The legacy name APPLY CHANGES INTO / apply_changes still appears in questions and old code; the behaviour is the same.
+%code python Python with every important argument
+from pyspark import pipelines as dp
+from pyspark.sql.functions import col, expr
+
+dp.create_streaming_table("dim_customer", comment="SCD2 customer dimension")
+dp.create_auto_cdc_flow(
+    target="dim_customer",
+    source="customers_cdc_clean",
+    keys=["customer_id"],
+    sequence_by=col("lsn"),                           # source log sequence number
+    apply_as_deletes=expr("op = 'D'"),
+    except_column_list=["op", "lsn", "_ingested_at"],
+    stored_as_scd_type=2,
+    track_history_column_list=["segment", "risk_band"])   # address typos do not create versions
+%table
+Legacy name | Current name
+APPLY CHANGES INTO | AUTO CDC INTO (CREATE FLOW ... AS AUTO CDC INTO)
+dlt.apply_changes | dp.create_auto_cdc_flow
+dlt.apply_changes_from_snapshot | dp.create_auto_cdc_from_snapshot_flow
+Delta Live Tables (DLT) | Lakeflow Spark Declarative Pipelines
+%mistakes
+- Sequencing by ingestion time instead of the source's commit order.
+- Two events with the same key and the same sequence value: the result is not deterministic.
+%traps
+- Truncate support only with SCD Type 1.
+- The target must be a streaming table created for the flow; you do not MERGE into it yourself.
+%keywords AUTO CDC, APPLY CHANGES, KEYS, SEQUENCE BY, APPLY AS DELETE WHEN, APPLY AS TRUNCATE WHEN, STORED AS SCD TYPE, TRACK HISTORY ON, create_auto_cdc_from_snapshot_flow
+%check A Type 2 dimension creates a new version whenever a customer's free-text notes column changes, bloating the table. What fixes it? || Switch to SCD Type 1 ;; *Use TRACK HISTORY ON (track_history_column_list) with only the business-relevant columns ;; Remove SEQUENCE BY ;; Run OPTIMIZE || Track history limits new versions to changes in the listed columns; other columns are updated in place.
+%see code:auto-cdc-ex | AUTO CDC worked example
+%see compare:autocdc-merge | AUTO CDC vs MERGE
+%see compare:autocdc-snapshot | AUTO CDC vs AUTO CDC from snapshot
+%doc https://docs.databricks.com/aws/en/ldp/cdc | The AUTO CDC APIs
+
+@@ sss-or-sdp | Structured Streaming or Declarative Pipelines? | 1.8 | structured-streaming, lakeflow-pipelines
+%what Both run on the same Spark streaming engine. Declarative Pipelines add dependency management, managed checkpoints, expectations, AUTO CDC, automatic retries and serverless management. Plain Structured Streaming gives full control: any sink (foreachBatch to external systems), custom state with transformWithState, fine-grained trigger and checkpoint control, and code you run in a job.
+%why Task 1.8: choose under operational constraints.
+%table
+Constraint | Declarative Pipelines | Structured Streaming in a job
+Many dependent tables, little ops effort | Best fit | You manage order and checkpoints
+Built-in data quality rules | Expectations | Write your own
+CDC into SCD1/SCD2 | AUTO CDC | MERGE in foreachBatch
+Write to an external system (REST, JDBC) per batch | Sinks are limited | foreachBatch, any sink
+Custom stateful logic per key | Limited | transformWithState / mapGroupsWithState
+Control of checkpoint location and migration | Managed for you | You choose and own it
+%traps
+- "Least operational overhead" with standard medallion tables → pipelines; "custom sink" or "arbitrary stateful logic" → Structured Streaming.
+%keywords Structured Streaming, Declarative Pipelines, foreachBatch, transformWithState, sinks, managed checkpoints
+%check A stream must call a fraud-scoring REST API for each micro-batch and upsert results into Delta. Which approach fits best? || A materialized view ;; *Structured Streaming with foreachBatch in a job ;; An AUTO CDC flow ;; COPY INTO || foreachBatch can call external systems and run MERGE per batch; declarative pipelines do not target arbitrary external sinks.
+%see compare:jobs-pipelines | Comparison: jobs vs pipelines
+%doc https://docs.databricks.com/aws/en/structured-streaming/ | Structured Streaming concepts
+
+@@ stateful-streaming | Stateful streaming: watermarks, joins, output modes and recovery | 1.12 | structured-streaming
+%what Stateful operators (aggregations, dropDuplicates, stream-stream joins) keep state between micro-batches in the checkpoint. A watermark (`withWatermark(col, delay)`) tells Spark how late data can be, so old state can be dropped. Output mode decides what is written: append (final rows only, needs a watermark for aggregations), update (changed rows), complete (whole result). The Delta sink supports append and complete; to apply updates use foreachBatch with MERGE. A stream-static join reads the latest version of a Delta static table at each micro-batch. A stream-stream join buffers both sides; it needs watermarks on both sides and a time-range condition for outer joins and for state cleanup.
+%why Task 1.12. Questions give a symptom (state keeps growing, late rows missing, duplicate output after restart) and ask for the cause.
+%code python Stream-stream join with bounded state
+from pyspark.sql import functions as F
+auths = (spark.readStream.table("main.bank.card_authorisations")
+         .withWatermark("auth_ts", "30 minutes").alias("a"))
+settles = (spark.readStream.table("main.bank.card_settlements")
+           .withWatermark("settle_ts", "2 hours").alias("s"))
+matched = auths.join(settles, F.expr("""
+    a.auth_id = s.auth_id AND
+    s.settle_ts BETWEEN a.auth_ts AND a.auth_ts + INTERVAL 3 DAYS"""), "leftOuter")
+%code python Idempotent writes inside foreachBatch
+def write(batch_df, batch_id):
+    (batch_df.write.format("delta")
+        .option("txnAppId", "auth_to_gold")      # unique per query
+        .option("txnVersion", batch_id)          # Delta skips a batch id it already committed
+        .mode("append").saveAsTable("main.bank.gold_auth_matches"))
+%table
+Symptom | Likely cause | Fix
+State and memory grow every day | Aggregation or join without a watermark | Add watermarks (and time bounds for joins)
+Late events missing from results | Watermark delay shorter than real lateness | Increase the delay, accepting more state and latency
+Duplicate rows after a failure in foreachBatch | Non-idempotent writes replayed | txnAppId/txnVersion or MERGE on a key
+Stream fails after a code change | Incompatible change to stateful operators with the same checkpoint | New checkpoint and planned backfill
+Aggregation in append mode writes nothing yet | Window not closed by the watermark | Expected; results appear after watermark passes
+%traps
+- Exactly-once needs a replayable source, a checkpoint and an idempotent sink. foreachBatch on its own gives at-least-once.
+- Processing time is when Spark sees the row; event time is when it happened. Windows and watermarks should use event time.
+%keywords withWatermark, stateful, output mode, append, update, complete, stream-static join, stream-stream join, txnAppId, txnVersion, exactly-once, checkpoint
+%check A streaming aggregation must write to a Delta table in update mode. What is the usual approach? || Set outputMode("update") with toTable ;; *Use foreachBatch and MERGE each micro-batch into the target ;; Use complete mode and trigger once ;; Disable the watermark || The Delta sink supports append and complete; foreachBatch + MERGE applies updated rows.
+%see code:watermark-window | Watermark example
+%see code:foreachbatch-merge | foreachBatch MERGE example
+%see compare:watermark-checkpoint | Watermark vs checkpoint
+%see compare:output-modes | Output modes
+%doc https://docs.databricks.com/aws/en/structured-streaming/stateful-streaming | Optimize stateful Structured Streaming queries
+
+@@ jobs-automation | Automating jobs with the UI, REST API, CLI and SDK, If/else and For each | 1.5, 1.9 | lakeflow-jobs, control-flow, databricks-cli, sdk-api
+%what The same job can be created in the UI, by bundle YAML, by the Jobs REST API (2.2), by the CLI (`databricks jobs ...`) or the Python SDK (`WorkspaceClient().jobs`). Control flow: a condition task compares two values (often a task value) and downstream tasks depend on its `true` or `false` outcome; a For each task runs a nested task for every element of an input list with a concurrency limit.
+%why Tasks 1.5 and 1.9. Expect YAML or JSON fragments and "how many times does this task run" questions.
+%code yaml If/else and For each in a bundle job
+tasks:
+  - task_key: count_new
+    notebook_task: {notebook_path: ../src/count_new.py}          # sets task value new_rows
+  - task_key: has_new
+    depends_on: [{task_key: count_new}]
+    condition_task:
+      op: GREATER_THAN
+      left: "{{tasks.count_new.values.new_rows}}"
+      right: "0"
+  - task_key: per_region
+    depends_on: [{task_key: has_new, outcome: "true"}]
+    for_each_task:
+      inputs: '["uk", "ie", "de"]'
+      concurrency: 2
+      task:
+        task_key: per_region_iteration
+        notebook_task:
+          notebook_path: ../src/refresh_region.py
+          base_parameters: {region: "{{input}}"}
+%code python The same run triggered and watched with the SDK
+from databricks.sdk import WorkspaceClient
+w = WorkspaceClient()                                   # auth from env vars or a config profile
+run = w.jobs.run_now(job_id=123456789, job_parameters={"run_date": "2026-12-17"}).result()
+print(run.state.result_state, run.run_page_url)
+%code bash CLI
+databricks jobs run-now 123456789 --json '{"job_parameters": {"run_date": "2026-12-17"}}'
+databricks jobs list-runs --job-id 123456789 --limit 5
+%mistakes
+- Comparing a task value with the wrong reference syntax (`{{task.count_new...}}` instead of `{{tasks.count_new.values.new_rows}}`).
+- Unbounded For each concurrency hammering a source system.
+%keywords condition_task, outcome, for_each_task, inputs, concurrency, {{input}}, task values, Jobs API 2.2, run-now, WorkspaceClient
+%check In the YAML above, count_new sets new_rows to 0. Which tasks run? || All tasks ;; *count_new and has_new only; per_region is skipped ;; Only per_region ;; The job fails || The condition evaluates to false, so tasks depending on the true outcome are skipped.
+%see dea:jobs#if-foreach | Associate: If/else and For each
+%see code:job-params | Job parameters and task values
+%see compare:cli-api-sdk | CLI vs REST API vs SDK
+%doc https://docs.databricks.com/aws/en/jobs/for-each | Use a For each task to run another task in a loop
+
+@@ compute-config | Compute choice: serverless environments, performance mode and memory | 1.10 | serverless, classic-compute
+%what Serverless jobs pick and scale compute for you. Each task uses an environment (version and dependencies). Performance mode trades cost for start-up speed: performance-optimized (default) starts fast; standard (`performance_target: STANDARD`) is cheaper but can take several minutes to start, good for scheduled batch without tight SLAs. Serverless notebooks offer a high-memory option for driver-heavy work. Job auto-optimization (on by default for serverless jobs) includes automatic retries; turn it off for tasks that must not be retried. Classic job clusters stay right for GPUs, custom images, init scripts or unsupported libraries.
+%why Task 1.10: choose compute and configuration for a workload.
+%code yaml Serverless job in standard performance mode
+resources:
+  jobs:
+    nightly_reports:
+      name: nightly-reports
+      performance_target: STANDARD          # cheaper; slower start, fine for a 6am report
+      tasks:
+        - task_key: build
+          notebook_task: {notebook_path: ../src/build_reports.py}
+%table
+Need | Choice
+Fast start, interactive-like SLAs | Serverless, performance optimized
+Nightly batch, cost matters more than start time | Serverless, standard performance mode
+GPU, custom container, init script, unsupported native library | Classic job cluster
+Out-of-memory in pandas on the driver | High memory option (serverless) or larger driver (classic)
+BI queries from dashboards | SQL warehouse (serverless)
+%traps
+- All-purpose clusters for scheduled production jobs cost more and share state; use job compute or serverless.
+%keywords serverless, performance_target, STANDARD, PERFORMANCE_OPTIMIZED, environment version, high memory, auto-optimization, job cluster
+%check A nightly job has a 3-hour window and the team wants the lowest DBU cost on serverless. Which setting helps? || Continuous trigger ;; *performance_target: STANDARD ;; An all-purpose cluster ;; Photon off || Standard performance mode uses fewer resources at the cost of slower start-up, acceptable for a wide batch window.
+%see dea:platform#compute-types | Associate: choosing compute
+%see compare:serverless-classic | Serverless vs classic compute
+%doc https://docs.databricks.com/aws/en/jobs/run-serverless-jobs | Run jobs with serverless compute
+
+@@ testing-code | Unit and integration tests for data code | 1.11 | pyspark-testing
+%what Unit tests check one transformation on tiny in-memory DataFrames; integration tests run the deployed job or pipeline against a test catalog and check the outputs. `pyspark.testing` provides assertDataFrameEqual (rows and schema, order-insensitive by default, approximate for floats with rtol/atol) and assertSchemaEqual. Functions written as `DataFrame -> DataFrame` compose with `DataFrame.transform`, which keeps them testable.
+%why Task 1.11. Expect "which assertion fails" or "what should be mocked" questions.
+%code python tests/conftest.py and a test with an external call mocked
+import pytest
+from unittest.mock import patch
+from pyspark.sql import SparkSession
+from pyspark.testing import assertDataFrameEqual
+from bank_platform.transforms.fx import convert_to_gbp
+
+@pytest.fixture(scope="session")
+def spark():
+    return SparkSession.builder.master("local[1]").getOrCreate()   # or Databricks Connect
+
+def test_convert_to_gbp(spark):
+    txns = spark.createDataFrame([("T1", "EUR", 100.0)], "txn_id STRING, ccy STRING, amount DOUBLE")
+    with patch("bank_platform.transforms.fx.get_rates", return_value={"EUR": 0.85}):
+        out = txns.transform(convert_to_gbp)
+    expected = spark.createDataFrame([("T1", "EUR", 100.0, 85.0)],
+                                     "txn_id STRING, ccy STRING, amount DOUBLE, amount_gbp DOUBLE")
+    assertDataFrameEqual(out, expected)
+%table
+Test type | Runs where | Checks | Speed
+Unit | Local Spark or Databricks Connect, in CI | One function, edge cases (NULLs, duplicates) | Seconds
+Integration | Deployed to a test target with `bundle deploy` / `bundle run` | Jobs and pipelines end to end, permissions, schemas | Minutes
+Data quality | In the pipeline (expectations) | Production data rules | Continuous
+Regression | Unit or integration, after a bug fix | The bug stays fixed | Varies
+%traps
+- assertDataFrameEqual ignores row order unless checkRowOrder=True; a schema difference (nullable or type) fails the check.
+%keywords pytest, fixture, mock, assertDataFrameEqual, assertSchemaEqual, checkRowOrder, DataFrame.transform, Databricks Connect, integration test
+%check A test compares a DataFrame whose amount column is DECIMAL(12,2) with an expected DataFrame typed DOUBLE, same values. What happens? || The test passes ;; *The test fails on the schema difference ;; The test passes if checkRowOrder=False ;; The test is skipped || assertDataFrameEqual compares schemas as well as values.
+%see code:testing-ex | Testing example
+%see compare:unit-integration | Unit vs integration tests
+%doc https://docs.databricks.com/aws/en/notebooks/testing | Unit testing for notebooks

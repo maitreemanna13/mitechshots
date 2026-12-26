@@ -1,0 +1,457 @@
+@@ quarantine-lab | Quarantine bad records | dep | 30 | free | 3.4
+%objective Route invalid loan records to a quarantine table with the failed rule names, while silver receives only valid rows, from one rule set.
+%level Intermediate
+%flow
+bronze loans -> rules dict -> silver (expect_all_or_drop) + quarantine (NOT all rules, with flags)
+%prereq
+- Free Edition pipeline slot available.
+%data
+- `loans_raw`: 8 synthetic loans; 3 break rules (missing customer, negative amount, unknown product).
+%cost
+- No charge on Free Edition.
+%steps
+- Create loans_raw in the SQL editor.
+- Create a Python pipeline with the source below and run it.
+- Compare row counts and read the failed rule flags in quarantine.
+%cli sql Source data
+CREATE OR REPLACE TABLE bank_lab.loans_raw AS SELECT * FROM VALUES
+ (1, 101, 5000.0, 'home'), (2, 102, 1200.0, 'car'), (3, NULL, 800.0, 'personal'), (4, 104, -50.0, 'car'),
+ (5, 105, 9000.0, 'boat'), (6, 106, 300.0, 'personal'), (7, 107, 15000.0, 'home'), (8, 108, 700.0, 'car') AS t(loan_id, customer_id, amount, product);
+%cli python Pipeline source
+from pyspark import pipelines as dp
+from pyspark.sql import functions as F
+RULES = {
+    "has_customer": "customer_id IS NOT NULL",
+    "positive_amount": "amount > 0",
+    "known_product": "product IN ('home', 'car', 'personal')",
+}
+@dp.table(name="loans_silver")
+@dp.expect_all_or_drop(RULES)
+def loans_silver():
+    return spark.readStream.table("bank_lab.loans_raw")
+
+@dp.table(name="loans_quarantine")
+def loans_quarantine():
+    df = spark.readStream.table("bank_lab.loans_raw")
+    ok = {name: F.coalesce(F.expr(cond), F.lit(False)) for name, cond in RULES.items()}   # NULL counts as a failure
+    failed = F.array_compact(F.array(*[F.when(~c, F.lit(name)) for name, c in ok.items()]))
+    return df.withColumn("failed_rules", failed).filter(F.size("failed_rules") > 0)
+%expect
+- loans_silver: 5 rows. loans_quarantine: 3 rows with failed_rules ['has_customer'], ['positive_amount'], ['known_product'].
+%validate
+- The pipeline's data quality tab shows 3 dropped records for loans_silver.
+%trouble
+Symptom | Cause | Fix
+NULL customer missing from quarantine | A rule on a NULL value evaluates to NULL, and NOT(NULL) is NULL | Wrap each rule in coalesce(rule, false), as in the code
+Row in both tables | Silver and quarantine use different rules | Build both from the same RULES dictionary
+%cleanup
+- Delete the pipeline; `DROP TABLE bank_lab.loans_raw;`
+%check Why does the quarantine filter need extra care with NULL values? || NULLs are always valid ;; *A rule that evaluates to NULL is neither true nor false, so NOT(rule) does not select the row ;; Expectations ignore NULLs ;; Pipelines remove NULLs || Three-valued logic: NULL comparisons are unknown.
+
+@@ dq-event-log | Data quality metrics from the event log | dep | 25 | free | 4.3, 3.4
+%objective Query the pipeline event log for expectation results per update and build a daily drop-rate query you could alert on.
+%level Intermediate
+%flow
+Pipeline update -> event log (flow_progress) -> SQL: explode expectations -> drop rate per dataset
+%prereq
+- A pipeline with expectations that has run at least once (the quarantine lab or the Associate pipeline lab).
+%data
+- That pipeline's event log.
+%cost
+- No charge on Free Edition.
+%steps
+- Find the event log with the event_log() table-valued function on one of the pipeline's tables.
+- Filter flow_progress events and parse the data quality details.
+- Compute passed and failed records per expectation.
+%cli sql Expectation metrics
+WITH ev AS (
+  SELECT timestamp, origin.flow_name AS flow,
+         explode(from_json(details:flow_progress:data_quality:expectations,
+                 'ARRAY<STRUCT<name STRING, dataset STRING, passed_records BIGINT, failed_records BIGINT>>')) AS e
+  FROM event_log(TABLE(workspace.bank_lab.loans_silver))
+  WHERE event_type = 'flow_progress' AND details:flow_progress:data_quality IS NOT NULL)
+SELECT date(timestamp) AS day, e.dataset, e.name,
+       sum(e.passed_records) AS passed, sum(e.failed_records) AS failed,
+       round(sum(e.failed_records) / nullif(sum(e.passed_records + e.failed_records), 0), 4) AS fail_rate
+FROM ev GROUP BY ALL ORDER BY day, e.name;
+%expect
+- One row per rule per day, with failed counts matching the pipeline UI (1 each for the quarantine lab rules).
+%validate
+- The fail_rate for each rule equals failed / (passed + failed).
+%trouble
+Symptom | Cause | Fix
+No rows | Pipeline deleted or never run | Run the pipeline first; event_log needs an existing pipeline table
+Parse returns NULL | JSON path differs | Inspect `details` for one event and adjust the path
+%cleanup
+- Nothing created.
+%check Which event type holds expectation pass and fail counts? || user_action ;; *flow_progress ;; cluster_resources ;; create_update || Data quality metrics are part of flow progress.
+
+@@ variant-lab | Process semi-structured payloads with VARIANT | dep | 30 | free | 3.2
+%objective Store changing payment-gateway JSON as VARIANT, extract typed fields, handle invalid JSON and explode a nested array.
+%level Intermediate
+%flow
+raw strings -> try_parse_json -> VARIANT payload -> path extraction + variant_explode -> silver
+%prereq
+- A recent runtime or the SQL warehouse (VARIANT support).
+%data
+- Five gateway messages; one has an extra field, one is invalid JSON, two have an items array.
+%cost
+- No charge on Free Edition.
+%steps
+- Create a raw table of strings.
+- Parse into VARIANT with try_parse_json; send invalid ones to a review table.
+- Extract amount and card fields with casts; explode items.
+%cli sql VARIANT end to end
+CREATE OR REPLACE TABLE bank_lab.gateway_raw AS SELECT * FROM VALUES
+ (1, '{"txn":"a1","amount":"120.50","card":{"last4":"0002","brand":"visa"},"items":[{"sku":"X1","qty":2}]}'),
+ (2, '{"txn":"a2","amount":80,"card":{"last4":"0010","brand":"mc"},"risk":{"score":0.82}}'),
+ (3, '{"txn":"a3","amount":15.0,"card":{"last4":"0028","brand":"visa"},"items":[{"sku":"Y9","qty":1},{"sku":"Z3","qty":5}]}'),
+ (4, '{"txn":"a4","amount":"N/A","card":{"last4":"0036"}}'),
+ (5, '{"txn":"a5", amount:}') AS t(id, body);
+
+CREATE OR REPLACE TABLE bank_lab.gateway_bronze AS SELECT id, try_parse_json(body) AS payload, body FROM bank_lab.gateway_raw;
+SELECT id, body FROM bank_lab.gateway_bronze WHERE payload IS NULL;
+
+SELECT id, payload:txn::string AS txn, try_variant_get(payload, '$.amount', 'decimal(12,2)') AS amount,
+       payload:card.last4::string AS last4, payload:risk.score::double AS risk_score, schema_of_variant(payload) AS shape
+FROM bank_lab.gateway_bronze WHERE payload IS NOT NULL;
+
+SELECT b.id, i.value:sku::string AS sku, i.value:qty::int AS qty
+FROM bank_lab.gateway_bronze b, LATERAL variant_explode(b.payload:items) i
+WHERE b.payload IS NOT NULL;
+%expect
+- Message 5 is the only row with NULL payload.
+- amount: 120.50, 80.00, 15.00 and NULL for "N/A" (try_variant_get cannot cast it).
+- risk_score is set only for message 2; three item rows (X1, Y9, Z3).
+%validate
+- `SELECT typeof(payload) FROM bank_lab.gateway_bronze LIMIT 1` returns variant.
+%trouble
+Symptom | Cause | Fix
+Query fails on "N/A" | variant_get with a strict cast | Use try_variant_get
+PARSE error stops the load | parse_json on invalid input | Use try_parse_json
+%cleanup
+- `DROP TABLE bank_lab.gateway_raw; DROP TABLE bank_lab.gateway_bronze;`
+%check Why store this payload as VARIANT instead of a fixed STRUCT? || VARIANT is smaller always ;; *Fields change between messages, and VARIANT accepts new fields without schema changes while keeping fast access ;; STRUCT cannot hold numbers ;; VARIANT enforces types || VARIANT suits evolving semi-structured data.
+
+@@ ai-functions-lab | AI functions in a transformation | dep | 30 | paid | 3.3
+%objective Classify complaint texts, extract entities and handle per-row failures with ai_query, in SQL you could put in a pipeline.
+%level Intermediate
+%flow
+complaints -> ai_classify + ai_extract + ai_query(failOnError => false) -> complaints_enriched
+%prereq
+- A workspace where AI Functions and a foundation model serving endpoint are available. The Free Edition limits page (checked 23 December 2026) lists model serving restrictions and says certain models are not available, so this lab is marked for a paid workspace; it may partly work on Free Edition.
+- Use the name of a chat endpoint listed on your workspace's Serving page in place of `<chat-endpoint>`.
+%data
+- Six synthetic complaint texts with no real personal data.
+%cost
+- Pay-per-token charges for a few thousand tokens (a few cents at most on typical pricing); check your workspace's pricing.
+%steps
+- Create the complaints table.
+- Classify and extract with the task-specific functions.
+- Call ai_query with failOnError => false and inspect errors.
+%cli sql AI enrichment
+CREATE OR REPLACE TABLE bank_lab.complaints AS SELECT * FROM VALUES
+ (1, 'I was charged a 500 rupee fee twice for the same transfer on 3 December.'),
+ (2, 'Someone used my card in another city; I never made these purchases.'),
+ (3, 'The branch in Leeds kept me waiting for an hour.'),
+ (4, 'Monthly account fee increased without notice.'),
+ (5, 'Unknown merchant took 49.99 USD from my card.'),
+ (6, 'App login keeps failing after the update.') AS t(id, text);
+
+SELECT id, ai_classify(text, ARRAY('fees', 'fraud', 'service', 'technical')) AS category,
+       ai_extract(text, ARRAY('amount', 'location')) AS entities
+FROM bank_lab.complaints;
+
+SELECT id, ai_query('<chat-endpoint>', concat('Answer yes or no: does this complaint need urgent action? ', text),
+                    failOnError => false) AS r
+FROM bank_lab.complaints;
+%expect
+- Categories such as fees for 1 and 4, fraud for 2 and 5, service for 3, technical for 6 (model output can vary).
+- With failOnError => false, the result is a struct with result and errorMessage fields; errorMessage is NULL on success.
+%validate
+- Every row has a category from the four labels.
+%trouble
+Symptom | Cause | Fix
+Function not found | AI Functions not available in this workspace or region | Use a supported workspace
+ENDPOINT_NOT_FOUND | Wrong endpoint name | Copy it from the Serving page
+%cleanup
+- `DROP TABLE bank_lab.complaints;`
+%check Why use failOnError => false in batch inference? || It makes calls cheaper ;; *One bad row does not fail the whole query; errors are returned per row ;; It retries forever ;; It disables logging || Per-row errors keep large batches running.
+
+@@ late-dimension | Late-arriving dimension records | dep | 30 | free | 3.1, 9.2
+%objective Handle transactions that arrive before their customer record: load them with an unknown-member key, then repair the link when the customer arrives.
+%level Advanced
+%flow
+tx (customer 9 unknown) -> fact with customer_sk = -1 -> customer 9 arrives -> MERGE repairs fact rows
+%prereq
+- The lab schema.
+%data
+- `dim_customer` with an identity surrogate key and an unknown member (-1); `fact_tx` rows for customer 9 before 9 exists.
+%cost
+- No charge on Free Edition.
+%steps
+- Create the dimension with an IDENTITY key and insert the unknown member.
+- Load facts, mapping missing customers to -1 but keeping the natural key.
+- Insert the late customer and repair the facts.
+%cli sql Late-arriving dimension
+CREATE OR REPLACE TABLE bank_lab.dim_customer (customer_sk BIGINT GENERATED BY DEFAULT AS IDENTITY, customer_id INT, name STRING);
+INSERT INTO bank_lab.dim_customer (customer_sk, customer_id, name) VALUES (-1, NULL, 'Unknown');
+INSERT INTO bank_lab.dim_customer (customer_id, name) VALUES (1, 'Asha'), (2, 'Ben');
+
+CREATE OR REPLACE TABLE bank_lab.fact_tx AS
+SELECT t.tx_id, t.customer_id, coalesce(d.customer_sk, -1) AS customer_sk, t.amount
+FROM VALUES (100, 1, 50.0), (101, 9, 75.0), (102, 2, 20.0), (103, 9, 10.0) AS t(tx_id, customer_id, amount)
+LEFT JOIN bank_lab.dim_customer d ON d.customer_id = t.customer_id;
+
+INSERT INTO bank_lab.dim_customer (customer_id, name) VALUES (9, 'Ira');
+
+MERGE INTO bank_lab.fact_tx f
+USING bank_lab.dim_customer d ON f.customer_id = d.customer_id AND f.customer_sk = -1
+WHEN MATCHED THEN UPDATE SET f.customer_sk = d.customer_sk;
+SELECT * FROM bank_lab.fact_tx ORDER BY tx_id;
+%expect
+- Before the repair, transactions 101 and 103 point to -1; after it, both point to Ira's surrogate key.
+%validate
+- `SELECT count(*) FROM bank_lab.fact_tx WHERE customer_sk = -1` returns 0.
+%trouble
+Symptom | Cause | Fix
+Cannot insert -1 | GENERATED ALWAYS identity | Use GENERATED BY DEFAULT for an explicit unknown member
+Facts lost | INNER JOIN on load | Use LEFT JOIN and keep the natural key
+%cleanup
+- `DROP TABLE bank_lab.fact_tx; DROP TABLE bank_lab.dim_customer;`
+%check Why keep the natural key customer_id on the fact row? || For partitioning ;; *So rows linked to the unknown member can be repaired when the customer arrives ;; It is required by IDENTITY ;; To save space || The natural key allows the later fix.
+
+@@ merge-tuning-lab | Speed up a MERGE with pruning | dep | 30 | free | 5.1, 5.5
+%objective Measure a MERGE into a large clustered table, then add a clustering-column predicate to the match condition and compare files scanned.
+%level Advanced
+%flow
+updates (last 3 days) -> MERGE on id -> full scan
+-> MERGE on id AND txn_date >= ... -> pruned scan
+%prereq
+- The lab schema; run on serverless or the SQL warehouse.
+%data
+- 5 million generated transactions over 365 days, clustered by txn_date; 2,000 updates in the last 3 days.
+%cost
+- No charge on Free Edition (a few minutes of compute; reduce rows if your quota is low).
+%steps
+- Create and OPTIMIZE the large table.
+- Run MERGE without a date predicate; read numTargetFilesAdded/Removed and scan metrics in DESCRIBE HISTORY and the query profile.
+- Run MERGE with the date predicate and compare.
+%cli sql Large table and two MERGEs
+CREATE OR REPLACE TABLE bank_lab.tx_big CLUSTER BY (txn_date) AS
+SELECT id AS tx_id, date_add('2026-01-01', CAST(id % 365 AS INT)) AS txn_date, rand(21) * 900 AS amount FROM range(5000000);
+OPTIMIZE bank_lab.tx_big;
+CREATE OR REPLACE TABLE bank_lab.tx_updates AS
+SELECT tx_id, txn_date, amount + 1 AS amount FROM bank_lab.tx_big WHERE txn_date >= '2026-12-29' LIMIT 2000;
+
+MERGE INTO bank_lab.tx_big t USING bank_lab.tx_updates s
+ON t.tx_id = s.tx_id
+WHEN MATCHED THEN UPDATE SET t.amount = s.amount;
+
+MERGE INTO bank_lab.tx_big t USING bank_lab.tx_updates s
+ON t.tx_id = s.tx_id AND t.txn_date >= '2026-12-29'
+WHEN MATCHED THEN UPDATE SET t.amount = s.amount;
+DESCRIBE HISTORY bank_lab.tx_big LIMIT 2;
+%expect
+- The second MERGE scans far fewer files (see the query profile's files read and pruned) and usually runs faster; both update 2,000 rows.
+- Exact timings vary with compute and are not guaranteed.
+%validate
+- In operationMetrics, numTargetRowsUpdated is 2000 for both runs.
+%trouble
+Symptom | Cause | Fix
+No difference | Table not clustered or tiny | OPTIMIZE first; use more rows
+Rows updated differ | Predicate excludes some updates | The predicate must cover every update's date
+%cleanup
+- `DROP TABLE bank_lab.tx_big; DROP TABLE bank_lab.tx_updates;`
+%check Why does adding t.txn_date >= ... to the ON clause help? || It changes the result ;; *File statistics on the clustering column let Delta skip files that cannot match ;; It forces a broadcast ;; It disables deletion vectors || Predicates on clustered columns enable pruning.
+
+@@ liquid-auto-lab | Compare layouts: none, liquid clustering and CLUSTER BY AUTO | dep | 35 | free | 5.2, 5.6, 9.1
+%objective Measure data skipping for the same query on an unclustered table and a liquid-clustered table, and set CLUSTER BY AUTO on a managed table.
+%level Intermediate
+%flow
+Same data -> table A (no layout) | table B (CLUSTER BY customer_id) -> same filter -> query profile: files pruned
+%prereq
+- The lab schema (UC managed tables).
+%data
+- 4 million generated transactions with 200,000 customers.
+%cost
+- No charge on Free Edition.
+%steps
+- Create both tables from the same SELECT, ordered randomly.
+- OPTIMIZE both.
+- Run the same customer filter on each and open the query profiles.
+- Set CLUSTER BY AUTO on table B and read DESCRIBE DETAIL.
+%cli sql Two layouts
+CREATE OR REPLACE TABLE bank_lab.tx_nolayout AS
+SELECT id AS tx_id, CAST(rand(31) * 200000 AS INT) AS customer_id, rand(32) * 500 AS amount FROM range(4000000) ORDER BY rand(33);
+CREATE OR REPLACE TABLE bank_lab.tx_liquid CLUSTER BY (customer_id) AS SELECT * FROM bank_lab.tx_nolayout;
+OPTIMIZE bank_lab.tx_nolayout;
+OPTIMIZE bank_lab.tx_liquid;
+SELECT sum(amount) FROM bank_lab.tx_nolayout WHERE customer_id = 4242;
+SELECT sum(amount) FROM bank_lab.tx_liquid WHERE customer_id = 4242;
+ALTER TABLE bank_lab.tx_liquid CLUSTER BY AUTO;
+DESCRIBE DETAIL bank_lab.tx_liquid;
+%expect
+- Same result from both queries; the liquid table's profile shows most files pruned, the other reads most files.
+- With very small tables both may fit in one file; then pruning cannot differ (increase rows).
+- After CLUSTER BY AUTO, keys are chosen by predictive optimization over time if it is enabled for the schema.
+%validate
+- Query profile: files read for tx_liquid is much lower than for tx_nolayout.
+%trouble
+Symptom | Cause | Fix
+Both read one file | Table too small | Increase the row count
+AUTO has no effect | Predictive optimization not enabled | Check DESCRIBE SCHEMA EXTENDED
+%cleanup
+- `DROP TABLE bank_lab.tx_nolayout; DROP TABLE bank_lab.tx_liquid;`
+%check What does CLUSTER BY AUTO need to choose keys? || A partitioned table ;; *A UC managed table with predictive optimization ;; ZORDER first ;; An external location || Automatic key selection is done by predictive optimization.
+
+@@ query-profile-lab | Read a query profile | dep | 30 | free | 5.5, 8.1
+%objective Use the query profile to find the most expensive operator, the join strategy and spill, then change the query and compare.
+%level Intermediate
+%flow
+SQL warehouse query -> Query history -> Query profile: operators, rows, time, memory -> fix -> compare
+%prereq
+- The tables from the layout lab (or any large table).
+%data
+- tx_nolayout (4 million rows) joined to a 200,000-row customer table.
+%cost
+- No charge on Free Edition (2X-Small warehouse).
+%steps
+- Create a customer table.
+- Run the slow query: aggregate a join and sort the full result.
+- Open Query history → the query → See query profile; note top operators by time, join type and any spill.
+- Rewrite: filter early, select only needed columns, limit the sorted output; compare.
+%cli sql Slow then better
+CREATE OR REPLACE TABLE bank_lab.customers_big AS SELECT id AS customer_id, CASE WHEN id % 10 = 0 THEN 'premium' ELSE 'retail' END AS segment FROM range(200000);
+SELECT c.segment, t.customer_id, sum(t.amount) AS total
+FROM bank_lab.tx_nolayout t JOIN bank_lab.customers_big c USING (customer_id)
+GROUP BY ALL ORDER BY total DESC;
+
+SELECT t.customer_id, sum(t.amount) AS total
+FROM bank_lab.tx_nolayout t JOIN bank_lab.customers_big c USING (customer_id)
+WHERE c.segment = 'premium'
+GROUP BY t.customer_id ORDER BY total DESC LIMIT 100;
+%expect
+- The first profile shows a large aggregate and a global sort over about 200,000 groups; the second processes fewer rows after the filter and uses a top-K sort.
+- Note which join type each plan used (broadcast hash join is likely for the small side).
+%validate
+- You can name the top operator by time in each profile and the rows it produced.
+%trouble
+Symptom | Cause | Fix
+Profile not available | Query from result cache | Change the query text slightly or disable the cache for the session
+%cleanup
+- `DROP TABLE bank_lab.customers_big;` (drop tx_nolayout too if you are done)
+%check Where do you see whether a join was a broadcast hash join on a SQL warehouse? || DESCRIBE HISTORY ;; *The query profile's join operator ;; Catalog Explorer lineage ;; system.billing.usage || The profile shows each operator.
+
+@@ metric-view-lab | Governed KPIs with a metric view | dep | 30 | free | 9.2
+%objective Define approval rate and net spend once in a metric view and query them at different grains with MEASURE().
+%level Intermediate
+%flow
+fact auth_outcomes + dims -> metric view (YAML: dimensions, measures) -> SELECT ... MEASURE()
+%prereq
+- A SQL warehouse or serverless compute with metric views available (check your workspace; the feature is not on the Free Edition unsupported list as of 23 December 2026).
+%data
+- `auth_outcomes`: 1,000 generated authorisations with region, channel, approved flag and amount.
+%cost
+- No charge on Free Edition.
+%steps
+- Generate the fact table.
+- Create the metric view with YAML.
+- Query approval rate by region, then by channel, then overall.
+%cli sql Metric view
+CREATE OR REPLACE TABLE bank_lab.auth_outcomes AS
+SELECT id AS auth_id, element_at(array('IN', 'GB', 'US'), CAST(id % 3 + 1 AS INT)) AS region,
+       element_at(array('card', 'upi'), CAST(id % 2 + 1 AS INT)) AS channel,
+       rand(41) < 0.9 AS approved, round(rand(42) * 300, 2) AS amount, date_add('2026-12-01', CAST(id % 14 AS INT)) AS day
+FROM range(1000);
+
+CREATE OR REPLACE VIEW bank_lab.auth_metrics
+WITH METRICS LANGUAGE YAML AS $$
+version: 0.1
+source: workspace.bank_lab.auth_outcomes
+dimensions:
+  - name: region
+    expr: region
+  - name: channel
+    expr: channel
+  - name: day
+    expr: day
+measures:
+  - name: authorisations
+    expr: COUNT(1)
+  - name: approval_rate
+    expr: SUM(CASE WHEN approved THEN 1 ELSE 0 END) / COUNT(1)
+  - name: approved_spend
+    expr: SUM(CASE WHEN approved THEN amount ELSE 0 END)
+$$;
+
+SELECT region, MEASURE(approval_rate) AS approval_rate, MEASURE(authorisations) AS n FROM bank_lab.auth_metrics GROUP BY region;
+SELECT channel, MEASURE(approval_rate) FROM bank_lab.auth_metrics GROUP BY channel;
+SELECT MEASURE(approval_rate) FROM bank_lab.auth_metrics;
+%expect
+- Approval rate is about 0.9 at every grain; the overall rate is computed from base counts, not averaged from region rates.
+%validate
+- `SELECT avg(CAST(approved AS INT)) FROM bank_lab.auth_outcomes` equals the overall MEASURE(approval_rate).
+%trouble
+Symptom | Cause | Fix
+YAML error | Indentation | Use spaces, two per level
+Cannot select measure directly | Measures need MEASURE() | Wrap the name in MEASURE()
+%cleanup
+- `DROP VIEW bank_lab.auth_metrics; DROP TABLE bank_lab.auth_outcomes;`
+%check Why is a ratio KPI defined as a measure rather than stored per region? || Measures are cached ;; *The ratio is computed from base sums at whatever grain is queried, so totals stay correct ;; Views are faster ;; YAML is required || Ratios cannot be averaged across groups.
+
+@@ connect-design | Plan a SQL Server CDC ingestion (design exercise) | dep | 25 | sim | 2.3, 2.2
+%objective Plan a Lakeflow Connect SQL Server ingestion end to end: source settings, network, gateway, staging, pipeline schedule, permissions and monitoring.
+%level Advanced
+%flow
+SQL Server (change tracking/CDC) -> network path -> ingestion gateway (classic compute) -> staging volume -> ingestion pipeline (serverless) -> UC tables
+%prereq
+- The Professional lessons on Lakeflow Connect. Free Edition does not support CDC database connectors, so this is a planning exercise.
+%data
+- A core banking database: 40 tables, 2 with no primary key, 5 million changes a day, a 15-minute freshness target.
+%cost
+- Nothing is created.
+%steps
+- List the source prerequisites per table (primary keys, change tracking or CDC).
+- Decide where the gateway runs and how it reaches the database.
+- Choose the pipeline schedule for 15-minute freshness.
+- Write the UC privileges the ingestion identity needs and the monitoring you would add.
+%expect
+- Change tracking for tables with primary keys; CDC for tables without them; a database user with the required read rights.
+- Gateway on classic compute in a network that reaches SQL Server (VPC peering or private link); staging in a UC volume.
+- Ingestion pipeline scheduled every 15 minutes or less by a job; alert on pipeline failures and lag.
+- The pipeline's identity needs USE CATALOG/USE SCHEMA and CREATE TABLE on the target schema, plus the connection privilege.
+%validate
+- Every table has a capture method, and the plan has one monitoring signal for failure and one for freshness.
+%trouble
+Symptom | Cause | Fix
+Table cannot be ingested incrementally | No primary key and no CDC | Enable CDC on that table or add a key
+%cleanup
+- Nothing to clean up.
+%check Why does the gateway need classic compute and network access to the database? || It runs SQL warehouses ;; *It connects continuously to the source to read changes and stage them ;; For billing ;; For lineage || The gateway is the long-running extractor.
+
+@@ clean-room-design | Design a clean room collaboration (design exercise) | dep | 20 | sim | 2.4
+%objective Design a clean room between a bank and an insurer to measure shared customers and joint product uptake without exposing either side's customer lists.
+%level Intermediate
+%flow
+Bank tables + insurer tables -> clean room -> approved notebook -> output table: aggregates only
+%prereq
+- Free Edition does not support clean rooms; this is a planning exercise for paid workspaces with Unity Catalog.
+%data
+- Bank: customers(hashed_email, segment). Insurer: policies(hashed_email, product).
+%cost
+- Nothing is created.
+%steps
+- Decide how emails are normalised and hashed the same way on both sides.
+- Write the notebook logic: join on hashed_email, aggregate by segment and product, suppress groups under 50.
+- Decide who approves the notebook and who receives the output table.
+%expect
+- A shared normalisation (lower-case, trimmed) and hash method agreed in writing; output only counts per segment and product with small groups removed; both parties approve the notebook before it runs.
+%validate
+- No output column can identify an individual.
+%trouble
+Symptom | Cause | Fix
+Overlap near zero | Different normalisation | Agree on lower-casing and trimming before hashing
+%cleanup
+- Nothing to clean up.
+%check Why suppress small groups in the output? || To save storage ;; *Very small counts can reveal individuals ;; Clean rooms require it ;; It speeds up the notebook || Aggregates need minimum group sizes.

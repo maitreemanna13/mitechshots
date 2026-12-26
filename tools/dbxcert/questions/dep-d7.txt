@@ -1,0 +1,222 @@
+@@ dep-p-202 | dep | 7.1 | tags, unity-catalog | Medium | single | discoverability
+%problem Analysts cannot find the right customer table among 300 similar names. Many tables have no description.
+%req
+- Better search and understanding.
+%constraints
+- Unity Catalog.
+%q What should the data owners add?
+%o
+Longer table names
+A README in Git only
+Views with the same names
+* Table and column comments (COMMENT ON, or AI-generated comments reviewed by owners) and tags such as domain = cards, which Catalog Explorer search uses
+%why Comments and tags are searchable metadata on securables.
+%wrong
+Long names do not explain content.
+A README outside the catalog is not shown in search.
+Views add more names.
+%arch COMMENT ON TABLE ...; ALTER TABLE ... SET TAGS ('domain' = 'cards', 'certified' = 'true').
+%tip Discoverability = comments + tags.
+%kw comments, tags, discovery
+%ref tags-comments
+%doc https://docs.databricks.com/aws/en/database-objects/tags | Apply tags to Unity Catalog securable objects
+
+@@ dep-p-203 | dep | 7.1 | tags | Medium | single | set-tags
+%q Which statement adds a tag to a column?
+%o
+COMMENT ON COLUMN t.c 'pii'
+* ALTER TABLE t ALTER COLUMN c SET TAGS ('pii' = 'email')
+GRANT TAG ON COLUMN
+UPDATE t SET tag = 'pii'
+%why SET TAGS on a column applies key-value tags.
+%wrong
+That is a comment.
+There is no GRANT TAG statement.
+UPDATE changes data.
+%ref tags-comments
+
+@@ dep-p-204 | dep | 7.1 | tags | Medium | single | find-tags
+%q How can a steward list all columns tagged pii in a catalog with SQL?
+%o
+DESCRIBE HISTORY
+SHOW GRANTS
+system.billing.usage
+* Query information_schema.column_tags in that catalog
+%why information_schema exposes tag assignments.
+%wrong
+History shows operations.
+SHOW GRANTS lists privileges.
+Billing has usage.
+%ref tags-comments
+
+@@ dep-p-205 | dep | 7.1 | tags | Hard | single | tag-vs-comment
+%problem A team wants to mark certified gold tables so dashboards and policies can find them automatically. They put "CERTIFIED" at the start of each comment.
+%req
+- Machine-readable marker.
+%constraints
+- Unity Catalog.
+%q What is better?
+%o
+Keep the comment approach
+Add CERTIFIED to the table name
+* Use a tag (for example certified = true, governed if policies depend on it); keep comments for human descriptions
+Store the list in a spreadsheet
+%why Tags are key-value metadata that tools and policies can filter on; comments are free text.
+%wrong
+Comment text is hard to filter reliably.
+Renaming breaks queries.
+Spreadsheets are outside the catalog.
+%arch SET TAGS ('certified' = 'true'); search and policies use the tag.
+%tip Machine use = tags; human text = comments.
+%kw tags, comments, certification
+%ref tags-comments
+%doc https://docs.databricks.com/aws/en/database-objects/tags | Apply tags to Unity Catalog securable objects
+
+@@ dep-p-206 | dep | 7.2 | privileges | Medium | single | inheritance
+%problem An engineer granted SELECT on catalog prod to the reporting group. A week later, a new schema prod.loans was created with new tables.
+%req
+- Know whether reporting can read the new tables.
+%constraints
+- Unity Catalog.
+%q What is true?
+%o
+They cannot; grants apply only to existing objects
+* They can, if they also have USE CATALOG and USE SCHEMA, because privileges granted on a catalog are inherited by current and future schemas and tables
+They need a grant per table
+Only the owner can ever read new tables
+%why Inheritance flows down to all child objects, including future ones.
+%wrong
+Inheritance covers future objects.
+Per-table grants are not needed.
+Grants apply to other principals.
+%arch Catalog grant → inherited by schemas → tables.
+%tip Grants on a parent cover future children.
+%kw inheritance, future objects
+%ref inheritance
+%doc https://docs.databricks.com/aws/en/data-governance/unity-catalog/manage-privileges/ | Manage privileges in Unity Catalog
+
+@@ dep-p-207 | dep | 7.2 | privileges | Medium | single | use-needed
+%q A user has SELECT on table prod.cards.tx but gets a permission error. What is most likely missing?
+%o
+* USE CATALOG on prod and USE SCHEMA on prod.cards
+MODIFY on the table
+CREATE TABLE on the schema
+EXECUTE on the catalog
+%why USE privileges on parents are required to reach a table.
+%wrong
+MODIFY is not needed to read.
+CREATE TABLE is not needed.
+EXECUTE is for functions.
+%ref inheritance
+
+@@ dep-p-208 | dep | 7.2 | privileges | Medium | single | owner
+%q Who can grant privileges on a table, besides metastore admins?
+%o
+Any user with SELECT
+Anyone in the workspace
+Only the account admin
+* The table's owner (or a principal with MANAGE on it or a parent)
+%why Owners and principals with MANAGE can manage grants.
+%wrong
+SELECT does not allow granting.
+Workspace membership does not.
+Not only account admins.
+%ref ownership
+
+@@ dep-p-209 | dep | 7.2 | privileges | Hard | single | owner-group
+%problem The engineer who owned 200 production tables left the company, and nobody can change grants on them.
+%req
+- Prevent this in future.
+%constraints
+- Unity Catalog.
+%q What should the platform team do?
+%o
+* Transfer ownership to a group (or service principal), and make groups the owners of production objects by default
+Share the leaver's account
+Recreate the tables
+Give everyone MANAGE
+%why Group ownership survives people leaving.
+%wrong
+Sharing accounts is unsafe.
+Recreating loses history.
+MANAGE for everyone overgrants.
+%arch ALTER TABLE ... OWNER TO `data-platform-owners`.
+%tip Production owners = groups.
+%kw ownership, groups
+%ref ownership
+%doc https://docs.databricks.com/aws/en/data-governance/unity-catalog/manage-privileges/ownership | Manage Unity Catalog object ownership
+
+@@ dep-p-210 | dep | 7.2 | privileges | Medium | single | browse
+%q Users should see that a table exists (name and comment) to request access, without reading data. Which privilege?
+%o
+SELECT
+* BROWSE
+MODIFY
+USE SCHEMA only
+%why BROWSE allows viewing metadata without data access.
+%wrong
+SELECT reads data.
+MODIFY writes data.
+USE SCHEMA alone does not show objects' metadata for discovery across the catalog.
+%ref inheritance
+
+@@ dep-p-211 | dep | 7.1 | lineage | Medium | single | lineage
+%problem A gold KPI changed unexpectedly. Analysts need to see which upstream tables and notebooks feed it.
+%req
+- Upstream sources, automatically captured.
+%constraints
+- Unity Catalog.
+%q Where should they look?
+%o
+Git history
+system.billing.usage
+* The lineage graph in Catalog Explorer (or system.access.table_lineage)
+The cluster event log
+%why Unity Catalog captures lineage at table and column level automatically.
+%wrong
+Git history shows code changes, not data flow.
+Billing has usage.
+Cluster events show compute.
+%arch Catalog Explorer → gold table → Lineage → upstream tables and jobs.
+%tip Upstream of a table = lineage.
+%kw lineage, Catalog Explorer
+%ref lineage
+%doc https://docs.databricks.com/aws/en/data-governance/unity-catalog/data-lineage | View data lineage using Unity Catalog
+
+@@ dep-p-212 | dep | 7.2 | privileges | Hard | single | grant-level
+%problem Twelve teams each own a schema in catalog prod. The platform team wants each team to create and manage tables only in its own schema.
+%req
+- Self-service in own schema.
+- No access to other schemas.
+%constraints
+- Least privilege.
+%q Where should grants be placed?
+%o
+CREATE TABLE on catalog prod to all teams
+* USE CATALOG on prod to all teams; on each schema, USE SCHEMA, CREATE TABLE and MODIFY (or ownership) for its team only
+ALL PRIVILEGES on prod to all teams
+Metastore admin for team leads
+%why Grant at the lowest level that matches the scope.
+%wrong
+Catalog-level CREATE TABLE spans all schemas.
+ALL PRIVILEGES overgrants.
+Metastore admin overgrants.
+%arch prod: USE CATALOG → team schema: USE SCHEMA, CREATE TABLE, MODIFY, SELECT.
+%tip Grant at the level of the scope you mean.
+%kw grant level, inheritance
+%ref inheritance
+%doc https://docs.databricks.com/aws/en/data-governance/unity-catalog/manage-privileges/privileges | Unity Catalog privileges and securable objects
+
+@@ dep-p-213 | dep | 7.1 | tags, unity-catalog | Medium | single | comment-sql
+%q Which statement adds a description to a table that appears in Catalog Explorer?
+%o
+* COMMENT ON TABLE t IS 'Daily card transactions, one row per authorisation'
+ALTER TABLE t SET TAGS ('description' = '...')
+DESCRIBE TABLE t
+SHOW TBLPROPERTIES t
+%why COMMENT ON sets the table description.
+%wrong
+A tag is a key-value label, not the description.
+DESCRIBE only reads.
+SHOW TBLPROPERTIES only reads.
+%ref tags-comments

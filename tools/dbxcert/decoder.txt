@@ -1,0 +1,305 @@
+@@ incremental-files | Incrementally process millions of files
+%match incrementally, only new files, millions of files, files arrive continuously, process each file once
+%meaning Each run must pick up only the files not processed before, without listing and comparing everything every time, and without loading a file twice.
+%services Auto Loader (cloudFiles) with a checkpoint; streaming tables in Lakeflow Spark Declarative Pipelines over read_files; COPY INTO for smaller, simpler loads.
+%conditions
+- Recommended: Auto Loader, run as a scheduled availableNow job or inside a streaming table. At millions of files, use file events (managed file events on an external location) rather than directory listing.
+- COPY INTO also skips files already loaded, but Databricks recommends Auto Loader for millions of files or many directories.
+%misleading
+- A batch spark.read of the whole folder every run: reprocesses everything and gets slower each day.
+- A Structured Streaming file source without Auto Loader: works but lists the directory and lacks schema inference and evolution features.
+- force = true on COPY INTO: reloads everything.
+%example New card-transaction JSON files land in S3 all day, and the folder already holds 4 million files. Each night's job must load only new files. What fits best? || spark.read.json on the folder, then MERGE ;; COPY INTO with force = true ;; *Auto Loader with a checkpoint, triggered with availableNow ;; A Python loop over dbutils.fs.ls output || Auto Loader tracks discovered files in its checkpoint and scales to millions of files; availableNow processes the backlog then stops.
+%reasoning "Incremental" plus a large file count points to Auto Loader; a few thousand files and a SQL-only team can make COPY INTO acceptable. Check whether the question also needs schema evolution (Auto Loader again) or idempotent SQL reruns (both).
+%see svc:auto-loader | Auto Loader
+%see compare:copyinto-autoloader | COPY INTO vs Auto Loader
+%doc https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/ | What is Auto Loader?
+
+@@ new-columns | Automatically detect new columns
+%match new columns appear, schema changes, schema drift, evolve the schema automatically
+%meaning When the source adds a column, the pipeline should notice and add it to the target table instead of failing for ever or silently dropping it.
+%services Auto Loader schema inference and cloudFiles.schemaEvolutionMode (addNewColumns, the default); mergeSchema on Delta writes; COPY INTO with mergeSchema copy option.
+%conditions
+- With addNewColumns, the stream stops once with an UnknownFieldException and picks up the new schema on restart. Jobs should be set to retry, and pipelines restart automatically.
+- Type changes are not new columns: they go to rescued data unless type widening is used.
+%misleading
+- schemaEvolutionMode = none: ignores new columns.
+- Setting failOnNewColumns and expecting it to continue.
+- Overwriting the table with overwriteSchema each run: loses history semantics and is not "detection".
+%example A partner adds a loyalty_tier column to its daily customer JSON. The Auto Loader job must add the column to bronze with minimal manual effort. What should be configured? || cloudFiles.schemaEvolutionMode = none ;; *cloudFiles.schemaEvolutionMode = addNewColumns (default) with a schemaLocation, and retries on the job ;; overwriteSchema = true on every write ;; A manual ALTER TABLE before each run || addNewColumns stops the stream once, records the new schema and continues after the restart.
+%reasoning Separate "detect and add" (addNewColumns) from "keep but do not add" (rescue) and "fail loudly" (failOnNewColumns). The wording tells you which one.
+%see compare:schema-modes | Auto Loader schema evolution modes
+%doc https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/schema | Schema inference and evolution in Auto Loader
+
+@@ preserve-fields | Preserve unexpected fields
+%match unexpected fields, do not lose data, malformed values, type mismatch, keep the bad values
+%meaning Values that do not fit the expected schema (wrong type, unknown column, different case) must be kept somewhere for later inspection, not dropped and not allowed to fail the load.
+%services Rescued data column (_rescued_data) in Auto Loader and read_files; schemaEvolutionMode = rescue; VARIANT columns for fully flexible JSON.
+%conditions
+- Rescue keeps the schema fixed: new fields go into _rescued_data as JSON instead of new columns.
+- PERMISSIVE parsing without a rescue column sets bad values to NULL and loses them.
+%misleading
+- DROPMALFORMED or a filter on NULLs: deletes the evidence.
+- addNewColumns: changes the schema, which the question may forbid.
+%example The bronze schema must stay fixed for downstream consumers, but no source value may be lost. What should Auto Loader use? || addNewColumns ;; *schemaEvolutionMode = rescue, keeping _rescued_data ;; failOnNewColumns ;; DROPMALFORMED mode || rescue keeps the schema stable and stores unexpected data in the rescued data column.
+%reasoning "Preserve" and "do not change the schema" together mean rescue. "Preserve" with "fully flexible" can mean storing the raw JSON as VARIANT.
+%see svc:auto-loader | Auto Loader
+%doc https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/schema#rescue | What is the rescued data column?
+
+@@ existing-and-new | Process existing and newly arriving files
+%match existing files and new files, backfill and then continue, historical files plus new arrivals
+%meaning The first run must load everything already in the folder, then later runs must take only new files.
+%services Auto Loader (includeExistingFiles = true is the default); COPY INTO; streaming tables over read_files.
+%conditions
+- Auto Loader reads existing files on the first run because includeExistingFiles defaults to true and is evaluated only when the stream first starts.
+- To skip history, set includeExistingFiles = false before the first start; changing it later has no effect with the same checkpoint.
+%misleading
+- Two separate pipelines (a batch backfill and a stream) that overlap and duplicate rows.
+- Expecting modifiedAfter to backfill: it filters out old files.
+%example A team starts ingesting a folder that already contains three years of files. They want the history loaded once and new files after that. What is simplest? || A one-off batch load and a separate Auto Loader stream with includeExistingFiles = false ;; *One Auto Loader stream with the default includeExistingFiles = true ;; COPY INTO with force = true each night ;; A file arrival trigger only || A single Auto Loader stream backfills existing files and then continues incrementally from its checkpoint.
+%reasoning When one mechanism covers both phases, prefer it; two mechanisms need careful hand-over to avoid gaps or duplicates.
+%doc https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/options | Auto Loader options
+
+@@ row-changes | Capture row-level changes
+%match row-level changes, only changed rows, inserts updates and deletes, propagate changes downstream, incremental changes from a Delta table
+%meaning Downstream processing must see which rows were inserted, updated or deleted in a Delta table since some version, not re-read the whole table.
+%services Change data feed (delta.enableChangeDataFeed, table_changes, readChangeFeed); streaming reads of the change feed; Lakeflow Connect or database CDC for changes from source systems.
+%conditions
+- CDF must be enabled before the changes happen; it does not cover earlier versions.
+- CDF files follow the table's retention and VACUUM.
+%misleading
+- DESCRIBE HISTORY: shows commits and metrics, not the changed rows.
+- Time-travel diffs of whole versions: work but scan everything.
+- A plain readStream on a table that receives UPDATEs: fails unless changes are skipped, and skipping loses the updates.
+%example The silver customers table receives MERGE updates. A gold aggregate must be updated using only rows that changed. What should be used? || DESCRIBE HISTORY ;; *Enable change data feed and read it incrementally from the last processed version ;; VERSION AS OF on the full table each run ;; skipChangeCommits on a stream || CDF exposes inserted, updated (pre and post images) and deleted rows per commit.
+%reasoning Ask where the changes originate: inside Delta (CDF) or in a source database (CDC ingestion, then AUTO CDC).
+%see svc:change-data-feed | Change data feed
+%doc https://docs.databricks.com/aws/en/delta/delta-change-data-feed | Change data feed
+
+@@ customer-history | Maintain historical versions of customers
+%match keep history, previous values, as it was on a date, slowly changing dimension, track changes over time
+%meaning The table must keep one row per version of each customer with effective dates, so reports can show the value that applied at any point in time.
+%services SCD Type 2 with AUTO CDC (STORED AS SCD TYPE 2) in pipelines; MERGE with a close-and-insert pattern; snapshot-based AUTO CDC FROM SNAPSHOT.
+%conditions
+- Delta time travel is not SCD2: it is limited by retention and VACUUM, and is not meant for business history.
+- AUTO CDC Type 2 needs a sequence column; TRACK HISTORY ON limits which column changes create new versions.
+%misleading
+- SCD Type 1 MERGE (UPDATE SET *): overwrites history.
+- Time travel "for history": the old files disappear after VACUUM.
+%example Auditors need each customer's risk segment as it was on any past date for five years. What is the right design? || Keep 5 years of Delta time travel ;; *An SCD Type 2 dimension, built with AUTO CDC STORED AS SCD TYPE 2 ;; MERGE with UPDATE SET * ;; A daily full copy of the table into a new table || SCD Type 2 keeps every version with __START_AT/__END_AT and does not depend on file retention.
+%reasoning "History for the business" means SCD2; "undo a mistake" means time travel or RESTORE.
+%see svc:auto-cdc | AUTO CDC
+%doc https://docs.databricks.com/aws/en/ldp/cdc | The AUTO CDC APIs
+
+@@ out-of-order-cdc | Handle out-of-order CDC events
+%match out of order, late changes, events arrive in the wrong order, duplicates in the change feed
+%meaning A newer change must not be overwritten by an older change that arrives later, and duplicate events must not create extra versions.
+%services AUTO CDC with SEQUENCE BY; MERGE with a sequence comparison in the matched condition.
+%conditions
+- The sequence column must increase with each change of a key (a log sequence number or reliable timestamp). Ties for the same key are not allowed.
+- MERGE needs the source deduplicated per key first; AUTO CDC handles ordering itself.
+%misleading
+- Ordering by ingestion time: reflects arrival, not when the change happened.
+- A plain MERGE without a version check: the late event wins.
+%example A CDC feed from the core banking database sometimes delivers an UPDATE after a later UPDATE for the same account. Which design applies the correct final state with the least code? || MERGE ordered by _ingest_time ;; *AUTO CDC with SEQUENCE BY the source log sequence number ;; INSERT OVERWRITE each batch ;; A streaming append into silver || SEQUENCE BY makes AUTO CDC apply changes in source order, so a late older change cannot overwrite newer data.
+%reasoning Look for the column that defines true order; the right answer always uses it.
+%see code:auto-cdc-ex | AUTO CDC example
+%doc https://docs.databricks.com/aws/en/ldp/cdc | The AUTO CDC APIs
+
+@@ min-maintenance | Minimize pipeline maintenance
+%match minimal maintenance, least operational overhead, declarative, automatic retries and dependency management, managed infrastructure
+%meaning Choose the option where Databricks manages dependencies, checkpoints, retries, compute and table maintenance, and the team writes mostly SQL or declarative Python.
+%services Lakeflow Spark Declarative Pipelines (streaming tables, materialized views, expectations, AUTO CDC) on serverless; Lakeflow Connect managed connectors; predictive optimization.
+%conditions
+- Declarative pipelines are not right when you need arbitrary imperative logic per batch or an unsupported sink.
+- Serverless removes cluster tuning but needs the workload to be serverless-compatible.
+%misleading
+- Hand-written Structured Streaming with custom checkpoints and cron-like jobs: works, but every piece is yours to maintain.
+- Custom scripts calling the REST API on a schedule.
+%example A team runs five notebooks in a fixed order with custom checkpoint paths and frequent breakages. They want the same bronze-silver-gold flow with the least maintenance. What should they do? || Add more retries to each notebook task ;; *Rewrite the flow as a Lakeflow declarative pipeline with streaming tables and materialized views on serverless ;; Move to an all-purpose cluster ;; Schedule each notebook with its own job || Pipelines infer dependencies, manage checkpoints and retries, and run on managed compute.
+%reasoning "Least maintenance" is about what the team must own after go-live; count the moving parts in each option.
+%see compare:st-vs-mv | Streaming table vs materialized view
+%doc https://docs.databricks.com/aws/en/ldp/ | Lakeflow Spark Declarative Pipelines
+
+@@ refresh-precomputed | Refresh a precomputed query result
+%match precomputed, pre-aggregated, refresh incrementally, dashboard query is slow, keep the result up to date
+%meaning Store the result of an expensive query and update it as sources change, ideally recomputing only what changed.
+%services Materialized views (incremental refresh on serverless when the query supports it); scheduled refresh or refresh on table update triggers; metric views for governed metric definitions.
+%conditions
+- Incremental refresh depends on supported operators and serverless; otherwise the MV fully recomputes.
+- Streaming tables are for append-style sources, not for re-aggregating changing data.
+%misleading
+- A regular view: recomputed on every query, nothing is stored.
+- CREATE TABLE AS SELECT on a schedule: always recomputes fully and you manage it.
+- A streaming table over an aggregation of a changing source.
+%example A dashboard aggregates 3 years of transactions by branch and day and is slow. Results can be up to an hour old. What fits? || A view ;; *A materialized view refreshed on a schedule ;; A streaming table reading the gold table ;; Disk cache only || A materialized view stores the result and can refresh incrementally.
+%reasoning "Precomputed" excludes views; "changing source with aggregates" favours materialized views over streaming tables.
+%see svc:materialized-views | Materialized views
+%doc https://docs.databricks.com/aws/en/views/materialized | Materialized views
+
+@@ preserve-state | Preserve streaming state after restart
+%match restart without losing progress, exactly-once, resume where it stopped, recover after failure
+%meaning After a failure or code deploy, the stream must continue from the last committed offset with its aggregation or dedup state intact.
+%services Checkpoint location (checkpointLocation) on durable storage, unique per query; idempotent Delta sinks; pipelines manage checkpoints automatically.
+%conditions
+- Changing the query in incompatible ways (new stateful operators, changed grouping keys) needs a new checkpoint and a planned backfill.
+- One checkpoint per query: sharing them corrupts progress.
+%misleading
+- Writing the checkpoint to local driver disk or a temporary folder.
+- Deleting the checkpoint to "fix" an error: reprocesses everything.
+%example A streaming job that counts card authorisations per window restarts after a cluster failure and must continue without double counting. What makes this possible? || A larger cluster ;; *A durable, unique checkpoint location for the query ;; availableNow trigger ;; spark.sql.shuffle.partitions = 1 || Offsets and state are stored in the checkpoint; with a Delta sink this gives exactly-once results.
+%reasoning If the requirement is about continuity, look for the checkpoint; if it is about latency, look at the trigger.
+%see svc:structured-streaming | Structured Streaming
+%doc https://docs.databricks.com/aws/en/structured-streaming/checkpoints | Structured Streaming checkpoints
+
+@@ rerun-failed | Reprocess only failed tasks
+%match only failed tasks, do not rerun successful tasks, resume the job, retry the failure
+%meaning After a multi-task job fails, rerun the failed task and its dependents without repeating the tasks that already succeeded.
+%services Repair run in Lakeflow Jobs; task retries (max_retries, min_retry_interval) for transient failures.
+%conditions
+- Repair reruns failed and skipped tasks with the same or updated parameters; successful tasks keep their output.
+- Retries happen automatically during the run; repair is a separate, later action.
+%misleading
+- "Run now" on the whole job: reruns everything, wasting time and possibly duplicating writes.
+- Cloning the job with only the failed task: loses dependency context.
+%example A 12-task job failed at task 9 after a source outage. Tasks 1-8 took 3 hours. What should the engineer do once the source is back? || Run the whole job again ;; *Repair the run, rerunning task 9 and the tasks that depend on it ;; Increase max_retries and wait ;; Create a new job with task 9 only || Repair run reruns only failed and dependent tasks.
+%reasoning "Transient, recover by itself" suggests retries; "after the fact, skip finished work" suggests repair.
+%see compare:retry-repair | Retries vs repair run
+%doc https://docs.databricks.com/aws/en/jobs/repair-job-failures | Troubleshoot and repair job failures
+
+@@ central-access | Centralize access control
+%match centralize, one place for permissions, across workspaces, governance for all data assets, fine-grained access
+%meaning Permissions for tables, volumes, models and functions are defined once and apply in every workspace attached to the metastore, with auditing and lineage.
+%services Unity Catalog privileges (GRANT on catalog, schema, table), groups from the identity provider, ABAC policies with governed tags, system audit logs.
+%conditions
+- Grant to groups, not users; use catalogs and schemas as the main boundaries.
+- Workspace-binding can restrict which workspaces see a catalog.
+%misleading
+- Table ACLs in the legacy hive_metastore: workspace-local.
+- Cloud IAM policies on each bucket for each user: not table-level, not centralized in Databricks.
+%example A bank has 6 workspaces and wants one place to grant analysts read access to curated tables. What should be used? || Workspace-local table ACLs in each workspace ;; *Unity Catalog grants to an account-level group on the curated catalog or schema ;; An S3 bucket policy per analyst ;; Copy the tables into each workspace || Unity Catalog permissions are account-level and apply in every attached workspace.
+%reasoning "Central" plus "fine-grained" is Unity Catalog; then check whether tags (ABAC) or per-table grants fit the scale.
+%see svc:unity-catalog | Unity Catalog
+%doc https://docs.databricks.com/aws/en/data-governance/unity-catalog/ | What is Unity Catalog?
+
+@@ sensitive-columns | Restrict sensitive columns
+%match hide a column, mask PII, only some users see the full value, redact, protect card numbers
+%meaning Some users must see a masked or NULL value in specific columns while others see the real value, from the same table.
+%services Column masks (ALTER TABLE ... ALTER COLUMN ... SET MASK); ABAC column-mask policies matched by governed tags; dynamic views for older patterns.
+%conditions
+- Masks are SQL UDFs returning the column type; checks use is_account_group_member.
+- ABAC applies a mask to every tagged column across a schema or catalog, so new tables are covered automatically.
+%misleading
+- Unity Catalog DENY grants: there is no plain DENY privilege in UC.
+- Removing SELECT on the table: hides all columns, not one.
+- Separate copies of the table without the column: duplication and drift.
+%example Only the fraud team may see full card numbers in 40 tables, and new tables must be protected automatically. What fits best? || A column mask function applied to each table manually ;; *Tag card columns and create an ABAC column-mask policy on the catalog ;; REVOKE SELECT from analysts ;; A DENY on the column || ABAC policies match tagged columns across the catalog, including tables created later.
+%reasoning One table: a column mask is fine. Many tables or "automatically": ABAC with tags.
+%see compare:filter-vs-mask | Row filter vs column mask
+%doc https://docs.databricks.com/aws/en/tables/row-and-column-filters | Row filters and column masks
+
+@@ expensive-jobs | Identify the most expensive jobs
+%match most expensive, cost attribution, DBU usage per job, chargeback, which workloads cost the most
+%meaning Rank jobs or pipelines by cost over a period, so you can optimise or charge back.
+%services system.billing.usage joined to system.billing.list_prices; usage_metadata.job_id and custom tags; system.lakeflow tables for job names; cost dashboards.
+%conditions
+- list_prices gives list (not negotiated) prices; the cloud provider's bill adds infrastructure for classic compute.
+- System schemas must be enabled and readers granted SELECT.
+%misleading
+- The Spark UI: shows performance, not cost.
+- Job run durations alone: ignore cluster size and SKU.
+%example Finance asks for the ten Databricks jobs with the highest DBU cost last month. What is the most direct source? || The Spark UI of each run ;; *system.billing.usage joined to system.billing.list_prices, grouped by usage_metadata.job_id ;; The audit log ;; DESCRIBE HISTORY on output tables || Billing system tables record usage per SKU with job identifiers.
+%reasoning Cost questions → billing system tables; performance questions → query profile and Spark UI.
+%see code:system-tables-ex | System table queries
+%doc https://docs.databricks.com/aws/en/admin/system-tables/billing | Billable usage system table
+
+@@ audit-access | Audit access to a sensitive table
+%match who accessed, audit, compliance evidence, read events on a table, track access
+%meaning Produce a record of which identities read or changed a table, and when.
+%services system.access.audit (Unity Catalog audit events such as getTable and generateTemporaryTableCredential); lineage system tables for which jobs and notebooks read the table.
+%conditions
+- Audit logs record actions on securables, not query result rows.
+- Retention and availability depend on the system schema being enabled.
+%misleading
+- DESCRIBE HISTORY: lists writes, not reads.
+- Query history alone: SQL warehouse queries only.
+%example Compliance needs a list of everyone who accessed main.bank.customers in the last 90 days. Where should the engineer look? || DESCRIBE HISTORY main.bank.customers ;; *system.access.audit filtered on that table name ;; The cluster event log ;; Spark UI || Unity Catalog audit events identify the user, action and securable.
+%reasoning Reads are not table versions; only audit logs (and lineage) see them.
+%see svc:system-tables | System tables
+%doc https://docs.databricks.com/aws/en/admin/system-tables/audit-logs | Audit log system table
+
+@@ reduce-scans | Reduce unnecessary file scans
+%match read fewer files, data skipping, filter is slow, scans the whole table, pruning
+%meaning Queries that filter on common columns should skip most files instead of reading the whole table.
+%services Liquid clustering on frequently filtered columns (or CLUSTER BY AUTO with predictive optimization); data skipping statistics; OPTIMIZE; partitioning only for large, low-cardinality cases; Photon and disk cache help reading but not pruning.
+%conditions
+- Statistics are collected on the first 32 columns by default; filter columns must have them.
+- Partitioning on a high-cardinality column creates many small files and hurts.
+%misleading
+- A bigger cluster: reads the same files faster, still reads them all.
+- Z-ORDER on a liquid-clustered table: not supported together.
+- Partitioning by customer_id.
+%example Queries on a 4 TB transaction table always filter by account_id and txn_date and scan almost every file. What should the engineer do? || Partition by account_id ;; *Enable liquid clustering on (account_id, txn_date) and run OPTIMIZE ;; Increase the number of workers ;; Disable deletion vectors || Clustering co-locates rows by these keys so min/max statistics let queries skip files.
+%reasoning Separate "read less" (layout: clustering, skipping) from "read faster" (compute, cache, Photon).
+%see compare:lc-vs-partition | Liquid clustering vs partitioning
+%doc https://docs.databricks.com/aws/en/delta/data-skipping | Data skipping for Delta Lake
+
+@@ reclaim-storage | Reclaim unused storage
+%match storage costs keep growing, delete old files, remove unreferenced files, clean up after deletes
+%meaning Physically delete data files no longer referenced by the current table version and older than the retention period.
+%services VACUUM (manual or via predictive optimization); delta.deletedFileRetentionDuration; REORG TABLE ... APPLY (PURGE) for soft-deleted rows in deletion vectors.
+%conditions
+- VACUUM removes the ability to time travel to versions older than the retention (default 7 days).
+- Lowering the retention below 7 days risks breaking long-running readers and requires overriding a safety check.
+%misleading
+- OPTIMIZE alone: compacts files and creates more unreferenced files; it does not delete.
+- DELETE: logically deletes rows; old files remain until VACUUM.
+%example After a large DELETE for a data-retention policy, storage did not shrink. What else is required? || OPTIMIZE ;; *VACUUM after the retention period ;; RESTORE ;; DESCRIBE DETAIL || DELETE and OPTIMIZE leave old files for time travel; VACUUM removes files past retention.
+%reasoning If the question says "physically" or "storage cost", look for VACUUM; if it says "number of small files", OPTIMIZE.
+%see svc:optimize-vacuum | OPTIMIZE and VACUUM
+%doc https://docs.databricks.com/aws/en/delta/vacuum | VACUUM
+
+@@ multi-env-deploy | Deploy the same job across multiple environments
+%match dev test prod, promote, same definition in several workspaces, CI/CD, infrastructure as code
+%meaning Keep one definition of jobs and pipelines in source control, and deploy it to dev, test and prod with environment-specific settings.
+%services Declarative Automation Bundles (formerly Databricks Asset Bundles) with targets and variables; the Databricks CLI in CI; Git folders for development; service principals for production deployment.
+%conditions
+- Production targets should run as a service principal, with mode: production.
+- Secrets go in secret scopes, not in the YAML.
+%misleading
+- Exporting job JSON manually from the UI for each workspace.
+- Git folders alone: sync code, but do not deploy jobs or pipelines.
+%example A team must deploy the same nightly job to dev and prod workspaces with a different catalog in each. What fits? || Recreate the job in each workspace by hand ;; *A bundle with dev and prod targets and a catalog variable, deployed from CI ;; Git folders in both workspaces ;; Copy notebooks with the CLI workspace import command || Bundles describe resources once and deploy per target with variable overrides.
+%reasoning "Same definition, different settings" means targets and variables; "code sync for developers" means Git folders.
+%see compare:git-vs-bundles | Git folders vs bundles
+%see code:bundle-yaml | Bundle YAML
+%doc https://docs.databricks.com/aws/en/dev-tools/bundles/ | What are bundles?
+
+@@ least-cost | Most cost-effective option
+%match most cost-effective, minimise cost, reduce DBUs, cheaper
+%meaning Meet every stated requirement with the lowest total cost, counting idle compute, start-up time and engineering effort only when the question mentions them.
+%services Job compute instead of all-purpose; serverless standard performance mode for jobs that can tolerate slower starts; availableNow instead of always-on streams; auto-termination; right-sized SQL warehouses.
+%conditions
+- Latency or SLA requirements still apply; a cheaper option that misses them is wrong.
+%misleading
+- All-purpose clusters for scheduled production jobs.
+- Continuous streaming for data needed once a day.
+%example Files arrive all day but the report is needed once each morning. What is most cost-effective while still processing incrementally? || A continuous stream on an always-on cluster ;; *Auto Loader with trigger availableNow, run as a daily job ;; An all-purpose cluster with a notebook schedule ;; Reprocess all files each morning || availableNow processes the backlog incrementally and then stops, so compute is paid only during the run.
+%reasoning First discard options that break a requirement, then compare idle time and compute type.
+%see tool:dbx-cost | Cost estimator
+%doc https://docs.databricks.com/aws/en/lakehouse-architecture/cost-optimization/best-practices | Cost optimization best practices
+
+@@ low-latency | Near real-time or lowest latency
+%match within seconds, near real-time, low latency, as soon as data arrives
+%meaning Results must be available seconds after events arrive, which needs a continuously running stream rather than a scheduled batch.
+%services Structured Streaming with processingTime triggers or real-time mode; continuous pipelines; Kafka or Kinesis sources; file events for file sources.
+%conditions
+- Continuous processing costs more; check whether the question also asks for lowest cost.
+- "Within an hour" or "daily" is not real-time: a scheduled availableNow job is cheaper.
+%misleading
+- availableNow every 5 minutes for "seconds" requirements: start-up overhead.
+- Materialized views refreshed hourly.
+%example Card authorisations must be scored for fraud within seconds of arriving on a Kafka topic. What fits? || Hourly batch job ;; *A continuously running Structured Streaming query reading Kafka ;; COPY INTO every minute ;; A materialized view || Only a continuously running stream meets a seconds-level requirement.
+%reasoning Translate the time window into a trigger: seconds → continuous, minutes → frequent micro-batches or file triggers, hours/days → availableNow batches.
+%see svc:structured-streaming | Structured Streaming
+%doc https://docs.databricks.com/aws/en/structured-streaming/triggers | Configure trigger intervals

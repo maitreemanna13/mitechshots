@@ -1,0 +1,90 @@
+@@ liquid-clustering | Liquid clustering | Performance | A,P | A6.4, P5.1, P5.2, P5.6, P9.1
+%purpose A flexible data layout for Delta tables: rows with similar values of the clustering keys are stored together, and keys can change without rewriting the table.
+%what Define it with `CLUSTER BY (col1, col2)` when creating a table, or `ALTER TABLE ... CLUSTER BY` later. `OPTIMIZE` clusters new data incrementally; `OPTIMIZE ... FULL` reclusters everything after a key change. `CLUSTER BY AUTO` lets Databricks choose and change keys from the query workload (Unity Catalog managed tables with predictive optimization). Liquid clustering replaces partitioning and ZORDER for most tables and cannot be combined with them on the same table.
+%why Both exams ask when to choose liquid clustering over partitioning or ZORDER, and the Associate guide names it explicitly.
+%code sql Create, change and maintain
+CREATE TABLE main.demo.events (event_id BIGINT, customer_id BIGINT, event_date DATE, kind STRING)
+CLUSTER BY (customer_id, event_date);
+ALTER TABLE main.demo.events CLUSTER BY (event_date, kind);   -- new keys apply to newly clustered data
+OPTIMIZE main.demo.events;
+ALTER TABLE main.demo.events CLUSTER BY AUTO;
+%use Use it for new tables, tables filtered on high-cardinality columns, tables whose query patterns change, and tables with skewed or growing data.
+%avoid Avoid adding it to small tables (under about 1 GB) where data skipping gains little.
+%mistakes
+- Choosing more than four keys, or keys that are never filtered on.
+- Expecting `CREATE OR REPLACE` without `CLUSTER BY AUTO` to keep automatic clustering.
+%keywords liquid clustering, CLUSTER BY, CLUSTER BY AUTO, OPTIMIZE FULL, clustering keys, data skipping
+%card databricks/in-depth/table-maintenance/
+%doc https://docs.databricks.com/aws/en/delta/clustering | Use liquid clustering for tables
+%related predictive-optimization, partitioning-zorder, optimize-vacuum
+
+@@ predictive-optimization | Predictive optimization | Performance | A,P | A6.4, P5.1
+%purpose Databricks runs OPTIMIZE, VACUUM and ANALYZE on Unity Catalog managed tables automatically, when it predicts they are worth it.
+%what With predictive optimization enabled (at account, catalog or schema level; on by default for many newer accounts), Databricks decides when to compact files, cluster data, vacuum old files and collect statistics for managed tables. Operations run on serverless compute and are recorded in `system.storage.predictive_optimization_operations_history`. It is required for `CLUSTER BY AUTO`.
+%code sql Enable for a catalog
+ALTER CATALOG prod ENABLE PREDICTIVE OPTIMIZATION;
+ALTER SCHEMA prod.scratch DISABLE PREDICTIVE OPTIMIZATION;
+%use Use it on managed tables to stop scheduling maintenance jobs yourself.
+%avoid It does not run on external tables: keep maintenance jobs for those (or convert them to managed).
+%keywords predictive optimization, automatic OPTIMIZE, automatic VACUUM, ANALYZE, managed tables, maintenance
+%doc https://docs.databricks.com/aws/en/optimizations/predictive-optimization | Predictive optimization for Unity Catalog managed tables
+%related liquid-clustering, optimize-vacuum, unity-catalog
+
+@@ optimize-vacuum | OPTIMIZE, VACUUM and ANALYZE | Performance | A,P | A6.4, P5.2, P9.1
+%purpose The three Delta maintenance commands: compact or cluster files, delete unreferenced files, collect statistics.
+%what `OPTIMIZE` rewrites small files into larger ones (about 1 GB targets, adjusted automatically) and applies clustering. `VACUUM` deletes data files no longer referenced by any version within the retention period (default 7 days; `RETAIN n HOURS` overrides, with a safety check below 7 days). `ANALYZE TABLE ... COMPUTE STATISTICS` gathers statistics for the cost-based optimizer. Auto compaction and optimized writes reduce small files at write time.
+%code sql Manual maintenance for an external table
+OPTIMIZE main.demo.events;
+VACUUM main.demo.events;
+ANALYZE TABLE main.demo.events COMPUTE STATISTICS FOR ALL COLUMNS;
+%mistakes
+- `VACUUM ... RETAIN 0 HOURS` while streams or time-travel queries still need old files.
+%keywords OPTIMIZE, VACUUM, retention, ANALYZE TABLE, small files, compaction, auto compaction, optimized writes
+%card databricks/delta-lake/maintenance/
+%doc https://docs.databricks.com/aws/en/delta/vacuum | Remove unused data files with VACUUM
+%related predictive-optimization, liquid-clustering
+
+@@ partitioning-zorder | Partitioning and ZORDER | Performance | P | P5.6, P9.1
+%purpose The older layout techniques: folders per partition value, and Z-order clustering of files within partitions.
+%what `PARTITIONED BY (col)` writes one folder per value; queries filtering on the column skip other folders. It suits low-cardinality columns with at least about 1 GB per partition and stable query patterns. `OPTIMIZE ... ZORDER BY (col)` co-locates values inside files for data skipping but must be rerun and rewrites data. Liquid clustering is recommended instead for new tables; partitioning can still make sense for very large tables with a natural, coarse grain such as date used for retention.
+%mistakes
+- Partitioning by a high-cardinality column (customer ID, timestamp), creating millions of tiny files.
+%keywords partitioning, PARTITIONED BY, partition pruning, ZORDER BY, small files, over-partitioning
+%doc https://docs.databricks.com/aws/en/tables/partitions | When to partition tables
+%related liquid-clustering, optimize-vacuum
+
+@@ disk-cache | Disk cache (formerly Delta cache) | Performance | P | P5.3
+%purpose Local SSD copies of remote Parquet and Delta data on workers, so repeated reads of the same data are faster.
+%what The disk cache (formerly the Delta cache or DBIO cache) automatically stores copies of remote files' data on the workers' local disks in a fast format when they are read. Later reads of the same data come from local disk. It is on by default for supported instance types and SQL warehouses and keeps itself consistent with the table. It differs from Spark's `cache()`, which keeps a DataFrame in memory and must be managed by you.
+%keywords disk cache, Delta cache, DBIO cache, local SSD, repeated reads, cache()
+%doc https://docs.databricks.com/aws/en/optimizations/disk-cache | Optimize performance with caching
+%related query-profile
+
+@@ query-profile | Query profile | Performance | A,P | P5.5, P8.1
+%purpose A visual breakdown of a SQL or serverless query's execution: operators, time, rows, files and bytes read, spill and join strategies.
+%what Open a query profile from query history (SQL warehouses, serverless notebooks and jobs). It shows each operator with time spent, rows in and out, and for scans the files and bytes read versus pruned. Look for full scans that should have been pruned (data skipping not working), sort-merge joins that could be broadcast, large shuffles and spill to disk.
+%keywords query profile, query history, files pruned, data skipping, broadcast hash join, sort merge join, shuffle, spill
+%doc https://docs.databricks.com/aws/en/sql/user/queries/query-profile | Query profile
+%related spark-ui, aqe, liquid-clustering
+
+@@ spark-ui | Spark UI | Performance | A,P | A6.3, P8.1
+%purpose The per-application UI of jobs, stages, tasks, storage and SQL plans, for finding skew, shuffle and spill on classic compute.
+%what For each stage, the Spark UI shows task duration distribution (min, median, max), input size, shuffle read and write, and spill (memory and disk). Skew shows as a few tasks far slower or larger than the median. The SQL / DataFrame tab shows the physical plan with join types. Serverless compute exposes the query profile instead.
+%keywords Spark UI, stage, task, skew, shuffle read, shuffle write, spill, executor, driver logs
+%card spark/troubleshooting/spark-ui/
+%doc https://docs.databricks.com/aws/en/compute/troubleshooting/debugging-spark-ui | Debugging with the Spark UI
+%related query-profile, aqe
+
+@@ aqe | Adaptive query execution (AQE) and shuffle settings | Performance | A,P | A3.5, A6.3
+%purpose Runtime re-optimization of Spark plans: coalescing shuffle partitions, switching to broadcast joins and splitting skewed partitions.
+%what AQE (on by default) uses statistics from finished stages to coalesce small shuffle partitions, convert sort-merge joins to broadcast joins when one side turns out small, and split skewed partitions in joins. Related settings: `spark.sql.shuffle.partitions` (default 200; AQE adjusts it), `spark.sql.autoBroadcastJoinThreshold` (10 MB by default; -1 disables automatic broadcast), `spark.default.parallelism` (for RDD operations), and executor and driver memory on classic compute.
+%code python Inspect and set shuffle settings on classic compute
+spark.conf.get("spark.sql.shuffle.partitions")
+spark.conf.set("spark.sql.shuffle.partitions", "400")
+spark.conf.set("spark.sql.autoBroadcastJoinThreshold", str(50 * 1024 * 1024))
+%mistakes
+- Changing many settings at once without re-measuring each change.
+%keywords AQE, adaptive query execution, spark.sql.shuffle.partitions, autoBroadcastJoinThreshold, spark.default.parallelism, skew join, coalesce partitions
+%card spark/performance/skew-aqe/
+%doc https://docs.databricks.com/aws/en/optimizations/aqe | Adaptive query execution
+%related spark-ui, query-profile

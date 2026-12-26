@@ -1,0 +1,374 @@
+@@ delta-merge | Upsert account balances with MERGE | dea | 25 | free | 3.1, 1.1
+%objective Apply a daily file of balance updates and new accounts to a Delta table with one MERGE, then inspect the operation metrics.
+%level Beginner
+%flow
+Updates: accounts_updates -> MERGE ON account_id -> Delta: accounts (matched: update, not matched: insert)
+%prereq
+- The `workspace.bank_lab` schema.
+%data
+- `accounts`: five accounts with balances. `accounts_updates`: two changed balances, one new account, one duplicate update.
+%cost
+- No charge on Free Edition.
+%steps
+- Create the target and the updates table.
+- Deduplicate the updates to the latest row per account.
+- Run MERGE with WHEN MATCHED UPDATE and WHEN NOT MATCHED INSERT.
+- Read the MERGE metrics from DESCRIBE HISTORY.
+%cli sql Target and updates
+CREATE OR REPLACE TABLE bank_lab.accounts (account_id INT, customer_id INT, balance DECIMAL(12,2), updated_at TIMESTAMP);
+INSERT INTO bank_lab.accounts VALUES
+ (11, 1, 1500.00, TIMESTAMP'2026-12-01 00:00:00'), (12, 1, -200.00, TIMESTAMP'2026-12-01 00:00:00'),
+ (21, 2, 830.50, TIMESTAMP'2026-12-01 00:00:00'), (41, 4, 25000.00, TIMESTAMP'2026-12-01 00:00:00'),
+ (51, 5, 90.00, TIMESTAMP'2026-12-01 00:00:00');
+CREATE OR REPLACE TABLE bank_lab.accounts_updates AS SELECT * FROM VALUES
+ (11, 1, 1750.00, TIMESTAMP'2026-12-02 08:00:00'),
+ (21, 2, 800.00,  TIMESTAMP'2026-12-02 09:00:00'),
+ (21, 2, 780.00,  TIMESTAMP'2026-12-02 17:00:00'),
+ (61, 6, 300.00,  TIMESTAMP'2026-12-02 10:00:00') AS t(account_id, customer_id, balance, updated_at);
+%cli sql Deduplicate and MERGE
+MERGE INTO bank_lab.accounts t
+USING (SELECT * FROM bank_lab.accounts_updates
+       QUALIFY row_number() OVER (PARTITION BY account_id ORDER BY updated_at DESC) = 1) s
+ON t.account_id = s.account_id
+WHEN MATCHED AND s.updated_at > t.updated_at THEN UPDATE SET *
+WHEN NOT MATCHED THEN INSERT *;
+SELECT * FROM bank_lab.accounts ORDER BY account_id;
+DESCRIBE HISTORY bank_lab.accounts LIMIT 1;
+%expect
+- Account 11 balance 1750.00, account 21 balance 780.00 (the later update), new account 61 inserted; six rows in total.
+- History operationMetrics: numTargetRowsUpdated 2, numTargetRowsInserted 1.
+%validate
+- `SELECT balance FROM bank_lab.accounts WHERE account_id = 21` returns 780.00.
+%trouble
+Symptom | Cause | Fix
+Multiple source rows matched | Duplicate account 21 in source | Deduplicate the source first (QUALIFY)
+Old update wins | No updated_at guard | Add AND s.updated_at > t.updated_at
+%cleanup
+- `DROP TABLE bank_lab.accounts_updates;` Keep accounts for the time travel lab.
+%check Why deduplicate the source before MERGE? || MERGE is faster with fewer columns ;; *MERGE fails when several source rows match the same target row ;; Duplicates are inserted twice otherwise ;; QUALIFY is required by MERGE || Each target row may be matched by at most one source row.
+
+@@ time-travel | Time travel and RESTORE | dea | 20 | free | 1.1
+%objective Read earlier versions of a Delta table, find a bad change in history and roll back with RESTORE.
+%level Beginner
+%flow
+accounts v0..vN -> DESCRIBE HISTORY -> VERSION AS OF -> RESTORE TABLE
+%prereq
+- `bank_lab.accounts` from the MERGE lab.
+%data
+- The accounts table plus a mistaken UPDATE you run.
+%cost
+- No charge on Free Edition.
+%steps
+- Run a mistaken UPDATE that sets all balances to 0.
+- Use DESCRIBE HISTORY to find the version before it.
+- Compare the current table with VERSION AS OF that version.
+- RESTORE the table to that version.
+%cli sql Break, inspect and restore
+UPDATE bank_lab.accounts SET balance = 0;
+DESCRIBE HISTORY bank_lab.accounts;
+-- replace 3 with the version just before the UPDATE
+SELECT account_id, balance FROM bank_lab.accounts VERSION AS OF 3;
+RESTORE TABLE bank_lab.accounts TO VERSION AS OF 3;
+SELECT account_id, balance FROM bank_lab.accounts ORDER BY account_id;
+%expect
+- After RESTORE, balances match the pre-UPDATE values, and history shows a RESTORE operation.
+%validate
+- `SELECT sum(balance) FROM bank_lab.accounts` is no longer 0.
+%trouble
+Symptom | Cause | Fix
+Version not found | Wrong version number | Read it from DESCRIBE HISTORY
+Cannot time travel that far | Files vacuumed | Time travel needs the data files within retention
+%cleanup
+- Nothing to remove; RESTORE creates a new version.
+%check What does RESTORE do to the table history? || Deletes later versions ;; *Adds a new version whose content equals the chosen older version ;; Rewrites the log ;; Nothing visible || RESTORE is itself a new commit.
+
+@@ quality-checks | Data quality checks with constraints | dea | 25 | free | 3.7
+%objective Enforce rules on a silver table with NOT NULL and CHECK constraints, and write a validation query that counts violations before loading.
+%level Beginner
+%flow
+Staging rows -> validation query: counts per rule -> Silver with constraints: rejects bad writes
+%prereq
+- `bank_lab.transactions_silver`.
+%data
+- The silver transactions, plus one invalid row you try to insert.
+%cost
+- No charge on Free Edition.
+%steps
+- Add a CHECK constraint that currency is one of INR, GBP, USD, and set account_id NOT NULL.
+- Try to insert a row with currency 'XYZ' and see the error.
+- Write a validation query that counts rule failures in a staging set.
+%cli sql Constraints and a validation query
+ALTER TABLE bank_lab.transactions_silver ALTER COLUMN account_id SET NOT NULL;
+ALTER TABLE bank_lab.transactions_silver ADD CONSTRAINT valid_ccy CHECK (currency IN ('INR', 'GBP', 'USD'));
+INSERT INTO bank_lab.transactions_silver VALUES (8100, 3, 12.00, 'XYZ', current_timestamp());
+
+WITH staging AS (SELECT * FROM VALUES (1, 3, 10.0, 'INR'), (2, NULL, 5.0, 'GBP'), (3, 4, -1.0, 'ABC') AS s(tx_id, account_id, amount, currency))
+SELECT count_if(account_id IS NULL) AS missing_account,
+       count_if(currency NOT IN ('INR', 'GBP', 'USD')) AS bad_currency,
+       count(*) AS total
+FROM staging;
+%expect
+- The INSERT fails with a CHECK constraint violation.
+- Validation result: missing_account 1, bad_currency 1, total 3.
+%validate
+- `SHOW TBLPROPERTIES bank_lab.transactions_silver` lists `delta.constraints.valid_ccy`.
+%trouble
+Symptom | Cause | Fix
+ADD CONSTRAINT fails | Existing rows break the rule | Clean the rows first, then add the constraint
+%cleanup
+- `ALTER TABLE bank_lab.transactions_silver DROP CONSTRAINT valid_ccy;`
+%check What happens when an INSERT breaks a CHECK constraint on a Delta table? || The bad row is dropped silently ;; *The whole write fails ;; The row is quarantined automatically ;; A warning is logged only || Constraints reject the transaction.
+
+@@ create-job | Create and schedule a job | dea | 25 | free | 4.2, 4.3
+%objective Turn the cleaning notebook into a scheduled Lakeflow job on serverless compute, run it now, and read the run result.
+%level Beginner
+%flow
+Notebook: clean_silver -> Job: daily-silver (serverless) -> Schedule: daily 06:00 -> Run history
+%prereq
+- A notebook containing the cleaning code from the bronze-to-silver lab, saved as `clean_silver`.
+%data
+- `bank_lab.tx_bronze_dirty` (recreate it with the bronze-to-silver lab's SQL if you dropped it).
+%cost
+- No charge on Free Edition. Free Edition allows up to 5 concurrent job tasks per account.
+%steps
+- Open Jobs & Pipelines and create a job; add a notebook task pointing at `clean_silver`, compute serverless.
+- Add a schedule: daily at 06:00 in your time zone. Leave it paused if you do not want daily runs.
+- Click Run now and open the run when it finishes.
+- Look at the task output, duration and the compute used.
+%expect
+- The run finishes with Succeeded and `transactions_silver` is rebuilt.
+%validate
+- The job's Runs tab lists the run with its duration; `DESCRIBE HISTORY bank_lab.transactions_silver` shows a new write at the run time.
+%trouble
+Symptom | Cause | Fix
+Table not found | Notebook uses short names without USE | Use full names workspace.bank_lab....
+Run waits | Concurrency limit reached | Wait for other runs or reduce concurrent tasks
+%cleanup
+- Pause or delete the schedule so the job does not run daily.
+%check Where do you see each run's duration and status for a job? || Catalog Explorer ;; *The job's Runs tab ;; The notebook revision history ;; DESCRIBE HISTORY only || Run history lives in the job UI.
+
+@@ task-dependencies | Multi-task job with dependencies | dea | 30 | free | 4.2
+%objective Build a three-task DAG: bronze load, silver clean, then two gold tasks that run in parallel after silver.
+%level Intermediate
+%flow
+bronze_load -> silver_clean -> gold_daily
+silver_clean -> gold_segment
+%prereq
+- Notebooks or SQL files for each step (the SQL below can be saved as SQL files or queries).
+%data
+- The lab tables created so far.
+%cost
+- No charge on Free Edition (four short serverless tasks).
+%steps
+- Create a job with task `bronze_load` (SQL: reload transactions_raw).
+- Add `silver_clean` depending on `bronze_load`.
+- Add `gold_daily` and `gold_segment`, each depending on `silver_clean`.
+- Run the job and open the graph view.
+%cli sql gold_segment task (SQL file)
+CREATE OR REPLACE TABLE workspace.bank_lab.gold_segment AS
+SELECT c.segment, count(DISTINCT t.account_id) AS accounts, sum(t.amount) AS total
+FROM workspace.bank_lab.transactions_silver t
+JOIN workspace.bank_lab.customers_managed c ON t.account_id % 10 + 1 = c.customer_id
+GROUP BY c.segment;
+%expect
+- The graph shows bronze → silver → two parallel gold tasks; both gold tasks start after silver ends.
+%validate
+- In the run's timeline, gold_daily and gold_segment overlap in time.
+%trouble
+Symptom | Cause | Fix
+customers_managed missing | Managed/external lab not done | Create it with the CREATE TABLE in that lab (managed half works on Free Edition)
+Tasks run in sequence | Extra dependency added | Make both gold tasks depend only on silver_clean
+%cleanup
+- Delete the job when done; `DROP TABLE workspace.bank_lab.gold_segment;`
+%check Two tasks both depend only on silver_clean. When do they run? || One after the other in alphabetical order ;; *In parallel after silver_clean succeeds ;; Before silver_clean ;; Only if triggered manually || Independent tasks with the same parent run in parallel.
+
+@@ job-parameters | Job parameters and task values | dea | 25 | free | 4.2, 4.1
+%objective Pass a run_date job parameter to a notebook and a task value from one task to the next.
+%level Intermediate
+%flow
+Job parameter run_date -> task load (reads widget, sets task value rows) -> task report (reads {{tasks.load.values.rows}})
+%prereq
+- Two notebooks: `load` and `report`.
+%data
+- `bank_lab.transactions_silver`.
+%cost
+- No charge on Free Edition.
+%steps
+- In `load`, read the parameter with dbutils.widgets and count rows for that date; set a task value.
+- In `report`, receive the value as a task parameter `rows`.
+- Add job parameter `run_date` with default `2026-12-01`.
+- Run now with an override `run_date = 2026-12-02`.
+%cli python Notebook load
+from pyspark.sql import functions as F
+dbutils.widgets.text("run_date", "2026-12-01")
+run_date = dbutils.widgets.get("run_date")
+n = spark.table("workspace.bank_lab.transactions_silver").filter(F.to_date("ts") == run_date).count()
+dbutils.jobs.taskValues.set(key="rows", value=n)
+print(run_date, n)
+%cli python Notebook report (task parameter rows = {{tasks.load.values.rows}})
+dbutils.widgets.text("rows", "0")
+print("rows loaded:", dbutils.widgets.get("rows"))
+%expect
+- The `report` output prints the count that `load` computed for 2026-12-02.
+%validate
+- The run's parameters panel shows run_date = 2026-12-02.
+%trouble
+Symptom | Cause | Fix
+Widget default used | Parameter name mismatch | Job parameter and widget names must match
+Empty task value | Dynamic reference typo | Use {{tasks.<task_key>.values.<key>}}
+%cleanup
+- Delete the job.
+%check How does a later task read a value set with dbutils.jobs.taskValues.set? || From a global variable ;; *Through a dynamic reference {{tasks.load.values.rows}} in its parameters ;; From the cluster logs ;; It cannot || Task values are referenced dynamically.
+
+@@ retries-repair | Retries and repairing a failed run | dea | 30 | free | 4.1, 6.2
+%objective Make a task fail on purpose, see retries happen, then fix the input and use Repair run to rerun only the failed task.
+%level Intermediate
+%flow
+task prepare -> task flaky (retries 2) -> task publish
+Failed run -> fix -> Repair run: flaky + publish only
+%prereq
+- A job with three notebook tasks (prepare, flaky, publish).
+%data
+- A control table `bank_lab.lab_switch` with one boolean column.
+%cost
+- No charge on Free Edition.
+%steps
+- Create the switch table with fail = true.
+- In `flaky`, raise an exception when fail is true.
+- Set retries = 2 with a 1-minute interval on `flaky`, and run the job.
+- After it fails, set fail = false and use Repair run.
+%cli sql Control table
+CREATE OR REPLACE TABLE bank_lab.lab_switch AS SELECT true AS fail;
+-- after the failed run:
+UPDATE bank_lab.lab_switch SET fail = false;
+%cli python Notebook flaky
+fail = spark.table("workspace.bank_lab.lab_switch").first()["fail"]
+if fail:
+    raise RuntimeError("Simulated failure: source not ready")
+print("source ready")
+%expect
+- The first run shows three attempts for `flaky` (1 + 2 retries) and `publish` is skipped.
+- The repair reruns `flaky` and `publish`; `prepare` is not rerun.
+%validate
+- The run page lists the repair with only the two tasks.
+%trouble
+Symptom | Cause | Fix
+No retries | Retries set on the wrong task | Set them on flaky
+Whole job reruns | Used Run now | Use Repair run on the failed run
+%cleanup
+- Delete the job; `DROP TABLE bank_lab.lab_switch;`
+%check Which tasks does Repair run rerun by default? || All tasks ;; *Failed tasks and the tasks downstream of them ;; Only successful tasks ;; Only the first task || Repair skips tasks that already succeeded.
+
+@@ conditional-loop | Branching and looping in a job | dea | 30 | free | 4.1
+%objective Add an If/else condition task that branches on a task value, and a For each task that runs one notebook per currency.
+%level Intermediate
+%flow
+count_bad (task value) -> condition: bad > 0 -> true: alert_notebook / false: skip
+for_each currency in [INR, GBP, USD] -> currency_report(currency)
+%prereq
+- Notebooks `count_bad`, `alert_notebook` and `currency_report`.
+%data
+- `bank_lab.transactions_silver`.
+%cost
+- No charge on Free Edition. Keep For each concurrency at 3 or lower (Free Edition allows 5 concurrent tasks).
+%steps
+- In `count_bad`, set a task value `bad` with the number of negative amounts.
+- Add a condition task: {{tasks.count_bad.values.bad}} GREATER_THAN 0, with `alert_notebook` on the true branch.
+- Add a For each task with inputs ["INR","GBP","USD"], concurrency 3, nested task `currency_report` with parameter currency = {{input}}.
+- Run and inspect both branches.
+%cli python Notebook count_bad
+n = spark.sql("SELECT count(*) AS n FROM workspace.bank_lab.transactions_silver WHERE amount < 0").first()["n"]
+dbutils.jobs.taskValues.set(key="bad", value=n)
+%cli python Notebook currency_report
+dbutils.widgets.text("currency", "INR")
+c = dbutils.widgets.get("currency")
+display(spark.sql(f"SELECT '{c}' AS currency, count(*) AS n, sum(amount) AS total FROM workspace.bank_lab.transactions_silver WHERE currency = '{c}'"))
+%expect
+- The condition evaluates true (the generated data has negative amounts) and alert_notebook runs.
+- The For each task shows three iterations, one per currency.
+%validate
+- Each iteration's output shows its own currency.
+%trouble
+Symptom | Cause | Fix
+Condition always false | Comparing strings | Use a numeric operator and a numeric value
+All iterations show INR | Parameter not bound to {{input}} | Set currency = {{input}}
+%cleanup
+- Delete the job.
+%check What does the For each task's concurrency setting control? || Retries ;; *How many iterations run at the same time ;; The number of inputs ;; The cluster size || Concurrency limits parallel iterations.
+
+@@ uc-grants | Grant Unity Catalog permissions | dea | 25 | free | 7.2
+%objective Grant a group read access to one schema, check it with SHOW GRANTS, then revoke it.
+%level Beginner
+%flow
+Owner -> GRANT USE CATALOG, USE SCHEMA, SELECT -> group analysts -> SHOW GRANTS -> REVOKE
+%prereq
+- A group you can grant to. In Free Edition you can use the built-in `account users` group or create a workspace group in Settings.
+%data
+- The lab schema and tables.
+%cost
+- No charge on Free Edition.
+%steps
+- Grant read access on bank_lab to the group.
+- Check grants on the schema and on a table (inherited).
+- Revoke SELECT and check again.
+%cli sql Grant, check, revoke
+GRANT USE CATALOG ON CATALOG workspace TO `account users`;
+GRANT USE SCHEMA, SELECT ON SCHEMA workspace.bank_lab TO `account users`;
+SHOW GRANTS ON SCHEMA workspace.bank_lab;
+SHOW GRANTS `account users` ON TABLE workspace.bank_lab.transactions_silver;
+REVOKE SELECT ON SCHEMA workspace.bank_lab FROM `account users`;
+SHOW GRANTS ON SCHEMA workspace.bank_lab;
+%expect
+- SHOW GRANTS on the table shows SELECT inherited from the schema.
+- After REVOKE, the schema grant list no longer has SELECT for the group.
+%validate
+- A second user in the group (if you have one) can read the table before the revoke and not after.
+%trouble
+Symptom | Cause | Fix
+User still cannot read | Missing USE CATALOG or USE SCHEMA | Grant both USE privileges
+REVOKE on table has no effect | Access inherited from schema | Revoke at the level where it was granted
+%cleanup
+- Also revoke USE SCHEMA if you granted it only for the lab.
+%check A user has SELECT on a table but no USE SCHEMA on its schema. Can they query it? || Yes ;; *No; USE CATALOG and USE SCHEMA are also required ;; Only via a view ;; Only in Free Edition || Parent USE privileges are required.
+
+@@ row-col-security | Row filter and column mask | dea | 30 | free | 7.3
+%objective Hide card numbers from everyone except a group, and show each user only rows for their region, with a row filter and a column mask.
+%level Intermediate
+%flow
+customers_pii -> column mask on card_number -> row filter on region -> query results differ by group
+%prereq
+- The lab schema. This uses SQL UDFs and ALTER TABLE; it is not on the Free Edition unsupported list (checked 23 December 2026).
+%data
+- Four synthetic customers with fake card numbers (test numbers only) and regions.
+%cost
+- No charge on Free Edition.
+%steps
+- Create the table and two SQL functions.
+- Attach the mask and the row filter.
+- Query as yourself; you are not in the `pii_readers` group, so numbers are masked.
+- Remove the filter and mask at the end.
+%cli sql Mask and filter
+CREATE OR REPLACE TABLE bank_lab.customers_pii AS SELECT * FROM VALUES
+ (1, 'Asha', 'IN', '4000-0000-0000-0002'), (2, 'Ben', 'GB', '4000-0000-0000-0010'),
+ (3, 'Chen', 'US', '4000-0000-0000-0028'), (4, 'Dara', 'IN', '4000-0000-0000-0036') AS t(customer_id, name, region, card_number);
+
+CREATE OR REPLACE FUNCTION bank_lab.mask_card(card STRING) RETURN
+  CASE WHEN is_account_group_member('pii_readers') THEN card ELSE concat('****-****-****-', right(card, 4)) END;
+CREATE OR REPLACE FUNCTION bank_lab.region_filter(region STRING) RETURN
+  is_account_group_member('global_risk') OR region = 'IN';
+
+ALTER TABLE bank_lab.customers_pii ALTER COLUMN card_number SET MASK bank_lab.mask_card;
+ALTER TABLE bank_lab.customers_pii SET ROW FILTER bank_lab.region_filter ON (region);
+SELECT * FROM bank_lab.customers_pii;
+%expect
+- You see two rows (region IN) with masked card numbers like ****-****-****-0002.
+%validate
+- `DESCRIBE TABLE EXTENDED bank_lab.customers_pii` lists the row filter and the column mask.
+%trouble
+Symptom | Cause | Fix
+All rows visible | You are in global_risk | Expected; test with another user
+Function not found | Missing schema prefix | Use bank_lab.mask_card
+%cleanup
+- `ALTER TABLE bank_lab.customers_pii DROP ROW FILTER; ALTER TABLE bank_lab.customers_pii ALTER COLUMN card_number DROP MASK;`
+- `DROP TABLE bank_lab.customers_pii; DROP FUNCTION bank_lab.mask_card; DROP FUNCTION bank_lab.region_filter;`
+%check Which function lets a mask depend on the querying user's group? || current_catalog() ;; *is_account_group_member() ;; session_user_group() ;; input_file_name() || Group checks drive dynamic masking.

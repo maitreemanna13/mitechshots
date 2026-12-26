@@ -1,0 +1,558 @@
+@@ dea-p-095 | dea | 4.1 | lakeflow-jobs | Easy | single | retries
+%q A task calls a partner API that sometimes returns a temporary 503 error. Which job setting handles this without manual work?
+%o
+A larger cluster
+* Task retries with a minimum retry interval
+A table update trigger
+A For each task
+%why Retries rerun the task automatically after transient failures; the interval gives the partner time to recover.
+%wrong
+Cluster size does not fix a remote error.
+A trigger starts runs; it does not retry failed tasks.
+For each loops over inputs.
+%ref run-if-retries
+
+@@ dea-p-096 | dea | 4.1 | control-flow | Medium | single | condition
+%problem A nightly job loads new loan applications. A scoring task should run only if the load found at least one new application; otherwise the job should end successfully.
+%req
+- Branch on the number of new rows.
+- No failure when there are no rows.
+%constraints
+- Use built-in job features.
+%q How should the job be built?
+%o
+Make the scoring task fail when there are no rows
+Schedule scoring as a separate job one hour later
+* The load task sets a task value (row count); an If/else condition task compares it with 0; scoring depends on the true outcome
+Use a For each task over the row count
+%why A condition task evaluates a task value; tasks that depend on its true outcome run only when the condition holds, and the job still succeeds otherwise.
+%wrong
+Failing on purpose marks the job failed.
+A separate job loses the dependency and can run on no data.
+For each loops over a list; it is not a branch.
+%arch load (taskValues.set) → condition_task (> 0) → [true] scoring.
+%tip Branching on a value = If/else condition task with task values.
+%kw If/else, condition task, task values
+%ref if-foreach
+%doc https://docs.databricks.com/aws/en/jobs/if-else | Add branching logic with the If/else task
+
+@@ dea-p-097 | dea | 4.1 | control-flow | Medium | single | foreach
+%q A job must run the same notebook for 25 branch codes, at most 5 at a time. Which task type fits?
+%o
+* A For each task with the branch codes as inputs and concurrency 5
+25 notebook tasks added by hand
+An If/else task
+A continuous trigger
+%why For each runs a nested task once per input, with a concurrency limit.
+%wrong
+25 manual tasks are hard to maintain.
+If/else branches; it does not loop.
+A trigger decides when the job starts.
+%ref if-foreach
+
+@@ dea-p-098 | dea | 4.1 | lakeflow-jobs | Medium | single | run-if
+%problem A job has three load tasks in parallel followed by a cleanup task that must always run, even if one of the loads fails, to release a lock in an external system.
+%req
+- Cleanup runs after all loads finish, whatever their result.
+%constraints
+- Single job.
+%q What should be set on the cleanup task?
+%o
+run_if: ALL_SUCCESS
+run_if: AT_LEAST_ONE_FAILED
+max_retries: 3
+* run_if: ALL_DONE
+%why ALL_DONE runs the task after all dependencies finish, regardless of success or failure.
+%wrong
+ALL_SUCCESS skips cleanup when a load fails.
+AT_LEAST_ONE_FAILED would skip cleanup when all loads succeed.
+Retries do not change when a dependent task runs.
+%arch load_a, load_b, load_c → cleanup (run_if ALL_DONE).
+%tip "Always run" = ALL_DONE.
+%kw run if, ALL_DONE, cleanup
+%ref run-if-retries
+%doc https://docs.databricks.com/aws/en/jobs/run-if | Configure task dependencies
+
+@@ dea-p-099 | dea | 4.1 | lakeflow-jobs | Medium | single | run-if
+%q A notification task should run only if at least one upstream task failed. Which run_if condition?
+%o
+ALL_SUCCESS
+NONE_FAILED
+ALL_DONE
+* AT_LEAST_ONE_FAILED
+%why AT_LEAST_ONE_FAILED runs the task when one or more dependencies failed.
+%wrong
+ALL_SUCCESS requires every dependency to succeed.
+NONE_FAILED runs when nothing failed.
+ALL_DONE runs in every case.
+%ref run-if-retries
+
+@@ dea-p-100 | dea | 4.1 | lakeflow-jobs | Medium | single | timeout
+%problem A nightly reconciliation task sometimes hangs for hours waiting on an external system, blocking the morning reports that depend on it.
+%req
+- Stop the task if it runs longer than 30 minutes.
+- Try again once.
+%constraints
+- Same job.
+%q Which settings fit?
+%o
+* timeout_seconds = 1800 and max_retries = 1 on the task
+max_concurrent_runs = 2
+A file arrival trigger
+Run if ALL_DONE on the reports
+%why A task timeout ends a hung run; a retry tries once more.
+%wrong
+Concurrent runs let a second run overlap rather than stopping the hung one.
+Triggers start jobs.
+ALL_DONE would run reports after a failure, not stop the hang.
+%arch reconcile (timeout 30 min, 1 retry) → reports.
+%tip Hung tasks: timeout. Transient errors: retries.
+%kw timeout, retries
+%ref run-if-retries
+%doc https://docs.databricks.com/aws/en/jobs/configure-task | Configure and edit tasks in Lakeflow Jobs
+
+@@ dea-p-101 | dea | 4.2 | lakeflow-jobs, lakeflow-pipelines | Easy | single | task-types
+%q A job must refresh a Lakeflow declarative pipeline, then run a SQL query that checks the results. Which task types are used?
+%o
+* Pipeline task, then SQL task
+Notebook task, then notebook task
+Python wheel task, then dashboard task
+dbt task, then For each task
+%why A pipeline task runs a pipeline update; a SQL task runs a saved query or file on a SQL warehouse.
+%wrong
+A notebook cannot refresh a pipeline as cleanly as a pipeline task.
+A wheel task runs Python packages; dashboards are not a check.
+dbt and For each are unrelated here.
+%ref job-tasks-dag
+
+@@ dea-p-102 | dea | 4.2 | lakeflow-jobs | Medium | single | dag
+%problem A job has tasks ingest_cards, ingest_accounts, build_silver and refresh_dashboard. build_silver needs both ingests; the dashboard refresh needs silver.
+%req
+- Ingests run in parallel.
+- Each downstream task waits for its inputs.
+%constraints
+- One job.
+%q Which dependencies are correct?
+%o
+* build_silver depends on ingest_cards and ingest_accounts; refresh_dashboard depends on build_silver
+All four tasks in a chain
+refresh_dashboard depends on the two ingests only
+No dependencies; the scheduler orders tasks by name
+%why depends_on defines the DAG: two parallel roots, a join task, then the dashboard refresh.
+%wrong
+A chain runs ingests one after the other.
+The dashboard would refresh before silver is built.
+Tasks without dependencies run in parallel, not by name.
+%arch ingest_cards ┐ → build_silver → refresh_dashboard; ingest_accounts ┘
+%tip Draw the DAG from the data each task reads.
+%kw DAG, depends_on, parallel
+%ref job-tasks-dag
+%doc https://docs.databricks.com/aws/en/jobs/ | Lakeflow Jobs
+
+@@ dea-p-103 | dea | 4.2 | lakeflow-jobs, dashboards | Medium | single | dashboard-task
+%q Which task type refreshes an AI/BI dashboard and can send a snapshot to subscribers after the data is updated?
+%o
+SQL task with an alert
+* Dashboard task
+Notebook task calling the REST API only
+Pipeline task
+%why The dashboard task refreshes a dashboard's datasets in the job and can notify subscribers.
+%wrong
+An alert notifies on a condition; it does not refresh the dashboard.
+Calling APIs from a notebook is possible but not the built-in task.
+A pipeline task updates pipeline tables.
+%ref job-tasks-dag
+
+@@ dea-p-104 | dea | 4.2 | lakeflow-jobs | Medium | single | parameters
+%problem The same job is run for different business dates by operators. Notebook tasks read the date with dbutils.widgets.get("run_date"). Operators must be able to set the date when starting the job.
+%req
+- One job definition.
+- Date chosen at run time.
+%constraints
+- Default to yesterday when not given.
+%q What should be configured?
+%o
+* A job parameter run_date with a default value, overridden by operators when they run the job (notebooks read it as a widget)
+A separate job per date
+A Spark configuration per task
+An environment variable on the cluster
+%why Job parameters are passed to every task (notebooks receive them as widget values) and can be overridden at run time.
+%wrong
+One job per date is unmaintainable.
+Spark conf is not meant for business parameters.
+Cluster environment variables are not set per run.
+%arch Job parameter run_date → notebook widgets → filters.
+%tip Run-time values: job parameters; values computed inside the run: task values.
+%kw job parameters, widgets, override
+%ref params-values
+%doc https://docs.databricks.com/aws/en/jobs/parameters | Parameterize jobs
+
+@@ dea-p-105 | dea | 4.2 | lakeflow-jobs | Medium | single | task-values
+%q Task `count` sets `dbutils.jobs.taskValues.set(key="rows", value=120)`. How does a later task's parameter reference it?
+%o
+{{job.parameters.rows}}
+{{count.rows}}
+${tasks.count.rows}
+* {{tasks.count.values.rows}}
+%why Dynamic value references use {{tasks.<task_key>.values.<key>}}.
+%wrong
+job.parameters reads job parameters.
+The task and values parts are missing.
+${...} is bundle syntax, not a job dynamic reference.
+%ref params-values
+
+@@ dea-p-106 | dea | 4.3 | job-triggers | Easy | single | schedule
+%q A job must run every weekday at 06:00 London time. Which trigger fits?
+%o
+File arrival
+Table update
+* Scheduled (cron) with the Europe/London time zone
+Continuous
+%why A schedule with a Quartz cron expression and time zone runs at fixed times.
+%wrong
+File arrival reacts to new files.
+Table update reacts to table changes.
+Continuous runs all the time.
+%ref triggers
+
+@@ dea-p-107 | dea | 4.3 | job-triggers | Medium | single | file-arrival
+%problem A partner drops a settlement file into a Unity Catalog volume at an unpredictable time between 01:00 and 05:00. Processing must start within minutes of arrival.
+%req
+- Start soon after the file lands.
+- No wasted runs.
+%constraints
+- The path is a Unity Catalog volume.
+%q Which trigger fits?
+%o
+A schedule every minute
+A continuous trigger
+* A file arrival trigger on the volume path
+A table update trigger on the bronze table
+%why File arrival triggers watch a Unity Catalog volume or external location and start the job when new files arrive.
+%wrong
+A schedule every minute wastes runs and costs.
+Continuous runs constantly.
+The bronze table is not updated until the job runs.
+%arch Volume → file arrival trigger → job (Auto Loader availableNow).
+%tip Unpredictable arrival time of files = file arrival trigger.
+%kw file arrival, volume, data-driven
+%ref triggers
+%doc https://docs.databricks.com/aws/en/jobs/file-arrival-triggers | Trigger jobs when new files arrive
+
+@@ dea-p-108 | dea | 4.3 | job-triggers | Medium | single | table-update
+%q A downstream job should start when another team's silver tables are updated, not at a fixed time. Which trigger fits?
+%o
+* Table update
+Scheduled
+File arrival
+Manual
+%why Table update triggers start the job when the monitored tables change (any or all of them).
+%wrong
+A schedule ignores when data is ready.
+File arrival watches storage paths, not tables.
+Manual runs need a person.
+%ref triggers
+
+@@ dea-p-109 | dea | 4.4 | job-triggers | Medium | single | time-vs-data
+%problem A risk report must use the core banking extract, which lands any time between 22:00 and 03:00. The current 02:00 schedule sometimes runs before the data, producing empty reports.
+%req
+- Run only when data is present.
+- Start as early as possible.
+%constraints
+- The extract writes a Delta table.
+%q What should the engineer change?
+%o
+Move the schedule to 04:00
+* Replace the schedule with a table update trigger on the extract table
+Add retries to the report
+Add a sleep of two hours at the start
+%why A data-driven trigger starts the job when the table changes, so it never runs early and starts as soon as possible.
+%wrong
+A later schedule still fails on late days and wastes time on early days.
+Retries do not wait for data to arrive.
+Sleeping wastes compute and still guesses.
+%arch extract table update → trigger → risk report job.
+%tip Unpredictable data arrival → data-driven trigger.
+%kw table update trigger, data-driven, time-based
+%ref triggers
+%doc https://docs.databricks.com/aws/en/jobs/trigger-table-update | Trigger jobs when source tables are updated
+
+@@ dea-p-110 | dea | 4.4 | job-triggers | Medium | single | time-based
+%q A regulatory snapshot must be taken at exactly 23:59 on the last day of each month, whatever data has arrived. Which trigger fits?
+%o
+Table update
+File arrival
+Continuous
+* Scheduled
+%why A fixed business time is a time-based requirement.
+%wrong
+Table update reacts to data changes.
+File arrival reacts to files.
+Continuous runs constantly.
+%ref triggers
+
+@@ dea-p-111 | dea | 4.3 | job-triggers | Hard | single | continuous
+%problem A job runs a streaming notebook that must restart automatically if it fails and keep running all the time.
+%req
+- Always one run active.
+- Automatic restart after failure.
+%constraints
+- Lakeflow Jobs.
+%q Which trigger fits?
+%o
+* Continuous trigger
+Schedule every minute
+File arrival trigger
+Table update trigger
+%why A continuous job keeps one run active and starts a new run when the previous one ends or fails.
+%wrong
+A frequent schedule starts overlapping or queued runs.
+File arrival waits for files.
+Table update waits for table changes.
+%arch Continuous job → streaming notebook.
+%tip Always-on streaming job = continuous trigger.
+%kw continuous, streaming, restart
+%ref triggers
+%doc https://docs.databricks.com/aws/en/jobs/continuous | Run jobs continuously
+
+@@ dea-p-112 | dea | 4.1 | lakeflow-jobs | Medium | single | repair
+%q A 6-task job failed at task 5 after tasks 1-4 succeeded. What reruns only task 5 and task 6?
+%o
+* Repair run
+Run now
+Clone the job
+Reset the job
+%why Repair run reruns failed tasks and their dependents, keeping successful tasks' results.
+%wrong
+Run now reruns everything.
+Cloning creates a new job.
+There is no reset that keeps results.
+%ref repair-monitor-run
+
+@@ dea-p-113 | dea | 4.1 | lakeflow-jobs | Medium | single | repair, params
+%problem A job processed the wrong date because of a typo in the run_date parameter. Two of five tasks failed validation; the other three wrote correct reference data.
+%req
+- Rerun with the correct date.
+- Do not redo the three tasks that are correct.
+%constraints
+- Same run history should show the fix.
+%q What should the engineer do?
+%o
+Run the whole job again with the right date
+Edit the notebook to hard-code the date
+* Repair the run, overriding run_date, so the failed tasks rerun
+Delete the run and start over
+%why A repair run reruns failed tasks and accepts parameter overrides; successful tasks are kept.
+%wrong
+A full rerun redoes the three correct tasks.
+Hard-coding breaks future runs.
+Deleting the run loses history and still reruns everything.
+%arch Repair run (run_date override) → failed tasks only.
+%tip Parameter mistakes are fixed with repair + override.
+%kw repair, parameter override
+%ref repair-monitor-run
+%doc https://docs.databricks.com/aws/en/jobs/repair-job-failures | Troubleshoot and repair job failures
+
+@@ dea-p-114 | dea | 4.2 | lakeflow-jobs | Medium | single | concurrency
+%q A job scheduled every 15 minutes sometimes takes 20 minutes. The team wants no overlapping runs. Which setting ensures this?
+%o
+max_retries = 0
+* max_concurrent_runs = 1
+timeout_seconds = 900
+A For each task
+%why With max_concurrent_runs = 1, a new run is skipped (or queued, if queueing is on) while one is active.
+%wrong
+Retries are unrelated.
+A timeout would kill long runs.
+For each is a loop.
+%ref repair-monitor-run
+
+@@ dea-p-115 | dea | 4.2 | lakeflow-jobs | Medium | single | notifications
+%problem The on-call team must be emailed if the nightly loan job fails or runs longer than two hours.
+%req
+- Failure notification.
+- Long-run warning.
+%constraints
+- Built-in job features.
+%q What should be configured?
+%o
+* Email notifications on failure and a duration warning threshold (health rule) of two hours
+A SQL alert on the loan table
+A file arrival trigger
+Retries with a two-hour interval
+%why Job notifications cover failures; a duration health rule warns when the run exceeds the threshold.
+%wrong
+A SQL alert checks data, not the job run.
+A trigger does not notify.
+Retries do not notify.
+%arch Job → notifications (on_failure, duration warning) → on-call.
+%tip Job events → job notifications; data conditions → SQL alerts.
+%kw notifications, duration threshold
+%ref repair-monitor-run
+%doc https://docs.databricks.com/aws/en/jobs/notifications | Add notifications on a job
+
+@@ dea-p-116 | dea | 4.2 | lakeflow-jobs | Easy | single | task-sql
+%q A task must run a SQL file from the Git repository on a SQL warehouse. Which task type?
+%o
+* SQL task with a SQL file
+Notebook task on a job cluster
+Pipeline task
+Dashboard task
+%why SQL tasks run queries, files or alerts on a SQL warehouse.
+%wrong
+Notebook tasks run notebooks.
+Pipeline tasks update pipelines.
+Dashboard tasks refresh dashboards.
+%ref job-tasks-dag
+
+@@ dea-p-117 | dea | 4.1 | control-flow | Hard | single | foreach, values
+%problem A job's first task lists the countries with new data and returns them as a JSON array task value. The next step must process each country with the same notebook, in parallel up to 4 at a time.
+%req
+- Dynamic list from the first task.
+- Concurrency limit of 4.
+%constraints
+- No hard-coded country list.
+%q How should the For each task be configured?
+%o
+* inputs: "{{tasks.list_countries.values.countries}}" with concurrency: 4, nested task using {{input}}
+inputs: '["uk","ie"]'
+A condition task with the list
+One job per country
+%why For each inputs can come from a task value; {{input}} passes the current element to the nested task.
+%wrong
+A literal list is hard-coded.
+A condition task branches; it does not loop.
+Separate jobs lose the dynamic list.
+%arch list_countries (taskValues) → for_each (inputs from value, concurrency 4) → process_country({{input}}).
+%tip Dynamic loops: For each with task values and {{input}}.
+%kw For each, inputs, task values, {{input}}
+%ref if-foreach
+%doc https://docs.databricks.com/aws/en/jobs/for-each | Use a For each task to run another task in a loop
+
+@@ dea-p-118 | dea | 4.4 | job-triggers | Medium | single | choose-trigger
+%q Which trigger is best when a job must process files as they arrive in an external location, but runs should not overlap and arrival times vary?
+%o
+Continuous
+Scheduled every hour
+* File arrival
+Table update on a target table
+%why File arrival triggers start a run when new files appear and fit irregular arrival patterns.
+%wrong
+Continuous keeps running even without files.
+Hourly schedules may run without files or wait too long.
+The target table changes only after the job runs.
+%ref triggers
+
+@@ dea-p-119 | dea | 4.2 | lakeflow-jobs, service-principals | Medium | single | run-as
+%problem A production job is owned by an engineer who is leaving the bank. The job reads and writes production tables.
+%req
+- The job keeps running after the engineer leaves.
+- Least privilege.
+%constraints
+- No shared personal accounts.
+%q What should be changed?
+%o
+* Set the job to run as a service principal that has only the grants the job needs
+Give another engineer the same personal permissions and make them owner
+Run the job as a workspace admin
+Disable the job until a replacement joins
+%why Production jobs should run as service principals with minimal grants, so they do not depend on a person.
+%wrong
+A person-based owner repeats the problem.
+Admins have far more rights than needed.
+Disabling stops production.
+%arch Job (run as SP) → UC grants for the SP only.
+%tip Production identity = service principal.
+%kw run as, service principal, least privilege
+%ref job-tasks-dag
+%doc https://docs.databricks.com/aws/en/jobs/privileges | Manage identities, permissions, and privileges for Lakeflow Jobs
+
+@@ dea-p-120 | dea | 4.3 | job-triggers | Medium | single | table-update, all
+%q A job uses a table update trigger on three tables. Which setting makes it start only after all three have been updated?
+%o
+Any table updated
+* All tables updated
+Minimum time between triggers
+Wait after last change
+%why The table update trigger can fire when any table changes or only when all monitored tables have been updated.
+%wrong
+Any fires on the first table.
+Minimum time controls spacing.
+Wait after last change delays the start but does not require all tables.
+%ref triggers
+
+@@ dea-p-121 | dea | 4.1 | lakeflow-jobs | Medium | single | retries-vs-repair
+%problem A task fails every night with "column amount_gbp not found" since a schema change in silver. The team set max_retries to 5 but the job still fails, now after an hour.
+%req
+- Stop wasting time on retries.
+- Fix the job.
+%constraints
+- Keep retries for genuine transient errors.
+%q What should the team do?
+%o
+* Fix the code for the new schema, then repair the failed run; keep a small retry count for transient errors
+Increase max_retries to 10
+Switch to a continuous trigger
+Move the task to a bigger cluster
+%why Deterministic errors fail on every retry; the code must change. A repair run then completes the failed run.
+%wrong
+More retries waste more time.
+A trigger change does not fix the code.
+Cluster size is unrelated.
+%arch Fix code → deploy → repair run.
+%tip Retries help only if the next attempt can succeed.
+%kw retries, deterministic error, repair
+%ref run-if-retries
+%doc https://docs.databricks.com/aws/en/jobs/repair-job-failures | Troubleshoot and repair job failures
+
+@@ dea-p-122 | dea | 4.2 | lakeflow-jobs | Medium | single | compute
+%q Five tasks of a job should share one classic job cluster to avoid five start-ups. How?
+%o
+* Define a shared job cluster in the job and reference it from each task
+Use an all-purpose cluster
+Give each task its own new cluster
+Use a SQL warehouse for all tasks
+%why A shared job cluster is created once per run and reused by the tasks that reference it.
+%wrong
+All-purpose clusters cost more for scheduled work.
+Separate clusters each start up.
+SQL warehouses run SQL tasks only.
+%ref job-tasks-dag
+
+@@ dea-p-123 | dea | 4.4 | job-triggers | Hard | single | multi-trigger
+%problem An insurer's claims job must run at 07:00 every day for a fixed report and also whenever the fraud team's scores table is updated during the day.
+%req
+- Fixed daily run.
+- Extra runs on score updates.
+%constraints
+- One job definition.
+%q How should triggers be set?
+%o
+Only a table update trigger
+Only a schedule every 10 minutes
+Two copies of the job
+* A schedule at 07:00 plus a table update trigger on the scores table (a job can have several triggers)
+%why A job can have more than one trigger, so time-based and data-driven needs can be combined.
+%wrong
+Table update alone misses the fixed 07:00 run on quiet days.
+Frequent schedules waste runs.
+Duplicated jobs drift apart.
+%arch Job ← schedule 07:00 + table update (scores).
+%tip Mixed needs can use several triggers on one job.
+%kw multiple triggers, schedule, table update
+%ref triggers
+%doc https://docs.databricks.com/aws/en/jobs/triggers | Automating jobs with schedules and triggers
+
+@@ dea-p-124 | dea | 4.2 | lakeflow-jobs | Medium | single | ui
+%q Where can you see, for one job, which tasks succeeded or failed in each of its recent runs at a glance?
+%o
+* The job's runs page (matrix view)
+The query history
+The cluster event log
+The Catalog Explorer lineage tab
+%why The runs matrix shows tasks by run with status and duration.
+%wrong
+Query history shows SQL statements.
+The cluster event log shows cluster events.
+Lineage shows table dependencies.
+%ref repair-monitor-run

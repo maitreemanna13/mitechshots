@@ -329,9 +329,9 @@ def build(ns, exams, sections, quizzes, existing_certs):
 
 {"".join(P.values())}  </div>
 </main>"""
-        aws = ns.get('AWS_SITE')
-        if aws and e['slug'] in aws.course_slugs:
-            pages += aws.cert_pages(e, P, qcfg, page)
+        fam = next((f for f in (ns.get('AWS_SITE'), ns.get('DBX_SITE')) if f and e['slug'] in f.course_slugs), None)
+        if fam:                                   # AWS and Databricks courses: certkit builds the home, study plan and quizzes pages
+            pages += fam.cert_pages(e, P, qcfg, page)
             continue
         desc = (f'Free, unofficial {e["short"]} ({e["code"]}) preparation: 15, 30 and 60-day study plans, a checklist for every exam domain, '
                 f'a timed {e["nq"]}-question mock exam, flashcards and a readiness score.')

@@ -1,0 +1,469 @@
+@@ dep-p-119 | dep | 4.1 | system-tables | Medium | single | cost-per-job
+%problem Finance asks which jobs drove last month's spend, in currency, not DBUs.
+%req
+- Cost per job for last month.
+%constraints
+- System tables are enabled.
+%q Which query approach fits?
+%o
+* Join system.billing.usage (usage_metadata.job_id, usage_quantity) with system.billing.list_prices on sku_name and the time the price was valid, then group by job
+Sum DBUs from the Jobs UI by hand
+Read the cluster event log
+Query system.access.audit
+%why Usage gives DBUs per job; list prices convert them to list-price cost.
+%wrong
+Manual sums do not scale.
+Cluster events lack billing.
+Audit logs record actions, not usage.
+%arch usage u JOIN list_prices p ON u.sku_name = p.sku_name AND u.usage_end_time BETWEEN p.price_start_time AND COALESCE(p.price_end_time, now()) → SUM(u.usage_quantity * p.pricing.default) by job_id.
+%tip Cost = usage × list price.
+%kw system.billing.usage, list_prices
+%ref system-tables-tour
+%doc https://docs.databricks.com/aws/en/admin/system-tables/billing | Billable usage system table reference
+
+@@ dep-p-120 | dep | 4.1 | system-tables | Medium | single | audit
+%q Security must find who ran GRANT statements on a catalog last week. Which system table?
+%o
+system.billing.usage
+* system.access.audit
+system.compute.clusters
+system.lakeflow.jobs
+%why The audit table records user actions, including permission changes.
+%wrong
+Billing has usage.
+Clusters has compute configuration.
+Lakeflow jobs has job metadata.
+%ref system-tables-tour
+
+@@ dep-p-121 | dep | 4.1 | system-tables, privileges | Medium | single | system-access
+%problem A FinOps analyst cannot see system.billing.usage. The account admin confirms the schema is enabled.
+%req
+- Read-only access for the analyst.
+%constraints
+- Least privilege.
+%q What should be granted?
+%o
+Account admin role
+* USE CATALOG on system, USE SCHEMA on system.billing and SELECT on the needed tables
+MODIFY on system.billing
+Workspace admin
+%why System tables are governed by normal UC privileges.
+%wrong
+Admin roles overgrant.
+MODIFY is not needed.
+Workspace admin overgrants.
+%arch GRANT USE CATALOG ON CATALOG system; GRANT USE SCHEMA ON SCHEMA system.billing; GRANT SELECT ON TABLE system.billing.usage TO finops.
+%tip System tables = ordinary UC grants.
+%kw system tables, grants
+%ref system-tables-tour
+%doc https://docs.databricks.com/aws/en/admin/system-tables/ | Monitor account activity with system tables
+
+@@ dep-p-122 | dep | 4.1 | system-tables | Medium | single | tags-cost
+%q Costs must be split by business unit. Jobs carry a custom tag cost_center. Where does the tag appear for billing analysis?
+%o
+In system.access.audit
+In the job's description
+* In the custom_tags column of system.billing.usage
+In the cluster log files
+%why Custom tags propagate to usage records.
+%wrong
+Audit does not carry billing tags.
+Descriptions are not billing data.
+Logs are not billing records.
+%ref monitoring-queries
+
+@@ dep-p-123 | dep | 4.1 | system-tables | Hard | single | job-failures
+%problem The platform team wants a daily list of jobs whose runs failed more than three times in the last 7 days, across all workspaces.
+%req
+- Cross-workspace.
+- SQL only.
+%constraints
+- System tables enabled.
+%q Which table should the query use?
+%o
+system.billing.usage
+The Jobs UI in each workspace
+system.compute.node_timeline
+* system.lakeflow.job_run_timeline (result_state per run), joined to system.lakeflow.jobs for names
+%why job_run_timeline records run outcomes for all workspaces in the account region.
+%wrong
+Billing lacks run results.
+UI checks per workspace do not scale.
+Node timelines show utilisation.
+%arch job_run_timeline WHERE result_state = 'FAILED' AND period_start_time > now() - INTERVAL 7 DAYS GROUP BY job_id HAVING COUNT(DISTINCT run_id) > 3.
+%tip Job outcomes at scale = system.lakeflow tables.
+%kw job_run_timeline, result_state
+%ref monitoring-queries
+%doc https://docs.databricks.com/aws/en/admin/system-tables/jobs | Jobs system table reference
+
+@@ dep-p-124 | dep | 4.1 | system-tables | Medium | single | run-slices
+%q Long job runs appear as several rows in system.lakeflow.job_run_timeline. Why?
+%o
+* The table records runs in time slices, so long runs span multiple rows; aggregate by run_id
+Duplicates caused by retries only
+Each task is a separate row only
+A bug that should be filtered out
+%why Runs are split into time-sliced rows.
+%wrong
+It is not just retries.
+Tasks are in job_task_run_timeline.
+It is by design.
+%ref monitoring-queries
+
+@@ dep-p-125 | dep | 4.1 | system-tables | Medium | single | idle-compute
+%problem A bank suspects that all-purpose clusters run idle overnight.
+%req
+- Find clusters with low CPU for long periods.
+%constraints
+- SQL on system tables.
+%q Which table?
+%o
+system.access.audit
+system.billing.list_prices
+* system.compute.node_timeline (utilisation per node over time) with system.compute.clusters
+system.lakeflow.pipelines
+%why Node timeline records CPU and memory utilisation per minute.
+%wrong
+Audit has actions.
+Prices have rates.
+Pipelines has pipeline metadata.
+%arch node_timeline avg cpu < 5% for hours → cluster owners → auto-termination policy.
+%tip Idle compute = node_timeline.
+%kw node_timeline, utilisation
+%ref monitoring-queries
+%doc https://docs.databricks.com/aws/en/admin/system-tables/compute | Compute system tables reference
+
+@@ dep-p-126 | dep | 4.1 | system-tables | Medium | single | query-history
+%q Which system table shows slow SQL warehouse queries with duration and the user who ran them?
+%o
+system.compute.warehouses
+system.access.table_lineage
+system.billing.usage
+* system.query.history
+%why Query history records statements, durations and users.
+%wrong
+Warehouses holds configuration.
+Lineage shows data flow.
+Usage shows billing.
+%ref system-tables-tour
+
+@@ dep-p-127 | dep | 4.2 | databricks-cli, sdk-api | Medium | single | cli-runs
+%problem An on-call engineer wants a terminal command that lists the last runs of job 123 with their states, to paste into an incident.
+%req
+- Run states from the command line.
+%constraints
+- Databricks CLI configured.
+%q Which command?
+%o
+databricks bundle summary
+databricks fs ls
+databricks clusters list
+* databricks jobs list-runs --job-id 123
+%why list-runs returns runs and their states.
+%wrong
+bundle summary shows deployed resources.
+fs ls lists files.
+clusters list lists clusters.
+%arch CLI list-runs → get-run <run_id> for task details.
+%tip Runs from CLI = list-runs / get-run.
+%kw CLI, list-runs
+%ref apis-monitoring
+%doc https://docs.databricks.com/aws/en/dev-tools/cli/reference/jobs-commands | jobs command group
+
+@@ dep-p-128 | dep | 4.2 | sdk-api | Medium | single | sdk
+%q Which Python call lists the runs of a job with the Databricks SDK?
+%o
+spark.jobs.list()
+* WorkspaceClient().jobs.list_runs(job_id=123)
+dbutils.jobs.list()
+requests.get("jobs")
+%why The SDK wraps the Jobs API.
+%wrong
+Spark has no jobs API.
+dbutils has no list.
+An unauthenticated request with a bare path is not the API.
+%ref apis-monitoring
+
+@@ dep-p-129 | dep | 4.2 | sdk-api, lakeflow-pipelines | Hard | single | pipeline-api
+%problem An external monitoring tool must check daily whether the latest pipeline update succeeded and how long it took.
+%req
+- Programmatic access.
+%constraints
+- Use a service principal with OAuth.
+%q Which API fits?
+%o
+Jobs runs/get
+The SQL Statement API on a random table
+The DBFS API
+* The Pipelines API (list updates / get update for the pipeline id), or the SDK pipelines client
+%why The Pipelines API returns update states and timings.
+%wrong
+Jobs API covers jobs, not pipeline updates (unless run as a pipeline task).
+A random table has no status.
+DBFS is storage.
+%arch Monitor → OAuth M2M → GET /api/2.0/pipelines/{id}/updates.
+%tip Pipeline status = Pipelines API.
+%kw pipelines API, updates
+%ref apis-monitoring
+%doc https://docs.databricks.com/api/workspace/pipelines | Pipelines API
+
+@@ dep-p-130 | dep | 4.2 | service-principals | Medium | single | auth
+%q How should an external monitoring script authenticate to the REST API?
+%o
+A user's personal password
+* A service principal with OAuth machine-to-machine credentials (client id and secret)
+A shared admin token emailed to the team
+No authentication
+%why Service principals with OAuth M2M are the recommended identity for automation.
+%wrong
+Passwords are not for APIs.
+Shared admin tokens are unsafe.
+APIs require authentication.
+%ref apis-monitoring
+
+@@ dep-p-131 | dep | 4.3 | pipeline-event-log | Medium | single | event-log-query
+%problem A pipeline drops rows through expectations. A data steward wants daily counts of failed records per rule.
+%req
+- Query the counts in SQL.
+%constraints
+- Unity Catalog pipeline.
+%q Where should the query read from?
+%o
+The target table history
+* The pipeline event log (event_type = 'flow_progress', details:flow_progress.data_quality.expectations)
+system.billing.usage
+The Spark UI
+%why The event log stores expectation metrics per flow progress event.
+%wrong
+Table history shows operations, not rule metrics.
+Billing has usage.
+The Spark UI is not queryable history.
+%arch event_log → filter flow_progress → explode expectations → group by name, day.
+%tip Data quality metrics = event log.
+%kw event log, flow_progress, expectations
+%ref event-log
+%doc https://docs.databricks.com/aws/en/ldp/monitor-event-logs | Pipeline event log
+
+@@ dep-p-132 | dep | 4.3 | pipeline-event-log | Medium | single | event-log-access
+%q How can other teams query a pipeline's event log as a normal table?
+%o
+* Publish the event log to a Unity Catalog table in the pipeline settings (or query it with the event_log table-valued function)
+Copy the logs manually each day
+Read the driver logs
+Use the cluster event log
+%why The event log can be published to a UC table or read with event_log().
+%wrong
+Manual copies are fragile.
+Driver logs are not structured events.
+Cluster events are different.
+%ref event-log
+
+@@ dep-p-133 | dep | 4.3 | pipeline-event-log | Hard | single | backlog
+%problem A streaming pipeline's latency keeps growing. The team wants to see whether ingestion falls behind.
+%req
+- Find backlog trends.
+%constraints
+- Pipeline event log available.
+%q Which information helps most?
+%o
+user_action events
+The table's comment
+* flow_progress metrics such as backlog (for example backlog bytes or files) and rows processed per flow over time
+Git history
+%why Flow progress events include backlog and throughput metrics.
+%wrong
+User actions show who started updates.
+Comments are metadata.
+Git history shows code changes.
+%arch event_log → flow_progress.metrics.backlog_bytes by time → alert if rising.
+%tip Falling behind = backlog metrics.
+%kw backlog, flow_progress
+%ref event-log
+%doc https://docs.databricks.com/aws/en/ldp/monitor-event-logs | Pipeline event log
+
+@@ dep-p-134 | dep | 4.3 | pipeline-event-log | Medium | single | who-changed
+%q Which event type shows who started or stopped a pipeline update?
+%o
+flow_progress
+cluster_resources
+planning_information
+* user_action
+%why user_action records actions by users.
+%wrong
+flow_progress covers data processing.
+cluster_resources covers compute.
+planning_information covers refresh planning.
+%ref event-log
+
+@@ dep-p-135 | dep | 4.4 | alerts | Medium | single | business-alert
+%problem The fraud team wants a message in their channel when the hourly count of declined transactions over 10,000 rupees exceeds 500.
+%req
+- Automatic check every hour.
+- Message to a channel.
+%constraints
+- SQL-based.
+%q What should be built?
+%o
+* A Databricks SQL alert on a query counting declines, with a threshold of 500, an hourly schedule and a notification destination
+A dashboard someone watches
+A job that sleeps and checks
+A table comment
+%why Alerts evaluate a query on a schedule and notify destinations.
+%wrong
+Dashboards need people watching.
+Sleeping jobs waste compute.
+Comments do nothing.
+%arch Query (declines last hour) → alert (> 500) → destination (Slack/email/webhook).
+%tip Threshold on a query = SQL alert.
+%kw alerts, destinations, threshold
+%ref alerts-notifications
+%doc https://docs.databricks.com/aws/en/sql/user/alerts/ | Databricks SQL alerts
+
+@@ dep-p-136 | dep | 4.4 | alerts, system-tables | Medium | single | cost-alert
+%q A team wants a notification when yesterday's spend for a workspace exceeds a limit. Which combination?
+%o
+* A SQL alert over a query on system.billing.usage joined with list prices
+Job failure notifications
+The Spark UI
+A cluster policy
+%why Alerts on billing system tables can watch cost.
+%wrong
+Failure notifications track runs.
+The Spark UI is per application.
+Policies restrict compute settings.
+%ref alerts-notifications
+
+@@ dep-p-137 | dep | 4.4 | lakeflow-jobs | Medium | single | duration-warning
+%problem A nightly job normally takes 40 minutes. Sometimes it hangs for hours and nobody notices until morning.
+%req
+- Warn when it runs too long.
+- Stop it eventually.
+%constraints
+- Lakeflow Jobs.
+%q What should be configured?
+%o
+Only a failure notification
+* A duration threshold (health rule) that notifies when the run exceeds, say, 60 minutes, plus a timeout to stop it
+More retries
+A larger cluster
+%why Duration warnings alert on slow runs; timeouts end hung runs.
+%wrong
+Failure notifications do not fire while the run hangs.
+Retries do not help a hang.
+Size does not detect hangs.
+%arch Job health rule RUN_DURATION_SECONDS > 3600 → notify; timeout_seconds 7200.
+%tip Hang detection = duration warning + timeout.
+%kw duration threshold, timeout, notifications
+%ref alerts-notifications
+%doc https://docs.databricks.com/aws/en/jobs/notifications | Add notifications on a job
+
+@@ dep-p-138 | dep | 4.4 | lakeflow-jobs | Medium | single | streaming-backlog
+%q A continuous job runs a streaming query. Which job notification helps detect it falling behind?
+%o
+On start
+On success
+On skip
+* A streaming backlog threshold (for example on seconds or records of backlog)
+%why Backlog thresholds notify when a stream lags.
+%wrong
+Start notifications do not show lag.
+Continuous streams rarely succeed and end.
+Skips are unrelated.
+%ref alerts-notifications
+
+@@ dep-p-139 | dep | 4.4 | alerts | Hard | single | quality-alert
+%problem Data quality metrics from the event log show sudden rises in dropped rows, but nobody looks at them.
+%req
+- Notify the data owner when drops exceed 1% in an update.
+%constraints
+- Existing pipeline with published event log.
+%q What should be built?
+%o
+Increase the expectation strictness
+* A query on the event log computing the drop rate per update, with a SQL alert at 1% and a destination for the owner
+A FAIL UPDATE on every rule
+Weekly email of the full log
+%why Alerts on event-log queries turn quality metrics into notifications.
+%wrong
+Strictness does not notify.
+Failing stops data flow.
+Full logs bury the signal.
+%arch event_log table → drop rate query → alert > 1% → owner.
+%tip Notify on metric = alert over a query.
+%kw alert, event log, data quality
+%ref alerts-notifications
+%doc https://docs.databricks.com/aws/en/sql/user/alerts/ | Databricks SQL alerts
+
+@@ dep-p-140 | dep | 4.5 | lakeflow-jobs | Medium | single | matrix
+%problem A job with 12 tasks became slower last week. The engineer wants to see which task's duration changed across recent runs.
+%req
+- Compare task durations across runs quickly.
+%constraints
+- Jobs UI.
+%q Where should they look?
+%o
+* The job's runs view (matrix of tasks across runs, with durations), then open the slow task run
+The cluster's Libraries tab
+The notebook revision history
+The workspace admin console
+%why The runs matrix shows each task's status and duration across runs.
+%wrong
+Libraries tab is unrelated.
+Revision history shows code.
+Admin console is unrelated.
+%arch Jobs UI → Runs (matrix) → task run → Spark UI / logs.
+%tip Which task slowed down = runs matrix.
+%kw jobs UI, matrix, task duration
+%ref job-monitoring-ui
+%doc https://docs.databricks.com/aws/en/jobs/monitor | Monitoring and observability for Lakeflow Jobs
+
+@@ dep-p-141 | dep | 4.5 | lakeflow-jobs | Medium | single | run-output
+%q Where can an engineer see the error message and output of a failed notebook task in a job run?
+%o
+In system.billing.usage
+In the bundle YAML
+In the catalog explorer
+* In the task run page of that job run in the Jobs UI
+%why The task run page shows the output, error and links to logs.
+%wrong
+Billing has no output.
+YAML is configuration.
+Catalog explorer shows data objects.
+%ref job-monitoring-ui
+
+@@ dep-p-142 | dep | 4.5 | lakeflow-jobs, sdk-api | Medium | single | runs-get
+%problem An automated check must read the state and duration of each task in run 9876.
+%req
+- Task-level details.
+%constraints
+- REST API.
+%q Which call?
+%o
+GET /api/2.2/jobs/list
+POST /api/2.2/jobs/run-now
+GET /api/2.0/clusters/list
+* GET /api/2.2/jobs/runs/get?run_id=9876
+%why runs/get returns run details including its tasks with states and times.
+%wrong
+jobs/list lists definitions.
+run-now starts a run.
+clusters/list lists clusters.
+%arch runs/get → tasks[].state, start_time, end_time.
+%tip Run detail = runs/get.
+%kw runs/get, tasks
+%ref job-monitoring-ui
+%doc https://docs.databricks.com/api/workspace/jobs/getrun | Get a single job run
+
+@@ dep-p-143 | dep | 4.1 | system-tables | Medium | single | lineage-table
+%q Before dropping a silver table, an engineer wants to know which downstream tables read it. Which system table helps?
+%o
+system.billing.usage
+system.compute.clusters
+system.query.history only
+* system.access.table_lineage
+%why Table lineage records source and target tables of reads and writes.
+%wrong
+Billing has no lineage.
+Clusters has compute.
+Query history lists statements but not structured lineage.
+%ref system-tables-tour

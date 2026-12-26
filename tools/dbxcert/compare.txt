@@ -1,0 +1,653 @@
+@@ copyinto-autoloader | COPY INTO vs Auto Loader | Ingestion | copy-into, auto-loader
+%table
+Feature | COPY INTO | Auto Loader
+Interface | SQL command | Structured Streaming source (cloudFiles), or read_files in a streaming table
+File tracking | Load history in the target table | Stream checkpoint
+Scale | Thousands of files per run | Millions of files, file events
+Schema evolution | mergeSchema copy option | schemaEvolutionMode, schema hints, rescued data
+Run style | Batch, rerun on a schedule | Continuous or availableNow batches
+Typical home | SQL task, SQL warehouse | Notebook or pipeline
+%choose
+- A SQL-only team loading a few hundred files an hour: COPY INTO.
+- Millions of files, frequent arrival or schema drift: Auto Loader.
+- Inside a declarative pipeline: a streaming table with read_files (Auto Loader).
+%decide
+Scenario | Choose | Why
+Nightly 200 CSV files, analysts write SQL | COPY INTO | Simple, idempotent SQL
+2 million JSON files a day | Auto Loader with file events | Scales discovery and tracking
+New columns appear without notice, nothing may be lost | Auto Loader in rescue or addNewColumns mode | Built-in evolution and rescue
+Load must run on a SQL warehouse | COPY INTO | Auto Loader needs Spark streaming compute
+%traps
+- Both are idempotent; "COPY INTO reloads files on rerun" is false unless force is set.
+
+@@ autoloader-connect | Auto Loader vs Lakeflow Connect | Ingestion | auto-loader, lakeflow-connect
+%table
+Feature | Auto Loader | Lakeflow Connect managed connector
+Source | Files in cloud storage or volumes | SaaS applications and databases
+Code | A few lines of Python or SQL | Configured in UI, API or bundle
+CDC from databases | No (files only) | Yes, through an ingestion gateway
+Maintenance | Your stream | Maintained by Databricks
+%choose
+- Files: Auto Loader. Salesforce, Workday, SQL Server: a managed connector.
+%decide
+Scenario | Choose | Why
+Partner drops CSV files in S3 | Auto Loader | It is a file source
+Replicate PostgreSQL tables with deletes | Lakeflow Connect PostgreSQL connector | Reads the change log
+%traps
+- Lakeflow Connect also has standard connectors that use Auto Loader for cloud storage; the managed connectors are the SaaS and database ones.
+
+@@ ingestion-methods | COPY INTO vs Auto Loader vs Lakeflow Connect vs JDBC vs Structured Streaming | Ingestion | copy-into, auto-loader, lakeflow-connect, jdbc-rest, structured-streaming
+%table
+Method | Source | Incremental by | Latency | Maintenance
+COPY INTO | Files | Load history | Minutes to hours | Low
+Auto Loader | Files | Checkpoint | Seconds to hours | Low
+Lakeflow Connect | SaaS and databases | Connector state, CDC | Minutes | Lowest (managed)
+JDBC in a notebook | Databases | Your watermark logic | Hours | High
+Structured Streaming | Kafka, Kinesis, Pub/Sub, Delta | Offsets in checkpoint | Seconds | Medium
+%choose
+- Start from the source type, then weigh volume, latency, CDC and who maintains it.
+%decide
+Scenario | Choose | Why
+Card authorisations on Kafka | Structured Streaming or a streaming table | Reads offsets with a checkpoint
+Monthly reference CSV | COPY INTO or a CTAS | Tiny and rare
+Workday HR data | Lakeflow Connect | Managed connector
+Legacy database, no connector, 10,000 changed rows a day | JDBC with a watermark column | Only option; keep it incremental
+%traps
+- "Least maintenance" usually beats "most flexible" in exam answers.
+
+@@ jdbc-federation | JDBC ingestion vs Lakehouse Federation | Ingestion | jdbc-rest, lakehouse-federation
+%table
+Feature | JDBC ingestion | Lakehouse Federation
+Data copied? | Yes, into Delta tables | No, queried in place
+Governance | The copied table in Unity Catalog | Foreign catalog in Unity Catalog
+Performance | Fast repeated reads after load | Depends on the source; pushdown helps
+Best for | Heavy, repeated analytics | Ad hoc queries, proofs of concept
+%decide
+Scenario | Choose | Why
+Daily dashboards over 2 years of loans | Ingest | Avoid hammering the source
+Analyst checks a few rows in the core database | Federation | No pipeline to build
+%traps
+- Federation does not reduce load on the source system; it moves queries there.
+
+@@ batch-streaming | Batch vs streaming processing | Ingestion | structured-streaming, auto-loader
+%table
+Aspect | Batch | Streaming
+Reads | A fixed set of data | New data as it arrives
+State between runs | None (you track progress) | Checkpoint holds offsets and state
+Latency | Minutes to hours | Seconds to minutes
+Cost model | Compute only while running | Always on, unless triggered availableNow
+%decide
+Scenario | Choose | Why
+Fraud score within seconds | Streaming | Latency
+Hourly incremental files | Streaming with availableNow | Incremental tracking, batch cost
+Full nightly recompute of a small table | Batch | Simplest
+%traps
+- A stream with trigger(availableNow=True) runs like a batch job but keeps exactly-once progress.
+
+@@ schema-modes | Schema inference vs enforcement vs evolution | Ingestion | auto-loader, delta
+%table
+Concept | When | Effect
+Inference | Reading files | Works out columns and types from samples
+Enforcement | Writing to Delta | Rejects writes whose schema does not match
+Evolution | Writing (mergeSchema) or Auto Loader (addNewColumns) | Adds new columns instead of failing
+%decide
+Scenario | Choose | Why
+Source adds columns that should appear in bronze | Evolution | Keeps up with the source
+Silver contract must not change silently | Enforcement (no mergeSchema) | Writes fail loudly
+Unknown CSV structure on day one | Inference with schema hints | Types where you know them
+%traps
+- Enforcement is always on for Delta; evolution is opt-in.
+
+@@ schema-checkpoint | schemaLocation vs checkpointLocation | Ingestion | auto-loader, structured-streaming
+%table
+Option | Set on | Stores
+cloudFiles.schemaLocation | readStream (Auto Loader) | Inferred schema and its versions
+checkpointLocation | writeStream | Offsets, processed files, state
+%decide
+Scenario | Choose | Why
+Auto Loader must remember the evolved schema | schemaLocation | Schema history
+Stream must resume after restart | checkpointLocation | Progress and state
+%traps
+- They are often placed side by side but must be unique per stream; never share either between streams.
+
+@@ rescued-corrupt | Rescued data column vs corrupt record handling | Ingestion | auto-loader
+%table
+Concept | Captures | Behaviour
+_rescued_data | Values that do not fit the schema (new fields, type mismatches) in parseable records | Row is kept; extra data saved as JSON
+_corrupt_record (PERMISSIVE mode) | Whole records that cannot be parsed | Row kept with the raw text
+mode DROPMALFORMED / FAILFAST | Malformed records | Dropped or the read fails
+ignoreCorruptFiles | Unreadable files | File skipped
+%decide
+Scenario | Choose | Why
+Never lose unexpected fields | Rescued data column | Keeps them with the row
+Fail the load on any malformed record | FAILFAST | Strict
+%traps
+- Auto Loader enables the rescued data column automatically when it infers the schema.
+
+@@ delta-parquet | Delta vs Parquet | Delta Lake | delta
+%table
+Feature | Parquet files | Delta table
+ACID transactions | No | Yes
+Time travel | No | Yes
+MERGE, UPDATE, DELETE | Rewrite files yourself | Built in
+Schema enforcement | No | Yes
+Data skipping statistics | Footer only, per file | In the transaction log
+%decide
+Scenario | Choose | Why
+Tables on Databricks | Delta | Reliability and features
+Handing files to a tool that reads only Parquet | Parquet export, or UniForm/Iceberg | Compatibility
+%traps
+- Delta stores data as Parquet: the difference is the transaction log.
+
+@@ delta-iceberg | Delta vs Iceberg | Delta Lake | delta, iceberg
+%table
+Feature | Delta Lake | Apache Iceberg
+Default on Databricks | Yes | Managed Iceberg tables supported
+Metadata | _delta_log JSON and checkpoints | Metadata files, manifests, snapshots
+Interoperability | UniForm generates Iceberg metadata | Native for Iceberg engines
+Databricks features | All (liquid clustering, predictive optimization, CDF) | Growing set; check per feature
+%decide
+Scenario | Choose | Why
+Databricks-only workloads | Delta | Full feature set
+Snowflake and Trino must read the same tables | Delta with UniForm or managed Iceberg | One copy, many engines
+%traps
+- You do not need to copy data to Iceberg for other engines: UniForm or the Iceberg REST catalog serves it.
+
+@@ managed-external | Managed vs external tables | Delta Lake | unity-catalog, external-locations
+%table
+Aspect | Managed | External
+Storage | Unity Catalog managed location | Your path in an external location
+DROP TABLE | Deletes data (UNDROP for a limited time) | Metadata only
+Predictive optimization | Yes | No
+Convert | - | ALTER TABLE ... SET MANAGED
+%decide
+Scenario | Choose | Why
+New silver and gold tables | Managed | Least maintenance
+Another system writes the files | External | Data must stay at its path
+%traps
+- External does not mean "outside Unity Catalog": both are governed.
+
+@@ optimize-vacuum | OPTIMIZE vs VACUUM | Delta Lake | optimize-vacuum
+%table
+Command | Does | Affects time travel?
+OPTIMIZE | Rewrites small files into larger ones, applies clustering | No (old files remain until VACUUM)
+VACUUM | Deletes files unreferenced for longer than retention | Yes, older versions become unreadable
+%decide
+Scenario | Choose | Why
+Queries slow from thousands of small files | OPTIMIZE | Fewer, larger files
+Storage bill grows from old versions | VACUUM | Removes unreferenced files
+%traps
+- OPTIMIZE alone increases storage until VACUUM runs.
+
+@@ zorder-liquid | ZORDER vs liquid clustering | Delta Lake | partitioning-zorder, liquid-clustering
+%table
+Aspect | ZORDER | Liquid clustering
+Defined | Each OPTIMIZE ... ZORDER BY | On the table (CLUSTER BY)
+Incremental | No, rewrites | Yes, clusters new data
+Change keys | Just use new columns next time, full rewrite | ALTER TABLE ... CLUSTER BY
+With partitioning | Within partitions | Not combined
+Automatic | No | CLUSTER BY AUTO
+%decide
+Scenario | Choose | Why
+New table, filters on customer and date | Liquid clustering | Incremental, flexible
+Existing partitioned table you cannot migrate yet | ZORDER within partitions | Works with partitions
+%traps
+- You cannot ZORDER a liquid-clustered table.
+
+@@ lc-vs-partition | Partitioning vs liquid clustering | Delta Lake | partitioning-zorder, liquid-clustering
+%table
+Aspect | Partitioning | Liquid clustering
+Layout | Folder per value | Files organised by key ranges
+Good keys | Low cardinality, 1 GB+ per partition | High or low cardinality
+Changing keys | Rewrite the table | ALTER TABLE ... CLUSTER BY
+Small-file risk | High with wrong keys | Low
+%decide
+Scenario | Choose | Why
+200 GB table filtered by customer_id | Liquid clustering | High cardinality
+Petabyte table dropped by month for retention | Partition by month (or cluster) | Coarse grain, partition-level deletes
+Query patterns change every quarter | Liquid clustering | Keys can change
+%traps
+- Partitioning a small table by date usually makes it slower.
+
+@@ cdf-cdc | Change Data Feed vs CDC | Delta Lake | change-data-feed, auto-cdc
+%table
+Concept | What it is | Direction
+Change data feed | A Delta table property that records row changes made to that table | Out of a Delta table
+CDC (change data capture) | Changes captured from a source system (database log, Debezium, connectors) | Into your lakehouse
+AUTO CDC | Pipeline API that applies a CDC feed to a target table | Applies changes
+%decide
+Scenario | Choose | Why
+Propagate silver changes to gold incrementally | CDF on silver | Read only changed rows
+Replicate a MySQL table | Lakeflow Connect CDC plus AUTO CDC | Source-system changes
+%traps
+- Enabling CDF does not capture changes from external databases.
+
+@@ restore-timetravel | RESTORE vs time travel | Delta Lake | delta
+%table
+Feature | Time travel query | RESTORE
+Effect | Reads an old version | Makes an old version current
+Writes a new version? | No | Yes
+Use | Audit, compare, recover rows | Roll back a bad load
+%decide
+Scenario | Choose | Why
+Compare today's balances with last week's | VERSION AS OF query | Read only
+A bad job overwrote the table | RESTORE TABLE ... TO VERSION AS OF | Roll back
+%traps
+- RESTORE is itself a commit; you can restore again to undo it.
+
+@@ shallow-deep-clone | Shallow clone vs deep clone | Delta Lake | delta
+%table
+Aspect | Shallow clone | Deep clone
+Copies data files | No, references the source files | Yes
+Independent of source VACUUM | No | Yes
+Speed and cost | Fast, cheap | Slower, full copy
+Use | Testing changes on production-sized data | Backups, migration, archiving
+%decide
+Scenario | Choose | Why
+Try a MERGE on a copy of prod data | Shallow clone | Instant
+Keep a quarterly snapshot for audit | Deep clone | Survives source changes
+%traps
+- A shallow clone can break if the source is vacuumed.
+
+@@ mergeschema-overwrite | mergeSchema vs overwriteSchema | Delta Lake | delta
+%table
+Option | Use with | Effect
+mergeSchema | Append or overwrite | Adds new columns; existing columns stay
+overwriteSchema | Overwrite only | Replaces the whole schema (drop, rename, change types)
+%decide
+Scenario | Choose | Why
+Source adds a column | mergeSchema | Additive
+Column type must change from STRING to DATE | overwriteSchema with a full overwrite | Non-additive change
+%traps
+- overwriteSchema with append does nothing useful; it needs mode overwrite.
+
+@@ update-merge | UPDATE vs MERGE | Delta Lake | delta
+%table
+Command | Source | Can insert? | Can delete?
+UPDATE | A condition on the table itself | No | No
+MERGE | Another table or query, matched on keys | Yes | Yes
+%decide
+Scenario | Choose | Why
+Mark accounts dormant after 2 years | UPDATE | No source table
+Apply daily customer changes | MERGE | Insert new, update existing
+%traps
+- MERGE fails when several source rows match one target row.
+
+@@ scd1-scd2 | SCD Type 1 vs SCD Type 2 | Delta Lake | auto-cdc
+%table
+Aspect | Type 1 | Type 2
+History | Overwritten | Kept as new rows
+Extra columns | None | Start, end (and often current flag)
+Size | One row per key | Grows with changes
+Use | Correct typos, current state only | Audit, point-in-time reporting
+%decide
+Scenario | Choose | Why
+Customer phone number corrections | Type 1 | No history needed
+Customer risk rating over time for regulators | Type 2 | Point-in-time answers
+%traps
+- AUTO CDC Type 2 uses __START_AT and __END_AT; a current row has a NULL __END_AT.
+
+@@ jobs-allpurpose | Jobs compute vs all-purpose compute | Compute | classic-compute
+%table
+Aspect | Job compute | All-purpose compute
+Created by | The job run | A person, kept running
+Terminates | After the run | Auto-termination or manually
+DBU rate | Lower | Higher
+Use | Scheduled production | Interactive development
+%decide
+Scenario | Choose | Why
+Nightly ETL | Job compute (or serverless) | Cheaper, isolated
+Data scientists exploring | All-purpose | Interactive
+%traps
+- Attaching a scheduled job to an all-purpose cluster works but costs more.
+
+@@ serverless-classic | Serverless vs classic compute | Compute | serverless, classic-compute
+%table
+Aspect | Serverless | Classic
+Start time | Seconds | Minutes (less with pools)
+Configuration | None (environment, performance mode) | Full control
+Languages | Python, SQL | Python, SQL, Scala, R
+Billing | DBUs incl. infrastructure | DBUs plus cloud VMs
+%decide
+Scenario | Choose | Why
+New Python ETL job | Serverless | Simplest, fast start
+Scala JAR or GPU training | Classic | Not on serverless
+%traps
+- Serverless still reads your data from your cloud storage.
+
+@@ access-modes | Standard vs dedicated access mode | Compute | classic-compute, unity-catalog
+%table
+Aspect | Standard (formerly shared) | Dedicated (formerly single user)
+Users | Many, isolated | One user or group
+Languages | Python, SQL, Scala | Python, SQL, Scala, R
+APIs | Some low-level APIs restricted (RDD) | Full
+%decide
+Scenario | Choose | Why
+Team cluster for SQL and Python | Standard | Isolation for many users
+ML with RDD-based library | Dedicated | Full API access
+%traps
+- "No isolation shared" mode is legacy and cannot use Unity Catalog.
+
+@@ photon-nophoton | Photon vs standard Spark engine | Compute | photon
+%table
+Aspect | Photon | Without Photon
+Speeds up | SQL and DataFrame operators, Delta writes | -
+Not helped | Python UDFs, RDDs | -
+Cost | Higher DBU rate on classic; included on serverless and SQL | Base rate
+%decide
+Scenario | Choose | Why
+Heavy SQL aggregations and joins | Photon | Large speed-ups
+Job dominated by Python UDF logic | Rewrite with built-ins first | Photon cannot accelerate the UDF
+%traps
+- Photon needs no code change.
+
+@@ warehouse-cluster | SQL warehouse vs general-purpose compute | Compute | sql-warehouse, classic-compute
+%table
+Aspect | SQL warehouse | Cluster or serverless notebook compute
+Runs | SQL only | Python, SQL, Scala, R
+Scales for | Many concurrent queries | One workload
+Used by | Dashboards, BI tools, SQL tasks | Notebooks, ETL code
+%decide
+Scenario | Choose | Why
+Power BI with 200 users | SQL warehouse | Concurrency
+PySpark transformation | Serverless or job compute | Python
+%traps
+- A SQL task in a job needs a SQL warehouse.
+
+@@ autoscale-fixed | Autoscaling vs fixed-size compute | Compute | classic-compute
+%table
+Aspect | Autoscaling | Fixed size
+Workers | Between min and max | Constant
+Good for | Variable load | Predictable steady load, streaming on classic
+Risk | Scale-up delays | Paying for idle workers
+%decide
+Scenario | Choose | Why
+Ad hoc team cluster | Autoscaling | Load varies
+Steady streaming job on classic | Fixed (or enhanced autoscaling in pipelines) | Avoid churn
+%traps
+- Serverless scales for you; min and max workers apply to classic compute.
+
+@@ jobs-pipelines | Lakeflow Jobs vs declarative pipelines | Lakeflow | lakeflow-jobs, lakeflow-pipelines
+%table
+Aspect | Lakeflow Jobs | Spark Declarative Pipelines
+Purpose | Orchestrate any tasks | Define datasets and let the engine run them
+Dependencies | You draw the DAG | Inferred from queries
+Data quality | Your code | Expectations built in
+Checkpoints, retries | Per task settings | Managed
+Together | A job runs a pipeline task | Pipeline is one task in a job
+%decide
+Scenario | Choose | Why
+Bronze-silver-gold tables with quality rules | Pipeline | Declarative, managed
+Run a pipeline, then refresh a dashboard and email | Job with pipeline and dashboard tasks | Orchestration
+%traps
+- They are complementary, not alternatives for orchestration.
+
+@@ st-vs-mv | Streaming tables vs materialized views | Lakeflow | streaming-tables, materialized-views
+%table
+Aspect | Streaming table | Materialized view
+Processing | Each input row once, append | Result kept correct as sources change
+Source | Append-only streams | Any tables
+Latency | Low | As of last refresh
+Cost | Low per new row | Incremental when possible, otherwise full recompute
+%decide
+Scenario | Choose | Why
+Ingest files or Kafka into bronze | Streaming table | Incremental append
+Daily revenue by branch over changing silver | Materialized view | Correct aggregate
+Aggregate must reflect late updates and deletes | Materialized view | Recomputes as needed
+%traps
+- A streaming table does not reprocess old rows when a joined dimension changes.
+
+@@ view-mv | Views vs materialized views | Lakeflow | materialized-views
+%table
+Aspect | View | Materialized view
+Stores results | No | Yes
+Freshness | Always current | As of last refresh
+Query cost | Recomputed every query | Read precomputed rows
+%decide
+Scenario | Choose | Why
+Simple filter reused by analysts | View | No storage
+Heavy join and aggregate read 500 times a day | Materialized view | Compute once
+%traps
+- A dynamic view for security is a view, not a materialized view.
+
+@@ triggered-continuous | Triggered vs continuous execution | Lakeflow | lakeflow-pipelines, structured-streaming
+%table
+Mode | Runs | Latency | Cost
+Triggered | Processes available data, then stops | Schedule interval | Only while running
+Continuous | Keeps running | Seconds | Always on
+%decide
+Scenario | Choose | Why
+Hourly reports | Triggered on a schedule | Cheaper
+Fraud alerts within seconds | Continuous | Latency
+%traps
+- Streaming tables can run in triggered mode; streaming does not imply continuous.
+
+@@ autocdc-merge | AUTO CDC vs manual MERGE | Lakeflow | auto-cdc, delta
+%table
+Aspect | AUTO CDC | Hand-written MERGE (foreachBatch)
+Out-of-order events | Handled with SEQUENCE BY | You write ordering logic
+SCD Type 2 | One option | Complex code
+Deletes | APPLY AS DELETE WHEN | Your WHEN MATCHED ... DELETE
+Flexibility | Defined patterns | Anything
+%decide
+Scenario | Choose | Why
+CDC feed into a customer dimension with history | AUTO CDC Type 2 | Less code, correct ordering
+Custom business rules per change type | MERGE in foreachBatch | Full control
+%traps
+- Without SEQUENCE BY there is no reliable ordering.
+
+@@ autocdc-snapshot | AUTO CDC vs AUTO CDC FROM SNAPSHOT | Lakeflow | auto-cdc
+%table
+Aspect | AUTO CDC | AUTO CDC FROM SNAPSHOT
+Input | A change feed (inserts, updates, deletes) | Full snapshots of the source table
+Detects deletes | From explicit delete records | By comparing snapshots
+Python API | create_auto_cdc_flow | create_auto_cdc_from_snapshot_flow
+%decide
+Scenario | Choose | Why
+Debezium or connector CDC events | AUTO CDC | Change records exist
+Source sends a full daily extract | FROM SNAPSHOT | Changes must be derived
+%traps
+- Snapshot comparison needs each snapshot to be complete.
+
+@@ retry-repair | Retry vs repair run | Lakeflow | lakeflow-jobs
+%table
+Aspect | Retry | Repair run
+When | Automatically, during the run | Manually or by API, after the run ends
+Scope | The failed task | Failed and skipped tasks and their dependants
+Configured | Per task (count, interval) | -
+%decide
+Scenario | Choose | Why
+Transient network error | Retry | Usually succeeds on its own
+A bug fixed after task 17 of 20 failed | Repair run | Skip the 16 good tasks
+%traps
+- Retries rerun non-idempotent writes too; make tasks idempotent.
+
+@@ watermark-checkpoint | Watermark vs checkpoint | Streaming | structured-streaming
+%table
+Concept | What | Purpose
+Watermark | Threshold of event time: max event time seen minus allowed lateness | Lets state be dropped; late rows beyond it may be dropped
+Checkpoint | Folder with offsets, commits and state | Recovery after restart, exactly-once
+%decide
+Scenario | Choose | Why
+State grows forever in a windowed aggregation | Add a watermark | Bounds state
+Stream must resume without loss | Keep the checkpoint | Progress and state
+%traps
+- A watermark does not guarantee every late row is dropped; it guarantees rows within the threshold are kept.
+
+@@ event-processing-time | Event time vs processing time | Streaming | structured-streaming
+%table
+Time | Meaning | Use
+Event time | When it happened (column in the data) | Windows, watermarks, business logic
+Processing time | When Spark processes it | Trigger intervals, monitoring
+%decide
+Scenario | Choose | Why
+Transactions per minute as they occurred | Event time windows | Correct even if late
+Run a micro-batch every 30 seconds | Processing-time trigger | Scheduling
+%traps
+- Late data has an old event time but a recent processing time.
+
+@@ output-modes | Append vs update vs complete output modes | Streaming | structured-streaming
+%table
+Mode | Emits | Needs watermark for aggregations | Typical sink
+Append | Only final rows, once | Yes | Delta tables
+Update | Rows changed in this batch | No (but recommended) | foreachBatch MERGE
+Complete | Whole result each batch | No | Small aggregates
+%decide
+Scenario | Choose | Why
+Windowed counts written to Delta | Append with watermark | Each window written once when final
+Running totals upserted into a table | Update with foreachBatch | Changed rows only
+%traps
+- Complete mode on a growing aggregation keeps all state forever.
+
+@@ foreach-foreachbatch | foreach vs foreachBatch | Streaming | structured-streaming
+%table
+Aspect | foreach | foreachBatch
+Called | Per row | Per micro-batch DataFrame
+Use | Custom row writer | Any batch logic: MERGE, multiple sinks
+Exactly once | Your responsibility | Idempotent with batchId or MERGE
+%decide
+Scenario | Choose | Why
+Upsert each micro-batch into Delta | foreachBatch | MERGE needs a DataFrame
+%traps
+- foreachBatch may rerun a batch after failure: make the write idempotent.
+
+@@ stream-batch-dedup | Streaming vs batch deduplication | Streaming | structured-streaming
+%table
+Aspect | Batch | Streaming
+Method | dropDuplicates or ROW_NUMBER | dropDuplicatesWithinWatermark or dropDuplicates with watermark
+State | None | Keys kept until the watermark passes
+%decide
+Scenario | Choose | Why
+Duplicates arrive within 10 minutes | Streaming dedup with a 10-minute watermark | Bounded state
+Clean a historical table | Batch ROW_NUMBER | Deterministic choice
+%traps
+- Streaming dropDuplicates without a watermark keeps every key forever.
+
+@@ stateless-stateful | Stateless vs stateful streaming | Streaming | structured-streaming
+%table
+Type | Examples | State
+Stateless | select, filter, from_json | None
+Stateful | Aggregations, dedup, stream-stream joins, windows | Kept in the state store
+%decide
+Scenario | Choose | Why
+Parse and filter events | Stateless | Cheap, no watermark needed
+Count per account per hour | Stateful with watermark | Needs state
+%traps
+- Changing stateful logic usually needs a new checkpoint.
+
+@@ catalog-schema-metastore | Metastore vs catalog vs schema | Governance | unity-catalog
+%table
+Level | Holds | Typical use
+Metastore | Catalogs; one per region | Top container
+Catalog | Schemas | Environment or business unit (dev, prod)
+Schema | Tables, views, volumes, functions | Domain or layer (bronze, silver)
+%decide
+Scenario | Choose | Why
+Separate dev and prod data | Separate catalogs | Clear boundary for grants
+Group bank card tables | A schema in the catalog | Domain grouping
+%traps
+- Workspaces attach to a metastore; catalogs can be bound to specific workspaces.
+
+@@ managed-external-volumes | Managed vs external volumes | Governance | volumes
+%table
+Aspect | Managed volume | External volume
+Files stored | Unity Catalog managed storage | Your path in an external location
+DROP VOLUME | Deletes files | Leaves files
+Use | Landing zones you own | Files other systems write
+%traps
+- External volumes need an external location with the right privileges.
+
+@@ credential-location | Storage credential vs external location | Governance | external-locations
+%table
+Object | Contains | Granted privileges
+Storage credential | A cloud identity (IAM role, managed identity) | CREATE EXTERNAL LOCATION
+External location | Credential + path | READ FILES, WRITE FILES, CREATE EXTERNAL TABLE
+%traps
+- Users should get privileges on external locations, not on the credential.
+
+@@ filter-vs-mask | Row filter vs column mask | Governance | row-filters-masks
+%table
+Aspect | Row filter | Column mask
+Hides | Whole rows | A column's values
+Function returns | BOOLEAN | The column's type
+Applied with | SET ROW FILTER f ON (cols) | ALTER COLUMN c SET MASK f
+%decide
+Scenario | Choose | Why
+Advisers see only their region's customers | Row filter | Row-level
+Mask card numbers except for fraud team | Column mask | Column-level
+%traps
+- At scale, apply both through ABAC policies.
+
+@@ mask-tokenize | Masking vs tokenization vs hashing | Governance | anonymization, row-filters-masks
+%table
+Technique | Reversible | Joinable | Stored data changes?
+Dynamic masking | Yes for authorised users | No (masked value) | No, applied at query time
+Tokenization | Yes, through a protected vault | Yes | Yes
+Hashing (salted) | No (only by guessing) | Yes | Yes
+%decide
+Scenario | Choose | Why
+Analysts must not see card numbers, fraud team must | Column mask | Per-user view
+Join customer data across systems without names | Salted hash or tokens | Stable key
+%traps
+- Unsalted hashes of emails or phone numbers can be reversed by guessing.
+
+@@ federation-sharing | Lakehouse Federation vs OpenSharing | Governance | lakehouse-federation, opensharing
+%table
+Aspect | Federation | OpenSharing
+Direction | You read someone else's database | You give others your tables
+Data moves? | Queries go to the source | Recipients read your storage directly
+Governed by | Your Unity Catalog | Your shares and recipients
+%decide
+Scenario | Choose | Why
+Read the partner's PostgreSQL | Federation | External database
+Give a partner your gold tables | OpenSharing | Outbound sharing
+%traps
+- Clean Rooms is for joint analysis without exposing raw data, not plain sharing.
+
+@@ workspace-uc-perms | Workspace permissions vs Unity Catalog privileges | Governance | privileges
+%table
+Permission | Controls | Examples
+Workspace object ACLs | Notebooks, folders, jobs, clusters, warehouses | CAN VIEW, CAN RUN, CAN MANAGE
+Unity Catalog privileges | Data and AI objects | SELECT, MODIFY, USE SCHEMA
+%decide
+Scenario | Choose | Why
+Let a user run a job | Job permission CAN MANAGE RUN | Workspace object
+Let a user read the job's output table | SELECT plus USE grants | Data
+%traps
+- CAN RUN on a notebook does not grant access to the tables it reads.
+
+@@ git-vs-bundles | Git folders vs bundles | Deployment | git-folders, bundles
+%table
+Aspect | Git folders | Declarative Automation Bundles
+Purpose | Version control in the workspace | Deploy code and resources per environment
+Contains | Notebooks and files | Code plus job, pipeline and other resource definitions
+Used by | Developers | CI/CD
+%decide
+Scenario | Choose | Why
+Develop on a branch | Git folder | Day-to-day work
+Promote a job from dev to prod | Bundle deploy | Infrastructure as code
+%traps
+- They work together: bundles usually live in the Git repository.
+
+@@ cli-api-sdk | CLI vs REST API vs SDK | Deployment | databricks-cli, sdk-api
+%table
+Tool | Best for
+Databricks CLI | Shell scripts, CI/CD, bundles
+REST API | Any language, low-level integration
+Python SDK | Python automation with typed methods and auth handled
+%decide
+Scenario | Choose | Why
+Deploy bundles in GitHub Actions | CLI | Bundle commands
+Monitoring service in Python | SDK | Typed, simpler than raw REST
+%traps
+- All three call the same REST API underneath.
+
+@@ unit-integration | Unit testing vs integration testing | Deployment | pyspark-testing
+%table
+Aspect | Unit test | Integration test
+Scope | One function or transformation | Job or pipeline end to end
+Data | Small in-memory DataFrames | Test tables in a dev or test target
+Speed | Seconds | Minutes
+Tools | pytest, assertDataFrameEqual | bundle deploy and run against test data
+%traps
+- Unit tests do not prove permissions or configuration are right.

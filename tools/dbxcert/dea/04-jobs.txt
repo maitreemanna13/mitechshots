@@ -1,0 +1,138 @@
+#page jobs | Working with Lakeflow Jobs: tasks, dependencies, control flow, parameters, triggers and recovery | 4 | Lakeflow Jobs
+#intro Orchestration is 16% of the Associate exam. How to build a multi-task job, connect tasks in a DAG, pass parameters and task values, branch with If/else, loop with For each, retry, time out, schedule and trigger runs, and recover with repair runs. The running example is the bank's nightly pipeline: ingest, validate, bronze, silver, gold, reconcile, publish, notify.
+#revise
+- A job is a DAG of tasks; a task starts when its dependencies satisfy its Run if condition (default All succeeded).
+- Task types: notebook, SQL (query, file, dashboard, alert), pipeline, Python script, Python wheel, dbt, JAR, Run Job, If/else, For each.
+- Job parameters apply to every task; task values pass small results downstream (`dbutils.jobs.taskValues`); dynamic value references read them: `{{tasks.<task>.values.<key>}}`, `{{job.parameters.<name>}}`, `{{job.start_time.iso_date}}`.
+- Retries are per task; timeouts stop a stuck task; repair reruns only failed and skipped tasks (and their dependants).
+- Triggers: schedule (cron), file arrival (UC external location or volume), table update, continuous.
+- Time-based when data arrives on a timetable; data-driven when it arrives irregularly.
+#link page:databricks/workflows/ | Databricks track: workflows
+#link compare:retry-repair | Compare: retry vs repair run
+
+@@ job-tasks-dag | Tasks and the DAG | 4.2 | lakeflow-jobs, lakeflow-pipelines, sql-warehouse, dashboards
+%what A Lakeflow Job holds one or more tasks. Each task has a type (what it runs), compute (serverless, a job cluster or a SQL warehouse for SQL tasks), parameters and dependencies on other tasks. Dependencies form a directed acyclic graph: tasks without dependencies start in parallel, later tasks wait.
+%why The guide asks you to configure notebook, SQL query, dashboard and pipeline tasks and their dependencies in the task graph.
+%flow
+ingest: notebook -> validate: If/else -> bronze_silver: pipeline task -> gold: SQL task -> reconcile: notebook -> publish: dashboard task -> notify: notebook, Run if All done
+%table
+Task type | Runs | Compute
+Notebook | A notebook from the workspace or Git | Serverless or job cluster
+SQL | A query, SQL file, dashboard refresh or alert | SQL warehouse
+Pipeline | An update of a Lakeflow Spark Declarative Pipeline | The pipeline's own compute
+Python script / wheel | A .py file or an entry point in a wheel | Serverless or job cluster
+Run Job | Another job | That job's compute
+dbt | dbt commands on a SQL warehouse | Warehouse plus a small task compute
+%code yaml The same DAG as a bundle resource (excerpt)
+tasks:
+  - task_key: ingest
+    notebook_task: {notebook_path: ./src/ingest.py}
+  - task_key: bronze_silver
+    depends_on: [{task_key: ingest}]
+    pipeline_task: {pipeline_id: ${resources.pipelines.bank_pipeline.id}}
+  - task_key: gold
+    depends_on: [{task_key: bronze_silver}]
+    sql_task:
+      warehouse_id: ${var.warehouse_id}
+      file: {path: ./sql/gold_branch_revenue.sql}
+  - task_key: notify
+    depends_on: [{task_key: gold}]
+    run_if: ALL_DONE
+    notebook_task: {notebook_path: ./src/notify.py}
+%keywords task, DAG, depends_on, notebook task, SQL task, pipeline task, dashboard task, Run Job task, task graph
+%check In a job, tasks B and C depend on A, and D depends on B and C. A succeeds. Which tasks can run at the same time? || A and D ;; *B and C ;; Only B ;; All four || B and C each depend only on A, so they start together; D waits for both.
+%doc https://docs.databricks.com/aws/en/jobs/configure-task | Configure and edit tasks
+
+@@ run-if-retries | Run if conditions, retries, timeouts and failures | 4.1 | lakeflow-jobs
+%what Each task's Run if condition decides whether it runs given its dependencies' outcomes: All succeeded (default), At least one succeeded, None failed, All done, At least one failed, All failed. Retries rerun a failed task up to a number of times with a wait between attempts. A timeout fails a task that runs too long. A task whose condition is not met is marked Excluded or Upstream failed and does not run.
+%why The guide asks you to implement retries and conditional execution, and the exam likes "which tasks run" puzzles.
+%table
+Run if | Runs when its dependencies are | Typical use
+All succeeded | all successful | Normal flow
+At least one succeeded | at least one successful | Combine optional sources
+None failed | successful or excluded (none failed) | After an If/else where one branch is skipped
+All done | finished, whatever the result | Cleanup, notifications, audit logging
+At least one failed | at least one failed | Alerting or fallback path
+All failed | all failed | Last-resort fallback
+%scenario Nightly job: ingest -> silver -> gold -> notify (All done). Silver fails after 2 retries. What runs? || gold does not run and is marked Upstream failed; notify (Run if All done on gold) still runs because its dependency has reached a final state; the run is marked failed.
+%mistakes
+- Retrying a task that is not idempotent (a plain append), duplicating rows on each attempt.
+- Using All done on a task that publishes data, so it publishes after an upstream failure.
+%keywords Run if, ALL_SUCCESS, AT_LEAST_ONE_SUCCESS, NONE_FAILED, ALL_DONE, AT_LEAST_ONE_FAILED, ALL_FAILED, retries, timeout, upstream failed, excluded
+%check A cleanup task must run after the load task whether the load succeeded or failed. Which Run if condition should it use? || All succeeded ;; At least one failed ;; *All done ;; None failed || All done runs once the dependencies have finished, regardless of their outcome.
+%exercise text | Predict which tasks run | Tasks: A; B depends on A; C depends on A with Run if At least one failed; D depends on B and C with Run if None failed. A fails. Which tasks run?
+A: runs and fails
+B: ?
+C: ?
+D: ?
+---
+A: fails
+B: does not run (upstream failed)
+C: runs (one dependency failed)
+D: does not run: B did not succeed and is marked Upstream failed, which counts as failed for None failed
+%see svc:lakeflow-jobs | Lakeflow Jobs feature card
+%doc https://docs.databricks.com/aws/en/jobs/run-if | Configure task dependencies
+
+@@ params-values | Job parameters, task values and dynamic value references | 4.2 | lakeflow-jobs, control-flow
+%what Job parameters are key-value pairs set on the job and passed to every task (notebooks read them as widgets: `dbutils.widgets.get("run_date")`). Task values let a task publish a small value for later tasks: `dbutils.jobs.taskValues.set(key="row_count", value=1234)`. Dynamic value references, written `{{...}}`, insert run context into parameters and conditions: `{{job.parameters.run_date}}`, `{{tasks.ingest.values.row_count}}`, `{{job.run_id}}`, `{{job.trigger.file_arrival.location}}`.
+%code python Ingest publishes a count; validate reads it
+# in the ingest notebook
+n = spark.table("main.bank.bronze_transactions").where(f"load_date = '{dbutils.widgets.get('run_date')}'").count()
+dbutils.jobs.taskValues.set(key="row_count", value=n)
+
+# in a later notebook task
+n = dbutils.jobs.taskValues.get(taskKey="ingest", key="row_count", default=0, debugValue=0)
+%table
+Reference | Value
+{{job.parameters.run_date}} | The job parameter run_date
+{{tasks.ingest.values.row_count}} | Task value row_count set by task ingest
+{{job.run_id}} | This run's ID
+{{job.start_time.iso_date}} | The run's start date (yyyy-MM-dd)
+{{job.trigger.type}} | What started the run (periodic, file_arrival, table, onetime)
+%limits
+- Task values must be JSON-serialisable and small (they are for control data, not datasets).
+%mistakes
+- Passing a DataFrame through task values instead of writing a table.
+- Reading a task value from a task that is not upstream of the reader.
+%keywords job parameters, widgets, task values, dbutils.jobs.taskValues, dynamic value references, {{job.parameters}}, {{tasks.x.values.y}}
+%check A notebook task must use the row count computed by the earlier task "ingest". What should ingest do? || Print the count ;; Save it to a widget ;; *Set a task value and let the later task read {{tasks.ingest.values.row_count}} or dbutils.jobs.taskValues.get ;; Write it to the driver log || Task values pass small values between tasks of the same run.
+%see code:job-params | SQL & PySpark: job parameters and task values
+%doc https://docs.databricks.com/aws/en/jobs/dynamic-value-references | Dynamic value references
+
+@@ if-foreach | Branching with If/else and looping with For each | 4.1 | control-flow
+%what An If/else condition task evaluates a comparison of two values (literals or dynamic references) and runs the tasks on its true or false branch. A For each task runs a nested task once per item of a list, optionally several at a time. Together they replace orchestration code inside notebooks.
+%code json Validate: continue only when rows arrived
+{"task_key": "has_rows",
+ "depends_on": [{"task_key": "ingest"}],
+ "condition_task": {"op": "GREATER_THAN", "left": "{{tasks.ingest.values.row_count}}", "right": "0"}}
+%scenario The silver task depends on has_rows (outcome true); a "log_empty_day" task depends on has_rows (outcome false). Today no rows arrived. What runs? || has_rows evaluates false; log_empty_day runs; silver and its dependants are excluded (skipped, not failed), so a later task with Run if None failed can still run.
+%keywords If/else condition task, condition_task, GREATER_THAN, EQUAL_TO, For each, inputs, concurrency, excluded
+%check A job must run the same load notebook for 40 source tables, at most 8 at a time. What is the simplest approach? || 40 copies of the task ;; *A For each task with the list of tables as inputs and concurrency 8 ;; A notebook with a Python thread pool ;; 40 separate jobs || For each fans out one task definition over a list with a concurrency limit.
+%doc https://docs.databricks.com/aws/en/jobs/for-each | Use a For each task to run another task in a loop
+
+@@ triggers | Schedules and triggers: time-based or data-driven | 4.3, 4.4 | job-triggers
+%what A job starts manually, on a schedule (simple interval or Quartz cron, with a time zone), when files arrive (file arrival trigger on a Unity Catalog external location or volume), when tables update (table update trigger), or continuously (a new run starts when the previous ends). Up to five triggers per job; any one fires a run.
+%why The guide separates "implement schedules" from "choose time-based or data-driven triggers".
+%table
+Situation | Trigger | Why
+Regulator file must be produced at 06:00 every day | Scheduled (cron) | Fixed delivery time
+Partner drops files at unpredictable times | File arrival | Runs as soon as data lands, no polling cluster
+Downstream gold job must run when silver tables change | Table update | Follows real data readiness
+Card fraud features needed within a minute, all day | Continuous job (or a continuous pipeline) | Always running
+Upstream job sometimes late | Table update or one job with dependencies | A fixed time would run on stale data
+%code text Quartz cron: 05:30 every weekday
+0 30 5 ? * MON-FRI
+%mistakes
+- Scheduling dependent jobs at fixed offsets ("run gold at 03:00 because silver usually ends at 02:40").
+- A file arrival trigger on a path containing wildcards or a table's own storage location.
+%keywords schedule, cron, Quartz, time zone, file arrival trigger, table update trigger, continuous, data-driven, time-based, max concurrent runs
+%check Files from a partner arrive at random times, a few per day, and must be processed within 15 minutes with no always-on compute. Which trigger fits? || A schedule every minute on an all-purpose cluster ;; *A file arrival trigger on the landing volume or external location ;; A continuous job ;; Manual runs || File arrival triggers start runs when new files land without keeping compute running.
+%doc https://docs.databricks.com/aws/en/jobs/triggers | Automate jobs with schedules and triggers
+
+@@ repair-monitor-run | Repair runs, concurrency and notifications | 4.1 | lakeflow-jobs
+%what A repair run reruns only the failed and skipped tasks of a finished run (and tasks depending on them), reusing the successful results, and can override parameters. Max concurrent runs limits how many runs of a job may overlap; with queueing on, extra runs wait instead of being skipped. Notifications (email, Slack, webhooks) fire on start, success, failure, duration warning or streaming backlog.
+%scenario A 20-task job failed at task 17 after six hours because a credential expired. The credential is fixed. What is the fastest safe recovery? || Repair the run: only task 17 and the tasks after it run; the 16 successful tasks are not repeated.
+%keywords repair run, rerun failed tasks, max concurrent runs, queueing, notifications, duration threshold
+%check A job's run failed at the last of 12 tasks. What does a repair run do? || Reruns all 12 tasks ;; *Reruns the failed task and any tasks that depend on it ;; Deletes the failed run ;; Restarts from the first task with new parameters only || Repair reuses successful task results and reruns only what failed or was skipped.
+%see compare:retry-repair | Compare: retry vs repair run
+%doc https://docs.databricks.com/aws/en/jobs/repair-job-failures | Troubleshoot and repair job failures

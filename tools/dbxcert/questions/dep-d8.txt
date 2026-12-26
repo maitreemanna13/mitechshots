@@ -1,0 +1,468 @@
+@@ dep-p-214 | dep | 8.1 | spark-ui | Medium | single | executor-lost
+%problem A job fails with "ExecutorLostFailure ... exited caused by one of the running tasks". It happens during a large join.
+%req
+- Find the root cause.
+%constraints
+- Classic job compute.
+%q Where should the engineer look first?
+%o
+The bundle YAML
+* The Spark UI (Executors and Stages tabs for memory, GC and failed tasks) and the executor/driver logs for out-of-memory errors
+system.billing.usage
+The table comment
+%why Lost executors usually mean memory problems visible in the Spark UI and logs.
+%wrong
+YAML is configuration.
+Billing shows usage.
+Comments are metadata.
+%arch Spark UI → failed stage → task errors → executor logs (OOM) → fix skew or memory.
+%tip Lost executors = check memory in Spark UI and logs.
+%kw Spark UI, executor lost, OOM
+%ref diagnostics
+%doc https://docs.databricks.com/aws/en/compute/troubleshooting/debugging-spark-ui | Debugging with the Spark UI
+
+@@ dep-p-215 | dep | 8.1 | classic-compute | Medium | single | cluster-events
+%q A cluster terminated unexpectedly overnight. Where is the termination reason recorded?
+%o
+* The cluster's event log (and system.compute tables)
+The notebook output
+The Spark UI SQL tab
+The table history
+%why Cluster events record lifecycle changes and termination reasons.
+%wrong
+Notebook output is per command.
+The SQL tab shows queries.
+Table history shows table operations.
+%ref diagnostics
+
+@@ dep-p-216 | dep | 8.1 | classic-compute | Medium | single | log-delivery
+%problem Job clusters are terminated after each run, and their logs disappear before engineers can read them.
+%req
+- Keep driver and executor logs.
+%constraints
+- Unity Catalog.
+%q What should be configured?
+%o
+Keep clusters running forever
+Print logs to a table manually
+Screenshots
+* Cluster log delivery to a Unity Catalog volume (or storage location) in the job cluster configuration
+%why Log delivery writes logs to a persistent location.
+%wrong
+Idle clusters cost money.
+Manual copies are fragile.
+Screenshots are not logs.
+%arch job_cluster.cluster_log_conf → /Volumes/ops/logs/jobs.
+%tip Logs after termination = log delivery.
+%kw cluster log delivery, volumes
+%ref diagnostics
+%doc https://docs.databricks.com/aws/en/compute/configure | Compute configuration reference
+
+@@ dep-p-217 | dep | 8.1 | spark-ui | Hard | single | gc
+%problem The Spark UI Executors tab shows GC time at 40% of task time on a job that caches a large DataFrame.
+%req
+- Reduce GC overhead.
+%constraints
+- Same data.
+%q What is the best first step?
+%o
+Add more cache() calls
+Disable the Spark UI
+* Remove unnecessary caching (or persist to disk), reduce data earlier with filters and column selection, or use larger-memory workers
+Lower the shuffle partitions to 1
+%why High GC means memory pressure; less cached data and smaller objects relieve it.
+%wrong
+More caching adds pressure.
+The UI is not the cause.
+One partition concentrates memory.
+%arch Unpersist → select needed columns → filter early → right-size workers.
+%tip High GC = memory pressure.
+%kw GC, memory, cache
+%ref diagnostics
+%doc https://docs.databricks.com/aws/en/compute/troubleshooting/debugging-spark-ui | Debugging with the Spark UI
+
+@@ dep-p-218 | dep | 8.1 | system-tables | Medium | single | diag-system
+%q Which source helps compare a failed run's duration and cost with previous runs across all jobs?
+%o
+The notebook cell output
+The cluster's Libraries tab
+The Git folder
+* System tables (system.lakeflow job timelines with system.billing.usage)
+%why System tables hold historical run and usage data.
+%wrong
+Cell output is one run.
+Libraries are unrelated.
+Git holds code.
+%ref diagnostics
+
+@@ dep-p-219 | dep | 8.2 | lakeflow-jobs | Medium | single | repair
+%problem A 10-task job failed at task 8 after 3 hours, because of a wrong source path. Tasks 1–7 succeeded.
+%req
+- Finish without rerunning tasks 1–7.
+%constraints
+- Same job run.
+%q What should the engineer do?
+%o
+* Fix the path, then Repair run, which reruns only the failed and skipped tasks
+Run the whole job again
+Delete the job
+Run task 8 in a notebook manually
+%why Repair reruns failed tasks and their dependents within the same run.
+%wrong
+A full rerun wastes 3 hours.
+Deleting loses history.
+Manual runs break the job's lineage and monitoring.
+%arch Fix → Repair run (task 8 + downstream).
+%tip Failed late in a long job = repair run.
+%kw repair run
+%ref repair-overrides
+%doc https://docs.databricks.com/aws/en/jobs/repair-job-failures | Troubleshoot and repair job failures
+
+@@ dep-p-220 | dep | 8.2 | lakeflow-jobs | Medium | single | override
+%q A failed run used run_date = 2026-12-01 but it should have been 2026-11-30. How can it be corrected without editing the job?
+%o
+Edit the job default and wait for tomorrow
+Hard-code the date in the notebook
+Clone the job
+* Repair the run (or start a new run) with a parameter override run_date = 2026-11-30
+%why Repairs and run-now accept parameter overrides.
+%wrong
+Changing defaults affects future runs.
+Hard-coding is unsafe.
+Cloning duplicates jobs.
+%ref repair-overrides
+
+@@ dep-p-221 | dep | 8.2 | lakeflow-jobs | Hard | single | backfill
+%problem A job processes one day per run using job parameter run_date. Three days (Dec 1–3) failed because a source was down.
+%req
+- Reprocess exactly those three days.
+%constraints
+- No code change.
+%q What is the best approach?
+%o
+Change the schedule to run three times
+* Trigger runs with run_date overrides for each day (or a backfill run over that date range if available)
+Edit the notebook to loop over dates
+Wait for the next scheduled run
+%why Parameterised jobs can be rerun for specific dates through overrides.
+%wrong
+Schedule changes do not set dates.
+Code changes are not needed.
+The next run processes only the next day.
+%arch run-now --job-parameters run_date=2026-12-01 (×3), or a backfill over the range.
+%tip Reprocess specific dates = parameter overrides.
+%kw backfill, parameter override
+%ref repair-overrides
+%doc https://docs.databricks.com/aws/en/jobs/job-parameters | Configure job parameters
+
+@@ dep-p-222 | dep | 8.2 | lakeflow-jobs | Medium | single | retries
+%q A task fails occasionally due to a transient network error. What should be configured?
+%o
+No change; rerun manually each time
+A longer timeout only
+More tasks
+* Task retries with a retry interval
+%why Retries handle transient failures automatically.
+%wrong
+Manual reruns are slow.
+Timeouts do not retry.
+More tasks do not help.
+%ref repair-overrides
+
+@@ dep-p-223 | dep | 8.2 | lakeflow-jobs | Hard | single | error-analysis
+%problem A job task fails with "AnalysisException: [UNRESOLVED_COLUMN] customer_tier cannot be resolved". It worked yesterday.
+%req
+- Fix the root cause.
+%constraints
+- Upstream team changed their table yesterday.
+%q What should the engineer check?
+%o
+Cluster size
+Network settings
+Photon settings
+* The upstream table's history and schema (DESCRIBE HISTORY / DESCRIBE TABLE) for a renamed or dropped column, then update the code or agree a contract
+%why An unresolved column after an upstream change points to a schema change.
+%wrong
+Size does not cause analysis errors.
+Network is unrelated.
+Photon is unrelated.
+%arch DESCRIBE HISTORY upstream → schema change found → fix reader → add schema contract test.
+%tip UNRESOLVED_COLUMN = schema changed.
+%kw AnalysisException, schema change
+%ref repair-overrides
+%doc https://docs.databricks.com/aws/en/delta/history | Work with table history
+
+@@ dep-p-224 | dep | 8.3 | bundles | Medium | single | bundle-targets
+%problem A team deploys the same pipeline and jobs to dev, staging and prod. Each environment uses a different catalog and the prod jobs must run as a service principal.
+%req
+- One definition.
+- Different settings per environment.
+%constraints
+- Declarative Automation Bundles.
+%q How should the bundle be organised?
+%o
+Three copies of databricks.yml
+One target with manual edits before each deploy
+* One databricks.yml with targets dev, staging and prod, variables for the catalog, and run_as a service principal in prod
+Separate Git repositories per environment
+%why Targets override settings per environment from one definition.
+%wrong
+Copies drift.
+Manual edits are error-prone.
+Separate repos duplicate code.
+%arch targets: dev (mode: development), prod (mode: production, run_as SP, variables.catalog = prod).
+%tip Environments = bundle targets + variables.
+%kw bundle targets, variables, run_as
+%ref git-cicd
+%doc https://docs.databricks.com/aws/en/dev-tools/bundles/settings | Bundle configuration
+
+@@ dep-p-225 | dep | 8.3 | bundles | Medium | single | dev-mode
+%q What does mode: development do for a bundle target?
+%o
+Runs jobs as the account admin
+Deletes production resources
+* Prefixes deployed resource names with the developer's name and pauses schedules and triggers, so dev copies do not collide or run on schedule
+Disables validation
+%why Development mode isolates each developer's deployment.
+%wrong
+It does not change to admin.
+It does not touch production.
+Validation still runs.
+%ref git-cicd
+
+@@ dep-p-226 | dep | 8.3 | bundles, databricks-cli | Medium | single | bundle-commands
+%q Which command order deploys and then runs a job from a bundle?
+%o
+databricks bundle run, then deploy
+databricks jobs create from YAML
+databricks fs cp the YAML
+* databricks bundle validate, databricks bundle deploy -t prod, databricks bundle run -t prod <job_key>
+%why Validate, deploy, then run the deployed resource.
+%wrong
+Run before deploy uses old definitions.
+jobs create does not read bundles.
+Copying YAML does not deploy.
+%ref git-cicd
+
+@@ dep-p-227 | dep | 8.3 | bundles | Hard | single | bundle-destroy
+%problem A feature branch deployed a dev copy of three jobs and a pipeline with a bundle. The feature is merged, and the dev resources should be removed.
+%req
+- Remove only that deployment's resources.
+%constraints
+- Bundle-managed.
+%q Which command?
+%o
+Delete all jobs in the workspace
+databricks bundle deploy with an empty file
+Remove the Git branch only
+* databricks bundle destroy -t dev
+%why destroy removes the resources deployed by that bundle target.
+%wrong
+Deleting everything removes others' work.
+An empty deploy is not the supported removal.
+Deleting the branch leaves resources.
+%arch bundle destroy -t dev (from the feature branch).
+%tip Clean up a deployment = bundle destroy.
+%kw bundle destroy
+%ref git-cicd
+%doc https://docs.databricks.com/aws/en/dev-tools/cli/bundle-commands | bundle command group
+
+@@ dep-p-228 | dep | 8.3 | bundles | Medium | single | bundle-resources
+%q Where are jobs and pipelines usually defined in a larger bundle project?
+%o
+* In YAML files under resources/ included from databricks.yml (or in Python resource definitions)
+Only in notebooks
+In a table
+In cluster policies
+%why Bundles include resource files to keep definitions organised.
+%wrong
+Notebooks hold code, not deployment definitions.
+Tables hold data.
+Policies restrict compute.
+%ref sample-repo
+
+@@ dep-p-229 | dep | 8.3 | bundles | Hard | single | bundle-validate-error
+%problem A CI pipeline fails at bundle deploy with an error that variable catalog has no value for target prod.
+%req
+- Fix the deploy.
+%constraints
+- Keep variables.
+%q What should be done?
+%o
+Remove the variable from every resource
+Deploy to dev instead
+* Set the variable for the prod target (in targets.prod.variables, a default, or via --var / environment variable in CI)
+Disable validation
+%why Variables need a value for each target from a default, the target, or the command line.
+%wrong
+Removing variables loses flexibility.
+Dev is not prod.
+Validation cannot be skipped to fix missing values.
+%arch variables: catalog (no default) → targets.prod.variables.catalog: prod.
+%tip Missing variable = set per target or pass --var.
+%kw bundle variables
+%ref sample-repo
+%doc https://docs.databricks.com/aws/en/dev-tools/bundles/variables | Substitutions and variables in bundles
+
+@@ dep-p-230 | dep | 8.4 | git-folders | Medium | single | git-folders
+%problem Data engineers edit notebooks directly in the production workspace folder. Changes are not reviewed.
+%req
+- Branch-based development with reviews.
+%constraints
+- Databricks Git folders.
+%q What should the workflow be?
+%o
+Keep editing production directly
+Email notebook exports for review
+Copy notebooks between folders manually
+* Each engineer works in a Git folder on a feature branch, opens a pull request, and CI deploys the reviewed main branch to production
+%why Git folders connect workspace work to branches and pull requests.
+%wrong
+Direct edits skip review.
+Emails are not version control.
+Manual copies are untracked.
+%arch Git folder (feature branch) → PR → main → CI deploy to prod.
+%tip Reviews = Git folders + PRs + CI.
+%kw Git folders, pull request, CI/CD
+%ref git-cicd
+%doc https://docs.databricks.com/aws/en/repos/ | Databricks Git folders
+
+@@ dep-p-231 | dep | 8.4 | git-folders, databricks-cli | Medium | single | prod-git-folder
+%q A production Git folder must be updated to the latest main after each merge. What is the automated way?
+%o
+Someone clicks Pull every morning
+Copy files from a laptop
+* A CI job calls the Repos API or CLI (databricks repos update ... --branch main) using a service principal
+Delete and recreate the folder daily
+%why The API updates the Git folder to a branch or tag automatically.
+%wrong
+Manual pulls are unreliable.
+Laptop copies are untracked.
+Recreating is wasteful.
+%ref git-cicd
+
+@@ dep-p-232 | dep | 8.4 | bundles, service-principals | Hard | single | ci-auth
+%problem A GitHub Actions workflow deploys bundles with a personal access token of an engineer stored as a secret. Security wants no long-lived personal credentials.
+%req
+- Non-personal identity.
+- No long-lived secret if possible.
+%constraints
+- GitHub Actions.
+%q What should be used?
+%o
+A shared admin password
+* A service principal with OAuth, ideally through workload identity federation (OIDC tokens from GitHub) so no long-lived secret is stored
+The engineer's token rotated yearly
+Deploy from a laptop
+%why Federation lets CI exchange its own identity token for Databricks access as the service principal.
+%wrong
+Shared passwords are unsafe.
+Personal tokens tie deploys to a person.
+Laptops are not repeatable.
+%arch GitHub OIDC → federation policy → service principal → bundle deploy.
+%tip CI identity = service principal; best with workload identity federation.
+%kw workload identity federation, service principal, CI
+%ref git-cicd
+%doc https://docs.databricks.com/aws/en/dev-tools/auth/oauth-federation | Authenticate access to Databricks using OAuth token federation
+
+@@ dep-p-233 | dep | 8.4 | git-folders | Medium | single | conflict
+%q Two engineers changed the same notebook on different branches. Where are merge conflicts resolved?
+%o
+* In the Git folder's merge dialog or the Git provider's pull request
+In system tables
+In the cluster event log
+In the job UI
+%why Conflicts are resolved in Git tools.
+%wrong
+System tables are not Git.
+Cluster events are unrelated.
+Job UI is unrelated.
+%ref git-cicd
+
+@@ dep-p-234 | dep | 8.4 | bundles, pyspark-testing | Medium | single | ci-steps
+%problem A team wants CI to block merges that break code.
+%req
+- Automatic checks on each pull request.
+%constraints
+- Bundles and pytest.
+%q Which steps should run on a pull request?
+%o
+Deploy straight to production
+Only a spell check
+* Unit tests with pytest, bundle validate, and optionally deploy to a test target and run integration tests
+Nothing; test after release
+%why Tests and validation in CI catch problems before merge.
+%wrong
+Deploying to prod first is risky.
+Spell checks miss logic errors.
+Testing after release is late.
+%arch PR → pytest → bundle validate → deploy -t test → integration run → merge → deploy -t prod.
+%tip CI = test + validate before merge.
+%kw CI, pytest, bundle validate
+%ref sample-repo
+%doc https://docs.databricks.com/aws/en/dev-tools/ci-cd/ | CI/CD on Databricks
+
+@@ dep-p-235 | dep | 8.1 | query-profile | Medium | single | debug-sql
+%q A scheduled SQL task fails with a timeout. Where can the engineer see what the statement was doing?
+%o
+* Query history and the query profile for that statement
+The bundle YAML
+The Git folder
+The volume's file list
+%why Query history keeps each statement with its profile.
+%wrong
+YAML is configuration.
+Git holds code.
+Volumes hold files.
+%ref diagnostics
+
+@@ dep-p-236 | dep | 8.2 | lakeflow-pipelines | Hard | single | pipeline-failure
+%problem A declarative pipeline update fails on one table with a schema mismatch after a source column changed type. Other tables are fine.
+%req
+- Recover with least reprocessing.
+%constraints
+- Pipeline in production mode.
+%q What should the engineer do?
+%o
+Full refresh of all tables
+* Fix the definition, then run an update that refreshes only the affected table (selective full refresh of that table if its state must be rebuilt)
+Delete the pipeline
+Switch to development mode permanently
+%why Selective refresh limits reprocessing to the affected table.
+%wrong
+Full refresh of everything is costly and may lose data in protected tables.
+Deleting loses state.
+Development mode is for testing.
+%arch Fix code → update with refresh selection = affected table.
+%tip One broken table = selective refresh.
+%kw selective refresh, full refresh
+%ref debug-exercises
+%doc https://docs.databricks.com/aws/en/ldp/updates | Run a pipeline update
+
+@@ dep-p-237 | dep | 8.1 | spark-ui | Medium | single | driver-oom
+%q A job fails with an out-of-memory error on the driver after calling df.collect() on 200 million rows. What is the fix?
+%o
+Add workers
+Disable Photon
+Increase shuffle partitions
+* Avoid collecting large data to the driver; write results to a table or aggregate first
+%why collect brings all rows to the driver.
+%wrong
+Workers do not enlarge the driver.
+Photon is unrelated.
+Partitions do not affect collect size.
+%ref debug-exercises
+
+@@ dep-p-238 | dep | 8.3 | bundles | Medium | single | bundle-why
+%q Which statement about Declarative Automation Bundles (formerly Asset Bundles) is true?
+%o
+They only deploy notebooks
+They replace Unity Catalog
+They only work in the UI
+* They define jobs, pipelines and other resources plus code as files, deployed per target with the CLI
+%why Bundles are infrastructure-as-code for Databricks resources.
+%wrong
+They deploy many resource types.
+They do not replace UC.
+They are CLI-driven.
+%ref sample-repo

@@ -1,0 +1,629 @@
+@@ dea-m2-001 | dea | 1.1 | delta | Medium | single | acid
+%q Two jobs write to the same Delta table at the same time. What protects readers from seeing a half-written result?
+%o
+File locking in S3
+* Delta's transaction log: a commit becomes visible atomically, and conflicting commits are detected with optimistic concurrency
+The Spark driver
+Unity Catalog tags
+%why Readers only see committed versions; each commit is atomic in the log.
+%wrong
+S3 has no file locking used for this.
+The driver does not coordinate separate jobs.
+Tags are metadata.
+%ref delta-basics
+
+@@ dea-m2-002 | dea | 1.2 | sql-warehouse | Medium | single | warehouse-scaling
+%q Many analysts run queries at 9:00 and queries queue. Which SQL warehouse setting helps most?
+%o
+Smaller cluster size
+* A higher maximum number of clusters (scaling) for concurrency
+Disable auto-stop
+Turn off Photon
+%why More clusters let the warehouse serve more concurrent queries.
+%wrong
+Smaller clusters slow each query.
+Auto-stop affects idle time only.
+Photon speeds queries.
+%ref compute-types
+
+@@ dea-m2-003 | dea | 1.1 | unity-catalog | Medium | single | metastore
+%q How many Unity Catalog metastores does a workspace attach to?
+%o
+One per user
+One per catalog
+None; each workspace has its own hive metastore only
+* One metastore (shared by the workspaces in that region)
+%why A workspace is attached to one Unity Catalog metastore for its region.
+%wrong
+Users do not have metastores.
+Catalogs live inside a metastore.
+Unity Catalog replaces the legacy per-workspace metastore.
+%ref uc-overview
+
+@@ dea-m2-004 | dea | 2.1 | file-upload | Easy | single | upload
+%q Where can a small local file be uploaded so that it is governed and accessible by path from notebooks?
+%o
+* A Unity Catalog volume
+The cluster driver's /tmp
+The notebook's cell output
+The job settings
+%why Volumes accept uploads and expose files at /Volumes/... with permissions.
+%wrong
+/tmp is temporary and per-cluster.
+Outputs are not storage.
+Jobs do not store files.
+%ref ingest-patterns
+
+@@ dea-m2-005 | dea | 2.2 | copy-into | Medium | single | copy-into-format
+%q Which COPY INTO clause reads CSV files with a header?
+%o
+COPY_OPTIONS ('header' = 'true')
+PATTERN = 'header'
+* FORMAT_OPTIONS ('header' = 'true')
+FILEFORMAT = CSV_HEADER
+%why Reader options for the source format go in FORMAT_OPTIONS.
+%wrong
+COPY_OPTIONS controls loading behaviour such as mergeSchema and force.
+PATTERN selects files.
+CSV_HEADER is not a format.
+%ref copy-into
+
+@@ dea-m2-006 | dea | 2.3 | auto-loader | Medium | single | max-files
+%q A first Auto Loader run must process a backlog of 2 million files in smaller batches. Which option limits files per micro-batch?
+%o
+* cloudFiles.maxFilesPerTrigger
+cloudFiles.schemaHints
+cloudFiles.includeExistingFiles
+cloudFiles.format
+%why maxFilesPerTrigger (or maxBytesPerTrigger) bounds each batch.
+%wrong
+Schema hints set types.
+includeExistingFiles decides whether to backfill.
+format sets the file type.
+%ref auto-loader-basics
+
+@@ dea-m2-007 | dea | 2.3 | auto-loader | Medium | single | rescued-name
+%q What is the default name of Auto Loader's rescued data column?
+%o
+_corrupt_record
+_bad_rows
+_metadata
+* _rescued_data
+%why Auto Loader writes unexpected data to _rescued_data.
+%wrong
+_corrupt_record is used by plain readers in permissive mode.
+_bad_rows does not exist.
+_metadata holds file information.
+%ref auto-loader-schema
+
+@@ dea-m2-008 | dea | 2.3 | auto-loader | Hard | single | evolution-write
+%q An Auto Loader stream evolves its schema with a new column, but the write to the Delta table fails with a schema mismatch. What is missing?
+%o
+cloudFiles.schemaHints
+A larger cluster
+* .option("mergeSchema", "true") on the write (or automatic schema evolution)
+includeExistingFiles = false
+%why The target table must accept the new column; mergeSchema allows it.
+%wrong
+Hints set types; they do not evolve the target.
+Size is unrelated.
+includeExistingFiles affects backfill.
+%ref auto-loader-schema
+
+@@ dea-m2-009 | dea | 2.4 | lakeflow-connect | Medium | single | connect-target
+%q Where does a Lakeflow Connect managed connector write ingested data?
+%o
+* Into Unity Catalog streaming tables in the destination catalog and schema
+Into CSV files on the driver
+Into a SQL warehouse cache
+Into the source system
+%why Ingestion pipelines write governed streaming tables.
+%wrong
+Driver files are temporary.
+Caches are not storage.
+The connector reads from the source.
+%ref lakeflow-connect
+
+@@ dea-m2-010 | dea | 2.5 | jdbc-rest, secrets | Medium | single | secrets
+%q How should a notebook get a database password for a JDBC read?
+%o
+* dbutils.secrets.get(scope, key)
+Hard-code it in the notebook
+Store it in a Delta table
+Pass it as a job parameter visible in the UI
+%why Secrets are stored in scopes and redacted in outputs.
+%wrong
+Hard-coding leaks credentials.
+Tables are readable by those with SELECT.
+Parameters are visible in run details.
+%ref jdbc-rest
+
+@@ dea-m2-011 | dea | 2.6 | auto-loader, copy-into | Medium | single | choose
+%q Which is a good reason to choose COPY INTO over Auto Loader?
+%o
+Millions of new files per day
+* A SQL-only team loading thousands of files on a schedule
+Continuous low-latency ingestion
+Complex schema evolution with rescued data
+%why COPY INTO suits SQL users and moderate file counts.
+%wrong
+Millions of files favour Auto Loader.
+Continuous ingestion is Auto Loader or streaming.
+Rich schema evolution is an Auto Loader strength.
+%ref choose-ingestion
+
+@@ dea-m2-012 | dea | 2.7 | read-files | Medium | single | csv-options
+%q A CSV file uses semicolons as separators. Which option is needed?
+%o
+* sep (or delimiter) = ";"
+multiLine
+header = false
+mode = FAILFAST
+%why The separator option tells the CSV reader how fields are split.
+%wrong
+multiLine handles values spanning lines.
+header controls the first row.
+FAILFAST changes error handling.
+%ref semi-structured
+
+@@ dea-m2-013 | dea | 3.7 | expectations | Medium | single | expectation-warn
+%q A pipeline rule is declared as CONSTRAINT valid EXPECT (amount > 0) with no ON VIOLATION clause. What happens to failing rows?
+%o
+They are dropped
+The update fails
+* They are written and counted as failures in the metrics
+They go to a quarantine table automatically
+%why The default action keeps the rows and records the violation.
+%wrong
+Dropping requires DROP ROW.
+Failing requires FAIL UPDATE.
+Quarantine must be built explicitly.
+%ref data-quality
+
+@@ dea-m2-014 | dea | 3.1 | delta | Medium | single | overwrite
+%q Which write replaces the contents of a silver table while keeping its history?
+%o
+DROP TABLE then CREATE TABLE
+df.write.mode("append").saveAsTable("silver")
+df.write.mode("ignore").saveAsTable("silver")
+* df.write.mode("overwrite").saveAsTable("silver")
+%why Overwrite writes a new table version; older versions remain for time travel.
+%wrong
+Dropping loses history.
+Append adds rows.
+ignore does nothing when the table exists.
+%ref delta-dml
+
+@@ dea-m2-015 | dea | 3.2 | dataframe-api | Hard | single | duplicate-columns
+%q After df1.join(df2, df1.id == df2.id), selecting "id" raises an ambiguous reference error. What avoids it?
+%o
+Use a cross join
+Rename the DataFrames' variables
+Use union instead
+* Join with on="id" (a column name), or alias the DataFrames and select a qualified column
+%why Joining on the column name keeps one id column; aliases disambiguate otherwise.
+%wrong
+Cross joins also duplicate columns.
+Python variable names do not change column names.
+union does not join.
+%ref joins-unions
+
+@@ dea-m2-016 | dea | 3.3 | dataframe-api | Medium | single | cast
+%q Which call changes column `amount` from STRING to DECIMAL(12,2)?
+%o
+df.withColumnRenamed("amount", "decimal")
+df.select(F.lit("decimal(12,2)"))
+* df.withColumn("amount", F.col("amount").cast("decimal(12,2)"))
+df.drop("amount")
+%why cast converts the type in a new or replaced column.
+%wrong
+Renaming does not change type.
+lit creates a constant.
+drop removes the column.
+%ref columns-rows
+
+@@ dea-m2-017 | dea | 3.6 | unity-catalog | Medium | single | temp-view
+%q How long does a temporary view created with CREATE TEMP VIEW exist?
+%o
+Forever in Unity Catalog
+Until the next VACUUM
+* For the current session only
+For 7 days
+%why Temporary views are session-scoped and not registered in Unity Catalog.
+%wrong
+They are not persisted.
+VACUUM is unrelated.
+There is no 7-day lifetime.
+%ref gold-objects
+
+@@ dea-m2-018 | dea | 3.1 | delta | Medium | single | dml
+%q Which statement deletes rows of closed accounts from a Delta table?
+%o
+DROP TABLE accounts WHERE closed
+* DELETE FROM accounts WHERE status = 'closed'
+TRUNCATE accounts WHERE status = 'closed'
+VACUUM accounts WHERE closed
+%why DELETE removes rows that match a condition.
+%wrong
+DROP removes the whole table.
+TRUNCATE has no WHERE.
+VACUUM removes files, not rows.
+%ref delta-dml
+
+@@ dea-m2-019 | dea | 3.3 | dataframe-api | Medium | single | explode-map
+%q `limits` is MAP<STRING, DOUBLE>. Which call returns one row per key and value?
+%o
+F.flatten("limits")
+* F.explode("limits") (returns key and value columns)
+F.split("limits", ",")
+F.size("limits")
+%why explode on a map returns key and value columns, one row per entry.
+%wrong
+flatten works on nested arrays.
+split works on strings.
+size returns the number of entries.
+%ref columns-rows
+
+@@ dea-m2-020 | dea | 3.4 | dataframe-api | Medium | single | rank
+%q Which window function gives tied rows the same rank and leaves no gaps after ties?
+%o
+row_number
+rank
+ntile
+* dense_rank
+%why dense_rank assigns equal ranks to ties without gaps.
+%wrong
+row_number gives unique numbers.
+rank leaves gaps after ties.
+ntile buckets rows.
+%ref window-functions
+
+@@ dea-m2-021 | dea | 3.5 | aqe | Medium | single | broadcast-disable
+%q What does setting spark.sql.autoBroadcastJoinThreshold to -1 do?
+%o
+Broadcasts every table
+* Disables automatic broadcast joins
+Sets shuffle partitions to 1
+Enables Photon
+%why -1 turns off size-based automatic broadcasting.
+%wrong
+It does the opposite.
+Shuffle partitions are separate.
+Photon is unrelated.
+%ref tuning-basics
+
+@@ dea-m2-022 | dea | 3.7 | expectations | Medium | single | multiple-rules
+%q In Python pipelines, which decorator applies several drop rules at once from a dictionary?
+%o
+@dp.expect
+@dp.expect_or_fail
+* @dp.expect_all_or_drop
+@dp.table(rules=...)
+%why expect_all_or_drop takes a dict of name to condition and drops failing rows.
+%wrong
+expect takes one rule and keeps rows.
+expect_or_fail stops the update.
+table has no rules argument for expectations.
+%ref data-quality
+
+@@ dea-m2-023 | dea | 4.1 | lakeflow-jobs | Medium | single | retry-interval
+%q Why set min_retry_interval_millis on a task?
+%o
+* To wait between retries so a transient issue has time to clear
+To limit the number of retries
+To cancel the job
+To schedule the job
+%why The interval spaces out retry attempts.
+%wrong
+max_retries limits the number.
+It does not cancel.
+Schedules are triggers.
+%ref run-if-retries
+
+@@ dea-m2-024 | dea | 4.1 | control-flow | Medium | single | outcome
+%q A task depends on a condition task. How is it set to run only when the condition is false?
+%o
+run_if: ALL_FAILED
+max_retries: 0
+Disable the task
+* depends_on: [{task_key: check, outcome: "false"}]
+%why Dependencies on a condition task specify the outcome they follow.
+%wrong
+ALL_FAILED concerns failures, not condition outcomes.
+Retries are unrelated.
+Disabling never runs it.
+%ref if-foreach
+
+@@ dea-m2-025 | dea | 4.2 | lakeflow-jobs | Medium | single | sql-alert-task
+%q Which task runs a Databricks SQL alert as part of a job?
+%o
+Notebook task
+Pipeline task
+* SQL task configured with an alert
+Wheel task
+%why SQL tasks can run queries, files, dashboards and alerts on a warehouse.
+%wrong
+Notebook tasks run notebooks.
+Pipeline tasks run pipelines.
+Wheel tasks run packages.
+%ref job-tasks-dag
+
+@@ dea-m2-026 | dea | 4.2 | lakeflow-jobs | Medium | single | params-widgets
+%q A notebook task receives job parameter region=uk. How does the notebook read it?
+%o
+spark.conf.get("region")
+* dbutils.widgets.get("region")
+os.environ["region"]
+sys.argv[1]
+%why Notebook tasks receive parameters as widget values.
+%wrong
+Spark conf is not used for parameters.
+Environment variables are not set per parameter.
+sys.argv is for Python script and wheel tasks.
+%ref params-values
+
+@@ dea-m2-027 | dea | 4.3 | job-triggers | Medium | single | pause
+%q How do you stop a scheduled job from starting new runs temporarily without deleting it?
+%o
+Delete the schedule and recreate it later
+Set max_retries to 0
+Remove all tasks
+* Pause the schedule (trigger status paused)
+%why Pausing keeps the definition and stops new triggered runs.
+%wrong
+Deleting loses settings.
+Retries do not stop runs.
+Removing tasks breaks the job.
+%ref triggers
+
+@@ dea-m2-028 | dea | 4.4 | job-triggers | Medium | single | time-vs-data
+%q When is a time-based trigger better than a data-driven trigger?
+%o
+When data arrives at unpredictable times
+When a file lands in a volume
+* When the business needs results at a fixed time regardless of when data arrived
+When an upstream table is updated
+%why Fixed business deadlines call for schedules.
+%wrong
+Unpredictable arrival favours data-driven triggers.
+File landings favour file arrival triggers.
+Table updates favour table update triggers.
+%ref triggers
+
+@@ dea-m2-029 | dea | 4.1 | lakeflow-jobs | Medium | single | repair-dependents
+%q During a repair run, which tasks are rerun by default?
+%o
+All tasks
+* The failed tasks and the tasks that depend on them (which were skipped)
+Only successful tasks
+Only the first task
+%why Repair reruns failed and dependent tasks.
+%wrong
+Successful tasks are not rerun by default.
+Successful tasks keep their result.
+It is not limited to the first task.
+%ref repair-monitor-run
+
+@@ dea-m2-030 | dea | 5.1 | git-folders | Medium | single | git-provider
+%q Which providers can Databricks Git folders connect to?
+%o
+Only GitHub
+None; Git folders store code only in Databricks
+* GitHub, GitLab, Azure DevOps, Bitbucket and other supported providers
+Only Git servers inside the VPC
+%why Git folders support major Git providers.
+%wrong
+More than GitHub is supported.
+Git folders sync with remote repositories.
+Cloud providers are supported, not only private servers.
+%ref git-folders
+
+@@ dea-m2-031 | dea | 5.2 | bundles | Medium | single | variable-default
+%q A bundle variable has a default and no override in the dev target. Which value does dev use?
+%o
+* The default
+An empty string
+The prod value
+Deployment fails
+%why Without an override the default applies.
+%wrong
+The default is not empty.
+Targets do not inherit from each other.
+A default makes the variable valid.
+%ref bundle-structure
+
+@@ dea-m2-032 | dea | 5.3 | bundles | Medium | single | bundle-init
+%q Which command creates a new bundle project from a template?
+%o
+databricks bundle deploy
+databricks repos create
+databricks workspace mkdirs
+* databricks bundle init
+%why bundle init scaffolds a project from a template.
+%wrong
+deploy publishes an existing bundle.
+repos create makes a Git folder.
+mkdirs creates folders.
+%ref bundle-deploy
+
+@@ dea-m2-033 | dea | 5.4 | databricks-cli | Medium | single | summary
+%q Which command shows the resources a bundle has deployed to a target and their URLs?
+%o
+databricks bundle validate
+databricks bundle init
+databricks jobs list --all-workspaces
+* databricks bundle summary
+%why summary reports deployed resources for the target.
+%wrong
+validate checks configuration.
+init creates a project.
+That flag is not a bundle feature.
+%ref cli-in-ci
+
+@@ dea-m2-034 | dea | 5.3 | bundles | Hard | single | permissions
+%q How can a bundle give a group CAN_MANAGE_RUN on deployed jobs?
+%o
+* With a permissions mapping in the bundle (top-level or on the job resource)
+By editing the job in the UI after each deploy
+With a Unity Catalog GRANT
+With a secret scope ACL
+%why Bundles can declare permissions that are applied on deploy.
+%wrong
+Manual edits are lost or inconsistent.
+UC grants control data, not job permissions.
+Secret ACLs control secrets.
+%ref bundle-deploy
+
+@@ dea-m2-035 | dea | 6.2 | lakeflow-jobs | Medium | single | queued
+%q A job run shows status "Queued". What does this usually mean?
+%o
+The run failed
+The run finished
+The job is deleted
+* The run is waiting, for example because max_concurrent_runs is reached or capacity is not yet available
+%why Queued runs wait for a slot or resources before starting.
+%wrong
+Failed is a different state.
+Finished runs show a result.
+Deleted jobs do not queue.
+%ref job-graph-health
+
+@@ dea-m2-036 | dea | 6.3 | spark-ui | Medium | single | partitions-tiny
+%q A stage has 20,000 tasks of 1 ms each. What is the likely issue?
+%o
+Skew
+* Too many small partitions or files, adding scheduling overhead
+Driver out of memory
+Too few executors
+%why Many tiny tasks spend more time scheduling than working.
+%wrong
+Skew shows a few huge tasks.
+Driver OOM would fail the job.
+More executors would not reduce task count.
+%ref spark-ui-bottlenecks
+
+@@ dea-m2-037 | dea | 6.4 | liquid-clustering | Medium | single | cluster-auto
+%q What does CLUSTER BY AUTO do?
+%o
+Partitions the table by date automatically
+Runs OPTIMIZE every minute
+* Lets Databricks choose and adjust liquid clustering keys based on query patterns (with predictive optimization)
+Disables clustering
+%why Automatic liquid clustering picks keys from observed workloads.
+%wrong
+It does not partition.
+It does not run OPTIMIZE continuously.
+It enables clustering.
+%ref layout-maintenance
+
+@@ dea-m2-038 | dea | 6.5 | classic-compute | Medium | single | init-scripts
+%q Where should init scripts be stored for Unity Catalog-enabled clusters?
+%o
+DBFS root
+* Workspace files or Unity Catalog volumes
+The driver's local disk
+A notebook cell
+%why Init scripts on DBFS root are legacy; workspace files and volumes are supported.
+%wrong
+DBFS root is deprecated for init scripts.
+Local disk is not persistent.
+Notebook cells are not init scripts.
+%ref compute-failures
+
+@@ dea-m2-039 | dea | 7.1 | unity-catalog | Medium | single | ctas-managed
+%q CREATE TABLE t AS SELECT ... without LOCATION creates which type of table?
+%o
+External
+* Managed
+Temporary
+Foreign
+%why Without LOCATION, Unity Catalog creates a managed table.
+%wrong
+External needs LOCATION.
+Temporary tables are not created this way.
+Foreign tables come from federation.
+%ref managed-external
+
+@@ dea-m2-040 | dea | 7.2 | privileges | Medium | single | execute
+%q Which privilege lets a user call a Unity Catalog function?
+%o
+SELECT
+MODIFY
+READ FILES
+* EXECUTE
+%why Functions require EXECUTE.
+%wrong
+SELECT is for tables and views.
+MODIFY is for data changes.
+READ FILES is for paths.
+%ref grant-revoke
+
+@@ dea-m2-041 | dea | 7.2 | privileges | Medium | single | groups
+%q Why grant privileges to groups rather than individual users?
+%o
+Groups are faster at query time
+Users cannot receive grants
+Groups bypass masks
+* Access follows membership changes in the identity provider, making grants easier to manage and audit
+%why Group-based grants scale and stay correct as people join and leave.
+%wrong
+Speed is not the reason.
+Users can receive grants.
+Groups do not bypass masks.
+%ref grant-revoke
+
+@@ dea-m2-042 | dea | 7.3 | row-filters-masks | Medium | single | mask-type
+%q A mask is applied to column salary DECIMAL(10,2). What must the mask function return?
+%o
+BOOLEAN
+STRING always
+A table
+* DECIMAL(10,2) (the column's type)
+%why Masks return a value of the column's type.
+%wrong
+BOOLEAN is for row filters.
+STRING would not match the column.
+Functions return scalars.
+%ref row-col-security
+
+@@ dea-m2-043 | dea | 7.4 | abac, tags | Medium | single | abac-match
+%q Which clause in an ABAC policy selects columns tagged pii = email?
+%o
+WHERE tag = 'email'
+FILTER COLUMNS pii
+USING TAG pii
+* MATCH COLUMNS has_tag_value('pii', 'email') AS c
+%why MATCH COLUMNS with has_tag_value selects tagged columns.
+%wrong
+WHERE is not used for column matching.
+FILTER COLUMNS is not syntax.
+USING TAG is not syntax.
+%ref abac-basics
+
+@@ dea-m2-044 | dea | 7.1 | volumes | Medium | single | external-volume
+%q When should you create an external volume rather than a managed volume?
+%o
+When you want Databricks to manage the storage
+When you need a table
+* When files already live in a cloud path (under an external location) that other systems also use
+When files are smaller than 1 MB
+%why External volumes govern existing paths; managed volumes use managed storage.
+%wrong
+That is a managed volume.
+Tables are a different object.
+File size is not the criterion.
+%ref managed-external
+
+@@ dea-m2-045 | dea | 7.3 | row-filters-masks | Hard | single | filter-params
+%q ALTER TABLE t SET ROW FILTER f ON (region): what does ON (region) do?
+%o
+Creates an index on region
+Masks the region column
+* Passes the region column of each row to the filter function
+Partitions the table by region
+%why The ON list maps table columns to the function's parameters.
+%wrong
+No index is created.
+Masking is separate.
+Partitioning is unrelated.
+%ref row-col-security

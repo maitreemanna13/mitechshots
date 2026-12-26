@@ -1,0 +1,97 @@
+@@ delta | Delta Lake tables | Tables and storage | A,P | A1.1, P5.2, P9.1
+%purpose The default table format on Databricks: Parquet files plus a transaction log that gives ACID transactions, time travel and schema enforcement.
+%what A Delta table is a folder of Parquet data files and a `_delta_log` folder of numbered JSON commits with periodic checkpoints. Readers build a snapshot from the log; writers commit atomically with optimistic concurrency. Delta supports MERGE, UPDATE, DELETE, time travel, schema evolution, change data feed, deletion vectors and liquid clustering.
+%why Almost every exam question assumes Delta behaviour: atomic writes, MERGE for upserts, VACUUM and time travel.
+%how Each commit records added and removed files with statistics (min and max per column for the first columns), which the engine uses for data skipping. `OPTIMIZE` compacts small files; `VACUUM` deletes files no longer referenced after the retention period (7 days by default).
+%features
+- ACID transactions and optimistic concurrency control.
+- Time travel: `VERSION AS OF`, `TIMESTAMP AS OF`, `RESTORE`, `DESCRIBE HISTORY`.
+- Schema enforcement, `mergeSchema` evolution, column mapping for renames and drops.
+- `MERGE INTO` with WHEN MATCHED, WHEN NOT MATCHED and WHEN NOT MATCHED BY SOURCE.
+%use Use Delta (or managed Iceberg) for every table you write on Databricks.
+%mistakes
+- VACUUM with a very short retention, which breaks time travel and can break concurrent readers.
+- Writing files into the table folder outside Delta.
+%limits
+- Time travel only reaches versions whose files are still present (VACUUM) and whose log entries are retained (`delta.logRetentionDuration`, 30 days by default).
+%keywords Delta Lake, _delta_log, ACID, time travel, MERGE, VACUUM, OPTIMIZE, schema evolution
+%card Delta Lake Reference.html
+%doc https://docs.databricks.com/aws/en/delta/ | What is Delta Lake?
+%related unity-catalog, liquid-clustering, change-data-feed, deletion-vectors
+
+@@ unity-catalog | Unity Catalog | Governance | A,P | A1.1, A7.1, A7.2, P6.1, P7.2
+%purpose One governance layer for data and AI: a three-level namespace, privileges, lineage, audit and discovery across workspaces.
+%what Unity Catalog names objects `catalog.schema.object` inside a metastore (one per region, shared by the workspaces attached to it). It governs tables, views, materialized views, streaming tables, volumes, functions, models, connections and external locations. Access is granted with SQL `GRANT` and `REVOKE` and is inherited down the hierarchy. Lineage, audit logs and system tables are captured automatically.
+%why Governance is 15% of the Associate exam and spreads across four Professional sections.
+%how A user needs `USE CATALOG` on the catalog and `USE SCHEMA` on the schema, plus the object privilege (for example `SELECT`), to read a table. Ownership gives full control and the right to grant. Managed tables store data in the managed location of the metastore, catalog or schema; external tables point to a path in an external location.
+%features
+- Managed and external tables and volumes; `ALTER TABLE ... SET MANAGED` converts an external Delta table to managed.
+- Privileges with inheritance; `MANAGE` lets a non-owner manage grants on an object.
+- Row filters, column masks and ABAC policies with governed tags.
+- Lineage, audit logs and system tables; tags and comments for discovery.
+%use Use it for every new table, volume, function and model; register older Hive metastore tables or federate them.
+%mistakes
+- Granting `SELECT` on a table but not `USE CATALOG` and `USE SCHEMA` on its parents.
+- Expecting the legacy `DENY` statement to work: it applies only to the `hive_metastore` catalog.
+%keywords Unity Catalog, metastore, catalog, schema, three-level namespace, GRANT, REVOKE, lineage, managed table, external table
+%card databricks/unity-catalog/
+%doc https://docs.databricks.com/aws/en/data-governance/unity-catalog/ | What is Unity Catalog?
+%related volumes, row-filters-masks, abac, system-tables, lineage
+
+@@ volumes | Volumes | Tables and storage | A,P | A1.1, A2.1
+%purpose Unity Catalog objects that govern non-tabular files (landing CSVs, JSON, images, wheels) under `/Volumes/catalog/schema/volume/`.
+%what A volume is a governed folder. Managed volumes keep files in Unity Catalog managed storage; external volumes point to a path in an external location. Access uses `READ VOLUME` and `WRITE VOLUME`. Auto Loader, COPY INTO, `read_files` and file arrival triggers can read from volumes.
+%use Use volumes for raw file landing zones, libraries and any file that is not a table.
+%avoid Avoid the DBFS root for new data: it is not governed by Unity Catalog.
+%keywords volume, /Volumes, READ VOLUME, WRITE VOLUME, landing zone
+%doc https://docs.databricks.com/aws/en/volumes/ | What are Unity Catalog volumes?
+%related unity-catalog, auto-loader
+
+@@ external-locations | Storage credentials and external locations | Governance | A,P | A7.1, P2.5
+%purpose Unity Catalog objects that pair a cloud storage path with a credential, so external tables, external volumes and ingestion can use it under Unity Catalog permissions.
+%what A storage credential wraps a cloud identity (an IAM role, a managed identity or a service account). An external location combines a credential with a path such as `s3://acme-landing/`. Privileges such as `READ FILES`, `WRITE FILES`, `CREATE EXTERNAL TABLE` and `CREATE EXTERNAL VOLUME` are granted on the external location. File events can be enabled on an external location for Auto Loader and file arrival triggers.
+%use Use them to reach existing cloud storage under governance, instead of keys in notebooks.
+%keywords storage credential, external location, READ FILES, file events
+%doc https://docs.databricks.com/aws/en/connect/unity-catalog/cloud-storage/manage-external-locations | Manage external locations
+%related unity-catalog, volumes, auto-loader
+
+@@ change-data-feed | Change data feed (CDF) | Tables and storage | P | P5.4, P2.2
+%purpose A Delta table property that records row-level inserts, updates and deletes so downstream jobs can read only what changed.
+%what With `delta.enableChangeDataFeed = true`, every commit also writes change records. Read them with `table_changes('t', start, end)` in SQL or `readChangeFeed` in PySpark, in batch or streaming. Each row carries `_change_type` (`insert`, `update_preimage`, `update_postimage`, `delete`), `_commit_version` and `_commit_timestamp`.
+%why The Professional exam asks how to propagate changes incrementally from silver to gold without rereading the whole table.
+%how Change records cover only commits made after the property was enabled. Inserts and deletes of whole files may be served from the data files; updates are written to `_change_data`. Retention follows the table's VACUUM and log retention.
+%code sql Enable and read
+ALTER TABLE main.demo.customers SET TBLPROPERTIES (delta.enableChangeDataFeed = true);
+SELECT customer_id, _change_type, _commit_version
+FROM table_changes('main.demo.customers', 5)
+WHERE _change_type IN ('insert', 'update_postimage', 'delete');
+%code python Read changes as a stream
+changes = (spark.readStream
+    .option("readChangeFeed", "true")
+    .option("startingVersion", 5)
+    .table("main.demo.customers"))
+%use Use it to feed incremental MERGEs downstream, audit changes or replicate to another system.
+%mistakes
+- Expecting changes from before CDF was enabled.
+- Forgetting to filter out `update_preimage` rows when applying updates.
+%keywords change data feed, CDF, table_changes, readChangeFeed, _change_type, update_preimage, update_postimage
+%doc https://docs.databricks.com/aws/en/delta/delta-change-data-feed | Use Delta Lake change data feed
+%related delta, auto-cdc
+
+@@ deletion-vectors | Deletion vectors | Performance | P | P5.2
+%purpose A Delta feature that marks deleted or updated rows in a small side file instead of rewriting whole Parquet files.
+%what With deletion vectors, DELETE, UPDATE and MERGE record which rows of a file are no longer valid. Readers skip those rows. Files are physically rewritten later by OPTIMIZE, `REORG TABLE ... APPLY (PURGE)` or predictive optimization. They are on by default for new tables in recent runtimes.
+%use Use them for tables with frequent small updates or deletes (MERGE-heavy CDC targets, GDPR deletes).
+%mistakes
+- Assuming a DELETE removed the bytes from storage: purge with REORG ... APPLY (PURGE) and then VACUUM for hard deletion.
+%keywords deletion vectors, merge-on-read, REORG TABLE APPLY PURGE, delta.enableDeletionVectors
+%doc https://docs.databricks.com/aws/en/delta/deletion-vectors | Deletion vectors
+%related delta, gdpr-erasure
+
+@@ iceberg | Apache Iceberg tables and UniForm | Tables and storage | P | P2.1, P2.2, P9.1
+%purpose Iceberg support in Unity Catalog: managed Iceberg tables, and Delta tables readable as Iceberg (UniForm) by other engines.
+%what Unity Catalog can create managed Apache Iceberg tables and can expose Delta tables to Iceberg clients by generating Iceberg metadata (UniForm, set with `delta.universalFormat.enabledFormats`). Iceberg clients connect through Unity Catalog's Iceberg REST catalog. Lakeflow pipelines can write CDC targets as Delta or Iceberg.
+%use Use it when other engines (Snowflake, Trino, Spark outside Databricks) must read the same tables.
+%keywords Apache Iceberg, UniForm, Iceberg REST catalog, managed Iceberg
+%doc https://docs.databricks.com/aws/en/iceberg/ | Apache Iceberg on Databricks
+%related delta, unity-catalog

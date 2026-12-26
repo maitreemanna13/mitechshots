@@ -1,0 +1,242 @@
+#page manipulation | Data manipulation: advanced transformations, VARIANT, AI functions, quality and CDC | 3 | Data manipulation
+#intro Transformations at scale and with messy inputs: higher-order functions on arrays, joins and aggregations that survive skew, semi-structured data in VARIANT, model inference with AI functions, quality rules that quarantine instead of losing rows, complex MERGE, and a complete CDC example with deterministic results. Associate joins, windows and dedup are linked rather than repeated.
+#revise
+- Higher-order functions: transform, filter, aggregate (reduce), exists, forall work on arrays without exploding.
+- Big joins: broadcast the small side, let AQE handle skew and partition sizes, filter and project before joining.
+- VARIANT: parse_json, `v:path::type`, variant_get / try_variant_get, schema_of_variant; good for evolving JSON.
+- AI functions: ai_query (any serving endpoint), and task functions such as ai_classify, ai_extract, ai_mask; run them in batch over tables.
+- Expectations: EXPECT (warn), ON VIOLATION DROP ROW, ON VIOLATION FAIL UPDATE; quarantine = second dataset with the inverted rule.
+- Deterministic CDC: one change per key per sequence value; dedupe exact duplicates; order by the source sequence, never by arrival.
+- MERGE: deduplicate the source, add selective conditions, use WHEN NOT MATCHED BY SOURCE for full syncs.
+#link page:databricks-advanced/cdc/scd/ | Databricks Advanced: SCD patterns
+#link page:spark/pyspark-api/transformations/ | Spark track: transformations
+
+@@ advanced-transforms | Higher-order functions, large joins and aggregations | 3.1 | dataframe-api, aqe
+%what Array columns can be processed in place with higher-order functions (lambda expressions), which avoids explode-then-group round trips. For large joins and aggregations the levers are: reduce data early (filters, column pruning), broadcast small tables, keep join keys typed the same on both sides, and let Adaptive Query Execution coalesce partitions, switch join strategies and split skewed partitions. Tested on Apache Spark 3.5.
+%input daily_amounts (amounts is ARRAY<DOUBLE>)
+account_id | amounts
+A10 | [120.0, -15.0, 40.0]
+A11 | [-5.0]
+%code sql SQL
+SELECT account_id,
+       transform(amounts, x -> round(x * 0.85, 2))   AS amounts_gbp,
+       filter(amounts, x -> x < 0)                   AS debits,
+       aggregate(amounts, 0D, (acc, x) -> acc + x)   AS net,
+       exists(amounts, x -> x > 100)                 AS has_large
+FROM main.bank.daily_amounts;
+%code python PySpark
+from pyspark.sql import functions as F
+(spark.table("main.bank.daily_amounts").select("account_id",
+    F.transform("amounts", lambda x: F.round(x * 0.85, 2)).alias("amounts_gbp"),
+    F.filter("amounts", lambda x: x < 0).alias("debits"),
+    F.aggregate("amounts", F.lit(0.0), lambda acc, x: acc + x).alias("net"),
+    F.exists("amounts", lambda x: x > 100).alias("has_large")))
+%output Result
+account_id | amounts_gbp | debits | net | has_large
+A10 | [102.0, -12.75, 34.0] | [-15.0] | 145.0 | true
+A11 | [-4.25] | [-5.0] | -5.0 | false
+%table
+Large-join problem | Lever
+One side is small (under the broadcast threshold or clearly small) | Broadcast hint or let AQE convert to broadcast
+A few keys hold most rows | AQE skew join, or salt the key for extreme cases
+Many tiny shuffle partitions | AQE coalescing (on by default)
+Join key types differ (STRING vs BIGINT) | Cast once upstream; mismatches block pruning and can produce wrong matches
+Aggregation over huge data | Pre-aggregate in silver; approx_count_distinct where exact counts are not needed
+%mistakes
+- Exploding arrays to compute one value per row, then grouping back.
+%keywords transform, filter, aggregate, exists, forall, lambda, broadcast, AQE, skew join, salting
+%exercise python | Rewrite inefficient code | Count negative amounts per account without explode.
+from pyspark.sql import functions as F
+(df.select("account_id", F.explode("amounts").alias("a"))
+   .where("a < 0").groupBy("account_id").count())
+---
+from pyspark.sql import functions as F
+df.select("account_id", F.size(F.filter("amounts", lambda x: x < 0)).alias("negatives"))
+---
+filter + size works per row with no shuffle; the explode version shuffles and also drops accounts with no negatives.
+%see dea:transformation#joins-unions | Associate: joins and unions
+%see dea:transformation#window-functions | Associate: window functions
+%see code:joins | Join examples
+%doc https://docs.databricks.com/aws/en/semi-structured/higher-order-functions | Higher-order functions
+
+@@ variant-modeling | Semi-structured modeling with VARIANT | 3.2 | variant
+%what VARIANT stores any JSON-like value in an efficient binary encoding. Unlike a JSON string it is parsed once and queried quickly; unlike a STRUCT it does not need a fixed schema, so new fields do not break ingestion. A common design keeps stable, frequently filtered fields as typed columns and the rest in a VARIANT column. Shredding (variant shredding) can store common fields of a VARIANT separately for faster reads where supported.
+%why Task 3.2: model and query semi-structured data with VARIANT.
+%table
+Option | Schema drift | Query speed | Use when
+JSON string | No problem | Slow: parsed every query | Raw landing only
+STRUCT | Must evolve the schema | Fast | Schema is known and stable
+VARIANT | No problem | Fast, with path extraction | Evolving or sparse JSON
+Typed columns + VARIANT | Handles both | Fast on typed columns | Production silver tables
+%code sql Hybrid model
+CREATE OR REPLACE TABLE main.bank.silver_app_events (
+  event_id STRING, customer_id STRING, event_ts TIMESTAMP,     -- stable, filtered columns
+  payload VARIANT)                                              -- everything else
+CLUSTER BY (customer_id, event_ts);
+
+INSERT INTO main.bank.silver_app_events
+SELECT j:id::string, j:customer.id::string, j:ts::timestamp, j
+FROM (SELECT parse_json(raw) AS j FROM main.bank.bronze_app_events);
+
+SELECT schema_of_variant(payload) FROM main.bank.silver_app_events LIMIT 1;
+%traps
+- `v:field` returns VARIANT; cast before comparing or aggregating.
+%keywords VARIANT, parse_json, schema_of_variant, variant_get, try_variant_get, shredding, hybrid schema
+%check New optional fields appear in app event JSON weekly. Queries filter on customer_id and event time. Which model is best? || Store everything as a JSON string ;; *Typed columns for customer_id and event time plus a VARIANT for the rest ;; A STRUCT with every possible field ;; One table per event type || Typed filter columns give skipping and clustering; VARIANT absorbs drift.
+%see code:variant-ex | VARIANT example
+%doc https://docs.databricks.com/aws/en/semi-structured/variant | Query variant data
+
+@@ ai-functions | AI functions and ai_query for inference in pipelines | 3.3 | ai-functions
+%what AI functions call models from SQL. Task-specific functions (ai_classify, ai_extract, ai_analyze_sentiment, ai_mask, ai_summarize, ai_translate and others) use Databricks-hosted models. `ai_query(endpoint, request)` calls any Model Serving endpoint, including foundation models and your own models, and is designed for batch inference over tables. In a pipeline or job they enrich rows the same way as any SQL function.
+%why Task 3.3: enrichment and classification inside pipelines.
+%code sql Classify complaint text and extract fields
+CREATE OR REFRESH MATERIALIZED VIEW gold_complaints_enriched AS
+SELECT complaint_id,
+       ai_classify(body, ARRAY('fees', 'fraud', 'card', 'mortgage', 'other')) AS category,
+       ai_extract(body, ARRAY('account number', 'amount'))                    AS extracted,
+       ai_query('databricks-meta-llama-3-3-70b-instruct',
+                concat('Summarise this complaint in one sentence: ', body))   AS summary
+FROM silver_complaints;
+%limits
+- Costs per token or per call and adds latency; run on new rows only (streaming table or incremental MV), not on every refresh of all history.
+- Endpoint names and available models change; check the workspace's serving endpoints.
+- Model output is not deterministic: store results, do not recompute them in reports.
+%traps
+- Data sent to a model must be allowed by your governance policy; mask PII first when required.
+%keywords ai_query, ai_classify, ai_extract, ai_mask, ai_summarize, Model Serving, batch inference, endpoint
+%check Which function calls a custom model deployed on a Model Serving endpoint from SQL? || ai_classify ;; *ai_query ;; ai_mask ;; read_files || ai_query takes an endpoint name and works with custom and foundation models.
+%doc https://docs.databricks.com/aws/en/large-language-models/ai-functions | Apply AI on data using AI Functions
+
+@@ quality-rules | Data quality expectations, quarantine and reconciliation | 3.4 | expectations, pipeline-event-log
+%what Expectations are named boolean rules on pipeline datasets. The default keeps failing rows and records metrics; DROP ROW removes them; FAIL UPDATE stops the update. Several rules can be grouped (expect_all, expect_all_or_drop, expect_all_or_fail). Quarantine keeps failing rows in a second dataset with the inverted rule. Beyond row rules, production pipelines reconcile counts and totals between layers and check referential integrity and outliers.
+%why Task 3.4: quarantine, drop or fail on bad records.
+%code python Rules kept in one place and reused
+from pyspark import pipelines as dp
+RULES = {"has_txn_id": "txn_id IS NOT NULL",
+         "positive_amount": "amount > 0",
+         "known_currency": "ccy IN ('GBP', 'EUR', 'USD')"}
+QUARANTINE = "NOT ({})".format(" AND ".join(f"({r})" for r in RULES.values()))
+
+@dp.table
+@dp.expect_all_or_drop(RULES)
+def silver_txn():
+    return spark.readStream.table("bronze_txn")
+
+@dp.table
+def quarantine_txn():
+    return spark.readStream.table("bronze_txn").where(f"{QUARANTINE} OR amount IS NULL OR ccy IS NULL")
+%code sql Reconciliation and referential integrity checks
+-- counts and totals bronze vs silver vs quarantine for one load date
+SELECT b.n AS bronze_rows, s.n AS silver_rows, q.n AS quarantined, b.n - s.n - q.n AS unexplained
+FROM (SELECT COUNT(*) n FROM bronze_txn WHERE load_date = '2026-12-17') b,
+     (SELECT COUNT(*) n FROM silver_txn WHERE load_date = '2026-12-17') s,
+     (SELECT COUNT(*) n FROM quarantine_txn WHERE load_date = '2026-12-17') q;
+
+-- orphan transactions: account missing from the dimension
+SELECT t.txn_id FROM silver_txn t LEFT ANTI JOIN dim_account a ON t.account_id = a.account_id;
+
+-- outliers: amounts more than 4 standard deviations from the account's mean
+SELECT * FROM (
+  SELECT *, avg(amount) OVER (PARTITION BY account_id) m, stddev(amount) OVER (PARTITION BY account_id) sd
+  FROM silver_txn) WHERE sd > 0 AND abs(amount - m) > 4 * sd;
+%table
+Action | SQL | Python | Effect
+Warn | EXPECT (cond) | @dp.expect | Row kept, metric recorded
+Drop | ON VIOLATION DROP ROW | @dp.expect_or_drop | Row removed, metric recorded
+Fail | ON VIOLATION FAIL UPDATE | @dp.expect_or_fail | Update stops; no partial commit for that flow
+%traps
+- A rule such as amount > 0 evaluates to NULL, not false, when amount is NULL. Do not depend on how NULL results are counted: add explicit IS NOT NULL rules.
+- Expectations are not constraints on the Delta table: other writers are not checked. Delta CHECK constraints are.
+%keywords expectations, expect_all, expect_or_drop, expect_or_fail, quarantine, reconciliation, referential integrity, outliers, CHECK constraint
+%check A pipeline must stop entirely when a single transaction has no account_id. Which expectation? || EXPECT (account_id IS NOT NULL) ;; ON VIOLATION DROP ROW ;; *ON VIOLATION FAIL UPDATE ;; A CHECK constraint on bronze || FAIL UPDATE stops the update on the first violation.
+%see dea:transformation#data-quality | Associate: data quality checks
+%see code:quality-quarantine | Quarantine example
+%doc https://docs.databricks.com/aws/en/ldp/expectations | Manage data quality with pipeline expectations
+
+@@ cdc-worked | A complete CDC example with deterministic results | 3.1, 3.4 | auto-cdc
+%what One customer feed with every awkward case: initial load, inserts, updates, a delete, an exact duplicate event, several updates to one customer, a late event and an out-of-order event. The expected SCD Type 1 and Type 2 results follow. Results are deterministic because (1) every change carries the source log sequence number (lsn), (2) exact duplicates are removed before AUTO CDC, and (3) each key has at most one change per lsn.
+%input customers_cdc in arrival order
+batch | customer_id | segment | op | lsn | note
+1 | C1 | retail | I | 100 | initial load
+1 | C2 | retail | I | 101 | initial load
+1 | C3 | premium | I | 102 | initial load
+2 | C1 | premium | U | 110 | update
+2 | C4 | retail | I | 111 | insert
+2 | C4 | retail | I | 111 | exact duplicate event
+2 | C1 | gold | U | 113 | second update for C1
+2 | C1 | private | U | 112 | out of order: older than 113, arrives after it
+2 | C2 | null | D | 114 | delete
+3 | C3 | retail | U | 115 | update
+3 | C3 | premium_plus | U | 109 | late: arrives in a later batch, older than 115
+%code sql Pipeline
+CREATE TEMPORARY VIEW customers_cdc_clean AS
+SELECT DISTINCT customer_id, segment, op, lsn            -- removes the exact duplicate (C4, 111)
+FROM STREAM(customers_cdc);
+-- In streaming, prefer dropDuplicatesWithinWatermark on (customer_id, lsn) to bound state.
+
+CREATE OR REFRESH STREAMING TABLE customer_current;
+CREATE FLOW customer_current_flow AS AUTO CDC INTO customer_current
+FROM STREAM(customers_cdc_clean) KEYS (customer_id)
+APPLY AS DELETE WHEN op = 'D' SEQUENCE BY lsn
+COLUMNS * EXCEPT (op, lsn) STORED AS SCD TYPE 1;
+
+CREATE OR REFRESH STREAMING TABLE customer_history;
+CREATE FLOW customer_history_flow AS AUTO CDC INTO customer_history
+FROM STREAM(customers_cdc_clean) KEYS (customer_id)
+APPLY AS DELETE WHEN op = 'D' SEQUENCE BY lsn
+COLUMNS * EXCEPT (op, lsn) STORED AS SCD TYPE 2;
+%output customer_current (SCD Type 1) after batch 3
+customer_id | segment | why
+C1 | gold | lsn 113 is the highest; the late lsn 112 does not overwrite it
+C3 | retail | lsn 115 wins over the late lsn 109
+C4 | retail | inserted once; the duplicate was removed
+%output customer_history (SCD Type 2) after batch 3
+customer_id | segment | __START_AT | __END_AT
+C1 | retail | 100 | 110
+C1 | premium | 110 | 112
+C1 | private | 112 | 113
+C1 | gold | 113 | null
+C2 | retail | 101 | 114
+C3 | premium | 102 | 109
+C3 | premium_plus | 109 | 115
+C3 | retail | 115 | null
+C4 | retail | 111 | null
+%table
+Rule for determinism | Why
+Sequence by the source's commit order (lsn, SCN, commit timestamp) | Arrival order varies between runs; source order does not
+At most one change per key per sequence value | Two different changes with the same key and lsn have no defined winner
+Remove exact duplicates first | Replays from the source or the bus must not create versions
+Never sequence by current_timestamp() or ingestion time | Reprocessing would produce a different result
+Keep the raw change feed in bronze | You can rebuild the targets with a full refresh
+%traps
+- With MERGE instead of AUTO CDC you must handle each rule yourself: dedupe per key to the latest lsn per batch, and only update when the source lsn is greater than the target's.
+%keywords CDC, deterministic, sequence, out-of-order, late events, duplicates, SCD Type 1, SCD Type 2, __START_AT, __END_AT, tombstone
+%check In the example, why does C1 end as gold and not private in the Type 1 table? || private arrived last ;; *gold has the higher sequence value (113 > 112) ;; Type 1 keeps the first value ;; The delete removed private || AUTO CDC applies changes in SEQUENCE BY order regardless of arrival order.
+%see dep:code#auto-cdc-api | AUTO CDC in depth
+%see code:scd1-merge | SCD Type 2 with MERGE
+%doc https://docs.databricks.com/aws/en/ldp/cdc | The AUTO CDC APIs
+
+@@ complex-merge | Complex MERGE: dedupe, conditions and performance | 3.1 | delta, liquid-clustering
+%what Production MERGE statements deduplicate the source to one row per key, compare a version or timestamp so stale updates are ignored, restrict the target with a selective condition so fewer files are rewritten, and use WHEN NOT MATCHED BY SOURCE carefully (it touches every target row not in the source, so limit it with a condition).
+%code sql A guarded, selective upsert
+MERGE INTO main.bank.account_balances t
+USING (
+  SELECT * FROM main.bank.balance_updates
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY account_id ORDER BY updated_at DESC) = 1
+) s
+ON t.account_id = s.account_id
+   AND t.region = s.region                      -- clustering/partition column: lets MERGE skip files
+WHEN MATCHED AND s.updated_at > t.updated_at THEN UPDATE SET *
+WHEN NOT MATCHED THEN INSERT *
+WHEN NOT MATCHED BY SOURCE AND t.region = 'uk' AND t.closed = false THEN UPDATE SET closed = true;
+%table
+Problem | Cause | Fix
+"Multiple source rows matched the same target row" | Duplicate keys in source | Deduplicate with ROW_NUMBER / QUALIFY
+MERGE rewrites most of the table | No selective predicate; poor layout | Cluster target on join keys; add a key-range or region condition
+Stale data overwrote newer data | No version check | WHEN MATCHED AND s.ts > t.ts
+Slow MERGE with many small files | Small files in the target | OPTIMIZE / auto compaction; deletion vectors reduce rewrites
+%keywords MERGE, QUALIFY, ROW_NUMBER, NOT MATCHED BY SOURCE, low shuffle merge, deletion vectors, selective predicate
+%check A MERGE fails with "multiple source rows matched". What is the fix? || Add WHEN NOT MATCHED BY SOURCE ;; *Deduplicate the source to one row per key before merging ;; Run OPTIMIZE first ;; Use INSERT OVERWRITE || MERGE requires at most one source row per target row.
+%see dep:optimization#merge-tuning | Reducing a slow MERGE
+%see code:merge | MERGE examples
+%doc https://docs.databricks.com/aws/en/delta/merge | Upsert into a Delta Lake table using merge

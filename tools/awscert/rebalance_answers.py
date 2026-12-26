@@ -1,7 +1,8 @@
 """Move the correct option of every single-answer question to a stable position derived from its id.
 
 Wrong options keep their relative order, so %wrong lines stay aligned. Multi-response questions are left alone.
-Run:  python tools/awscert/rebalance_answers.py   (idempotent)
+Run:  python tools/awscert/rebalance_answers.py [content-dir]   (idempotent; default: the awscert folder,
+      e.g. tools/dbxcert for the Databricks courses)
 """
 import glob, hashlib, io, os, re, sys
 
@@ -34,8 +35,9 @@ def fix(text):
 
 
 if __name__ == '__main__':
+    root = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else HERE
     total = 0
-    for p in sorted(glob.glob(os.path.join(HERE, 'questions', '*.txt')) + glob.glob(os.path.join(HERE, 'mocks', '*.txt'))):
+    for p in sorted(glob.glob(os.path.join(root, 'questions', '*.txt')) + glob.glob(os.path.join(root, 'mocks', '*.txt'))):
         raw = io.open(p, encoding='utf-8', newline='').read()
         crlf = '\r\n' in raw
         new, n = fix(raw.replace('\r\n', '\n'))

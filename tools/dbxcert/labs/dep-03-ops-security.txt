@@ -1,0 +1,551 @@
+@@ system-tables-lab | Monitor jobs with system tables | dep | 30 | paid | 4.1, 4.5
+%objective Query system.lakeflow tables to find failing and slowing jobs over the last 30 days, and turn one query into an alert.
+%level Intermediate
+%flow
+system.lakeflow.jobs + job_run_timeline -> failure counts and duration trend -> SQL alert
+%prereq
+- A workspace where you can read the `system` catalog (an admin grants USE CATALOG, USE SCHEMA and SELECT). The Free Edition limits page (23 December 2026) does not mention system tables, so this lab is marked for a paid workspace; try it on Free Edition if `system` is visible to you.
+- Some job runs in the last 30 days (the job labs create them).
+%data
+- Your account's job run history.
+%cost
+- A few minutes of a small SQL warehouse.
+%perms sql Grants an admin runs
+GRANT USE CATALOG ON CATALOG system TO `data-engineers`;
+GRANT USE SCHEMA ON SCHEMA system.lakeflow TO `data-engineers`;
+GRANT SELECT ON SCHEMA system.lakeflow TO `data-engineers`;
+%steps
+- Count failed runs per job (run rows are time-sliced, so aggregate by run_id first).
+- Compute median run duration per job per week.
+- Save the failure query and create an alert when any job has more than 2 failures in a day.
+%cli sql Failures and durations
+WITH runs AS (
+  SELECT workspace_id, job_id, run_id, min(period_start_time) AS started, max(period_end_time) AS ended,
+         max_by(result_state, period_end_time) AS result_state
+  FROM system.lakeflow.job_run_timeline
+  WHERE period_start_time >= current_date() - INTERVAL 30 DAYS
+  GROUP BY ALL)
+SELECT r.job_id, j.name, count_if(r.result_state = 'FAILED') AS failed_runs, count(*) AS runs,
+       percentile(timestampdiff(SECOND, r.started, r.ended), 0.5) AS median_seconds
+FROM runs r
+LEFT JOIN (SELECT job_id, workspace_id, max_by(name, change_time) AS name FROM system.lakeflow.jobs GROUP BY ALL) j
+  ON r.job_id = j.job_id AND r.workspace_id = j.workspace_id
+GROUP BY ALL ORDER BY failed_runs DESC;
+%expect
+- One row per job with run counts; the retries lab's job shows failed runs.
+%validate
+- Run counts match the Runs tab of one job for the same period.
+%trouble
+Symptom | Cause | Fix
+Table not found | System schema not enabled or not granted | Ask an admin to enable and grant it
+Duplicate runs | Time slices not aggregated | Group by run_id first
+%cleanup
+- Delete the alert if you created one.
+%check Why group job_run_timeline by run_id before counting? || To remove deleted jobs ;; *Long runs are split into several time-slice rows ;; The table is unsorted ;; To join billing || Time-sliced rows would double count runs.
+
+@@ cost-analysis-lab | Cost per job and per tag | dep | 30 | paid | 4.1, 1.10
+%objective Turn DBU usage into list-price cost per job and per custom tag for the last month, and find the top five cost drivers.
+%level Intermediate
+%flow
+system.billing.usage x list_prices (valid time) -> cost per job / tag -> top 5
+%prereq
+- SELECT on system.billing (granted by an admin). Paid workspace for meaningful data.
+%data
+- Your account's usage records.
+%cost
+- A few minutes of a small SQL warehouse.
+%steps
+- Join usage to list prices on SKU and the price's validity window.
+- Group by usage_metadata.job_id and by custom_tags['cost_center'].
+- Note that list price is not your negotiated price.
+%cli sql Cost by job and tag
+SELECT u.usage_metadata.job_id AS job_id, u.custom_tags['cost_center'] AS cost_center,
+       sum(u.usage_quantity) AS dbus, sum(u.usage_quantity * p.pricing.default) AS list_cost
+FROM system.billing.usage u
+JOIN system.billing.list_prices p
+  ON u.sku_name = p.sku_name AND u.cloud = p.cloud
+ AND u.usage_end_time >= p.price_start_time AND (p.price_end_time IS NULL OR u.usage_end_time < p.price_end_time)
+WHERE u.usage_date >= date_trunc('MONTH', current_date() - INTERVAL 1 MONTH) AND u.usage_date < date_trunc('MONTH', current_date())
+GROUP BY ALL ORDER BY list_cost DESC LIMIT 5;
+%expect
+- Up to five rows with DBUs and list cost; rows with NULL job_id are non-job usage (warehouses, notebooks, pipelines).
+%validate
+- Total list_cost without LIMIT is in the same range as the account's usage page for that month (list prices, before discounts).
+%trouble
+Symptom | Cause | Fix
+Cost doubled | Joined prices without the time window | Join on the validity period
+Serverless rows untagged | No budget policy | Apply a serverless budget policy with tags
+%cleanup
+- Nothing created.
+%check Why is this "list cost" and not your bill? || It ignores storage only ;; *list_prices holds public list prices; contracts and discounts differ, and cloud infrastructure for classic compute is billed separately by AWS ;; It is in DBUs ;; It excludes serverless || Treat it as an estimate.
+
+@@ row-security-pro | Row-level security from a mapping table | dep | 30 | free | 6.1, 6.2
+%objective Filter rows by a user-to-region mapping table instead of hard-coded groups, so access changes are data changes.
+%level Advanced
+%flow
+user_regions (mapping) -> row filter function (EXISTS lookup) -> transactions_secure
+%prereq
+- The lab schema.
+%data
+- `user_regions`: your email mapped to region IN; `transactions_secure`: rows for IN, GB and US.
+%cost
+- No charge on Free Edition.
+%steps
+- Create the mapping table with your own user name (current_user()).
+- Create the filter function using EXISTS against the mapping table.
+- Apply it and query; then add GB to your mapping and query again.
+%cli sql Mapping-based row filter
+CREATE OR REPLACE TABLE bank_lab.user_regions AS SELECT current_user() AS user_name, 'IN' AS region;
+CREATE OR REPLACE TABLE bank_lab.transactions_secure AS SELECT * FROM VALUES (1, 'IN', 100.0), (2, 'GB', 50.0), (3, 'US', 75.0), (4, 'IN', 20.0) AS t(tx_id, region, amount);
+CREATE OR REPLACE FUNCTION bank_lab.region_rows(r STRING) RETURN
+  is_account_group_member('global_risk')
+  OR EXISTS (SELECT 1 FROM bank_lab.user_regions m WHERE m.user_name = current_user() AND m.region = r);
+ALTER TABLE bank_lab.transactions_secure SET ROW FILTER bank_lab.region_rows ON (region);
+SELECT * FROM bank_lab.transactions_secure;
+INSERT INTO bank_lab.user_regions VALUES (current_user(), 'GB');
+SELECT * FROM bank_lab.transactions_secure;
+%expect
+- First query: two IN rows. After adding GB: three rows.
+%validate
+- No GRANT or function change was needed to widen access.
+%trouble
+Symptom | Cause | Fix
+All rows visible | You are in global_risk | Test with a user outside that group
+Other users see no rows | No mapping rows for them, or they cannot read user_regions | Add their rows and grant SELECT on the mapping table; test with a second account
+%cleanup
+- `ALTER TABLE bank_lab.transactions_secure DROP ROW FILTER;` then drop the two tables and the function.
+%check Why use a mapping table in the filter? || It is faster than groups ;; *Access rules change by editing data, not code or grants ;; Row filters require it ;; It removes the need for USE SCHEMA || Data-driven entitlements are easier to manage.
+
+@@ pseudonymise-lab | Column masking and pseudonymisation | dep | 30 | free | 6.3, 6.4
+%objective Build an analyst-safe customer table: salted hash for joins, generalised age band, suppressed address, and a mask that reveals the phone only to a group.
+%level Intermediate
+%flow
+customers_raw (restricted) -> silver: sha2(salt || email), age band, no address -> mask on phone
+%prereq
+- A secret scope `pii` with key `salt` that you create with the Databricks CLI (`databricks secrets create-scope pii`, then `put-secret`). Use any random string you generate yourself.
+%data
+- Five synthetic customers with fake emails, phones, ages and addresses.
+%cost
+- No charge on Free Edition.
+%steps
+- Create the raw table.
+- Create the analyst table with the salted hash, age band and no address.
+- Add a mask to the phone column.
+- Check that the same email gives the same pseudonym across runs.
+%cli sql Pseudonymised table
+CREATE OR REPLACE TABLE bank_lab.customers_raw AS SELECT * FROM VALUES
+ (1, 'asha@example.com', '+91-90000-00001', 34, '12 MG Road, Pune'),
+ (2, 'ben@example.com', '+44-7000-000002', 51, '4 Park Row, Leeds'),
+ (3, 'chen@example.com', '+1-512-000-0003', 27, '9 Oak St, Austin'),
+ (4, 'dara@example.com', '+91-90000-00004', 45, '2 FC Road, Pune'),
+ (5, 'eli@example.com', '+44-7000-000005', 62, '7 Kirk Ln, Leeds') AS t(customer_id, email, phone, age, address);
+
+CREATE OR REPLACE TABLE bank_lab.customers_analyst AS
+SELECT sha2(concat(secret('pii', 'salt'), lower(trim(email))), 256) AS customer_key,
+       concat(CAST(floor(age / 10) * 10 AS INT), '-', CAST(floor(age / 10) * 10 + 9 AS INT)) AS age_band,
+       phone
+FROM bank_lab.customers_raw;
+
+CREATE OR REPLACE FUNCTION bank_lab.mask_phone(p STRING) RETURN
+  CASE WHEN is_account_group_member('pii_readers') THEN p ELSE concat(left(p, 3), '-*****-', right(p, 2)) END;
+ALTER TABLE bank_lab.customers_analyst ALTER COLUMN phone SET MASK bank_lab.mask_phone;
+SELECT * FROM bank_lab.customers_analyst;
+%expect
+- customer_key is a 64-character hex string; age bands like 30-39; phones masked like +91-*****-01; no address column.
+%validate
+- Re-running the CREATE gives identical customer_key values (deterministic), so joins across tables still work.
+%trouble
+Symptom | Cause | Fix
+secret() not found | Scope or key missing | Create the scope and key first
+Keys differ between runs | Email not normalised | lower(trim()) before hashing
+%cleanup
+- Drop the mask, both tables and the function; delete the secret scope if not needed.
+%check Why add a secret salt before hashing emails? || To shorten the hash ;; *Without it, anyone can hash a list of known emails and match them ;; SHA-256 requires it ;; To make hashes random each run || A secret salt blocks dictionary attacks.
+
+@@ abac-lab | Governed tags and an ABAC masking policy | dep | 35 | admin | 6.2, 7.1
+%objective Tag sensitive columns with a governed tag and mask every tagged column in a schema with one ABAC policy that excludes a privileged group.
+%level Advanced
+%flow
+Governed tag pii (values: email, phone) -> column tags -> policy on schema: COLUMN MASK for matching columns -> all users except pii_readers
+%prereq
+- A paid workspace with ABAC available and permission to create governed tags (account-level) and MANAGE on the schema. Not intended for Free Edition, which has no account console.
+- The mask function `bank_lab.mask_phone` (from the pseudonymisation lab) or a generic `bank_lab.mask_text`.
+%data
+- `customers_raw` from the pseudonymisation lab.
+%cost
+- A few minutes of a small SQL warehouse.
+%steps
+- Create a governed tag `pii` with allowed values email and phone (Catalog → Govern → Governed tags).
+- Tag the email and phone columns.
+- Create a column mask policy on the schema for columns tagged pii.
+- Query as a user outside pii_readers.
+%cli sql Tags and policy
+CREATE OR REPLACE FUNCTION bank_lab.mask_text(v STRING) RETURN concat('***', right(v, 2));
+ALTER TABLE bank_lab.customers_raw ALTER COLUMN email SET TAGS ('pii' = 'email');
+ALTER TABLE bank_lab.customers_raw ALTER COLUMN phone SET TAGS ('pii' = 'phone');
+CREATE POLICY mask_pii_columns
+ON SCHEMA workspace.bank_lab
+COMMENT 'Mask every column tagged pii'
+COLUMN MASK bank_lab.mask_text
+TO `account users` EXCEPT `pii_readers`
+FOR TABLES
+MATCH COLUMNS has_tag('pii') AS c
+ON COLUMN c;
+SELECT * FROM bank_lab.customers_raw;
+%expect
+- For users outside pii_readers, email and phone show as *** plus two characters in every table of the schema with those tags, including tables created later.
+%validate
+- `SELECT * FROM workspace.information_schema.column_tags WHERE tag_name = 'pii'` lists the tagged columns.
+%trouble
+Symptom | Cause | Fix
+Tag value rejected | Not an allowed value of the governed tag | Add the value to the governed tag
+CREATE POLICY not allowed | Missing MANAGE or ABAC not enabled | Ask an admin
+%cleanup
+- `DROP POLICY mask_pii_columns ON SCHEMA workspace.bank_lab;` remove the tags, drop the function.
+%check How does the policy exclude the privileged group? || With DENY ;; *With EXCEPT `pii_readers` in the policy principals ;; By giving them MODIFY ;; By untagging columns for them || Policies apply TO principals EXCEPT listed ones.
+
+@@ opensharing-lab | Share a table with OpenSharing | dep | 30 | paid | 2.4
+%objective Create a share with a table (with history) and a recipient, grant access, and read the share as the recipient.
+%level Intermediate
+%flow
+Provider: CREATE SHARE -> ADD TABLE WITH HISTORY -> CREATE RECIPIENT -> GRANT SELECT
+Recipient: catalog from share -> query
+%prereq
+- A paid workspace with CREATE SHARE and CREATE RECIPIENT on the metastore. A Databricks-to-Databricks recipient needs a second metastore (another region or account); open sharing needs a recipient outside Databricks.
+- You do not need to share real data: use the synthetic fraud indicators below.
+%data
+- `fraud_indicators`: 10 synthetic rows.
+%cost
+- Small warehouse time; cross-region reads by the recipient can incur egress charges on the provider's storage.
+%steps
+- Create the table with CDF on, then the share and add the table WITH HISTORY.
+- Create the recipient: D2D with the partner's sharing identifier, or open (token or OIDC) for an external client.
+- Grant SELECT on the share to the recipient.
+- As the recipient, create a catalog from the share and query it.
+%cli sql Provider side
+CREATE OR REPLACE TABLE bank_lab.fraud_indicators TBLPROPERTIES (delta.enableChangeDataFeed = true) AS
+SELECT id AS indicator_id, concat('merchant-', id % 4) AS merchant, round(rand(51), 2) AS risk_score FROM range(10);
+CREATE SHARE IF NOT EXISTS fraud_share COMMENT 'Synthetic fraud indicators for partners';
+ALTER SHARE fraud_share ADD TABLE workspace.bank_lab.fraud_indicators WITH HISTORY;
+CREATE RECIPIENT IF NOT EXISTS partner_bank USING ID '<cloud>:<region>:<partner-metastore-uuid>';
+GRANT SELECT ON SHARE fraud_share TO RECIPIENT partner_bank;
+SHOW ALL IN SHARE fraud_share;
+%cli sql Recipient side (partner workspace)
+CREATE CATALOG IF NOT EXISTS fraud_from_bank USING SHARE `<provider-name>`.fraud_share;
+SELECT * FROM fraud_from_bank.bank_lab.fraud_indicators LIMIT 10;
+%expect
+- The recipient sees 10 rows; provider updates appear in the recipient's queries without copies.
+%validate
+- `DESCRIBE RECIPIENT partner_bank` shows the activation state.
+%trouble
+Symptom | Cause | Fix
+Recipient sees nothing | SELECT not granted on the share | GRANT SELECT ON SHARE
+Cannot stream from share | Table added without history | ALTER SHARE ... ADD TABLE ... WITH HISTORY
+%cleanup
+- `REVOKE SELECT ON SHARE fraud_share FROM RECIPIENT partner_bank; DROP RECIPIENT partner_bank; DROP SHARE fraud_share; DROP TABLE bank_lab.fraud_indicators;`
+%check What does WITH HISTORY add for recipients? || Write access ;; *Time travel and streaming or change data feed reads on the shared table ;; A copy of the data ;; Row filters || History enables incremental reads.
+
+@@ federation-lab | Query PostgreSQL with Lakehouse Federation | dep | 30 | paid | 2.5
+%objective Create a connection with credentials from secrets, a foreign catalog, and grant analysts read access without sharing the password.
+%level Intermediate
+%flow
+Secret scope -> CREATE CONNECTION (postgresql) -> CREATE FOREIGN CATALOG -> GRANT -> analysts query
+%prereq
+- A PostgreSQL database you own and may connect to (for example a small managed instance), reachable from your workspace's serverless or classic compute network.
+- CREATE CONNECTION on the metastore. Free Edition restricts outbound network access, so use a paid workspace.
+%data
+- A table `loans` in the database with a few synthetic rows (create it with psql yourself).
+%cost
+- Your database's own charges plus a small warehouse.
+%steps
+- Store the database user and password in a secret scope `pg_lab`.
+- Create the connection and the foreign catalog.
+- Grant USE CATALOG, USE SCHEMA and SELECT to an analyst group.
+- Query and join with a Delta table.
+%cli sql Connection and foreign catalog
+CREATE CONNECTION IF NOT EXISTS pg_loans TYPE postgresql
+OPTIONS (host '<db-host>', port '5432', user secret('pg_lab', 'user'), password secret('pg_lab', 'password'));
+CREATE FOREIGN CATALOG IF NOT EXISTS loans_pg USING CONNECTION pg_loans OPTIONS (database 'bank');
+GRANT USE CATALOG ON CATALOG loans_pg TO `analysts`;
+GRANT USE SCHEMA, SELECT ON SCHEMA loans_pg.public TO `analysts`;
+SELECT l.*, c.segment FROM loans_pg.public.loans l JOIN workspace.bank_lab.customers_managed c ON l.customer_id = c.customer_id;
+%expect
+- Analysts query loans live; nobody but the connection owner handles the password.
+%validate
+- `DESCRIBE CONNECTION pg_loans` shows the host but not the password.
+%trouble
+Symptom | Cause | Fix
+Connection timeout | Network path missing | Allow the compute's egress in the database firewall
+Permission denied creating catalog | Missing CREATE FOREIGN CATALOG on the connection | Ask the connection owner
+%cleanup
+- `DROP CATALOG loans_pg; DROP CONNECTION pg_loans;` delete the secret scope.
+%check Who needs the database password at query time? || Every analyst ;; *Nobody; the connection stores credentials and UC grants control access ;; Only workspace admins ;; The SQL warehouse owner || Connection-level credentials are used for all queries.
+
+@@ unit-testing-lab | Unit tests for PySpark transformations | dep | 40 | free | 1.11
+%objective Write pure transformation functions and pytest tests with assertDataFrameEqual and assertSchemaEqual, run them locally or in a notebook.
+%level Intermediate
+%flow
+src/bank/transforms.py -> tests/test_transforms.py (pytest, SparkSession fixture) -> green tests -> CI
+%prereq
+- Python 3.10+ with `pip install pyspark pytest` on your machine, or a Databricks notebook (pyspark.testing is included in recent runtimes).
+%data
+- Small in-test DataFrames with edge cases: NULL currency, duplicate ids, negative amounts.
+%cost
+- No charge (local) or Free Edition.
+%steps
+- Create the two files below.
+- Run `pytest -q` locally (or `pytest.main(["-q", "tests"])` in a notebook from a Git folder).
+- Break the function (remove the dedupe) and watch the test fail with a readable diff.
+%cli python src/bank/transforms.py
+from pyspark.sql import DataFrame, functions as F
+
+def clean_tx(df: DataFrame) -> DataFrame:
+    return (df.withColumn("currency", F.upper(F.trim(F.coalesce("currency", F.lit("INR")))))
+              .filter(F.col("amount") != 0)
+              .dropDuplicates(["tx_id"]))
+%cli python tests/test_transforms.py
+import pytest
+from pyspark.sql import SparkSession
+from pyspark.testing import assertDataFrameEqual, assertSchemaEqual
+from bank.transforms import clean_tx
+
+@pytest.fixture(scope="session")
+def spark():
+    return SparkSession.builder.master("local[1]").getOrCreate()
+
+def test_clean_tx(spark):
+    src = spark.createDataFrame([(1, " usd", 10.0), (1, " usd", 10.0), (2, None, 5.0), (3, "gbp", 0.0)], "tx_id INT, currency STRING, amount DOUBLE")
+    expected = spark.createDataFrame([(1, "USD", 10.0), (2, "INR", 5.0)], "tx_id INT, currency STRING, amount DOUBLE")
+    out = clean_tx(src)
+    assertSchemaEqual(out.schema, expected.schema)
+    assertDataFrameEqual(out, expected)
+%expect
+- One test passes. After removing dropDuplicates, assertDataFrameEqual fails and shows the extra row.
+%validate
+- `pytest -q` prints `1 passed`.
+%trouble
+Symptom | Cause | Fix
+ModuleNotFoundError: bank | src not on the path | Run with `PYTHONPATH=src pytest` or install the package in editable mode
+Java not found locally | PySpark needs Java | Install a supported JDK, or run the tests in a notebook
+pyspark.testing import fails | Old PySpark or broken pandas install | Use PySpark 3.5+ with a working pandas and pyarrow
+%cleanup
+- Nothing in the workspace.
+%check Why can assertDataFrameEqual compare these results reliably? || It sorts by tx_id ;; *By default it ignores row order and reports the differing rows ;; It compares counts only ;; It converts to strings || Order-independent comparison avoids flaky tests.
+
+@@ cicd-lab | CI/CD: test and deploy a bundle from GitHub Actions | dep | 45 | admin | 8.3, 8.4, 1.1
+%objective Add a GitHub Actions workflow that runs unit tests and bundle validate on pull requests, and deploys to prod as a service principal on merge.
+%level Advanced
+%flow
+Pull request -> CI: pytest + bundle validate -> merge to main -> CD: bundle deploy -t prod (service principal)
+%prereq
+- A bundle project in GitHub (the Associate bundle lab or the unit testing lab).
+- A service principal with OAuth credentials (client id and secret) or a workload identity federation policy, created by a workspace admin, with rights to deploy to prod. You store these as GitHub secrets yourself; this site never asks for them.
+%data
+- The project's code and tests.
+%cost
+- GitHub Actions minutes (free tier usually enough) and a short serverless job run.
+%steps
+- Add a prod target with mode: production and run_as the service principal.
+- Add the workflow file.
+- Open a pull request: tests and validate run. Merge: deploy runs.
+%cli yaml .github/workflows/bundle.yml
+name: bundle
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  test-and-validate:
+    runs-on: ubuntu-latest
+    env:
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}
+      DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - run: pip install pyspark pytest && PYTHONPATH=src pytest -q
+      - uses: databricks/setup-cli@main
+      - run: databricks bundle validate -t prod
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: test-and-validate
+    runs-on: ubuntu-latest
+    env:
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}
+      DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: databricks/setup-cli@main
+      - run: databricks bundle deploy -t prod
+%expect
+- Pull requests show a green check only when tests and validation pass; merges deploy the bundle to prod with jobs owned and run by the service principal.
+%validate
+- In the workspace, the prod job's Run as shows the service principal and its name has no [dev] prefix.
+%trouble
+Symptom | Cause | Fix
+401 in CI | Secret names wrong or SP lacks workspace access | Check secret names and the SP's workspace assignment
+Deploy runs on pull requests | Missing if condition | Keep the main-branch condition on deploy
+%cleanup
+- Disable the workflow and run `databricks bundle destroy -t prod` from a machine with the SP credentials if this was only a lab.
+%check Why deploy prod as a service principal instead of a person? || It is faster ;; *Deployments and runs do not depend on one person's account, and its rights can be limited ;; Personal accounts cannot use the CLI ;; Bundles require it in dev || Stable, least-privilege automation identity.
+
+@@ incident-recovery | Production incident recovery drill | dep | 40 | free | 8.2, 8.1, 4.5
+%objective Recover from a bad deployment that wrote wrong values: find the failing change, restore the table, rerun the affected dates with parameter overrides and record what happened.
+%level Advanced
+%flow
+Bad code -> wrong gold values -> detect (validation query) -> DESCRIBE HISTORY -> RESTORE -> fix -> rerun dates with overrides -> verify
+%prereq
+- A job with a `run_date` parameter that rebuilds one day of `daily_spend_job` (create it from the code below).
+%data
+- `bank_lab.transactions_silver` from the Associate labs (or any transactions table with ts and amount).
+%cost
+- No charge on Free Edition.
+%steps
+- Create the job notebook below with parameter run_date and run it for 2026-12-01 and 2026-12-02.
+- Introduce the bug (multiply by 100) and run 2026-12-03.
+- Detect it with the validation query; use DESCRIBE HISTORY to find the bad write.
+- RESTORE to the version before it, fix the code, and run 2026-12-03 again with a parameter override.
+- Write three lines of incident notes: cause, impact, fix.
+%cli python Job notebook (daily rebuild)
+dbutils.widgets.text("run_date", "2026-12-01")
+d = dbutils.widgets.get("run_date")
+MULTIPLIER = 1          # the bug: change to 100 for the drill
+spark.sql(f"""
+  CREATE TABLE IF NOT EXISTS workspace.bank_lab.daily_spend_job (day DATE, account_id INT, total DECIMAL(18,2))""")
+spark.sql(f"""
+  MERGE INTO workspace.bank_lab.daily_spend_job t
+  USING (SELECT date(ts) AS day, account_id, sum(amount) * {MULTIPLIER} AS total
+         FROM workspace.bank_lab.transactions_silver WHERE date(ts) = '{d}' GROUP BY ALL) s
+  ON t.day = s.day AND t.account_id = s.account_id
+  WHEN MATCHED THEN UPDATE SET total = s.total
+  WHEN NOT MATCHED THEN INSERT *""")
+%cli sql Detect and restore
+SELECT day, sum(total) AS day_total FROM bank_lab.daily_spend_job GROUP BY day ORDER BY day;
+DESCRIBE HISTORY bank_lab.daily_spend_job;
+-- choose the version before the bad MERGE
+RESTORE TABLE bank_lab.daily_spend_job TO VERSION AS OF 2;
+%expect
+- The 2026-12-03 total is about 100 times the other days before the fix, and in line after RESTORE and the rerun.
+%validate
+- The validation query shows no day more than 5 times the median day total.
+%trouble
+Symptom | Cause | Fix
+RESTORE removed good days | Picked a version too early | Rerun those dates with overrides
+Rerun uses the default date | Override not set | Use Run now with different parameters, or repair with a new run_date
+%cleanup
+- Delete the job; `DROP TABLE bank_lab.daily_spend_job;`
+%check Why rerun the affected date with a parameter override instead of editing the default? || Defaults cannot change ;; *It fixes one date without changing future scheduled runs ;; Overrides are faster ;; RESTORE requires it || Overrides target the repair.
+
+@@ gdpr-erasure-lab | GDPR erasure across layers | dep | 30 | free | 6.5
+%objective Erase one customer from bronze, silver and gold, purge deletion vectors, and see that time travel still exposes old data until VACUUM after the retention period.
+%level Advanced
+%flow
+erasure_requests -> DELETE in each layer -> REORG APPLY (PURGE) -> VACUUM (after retention) -> audit log
+%prereq
+- The lab schema.
+%data
+- Three small tables (bronze, silver, gold) holding customer 7; an `erasure_requests` table.
+%cost
+- No charge on Free Edition.
+%steps
+- Create the tables and the request.
+- Delete the customer in every table listed in a registry.
+- Show that VERSION AS OF still returns the customer.
+- Purge and VACUUM (with default retention the old files remain for 7 days; do not lower retention in production).
+- Log the erasure.
+%cli sql Erasure
+CREATE OR REPLACE TABLE bank_lab.er_bronze AS SELECT id % 10 AS customer_id, id AS tx_id FROM range(100);
+CREATE OR REPLACE TABLE bank_lab.er_silver AS SELECT * FROM bank_lab.er_bronze;
+CREATE OR REPLACE TABLE bank_lab.er_gold AS SELECT customer_id, count(*) AS n FROM bank_lab.er_silver GROUP BY customer_id;
+CREATE OR REPLACE TABLE bank_lab.erasure_requests AS SELECT 7 AS customer_id, current_timestamp() AS requested_at;
+CREATE OR REPLACE TABLE bank_lab.erasure_log (customer_id INT, table_name STRING, deleted_at TIMESTAMP);
+
+DELETE FROM bank_lab.er_bronze WHERE customer_id IN (SELECT customer_id FROM bank_lab.erasure_requests);
+DELETE FROM bank_lab.er_silver WHERE customer_id IN (SELECT customer_id FROM bank_lab.erasure_requests);
+DELETE FROM bank_lab.er_gold WHERE customer_id IN (SELECT customer_id FROM bank_lab.erasure_requests);
+INSERT INTO bank_lab.erasure_log SELECT 7, t, current_timestamp() FROM VALUES ('er_bronze'), ('er_silver'), ('er_gold') AS v(t);
+
+SELECT count(*) FROM bank_lab.er_silver VERSION AS OF 0 WHERE customer_id = 7;
+REORG TABLE bank_lab.er_silver APPLY (PURGE);
+VACUUM bank_lab.er_silver;
+%expect
+- Current tables have no customer 7; VERSION AS OF 0 still returns 10 rows until VACUUM runs after the retention period has passed.
+%validate
+- `SELECT count(*) FROM bank_lab.er_silver WHERE customer_id = 7` is 0 and the log has three rows.
+%trouble
+Symptom | Cause | Fix
+Old version still readable after VACUUM | Retention period not passed | Expected; erasure completes after retention
+Streams fail after DELETE | Source had non-append changes | Readers use skipChangeCommits
+%cleanup
+- Drop the five er_ / erasure tables.
+%check Why can the deleted customer still be read right after DELETE? || DELETE is asynchronous ;; *Older table versions keep the data files until VACUUM removes them after retention ;; Caching ;; The log was not updated || Time travel keeps old files.
+
+@@ bundle-targets-lab | Bundle variables, targets and permissions | dep | 35 | free | 8.3, 1.1
+%objective Extend a bundle with variables per target, a shared Python package, job permissions and a pipeline, then deploy to dev and check the resolved configuration.
+%level Intermediate
+%flow
+databricks.yml (variables, targets, permissions) + resources/*.yml + src/ package -> validate -> deploy -t dev -> summary
+%prereq
+- The bundle from the Associate bundle lab, and the CLI logged in to your own workspace.
+%data
+- The template's code.
+%cost
+- No charge on Free Edition.
+%steps
+- Add a `catalog` variable with a dev default and a prod override.
+- Use ${var.catalog} in the job's parameters.
+- Add a permissions block giving a group CAN_VIEW.
+- Validate, deploy to dev and read `bundle summary`.
+%cli yaml databricks.yml (excerpt)
+bundle:
+  name: bank_lab
+variables:
+  catalog:
+    description: Target catalog
+    default: workspace
+include:
+  - resources/*.yml
+permissions:
+  - level: CAN_VIEW
+    group_name: users
+targets:
+  dev:
+    mode: development
+    default: true
+  prod:
+    mode: production
+    variables:
+      catalog: prod
+%cli yaml resources/daily_job.yml (excerpt)
+resources:
+  jobs:
+    daily_job:
+      name: daily_job
+      parameters:
+        - name: catalog
+          default: ${var.catalog}
+      tasks:
+        - task_key: clean
+          notebook_task:
+            notebook_path: ../src/clean_silver.ipynb
+%cli bash Validate and deploy
+databricks bundle validate -t dev
+databricks bundle validate -t prod --output json   # look at variables.catalog in the output
+databricks bundle deploy -t dev
+databricks bundle summary -t dev
+%expect
+- validate -t prod resolves catalog to prod; dev resolves to workspace. The dev job shows CAN_VIEW for users.
+%validate
+- The deployed dev job's parameter catalog = workspace.
+%trouble
+Symptom | Cause | Fix
+Variable has no value | No default and no target value | Add a default or a per-target value
+Notebook path not found | Path relative to the YAML file | Paths in resources/ are relative to that file
+%cleanup
+- `databricks bundle destroy -t dev`
+%check Where do per-environment values for a bundle variable usually go? || In each notebook ;; *Under targets.<name>.variables (or --var on the command line) ;; In a Delta table ;; In cluster policies || Targets override variables.

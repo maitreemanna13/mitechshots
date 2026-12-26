@@ -1,0 +1,229 @@
+#page debug-deploy | Debugging and deploying | 8 | Debugging and deploying
+#intro Where to look when something fails (Spark UI, driver and executor logs, query profile, event logs, system tables), how to recover a failed run without redoing finished work, and how to ship code safely with Declarative Automation Bundles (formerly Databricks Asset Bundles), Git folders and a CI/CD workflow. A complete sample repository and a set of debugging exercises with realistic log excerpts and YAML mistakes close the lesson.
+#revise
+- Failed task → run page error and output → driver log (stdout, stderr, log4j) → Spark UI (failed stage, task error) → executor logs.
+- SQL and serverless: query profile; pipelines: event log; trends across runs: system tables.
+- Repair run reruns failed and skipped tasks; you can override job parameters for the repair.
+- Bundles: validate → deploy -t <target> → run; production target uses mode: production and runs as a service principal.
+- Rollback = deploy the previous Git tag or commit; bundles do not keep a version history themselves.
+- Git folders are for developing; CI (for example GitHub Actions) runs tests and `databricks bundle deploy` with OAuth machine-to-machine credentials.
+#link page:databricks-advanced/troubleshooting/ | Databricks Advanced: troubleshooting
+#link page:databricks-advanced/cicd/ | Databricks Advanced: CI/CD
+#link page:spark/troubleshooting/ | Spark track: troubleshooting
+
+@@ diagnostics | Where to find diagnostic information | 8.1 | spark-ui, query-profile, pipeline-event-log, system-tables
+%what Start from the symptom and go to the source that records it. The run page shows the failed task's error and notebook output. The driver log has your print and logging output, Python tracebacks and Spark driver messages. The Spark UI shows jobs, stages and tasks with their errors, shuffle, spill and timing. Executor logs hold task-level exceptions such as out-of-memory errors. The query profile explains SQL performance. The pipeline event log records pipeline errors and quality metrics. System tables show history across runs and workspaces. Compute event logs show cluster start, resize and termination reasons.
+%table
+Symptom | First place to look
+Notebook task failed with an exception | Run page output and driver log (stderr)
+Cluster never started | Compute event log: termination reason (cloud quota, init script, network)
+Stage failed after retries | Spark UI: failed stage → task error → executor log
+Slow SQL query | Query profile
+Pipeline update failed | Pipeline UI and event log (error events)
+Job got slower over weeks | system.lakeflow.job_run_timeline
+Permission denied | Error message names the privilege and object; SHOW GRANTS
+%keywords driver log, executor log, log4j, Spark UI, compute event log, termination reason, query profile, event log
+%check A cluster fails to start with "Init script failure". Where is the detail? || Spark UI ;; *The compute event log and the init script logs ;; system.billing.usage ;; The query profile || Cluster start problems are recorded in the compute event log and init script logs; Spark has not started yet.
+%see dea:troubleshooting#compute-failures | Associate: cluster, library and memory failures
+%see dea:troubleshooting#spark-ui-bottlenecks | Associate: Spark UI bottlenecks
+%doc https://docs.databricks.com/aws/en/compute/troubleshooting/debugging-spark-ui | Debugging with the Spark UI
+
+@@ repair-overrides | Analyze errors and repair runs with parameter overrides | 8.2 | lakeflow-jobs
+%what After a run fails, fix the cause, then repair the run: Databricks reruns the failed tasks and those that were skipped because of them, keeping successful tasks' results. A repair can override job parameters, for example to reprocess a specific date. If the cause was transient (a throttled API), task retries during the run may have been enough; for deterministic errors (bad code, missing permission) retries only waste time.
+%table
+Error type | Retries help? | Action
+Transient (network, throttling, spot loss) | Yes | Configure retries with an interval
+Code bug | No | Fix, deploy, repair run
+Missing permission | No | Grant, then repair run
+Bad input data | No | Quarantine or fix data, repair with parameter override
+Upstream late | Sometimes | Table update or file arrival trigger instead of a fixed time
+%code bash Repair a run from the CLI, overriding a parameter
+databricks jobs repair-run 987654321 --rerun-all-failed-tasks \
+  --json '{"job_parameters": {"run_date": "2026-12-16"}}'
+%keywords repair run, rerun failed tasks, parameter override, retries, transient error, deterministic error
+%check A task failed because the service principal lacks MODIFY on a table. Tasks 1-6 succeeded. What is the best recovery? || Increase retries and rerun the whole job ;; *Grant MODIFY, then repair the run so only the failed and skipped tasks run ;; Delete and recreate the job ;; Run the failed notebook manually as yourself || Fix the cause, then repair; running as yourself bypasses the production identity.
+%see compare:retry-repair | Retries vs repair
+%doc https://docs.databricks.com/aws/en/jobs/repair-job-failures | Troubleshoot and repair job failures
+
+@@ sample-repo | A complete sample repository | 8.3, 8.4, 1.1 | bundles, git-folders, databricks-cli, pyspark-testing
+%what A small but complete project: a package with transformations, unit tests, a notebook entry point, a pipeline, a job, configuration per environment, and a GitHub Actions workflow that tests on every pull request and deploys to production from main. Authentication uses a service principal with OAuth (client ID and secret stored as CI secrets).
+%code text Layout
+bank_etl/
+  databricks.yml
+  pyproject.toml
+  resources/
+    nightly_job.yml
+    cards_pipeline.yml
+  src/bank_etl/
+    __init__.py
+    transforms.py
+    main.py
+  pipelines/
+    cards.sql
+  notebooks/
+    explore_cards.ipynb          # exploration only, not scheduled
+  config/
+    sources.yml                  # list of feeds read by the generic loader
+  tests/
+    conftest.py
+    test_transforms.py
+  .github/workflows/ci.yml
+%code yaml databricks.yml
+bundle:
+  name: bank_etl
+include:
+  - resources/*.yml
+artifacts:
+  default:
+    type: whl
+    path: .
+variables:
+  catalog:
+    default: dev_bank
+  notify:
+    default: dev-team@acme-bank.example
+targets:
+  dev:
+    mode: development
+    default: true
+    workspace:
+      host: https://dev.cloud.databricks.com
+  prod:
+    mode: production
+    workspace:
+      host: https://prod.cloud.databricks.com
+      root_path: /Workspace/Shared/.bundle/${bundle.name}/${bundle.target}
+    run_as:
+      service_principal_name: 7c1f5d2e-1234-4abc-9def-0a1b2c3d4e5f
+    variables:
+      catalog: prod_bank
+      notify: data-oncall@acme-bank.example
+%code yaml resources/nightly_job.yml
+resources:
+  jobs:
+    nightly:
+      name: bank-nightly
+      schedule:
+        quartz_cron_expression: "0 0 2 * * ?"
+        timezone_id: Europe/London
+      email_notifications:
+        on_failure: ["${var.notify}"]
+      parameters:
+        - name: catalog
+          default: ${var.catalog}
+      tasks:
+        - task_key: cards
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.cards.id}
+        - task_key: accounts
+          depends_on: [{task_key: cards}]
+          python_wheel_task:
+            package_name: bank_etl
+            entry_point: main
+            parameters: ["--catalog", "{{job.parameters.catalog}}"]
+          environment_key: default
+          max_retries: 2
+          min_retry_interval_millis: 60000
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "4"
+            dependencies: [../dist/*.whl]
+%code yaml .github/workflows/ci.yml
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -e ".[dev]" && pytest -q
+      - uses: databricks/setup-cli@main
+      - run: databricks bundle validate -t prod
+        env:
+          DATABRICKS_HOST: ${{ secrets.PROD_HOST }}
+          DATABRICKS_CLIENT_ID: ${{ secrets.SP_CLIENT_ID }}
+          DATABRICKS_CLIENT_SECRET: ${{ secrets.SP_CLIENT_SECRET }}
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production          # GitHub environment with required reviewers
+    steps:
+      - uses: actions/checkout@v4
+      - uses: databricks/setup-cli@main
+      - run: databricks bundle deploy -t prod
+        env:
+          DATABRICKS_HOST: ${{ secrets.PROD_HOST }}
+          DATABRICKS_CLIENT_ID: ${{ secrets.SP_CLIENT_ID }}
+          DATABRICKS_CLIENT_SECRET: ${{ secrets.SP_CLIENT_SECRET }}
+%table
+Practice | Why
+Tests and `bundle validate` on every pull request | Catch errors before merge
+Deploy prod only from main, with an approval gate | Controlled releases
+Service principal with OAuth M2M in CI | No personal tokens; least privilege
+run_as service principal in prod target | Jobs do not depend on a person
+Tag releases; rollback by deploying the previous tag | Bundles redeploy the state in Git
+%limits
+- This repository is an example written for this course; it has not been deployed by MiTechShots. Replace hosts, IDs and paths with your own.
+%keywords sample repository, databricks.yml, artifacts, run_as, service_principal_name, GitHub Actions, setup-cli, OAuth M2M, rollback
+%see code:bundle-yaml | Minimal bundle YAML
+%doc https://docs.databricks.com/aws/en/dev-tools/ci-cd/github | GitHub Actions
+
+@@ git-cicd | Git folders in a CI/CD workflow | 8.4 | git-folders, bundles
+%what Developers work in Git folders on feature branches, commit and push; pull requests run CI; merging to main triggers deployment. Production jobs should not run from a person's Git folder. Two common patterns: deploy with bundles from CI (recommended), or keep a production Git folder that CI updates to a branch or tag via the Repos API, with jobs pointing at it.
+%table
+Pattern | How production gets code | Trade-off
+Bundles from CI | `bundle deploy -t prod` uploads files and updates jobs | Jobs and code deployed together, reproducible
+Production Git folder | CI calls the Repos API to update a shared folder to main | Simple for notebooks; job definitions managed separately
+Job with Git source | Job checks out a branch/tag at run time | No deploy step; depends on Git availability at run time
+%keywords Git folders, Repos API, feature branch, pull request, Git source for jobs, bundle deploy
+%check A team wants job definitions and code to be versioned and promoted together through dev, test and prod. What is recommended? || A production Git folder updated by hand ;; *Bundles deployed per target from CI ;; Copying notebooks with the workspace import command ;; Editing jobs in the UI || Bundles deploy code and resources together with environment-specific settings.
+%see dea:cicd#git-folders | Associate: Git folders
+%see compare:git-vs-bundles | Git folders vs bundles
+%doc https://docs.databricks.com/aws/en/repos/ci-cd-techniques-with-repos | CI/CD with Git folders
+
+@@ debug-exercises | Debugging exercises: logs, YAML and failed deployments | 8.1, 8.2, 8.3 | bundles, spark-ui, structured-streaming
+%what Six realistic failures. The log lines are abridged examples written for this course; the real text varies by version, but the clues are the same.
+%exercise yaml | Identify the configuration error | `databricks bundle validate` fails: "depends_on: expected a list of objects". Fix the task.
+tasks:
+  - task_key: accounts
+    depends_on: [cards]
+---
+tasks:
+  - task_key: accounts
+    depends_on:
+      - task_key: cards
+---
+depends_on is a list of objects with task_key, not a list of strings.
+%exercise yaml | Identify the configuration error | Deploying to prod fails: "reference does not exist: ${var.catlog}". Fix it.
+schema: bank
+catalog: ${var.catlog}
+---
+schema: bank
+catalog: ${var.catalog}
+---
+Variable references must match a declared variable name exactly.
+%exercise text | Diagnose the failure | Driver log: "java.lang.OutOfMemoryError: Java heap space" in a task whose last line is `rows = df.collect()` on 80 million rows. What happened and how do you fix it?
+# your answer
+---
+collect() brought every row to the driver, which ran out of heap. Keep the work distributed: write the result to a table, aggregate first, or use take()/limit for samples. A larger driver only moves the limit.
+%exercise text | Diagnose the failure | A streaming job fails after a deploy that added a new aggregation column to groupBy. Error mentions the state schema being incompatible with the checkpoint. What should the team do?
+# your answer
+---
+Changing grouping keys of a stateful query is not compatible with the existing checkpoint. Start the new query with a new checkpoint location and plan how to rebuild state (reprocess from a known point or from bronze); do not delete the old checkpoint until the new one is verified.
+%exercise text | Diagnose the failure | A pipeline update fails: "Expectation 'valid_account' violated: account_id IS NOT NULL" in table silver_txn. What does this tell you and what are the options?
+# your answer
+---
+The rule uses ON VIOLATION FAIL UPDATE and a row had a NULL account_id. Options: fix the upstream data and rerun; or, if business rules allow, change the rule to DROP ROW and add a quarantine table so bad rows are kept for review.
+%exercise text | Diagnose the failure | A wheel task fails with "ModuleNotFoundError: No module named 'bank_etl'" after deploy, although the wheel built in CI. Name two likely causes.
+# your answer
+---
+1. The task's environment does not list the wheel (missing or wrong environment_key, or the dependency path ../dist/*.whl does not match the build output). 2. package_name in python_wheel_task differs from the package's import name, or the wheel was built from a different directory than the artifacts path.
+%see dep:debug-deploy#diagnostics | Where to find diagnostics
+%doc https://docs.databricks.com/aws/en/dev-tools/bundles/ | What are bundles?

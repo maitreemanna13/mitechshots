@@ -12,6 +12,7 @@ a whole-guide link without a section. tools/check_links.py checks every address 
 import os, re
 
 AWS = None          # build_awscert.Site, set by build_site before the quiz bank is built (service guide addresses)
+DBX = None          # build_dbxcert.Site, the same for the Databricks course questions (feature guide addresses)
 
 # (techs or None for any, pattern on question + options + code, address, title). First match wins.
 RULES = [
@@ -33,7 +34,11 @@ RULES = [
     ({'databricks'}, r'asset bundle|\bbundles?\b|databricks\.yml', 'databricks/workflows/', 'Lakeflow Jobs and bundles'),
 ]
 EXAM = {'AWS Solutions Architect Associate': 'certifications/aws-solutions-architect-associate/',
-        'AWS Solutions Architect Professional': 'certifications/aws-solutions-architect-professional/'}
+        'AWS Solutions Architect Professional': 'certifications/aws-solutions-architect-professional/',
+        'Databricks Data Engineer Associate': 'certifications/databricks-data-engineer-associate/',
+        'Databricks Data Engineer Professional': 'certifications/databricks-data-engineer-professional/'}
+# course homes that keep an older checklist numbering: revise on the Learn by Domain page (one section per domain, #d1) instead
+BY_DOMAIN = {'Databricks Data Engineer Associate', 'Databricks Data Engineer Professional'}
 # the wider topic for "Revise this concept" when a question has no exam task
 TECH_HOME = {'python': ('Python%20Reference.html', 'Python guide'), 'sql': ('SQL%20Interview%20Questions%20Reference.html', 'SQL guide'),
              'pyspark': ('Apache%20Spark%20Reference.html', 'Apache Spark guide'), 'databricks': ('Spark%20Databricks%20Reference.html', 'Databricks & Delta Lake guide'),
@@ -60,17 +65,20 @@ def resolve(q, art):
                 art = {'u': u, 't': t}
                 break
     svc = q.get('svc') or []
-    if tech == 'aws' and _generic(art) and AWS is not None:
+    site = {'aws': AWS, 'databricks': DBX}.get(tech)
+    if site is not None and _generic(art):
         for sid in svc:
-            if sid in AWS.svc:
-                s = AWS.svc[sid]
-                art = {'u': AWS.svc_url(sid), 't': s.get('name') or sid}
+            if sid in site.svc:
+                s = site.svc[sid]
+                art = {'u': site.svc_url(sid), 't': s.get('name') or sid}
                 break
     rev = None
-    exam = next((EXAM[c] for c in q.get('certs') or [] if c in EXAM), None)
+    cert = next((c for c in q.get('certs') or [] if c in EXAM), None)
+    exam = EXAM.get(cert)
     if exam and q.get('task'):
         task = '.'.join(str(q['task']).split('.')[:2])        # Professional questions name a skill (1.1.3); the page has one section per task (t-d1.1)
-        rev = {'u': f'{exam}#t-d{task}', 't': f'{(q.get("domain") or "Exam task").strip()} (task {task})'}
+        u = f'{exam}learn/#d{task.split(".")[0]}' if cert in BY_DOMAIN else f'{exam}#t-d{task}'
+        rev = {'u': u, 't': f'{(q.get("domain") or "Exam task").strip()} (task {task})'}
     elif tech in TECH_HOME:
         rev = {'u': TECH_HOME[tech][0], 't': TECH_HOME[tech][1]}
     if rev and art and rev['u'] == art['u']:

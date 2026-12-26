@@ -1,0 +1,50 @@
+@@ secrets | Secret scopes and connections | Security and privacy | A,P | A2.5, A5.4, P6.1
+%purpose Keep passwords, tokens and keys out of code: secret scopes for notebooks and jobs, Unity Catalog connections for external systems.
+%what A secret scope stores key-value secrets; code reads them with `dbutils.secrets.get(scope, key)` and notebook output redacts them. Access is controlled with scope ACLs. Unity Catalog connections store credentials for federation and Lakeflow Connect, governed with `USE CONNECTION`. In CI/CD, pass credentials as environment variables from the CI system's secret store.
+%code bash Create a scope and a secret with the CLI
+databricks secrets create-scope shop
+databricks secrets put-secret shop db_password
+%keywords secret scope, dbutils.secrets.get, redacted, connection, USE CONNECTION, credentials
+%doc https://docs.databricks.com/aws/en/security/secrets/ | Secret management
+%related jdbc-rest, service-principals
+
+@@ service-principals | Service principals | Security and privacy | A,P | A7.2, A5.4, P8.3
+%purpose Non-human identities for jobs, pipelines and CI/CD, so production does not run as a person.
+%what A service principal is an account-level identity with its own grants. Jobs can "run as" a service principal; CI/CD authenticates with OAuth machine-to-machine (client ID and secret) or workload identity federation. Grant it only the privileges its workloads need.
+%use Use one per environment or per workload for production jobs and deployments.
+%keywords service principal, run as, OAuth M2M, workload identity federation, least privilege
+%doc https://docs.databricks.com/aws/en/admin/users-groups/service-principals | Service principals
+%related privileges, bundles
+
+@@ data-classification | Data classification (PII detection) | Security and privacy | P | P6.4
+%purpose Automatic scanning of Unity Catalog tables to find sensitive data such as emails, names and card numbers and to tag the columns.
+%what Data classification samples table data, detects classes of sensitive data and suggests or applies tags. Combined with ABAC policies that match those tags, newly detected PII columns are masked automatically. Inside pipelines, `ai_mask` or your own masking functions can redact PII as records are written.
+%use Use it to keep a PII inventory current as tables are added, and as the trigger for tag-based masking.
+%keywords data classification, PII detection, sensitive data, tags, ai_mask
+%doc https://docs.databricks.com/aws/en/data-governance/unity-catalog/data-classification | Data classification
+%related abac, tags, anonymization
+
+@@ anonymization | Anonymization and pseudonymization techniques | Security and privacy | P | P6.3
+%purpose The techniques for protecting confidential values: hashing, tokenization, suppression and generalization.
+%what Hashing (`sha2(concat(salt, email), 256)`) gives a stable pseudonym for joins but is reversible by guessing without a secret salt. Tokenization replaces values with random tokens kept in a protected lookup table, so authorised users can reverse it. Suppression removes or nulls values. Generalization reduces precision (birth date to year, postcode to area). Pseudonymised data is still personal data under GDPR; anonymised data cannot be linked back.
+%code sql Pseudonymise and generalise
+SELECT sha2(concat(secret('privacy', 'salt'), email), 256) AS customer_key,
+       year(birth_date) AS birth_year,
+       left(postcode, 3) AS postcode_area
+FROM main.crm.customers;
+%keywords hashing, sha2, salt, tokenization, suppression, generalization, pseudonymization, anonymization, GDPR
+%doc https://docs.databricks.com/aws/en/sql/language-manual/functions/sha2 | sha2 function
+%related data-classification, gdpr-erasure, row-filters-masks
+
+@@ gdpr-erasure | Data retention and erasure (right to be forgotten) | Security and privacy | P | P6.5
+%purpose Deleting personal data completely from Delta tables, including from old versions, within the required time.
+%what A `DELETE` creates a new version, but older files (and deletion vector side files) still hold the data until they are rewritten and vacuumed. Complete erasure: DELETE the rows, rewrite files if deletion vectors are on (`REORG TABLE t APPLY (PURGE)`), then `VACUUM` once the retention period passes; also handle change data feed files, downstream tables and checkpoints. Keeping personal data in one table keyed by a pseudonymous ID limits where deletes must happen.
+%code sql Erase one customer
+DELETE FROM main.crm.customers WHERE customer_id = 1042;
+REORG TABLE main.crm.customers APPLY (PURGE);
+VACUUM main.crm.customers;      -- removes files older than the retention period (7 days by default)
+%mistakes
+- Stopping after DELETE: time travel can still read the data.
+%keywords GDPR, right to be forgotten, DELETE, REORG PURGE, VACUUM, retention, deletion vectors
+%doc https://docs.databricks.com/aws/en/security/privacy/gdpr-delta | GDPR and CCPA compliance with Delta Lake
+%related deletion-vectors, delta, anonymization

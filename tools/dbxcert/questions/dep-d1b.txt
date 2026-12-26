@@ -1,0 +1,554 @@
+@@ dep-p-030 | dep | 1.5 | lakeflow-jobs, databricks-cli | Medium | single | cli-run
+%problem An external scheduler must start a Lakeflow job after a mainframe extract lands, passing the business date. The team wants a scriptable command, not clicks.
+%req
+- Start the job and pass run_date.
+%constraints
+- Authentication through a service principal profile.
+%q Which command fits?
+%o
+databricks bundle validate
+* databricks jobs run-now <job-id> with job parameters (for example --json '{"job_id": ..., "job_parameters": {"run_date": "2026-12-01"}}')
+databricks fs cp
+databricks clusters start
+%why jobs run-now triggers a run and accepts job parameters.
+%wrong
+bundle validate only checks configuration.
+fs cp copies files.
+Starting a cluster does not run a job.
+%arch Scheduler → CLI (service principal profile) → jobs run-now with run_date.
+%tip Trigger + parameters from outside = run-now.
+%kw run-now, job parameters, CLI
+%ref jobs-automation
+%doc https://docs.databricks.com/aws/en/dev-tools/cli/reference/jobs-commands | jobs command group
+
+@@ dep-p-031 | dep | 1.5 | lakeflow-jobs, sdk-api | Medium | single | api-run
+%q Which REST call starts an existing job with parameters?
+%o
+* POST /api/2.2/jobs/run-now
+POST /api/2.2/jobs/create
+GET /api/2.2/jobs/get
+POST /api/2.2/jobs/reset
+%why run-now triggers a run of an existing job.
+%wrong
+create defines a new job.
+get reads settings.
+reset overwrites settings.
+%ref jobs-automation
+
+@@ dep-p-032 | dep | 1.5 | lakeflow-jobs, job-triggers | Medium | single | file-arrival
+%problem A partner drops loan files into an S3 location at random times, several times a day. A job polling every 5 minutes wastes compute and still adds delay.
+%req
+- Run when new files arrive.
+%constraints
+- The location is a Unity Catalog external location or volume.
+%q Which trigger fits?
+%o
+A cron schedule every minute
+A continuous job
+A manual run
+* A file arrival trigger on the storage location
+%why File arrival triggers start the job when new files appear in a UC location.
+%wrong
+Tight schedules waste runs.
+Continuous jobs run all the time.
+Manual runs need a person.
+%arch S3 (external location) → file arrival trigger → job → Auto Loader availableNow.
+%tip Irregular arrivals = file arrival trigger.
+%kw file arrival trigger, external location
+%ref jobs-automation
+%doc https://docs.databricks.com/aws/en/jobs/file-arrival-triggers | Trigger jobs when new files arrive
+
+@@ dep-p-033 | dep | 1.5 | lakeflow-jobs, bundles | Hard | single | jobs-as-code
+%problem Three engineers edit the same production job in the UI. Changes are lost and nobody knows who changed the retry policy.
+%req
+- Reviewed, versioned job definitions.
+- Same job in dev and prod.
+%constraints
+- Use Databricks tooling.
+%q What should they do?
+%o
+Export the job JSON monthly to a shared drive
+* Define the job in a bundle in Git, review changes through pull requests and deploy with the CLI per target
+Restrict the job so only one person can edit it
+Recreate the job each week
+%why Bundles keep jobs as code, with review and repeatable deployment to targets.
+%wrong
+Monthly exports are not version control.
+One editor does not give review or history.
+Recreating loses history.
+%arch Git (bundle YAML) → PR review → CI: bundle deploy -t prod.
+%tip "Who changed the job?" = jobs as code.
+%kw bundles, jobs as code, CI/CD
+%ref jobs-automation
+%doc https://docs.databricks.com/aws/en/dev-tools/bundles/ | What are Declarative Automation Bundles?
+
+@@ dep-p-034 | dep | 1.5 | lakeflow-jobs | Medium | single | task-values
+%q A validation task computes row_count and a later task needs it. What is the supported way to pass it?
+%o
+Write it to a local file on the driver
+A global Python variable
+* dbutils.jobs.taskValues.set("row_count", n) and reference {{tasks.validate.values.row_count}}
+An environment variable
+%why Task values pass small values between tasks of a job run.
+%wrong
+Local files are not shared between tasks.
+Globals do not cross tasks.
+Environment variables are not shared.
+%ref jobs-automation
+
+@@ dep-p-035 | dep | 1.9 | control-flow | Medium | single | if-else
+%problem After loading daily card transactions, a job must run a heavy reconciliation only when more than zero rows failed validation; otherwise it should finish.
+%req
+- Branch on a computed value.
+%constraints
+- One job.
+%q How should it be built?
+%o
+* Set a task value with the failure count, then an If/else condition task (for example GREATER_THAN 0) whose true branch runs reconciliation
+Two separate jobs triggered manually
+A notebook that sleeps until someone checks
+A for each task over all rows
+%why The condition task branches on values such as task values.
+%wrong
+Manual triggers add delay.
+Sleeping is not branching.
+For each iterates, it does not branch.
+%arch validate (task value) → condition {{tasks.validate.values.failed}} > 0 → reconcile.
+%tip Branch = If/else condition task.
+%kw condition task, task values
+%ref jobs-automation
+%doc https://docs.databricks.com/aws/en/jobs/if-else | Add branching logic to a job with the If/else task
+
+@@ dep-p-036 | dep | 1.9 | control-flow | Medium | single | for-each
+%problem A bank must load 40 regional branch files with the same notebook, but at most 8 at a time to protect a source database.
+%req
+- One task definition.
+- Limit parallelism to 8.
+%constraints
+- Lakeflow Jobs.
+%q What should be used?
+%o
+40 copies of the task
+A Python loop with threads in one notebook
+* A For each task with the list of regions as inputs, the notebook as the nested task, and concurrency set to 8
+A continuous job
+%why For each runs a nested task per input with a concurrency limit.
+%wrong
+Copies are hard to maintain.
+Threads lose per-iteration retries and monitoring.
+Continuous mode is unrelated.
+%arch for_each_task: inputs ["north",...], concurrency 8, task: load_region(region={{input}}).
+%tip Same task over a list = For each.
+%kw for each, concurrency, {{input}}
+%ref jobs-automation
+%doc https://docs.databricks.com/aws/en/jobs/for-each | Use a For each task to run another task in a loop
+
+@@ dep-p-037 | dep | 1.9 | control-flow | Medium | single | run-if
+%q A cleanup task must run whether its upstream tasks succeeded or failed. Which Run if condition fits?
+%o
+All succeeded
+At least one failed
+None failed
+* All done
+%why All done runs after the dependencies finish, in any state.
+%wrong
+All succeeded skips on failure.
+At least one failed skips on success.
+None failed skips on failure.
+%ref jobs-automation
+
+@@ dep-p-038 | dep | 1.9 | control-flow | Hard | single | failure-branch
+%problem When any loading task fails, the job must call an incident notebook that writes to an incident table. When everything succeeds, it must not run.
+%req
+- Run only on failure of upstream tasks.
+%constraints
+- Same job.
+%q How should the incident task be configured?
+%o
+Run if All succeeded
+Schedule it separately every hour
+Use a For each task
+* Depend on the loading tasks with Run if At least one failed
+%why At least one failed runs the task only when a dependency fails.
+%wrong
+All succeeded is the opposite.
+A separate schedule cannot see this run.
+For each iterates.
+%arch load_a, load_b → incident (Run if: AT_LEAST_ONE_FAILED).
+%tip Failure handler = Run if at least one failed.
+%kw run if, dependencies
+%ref jobs-automation
+%doc https://docs.databricks.com/aws/en/jobs/run-if | Configure task dependencies
+
+@@ dep-p-039 | dep | 1.9 | control-flow | Medium | single | for-each-input
+%q Inside a For each task, how does the nested task receive the current item?
+%o
+spark.conf.get("item")
+A global variable
+A widget default value only
+* Through a parameter that references {{input}} (or a field such as {{input.region}} for JSON objects)
+%why Each iteration passes the current input through {{input}}.
+%wrong
+Spark conf is not used for iteration values.
+Globals do not cross tasks.
+Defaults do not change per iteration.
+%ref jobs-automation
+
+@@ dep-p-040 | dep | 1.10 | serverless | Medium | single | performance-mode
+%problem A nightly serverless job that builds regulatory reports has a 6-hour window. Finance wants it cheaper; startup a few minutes slower is acceptable.
+%req
+- Lower cost.
+%constraints
+- Serverless jobs.
+%q Which setting fits?
+%o
+performance_target: PERFORMANCE_OPTIMIZED
+A bigger classic cluster
+Photon off
+* performance_target: STANDARD (standard performance mode)
+%why Standard mode trades startup latency for lower cost on serverless jobs.
+%wrong
+Performance optimized costs more for faster start and runtime.
+Classic clusters need management.
+Serverless runs Photon; there is no switch.
+%arch Job (serverless, performance_target STANDARD), scheduled nightly.
+%tip Cost-sensitive batch with slack = standard mode.
+%kw performance mode, serverless jobs
+%ref compute-config
+%doc https://docs.databricks.com/aws/en/jobs/run-serverless-jobs | Run your Lakeflow Jobs with serverless compute
+
+@@ dep-p-041 | dep | 1.10 | serverless | Medium | single | latency-mode
+%q A serverless job feeds an intraday dashboard and must start quickly. Which mode?
+%o
+Standard
+Continuous pipeline mode
+Development mode
+* Performance optimized
+%why Performance optimized gives faster startup and execution.
+%wrong
+Standard starts more slowly.
+Continuous pipeline mode is a pipeline setting.
+Development mode is a pipeline setting.
+%ref compute-config
+
+@@ dep-p-042 | dep | 1.10 | serverless | Hard | single | high-memory
+%problem A serverless notebook task that builds a large in-memory pandas dataframe on the driver fails with out-of-memory errors. Rewriting it this sprint is not possible.
+%req
+- Make it complete now.
+%constraints
+- Stay on serverless.
+%q What should the engineer try?
+%o
+Add workers
+Turn off Photon
+* Select the high memory option in the notebook's serverless environment settings, and plan to move the pandas logic to Spark
+Use an init script to increase memory
+%why Serverless notebooks offer a higher-memory setting for driver-heavy code; Spark rewrites are the long-term fix.
+%wrong
+Workers do not help driver-only pandas.
+Photon is not the issue.
+Init scripts are not available on serverless.
+%arch Environment: memory high → notebook task; backlog: rewrite in PySpark.
+%tip Driver OOM on serverless notebooks = high memory setting.
+%kw high memory, serverless environment
+%ref compute-config
+%doc https://docs.databricks.com/aws/en/compute/serverless/dependencies | Configure the serverless environment
+
+@@ dep-p-043 | dep | 1.10 | classic-compute | Medium | single | classic-when
+%q Which requirement still points to classic job compute instead of serverless?
+%o
+Fast start for short jobs
+No compute management
+Automatic scaling
+* A specific GPU instance type or custom container image
+%why Serverless has no instance or container choice; classic compute does.
+%wrong
+Fast start favours serverless.
+No management favours serverless.
+Serverless scales automatically.
+%ref compute-config
+
+@@ dep-p-044 | dep | 1.10 | predictive-optimization, classic-compute | Medium | single | auto-opt
+%problem Tables written by hundreds of small streaming batches on classic compute contain millions of tiny files. Queries slow down. Tables are UC managed.
+%req
+- Fewer small files without manual OPTIMIZE jobs.
+%constraints
+- Classic compute writes stay.
+%q What should be enabled?
+%o
+* Predictive optimization for the managed tables (plus optimized writes or auto compaction where useful)
+Smaller target file size
+Daily VACUUM with 0 hours retention
+Partitioning by second
+%why Predictive optimization compacts managed tables automatically; optimized writes and auto compaction reduce small files at write time.
+%wrong
+Smaller targets make more files.
+VACUUM removes old files, it does not compact.
+Fine partitioning creates more files.
+%arch Managed tables + predictive optimization; writers with auto compaction.
+%tip Small files on managed tables = predictive optimization.
+%kw predictive optimization, auto compaction
+%ref compute-config
+%doc https://docs.databricks.com/aws/en/optimizations/predictive-optimization | Predictive optimization for Unity Catalog managed tables
+
+@@ dep-p-045 | dep | 1.10 | serverless | Medium | single | env-version
+%q Why pin the serverless environment version for a production job?
+%o
+To choose the instance type
+To enable Photon
+To allow init scripts
+* So the Python version and preinstalled libraries stay stable until the team chooses to upgrade
+%why The environment version defines the client libraries; pinning avoids surprise changes.
+%wrong
+Instance types are not chosen.
+Photon is not controlled here.
+Init scripts are not supported.
+%ref compute-config
+
+@@ dep-p-046 | dep | 1.11 | pyspark-testing | Medium | single | assert-df
+%problem A unit test compares the output of a dedup transform with an expected DataFrame using df.collect() == expected.collect(). It fails randomly because row order changes.
+%req
+- Order-independent comparison.
+- Clear diff on failure.
+%constraints
+- PySpark 3.5+.
+%q What should the test use?
+%o
+Sort both by every column and compare strings
+assert actual.count() == expected.count()
+* pyspark.testing.assertDataFrameEqual(actual, expected), which ignores row order by default
+A screenshot comparison
+%why assertDataFrameEqual compares data and schema, ignores order by default and reports differences.
+%wrong
+Manual sorting is fragile.
+Counts miss wrong values.
+Screenshots are not tests.
+%arch pytest → build input → transform → assertDataFrameEqual.
+%tip DataFrame equality in tests = assertDataFrameEqual.
+%kw assertDataFrameEqual, pytest
+%ref testing-code
+%doc https://docs.databricks.com/aws/en/notebooks/testing | Unit testing for notebooks
+
+@@ dep-p-047 | dep | 1.11 | pyspark-testing | Medium | single | schema-test
+%q A contract test must fail if a transform changes a column type, even when data looks the same. Which function fits?
+%o
+assertDataFrameEqual only on one row
+* assertSchemaEqual(actual.schema, expected_schema)
+df.show()
+df.printSchema() in a log
+%why assertSchemaEqual compares schemas directly.
+%wrong
+One-row data checks may miss types.
+show prints data.
+printSchema does not assert.
+%ref testing-code
+
+@@ dep-p-048 | dep | 1.11 | pyspark-testing, dataframe-api | Medium | single | transform
+%problem Cleaning logic is written as one 400-line notebook cell. Testers cannot test individual steps.
+%req
+- Testable steps.
+- Readable chaining.
+%constraints
+- PySpark.
+%q How should the code be structured?
+%o
+Split the cell into more cells
+Use temporary views between every line
+Add comments to the cell
+* Write small functions that take and return a DataFrame and chain them with DataFrame.transform
+%why Functions of DataFrame → DataFrame can be tested alone and chained with transform.
+%wrong
+More cells are not testable functions.
+Views do not make tests easier.
+Comments do not create test points.
+%arch df.transform(clean_names).transform(add_fx, rate) → each tested.
+%tip Testable PySpark = pure functions + transform.
+%kw DataFrame.transform, unit tests
+%ref testing-code
+%doc https://spark.apache.org/docs/latest/api/python/reference/pyspark.sql/api/pyspark.sql.DataFrame.transform.html | DataFrame.transform
+
+@@ dep-p-049 | dep | 1.11 | pyspark-testing | Hard | single | float-tolerance
+%problem A test of an interest calculation fails because 104.99999999 is not equal to 105.0.
+%req
+- Accept tiny floating differences.
+%constraints
+- assertDataFrameEqual.
+%q What should be set?
+%o
+* The rtol or atol tolerance arguments of assertDataFrameEqual
+Round everything to integers
+Compare strings
+Disable the test
+%why Tolerances allow small numeric differences.
+%wrong
+Rounding to integers hides real errors.
+String comparison is stricter.
+Disabling removes the safety net.
+%arch assertDataFrameEqual(actual, expected, rtol=1e-6).
+%tip Float equality = tolerance.
+%kw rtol, atol
+%ref testing-code
+%doc https://spark.apache.org/docs/latest/api/python/reference/api/pyspark.testing.assertDataFrameEqual.html | assertDataFrameEqual
+
+@@ dep-p-050 | dep | 1.11 | pyspark-testing, bundles | Medium | single | integration
+%q Which is an integration test rather than a unit test?
+%o
+Testing a function on a three-row DataFrame built in the test
+* Deploying a bundle to a dev target, running the job on sample data and checking the output tables
+Checking a schema with assertSchemaEqual
+Testing a pure Python helper
+%why Integration tests run components together in a real environment.
+%wrong
+In-memory inputs are unit tests.
+Schema checks are unit-level.
+Pure helpers are unit tests.
+%ref testing-code
+
+@@ dep-p-051 | dep | 1.12 | structured-streaming | Medium | single | foreachbatch-idempotent
+%problem A foreachBatch function MERGEs each micro-batch into a Delta table and also appends to an audit table. After a failure and restart, the audit table has duplicate rows.
+%req
+- Exactly-once writes on restart.
+%constraints
+- Keep foreachBatch.
+%q What should the engineer use?
+%o
+* The batchId with the Delta writer options txnAppId and txnVersion (idempotent writes) for the appends
+A new checkpoint on every restart
+outputMode("complete")
+Disable checkpoints
+%why Delta skips a write it has already seen for the same app id and version, so replays do not duplicate.
+%wrong
+A new checkpoint reprocesses everything.
+Complete mode is not supported for this purpose.
+Without checkpoints there is no recovery.
+%arch foreachBatch(df, id): MERGE target; df.write.option("txnAppId", app).option("txnVersion", id).
+%tip Duplicates after restart in foreachBatch = idempotent writes with batchId.
+%kw foreachBatch, txnVersion, idempotent
+%ref stateful-streaming
+%doc https://docs.databricks.com/aws/en/structured-streaming/delta-lake | Delta table streaming reads and writes
+
+@@ dep-p-052 | dep | 1.12 | structured-streaming | Medium | single | output-modes
+%q A windowed aggregation with a watermark writes to a Delta table that should only receive final results per window. Which output mode?
+%o
+* append
+complete
+update
+overwrite
+%why With a watermark, append emits each window once it is final.
+%wrong
+Complete rewrites everything each batch.
+Update emits changing values.
+Overwrite is not a streaming output mode.
+%ref stateful-streaming
+
+@@ dep-p-053 | dep | 1.12 | structured-streaming | Hard | single | checkpoint-sharing
+%problem Two streaming queries were deployed with the same checkpoint path by mistake. One query now fails with errors and the other skipped data.
+%req
+- Reliable recovery for both.
+%constraints
+- Both queries must keep running.
+%q What should be done?
+%o
+* Give each query its own checkpoint location (reprocessing as needed for the affected one)
+Delete one query's target table
+Use the same checkpoint with different triggers
+Turn off checkpoints
+%why A checkpoint belongs to exactly one query; sharing corrupts progress tracking.
+%wrong
+Deleting a table does not fix progress tracking.
+Triggers do not separate state.
+No checkpoint, no recovery.
+%arch q1 → chk/q1; q2 → chk/q2.
+%tip One query, one checkpoint.
+%kw checkpoint, recovery
+%ref stateful-streaming
+%doc https://docs.databricks.com/aws/en/structured-streaming/checkpoints | Structured Streaming checkpoints
+
+@@ dep-p-054 | dep | 1.12 | structured-streaming | Medium | single | available-now
+%q A streaming ingestion should process all new data and stop, running every hour as a job. Which trigger?
+%o
+processingTime("1 hour") in a never-ending job
+continuous
+* availableNow=True
+once with a new checkpoint each time
+%why availableNow processes what is available in batches and stops, keeping checkpoint progress.
+%wrong
+An always-on query wastes compute.
+Continuous runs all the time.
+A new checkpoint reprocesses everything.
+%ref stateful-streaming
+
+@@ dep-p-055 | dep | 1.12 | structured-streaming | Hard | single | stream-stream
+%problem A stream of card authorisations must be joined with a stream of settlements for the same transaction within 2 days. State keeps growing.
+%req
+- Bounded state.
+- Match within 2 days.
+%constraints
+- Stream-stream inner join.
+%q What should be added?
+%o
+* Watermarks on both streams and a time-range condition in the join (for example settle_time BETWEEN auth_time AND auth_time + INTERVAL 2 DAYS)
+A larger cluster
+outputMode complete
+Cache both streams
+%why Watermarks plus a time constraint let Spark drop state for rows that can no longer match.
+%wrong
+More memory only delays failure.
+Complete mode is not allowed for these joins.
+Caching does not bound state.
+%arch auths.withWatermark + settles.withWatermark → join on id AND time range.
+%tip Stream-stream join state = watermarks + time bound.
+%kw stream-stream join, watermark
+%ref stateful-streaming
+%doc https://docs.databricks.com/aws/en/structured-streaming/stream-stream-joins | Work with stream-stream joins
+
+@@ dep-p-056 | dep | 1.12 | structured-streaming | Medium | single | dedup-watermark
+%q Duplicate events can arrive up to 30 minutes apart. Which keeps dedup state bounded?
+%o
+dropDuplicates without a watermark
+distinct()
+groupBy all columns in complete mode
+* withWatermark("event_time", "30 minutes").dropDuplicatesWithinWatermark(["event_id"])
+%why Dedup within the watermark drops state older than the threshold.
+%wrong
+Without a watermark state grows forever.
+distinct on a stream keeps all state.
+Complete mode keeps everything.
+%ref stateful-streaming
+
+@@ dep-p-057 | dep | 1.12 | structured-streaming | Hard | single | change-query
+%problem An engineer changed a streaming aggregation's grouping keys and restarted from the same checkpoint. The query fails with a state schema error.
+%req
+- Deploy the new logic.
+%constraints
+- The target table must be correct.
+%q What is the right approach?
+%o
+Edit files inside the checkpoint
+* Start the new query with a new checkpoint (and rebuild or backfill the target as needed), since stateful changes are incompatible with old state
+Retry until it works
+Set outputMode to complete
+%why Changing stateful operations is not compatible with an existing checkpoint's state.
+%wrong
+Editing checkpoints corrupts them.
+Retries hit the same error.
+Output mode does not fix state schema.
+%arch New checkpoint → reprocess source → rebuild target.
+%tip Changed state schema = new checkpoint.
+%kw checkpoint, state schema, recovery
+%ref stateful-streaming
+%doc https://docs.databricks.com/aws/en/structured-streaming/query-recovery | Recover from Structured Streaming query failures
+
+@@ dep-p-058 | dep | 1.12 | structured-streaming | Medium | single | update-mode
+%q A running total per customer is written to a Delta table via foreachBatch MERGE, and only changed totals should be sent each batch. Which output mode?
+%o
+append
+* update
+complete
+ignore
+%why Update emits only rows whose aggregates changed.
+%wrong
+Append without a watermark is not allowed for this aggregation.
+Complete sends every row each batch.
+ignore is not an output mode.
+%ref stateful-streaming

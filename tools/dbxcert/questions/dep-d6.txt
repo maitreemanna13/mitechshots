@@ -1,0 +1,382 @@
+@@ dep-p-182 | dep | 6.1 | privileges | Medium | single | least-priv-read
+%problem The risk analytics group must query all tables in schema prod.cards but nothing else, and must not change data.
+%req
+- Read-only on one schema.
+%constraints
+- Unity Catalog; grant to groups.
+%q Which grants are needed?
+%o
+ALL PRIVILEGES on catalog prod
+SELECT on prod only
+MODIFY on prod.cards
+* USE CATALOG on prod, USE SCHEMA and SELECT on prod.cards to the risk group
+%why Access needs USE on the parents plus SELECT on the schema (inherited by its tables).
+%wrong
+ALL PRIVILEGES overgrants.
+SELECT on the catalog covers every schema.
+MODIFY allows changes.
+%arch GRANT USE CATALOG ON CATALOG prod TO risk; GRANT USE SCHEMA, SELECT ON SCHEMA prod.cards TO risk.
+%tip Read a schema = USE CATALOG + USE SCHEMA + SELECT.
+%kw least privilege, USE SCHEMA, SELECT
+%ref least-privilege
+%doc https://docs.databricks.com/aws/en/data-governance/unity-catalog/manage-privileges/privileges | Unity Catalog privileges and securable objects
+
+@@ dep-p-183 | dep | 6.1 | privileges, service-principals | Medium | single | sp-jobs
+%q Production jobs run as an engineer's personal account. What is the recommended change?
+%o
+Share the engineer's password
+Make every engineer a workspace admin
+* Run the jobs as a service principal with only the privileges the jobs need
+Run as the account admin
+%why Service principals are stable identities for automation with least privilege.
+%wrong
+Sharing passwords is unsafe.
+Admin rights overgrant.
+Account admin overgrants.
+%ref least-privilege
+
+@@ dep-p-184 | dep | 6.1 | privileges | Hard | single | no-deny
+%problem An auditor asks the team to "DENY SELECT" on a salary table for contractors, who belong to a group that has SELECT on the whole schema.
+%req
+- Contractors cannot read salaries.
+%constraints
+- Unity Catalog (no Hive metastore).
+%q What should the team do?
+%o
+Run DENY SELECT ON TABLE salaries TO contractors
+Rename the table
+Remove the table comment
+* Restructure grants: grant SELECT on the needed tables (or a schema without salaries) instead of the whole schema, or protect the data with a row filter or column mask / ABAC policy that excludes contractors
+%why Unity Catalog has no general DENY privilege; access is the union of grants, so narrow the grants or use fine-grained controls.
+%wrong
+DENY is only a legacy Hive metastore feature.
+Renaming does not change access.
+Comments do not affect access.
+%arch Move salaries to hr_restricted schema; grant only to HR; or mask columns via policy EXCEPT hr.
+%tip UC: no DENY; narrow grants or use masks.
+%kw DENY, grants, Unity Catalog
+%ref least-privilege
+%doc https://docs.databricks.com/aws/en/data-governance/unity-catalog/manage-privileges/ | Manage privileges in Unity Catalog
+
+@@ dep-p-185 | dep | 6.1 | privileges | Medium | single | workspace-acl
+%q Analysts must run but not edit a production job. Which permission?
+%o
+CAN MANAGE
+IS OWNER
+* CAN MANAGE RUN (or CAN VIEW to only see it)
+No permission is needed
+%why Job permissions separate running from editing.
+%wrong
+CAN MANAGE allows edits.
+Ownership allows everything.
+Permissions are required.
+%ref least-privilege
+
+@@ dep-p-186 | dep | 6.1 | privileges, volumes | Medium | single | volume-privs
+%q A partner upload process must add files to a volume but not read other files. Which privilege?
+%o
+* WRITE VOLUME (plus USE CATALOG and USE SCHEMA)
+READ VOLUME
+ALL PRIVILEGES
+SELECT
+%why WRITE VOLUME permits adding files.
+%wrong
+READ VOLUME only reads.
+ALL PRIVILEGES overgrants.
+SELECT is for tables.
+%ref least-privilege
+
+@@ dep-p-187 | dep | 6.2 | abac, tags | Medium | single | abac
+%problem A bank has 4,000 tables. Any column holding national ID numbers must be masked for everyone except the compliance group. New tables appear weekly.
+%req
+- One central rule.
+- New tables covered automatically.
+%constraints
+- Unity Catalog with governed tags.
+%q What should be implemented?
+%o
+A column mask function set on each column by hand
+A view per table
+* Tag the columns with a governed tag (for example pii = national_id) and create an ABAC column mask policy on the catalog that applies to matching columns, except the compliance group
+Revoke SELECT on all tables
+%why ABAC policies apply masks based on tags at scale and are inherited by new tables.
+%wrong
+Per-column masks do not scale.
+Views per table multiply objects.
+Revoking blocks legitimate use.
+%arch Governed tag pii → policy on catalog: COLUMN MASK mask_id TO all users EXCEPT compliance FOR columns with tag pii = national_id.
+%tip Thousands of tables = ABAC with governed tags.
+%kw ABAC, governed tags, column mask policy
+%ref abac-scale
+%doc https://docs.databricks.com/aws/en/data-governance/unity-catalog/abac/ | Unity Catalog attribute-based access control (ABAC)
+
+@@ dep-p-188 | dep | 6.2 | abac | Medium | single | abac-exclude
+%q In an ABAC policy, how are privileged users kept out of a mask?
+%o
+With a DENY grant
+By giving them MODIFY
+By removing the tag for them
+* By listing them with EXCEPT in the policy's principals
+%why Policies apply TO principals EXCEPT listed ones.
+%wrong
+UC has no general DENY.
+MODIFY does not bypass masks.
+Tags are not per user.
+%ref abac-scale
+
+@@ dep-p-189 | dep | 6.2 | row-filters-masks | Medium | single | row-filter
+%problem EU analysts may see only EU customers; the global risk group sees all.
+%req
+- Filter rows by group.
+%constraints
+- One table.
+%q What should be applied?
+%o
+* A row filter function such as RETURN is_account_group_member('global_risk') OR region = 'EU', set with ALTER TABLE ... SET ROW FILTER
+A separate table per region
+A column mask on region
+A comment
+%why Row filters evaluate per query and per user.
+%wrong
+Copies multiply data.
+Masks change values, not rows.
+Comments do nothing.
+%arch CREATE FUNCTION eu_filter(region STRING) RETURN ...; ALTER TABLE customers SET ROW FILTER eu_filter ON (region).
+%tip Rows by group = row filter.
+%kw row filter, is_account_group_member
+%ref abac-scale
+%doc https://docs.databricks.com/aws/en/data-governance/unity-catalog/filters-and-masks/ | Row filters and column masks
+
+@@ dep-p-190 | dep | 6.2 | abac, tags | Medium | single | governed-tags
+%q What makes a tag "governed"?
+%o
+It is written in capitals
+It is stored in a comment
+* It is defined centrally with allowed values and permissions on who can assign it
+It is applied only to catalogs
+%why Governed tags have a controlled definition and assignment permissions, so policies can rely on them.
+%wrong
+Case is irrelevant.
+Comments are not tags.
+They apply to many securables.
+%ref abac-scale
+
+@@ dep-p-191 | dep | 6.3 | anonymization | Medium | single | salted-hash
+%problem Analysts must join customer data across tables by a pseudonymous key, without seeing phone numbers. A plain SHA-256 of the number was rejected by security.
+%req
+- Joinable pseudonym.
+- Resistant to dictionary attacks.
+%constraints
+- SQL.
+%q What should be used?
+%o
+MD5 of the number
+Base64 encoding
+* A keyed or salted hash, for example sha2(concat(secret('pii', 'salt'), phone), 256), with the salt kept in a secret
+Reversing the digits
+%why A secret salt stops attackers hashing all possible phone numbers.
+%wrong
+MD5 unsalted is easily reversed by lookup.
+Base64 is reversible.
+Reversing digits is trivial.
+%arch silver: sha2(concat(salt, phone), 256) AS phone_key; raw phone only in restricted table.
+%tip Low-entropy values need a secret salt.
+%kw pseudonymization, salted hash
+%ref anonymization
+%doc https://docs.databricks.com/aws/en/sql/language-manual/functions/sha2 | sha2 function
+
+@@ dep-p-192 | dep | 6.3 | anonymization | Medium | single | generalize
+%q Which technique is generalization?
+%o
+Replacing a name with a token
+* Replacing exact age with an age band such as 30-39
+Removing the column
+Encrypting the column
+%why Generalization reduces precision.
+%wrong
+That is tokenization.
+That is suppression.
+That is encryption.
+%ref anonymization
+
+@@ dep-p-193 | dep | 6.3 | anonymization | Hard | single | tokenization
+%problem Fraud investigators must sometimes recover the real card number for a pseudonymised record; analysts must never be able to.
+%req
+- Reversible for investigators only.
+%constraints
+- Governed in Unity Catalog.
+%q Which approach fits?
+%o
+* Tokenization: replace the card number with a token and keep the token-to-value mapping in a restricted table only investigators can read
+Salted hash
+Suppression
+Generalization
+%why Tokenization is reversible through a protected mapping; hashing is not.
+%wrong
+Hashes are one-way.
+Suppression removes the value.
+Generalization loses detail.
+%arch silver: token; vault table (token, pan) with SELECT only for investigators.
+%tip Reversible pseudonym = tokenization with a protected vault.
+%kw tokenization, vault
+%ref anonymization
+%doc https://docs.databricks.com/aws/en/data-governance/unity-catalog/filters-and-masks/ | Row filters and column masks
+
+@@ dep-p-194 | dep | 6.4 | data-classification, ai-functions | Medium | single | pii-detect
+%problem Customer emails and chat notes may contain phone numbers and addresses in free text. These notes flow into a silver table used by analysts, in both batch and streaming pipelines.
+%req
+- Detect and mask PII in free text in both paths.
+%constraints
+- One shared transformation.
+%q What should the engineer build?
+%o
+A regex for phone numbers only
+Manual review of each note
+* A shared transformation that applies ai_mask (or a PII detection step) to the text columns, used by both the streaming and batch pipelines before silver
+A row filter on the table
+%why Applying the same masking step in both paths keeps PII out of silver.
+%wrong
+Regex for one type misses others.
+Manual review does not scale.
+Row filters hide rows, not text inside them.
+%arch bronze (restricted) → mask_pii() → silver (analysts).
+%tip PII in free text = mask before silver, same code for batch and stream.
+%kw ai_mask, PII, masking
+%ref pii-pipeline
+%doc https://docs.databricks.com/aws/en/sql/language-manual/functions/ai_mask | ai_mask function
+
+@@ dep-p-195 | dep | 6.4 | data-classification | Medium | single | classification
+%q Which Unity Catalog feature scans tables to detect and tag sensitive columns automatically?
+%o
+Lineage
+Predictive optimization
+Change data feed
+* Data classification
+%why Data classification detects sensitive data and suggests or applies tags.
+%wrong
+Lineage tracks flows.
+PO maintains files.
+CDF tracks changes.
+%ref pii-pipeline
+
+@@ dep-p-196 | dep | 6.4 | data-classification, abac | Hard | single | pii-end-to-end
+%problem A compliance officer wants new PII columns in any table to be masked without engineers remembering to do it.
+%req
+- Automatic detection.
+- Automatic masking.
+%constraints
+- Unity Catalog.
+%q Which combination fits?
+%o
+* Data classification to detect and tag PII columns, plus ABAC policies that mask columns with those tags
+Manual tags and manual masks
+Row filters on every table
+Weekly audits only
+%why Detection tags feed tag-based policies, so masking follows automatically.
+%wrong
+Manual steps get missed.
+Row filters do not mask columns.
+Audits find problems late.
+%arch Classification → governed tags → ABAC column masks.
+%tip Detect + tag + policy = automatic masking.
+%kw data classification, ABAC
+%ref pii-pipeline
+%doc https://docs.databricks.com/aws/en/data-governance/unity-catalog/data-classification | Data classification
+
+@@ dep-p-197 | dep | 6.5 | gdpr-erasure, delta | Medium | single | erasure
+%problem A customer requests erasure. The engineer runs DELETE on silver and gold, but the data can still be read with time travel.
+%req
+- Remove the data physically.
+%constraints
+- Delta tables with deletion vectors.
+%q What steps complete the erasure?
+%o
+DELETE again
+* After DELETE, purge deletion vectors (REORG TABLE ... APPLY (PURGE)) and run VACUUM once the retention period passes, so old files are removed
+Drop the time travel feature
+Rename the tables
+%why Old versions keep the data until rewritten files are vacuumed.
+%wrong
+Deleting twice changes nothing.
+Time travel cannot be removed per row.
+Renaming keeps the files.
+%arch DELETE → REORG APPLY (PURGE) → VACUUM (after retention) → also bronze and CDF consumers.
+%tip Erasure = DELETE + purge + VACUUM.
+%kw GDPR, VACUUM, REORG PURGE
+%ref purging
+%doc https://docs.databricks.com/aws/en/security/privacy/gdpr-delta | GDPR and CCPA compliance with Delta Lake
+
+@@ dep-p-198 | dep | 6.5 | gdpr-erasure, structured-streaming | Hard | single | skip-change-commits
+%problem After GDPR deletes on a bronze Delta table, a downstream stream reading it fails because the source had non-append changes.
+%req
+- Keep the stream running after deletes.
+- Delete the same customers downstream.
+%constraints
+- Delta streaming source.
+%q What should the engineer do?
+%o
+Disable checkpoints
+* Use skipChangeCommits on the stream and apply the erasure to downstream tables separately
+Stop doing deletes
+Restart from a new checkpoint every time
+%why skipChangeCommits ignores commits that delete or update, so the stream continues; downstream deletes are run separately.
+%wrong
+No checkpoints, no recovery.
+Erasure is required.
+New checkpoints reprocess everything.
+%arch Erasure job: DELETE bronze, silver, gold; streams use skipChangeCommits.
+%tip Deletes in a streaming source = skipChangeCommits.
+%kw skipChangeCommits, GDPR
+%ref purging
+%doc https://docs.databricks.com/aws/en/structured-streaming/delta-lake | Delta table streaming reads and writes
+
+@@ dep-p-199 | dep | 6.5 | gdpr-erasure, change-data-feed | Medium | single | cdf-erasure
+%q A table with change data feed had customer rows deleted. Where else can the deleted values remain until VACUUM?
+%o
+* In the change data files and older data files kept for time travel
+In the table's comment
+In system.billing.usage
+In the Spark UI
+%why CDF keeps change files; they follow retention and VACUUM.
+%wrong
+Comments are metadata.
+Billing has usage.
+The Spark UI is temporary.
+%ref purging
+
+@@ dep-p-200 | dep | 6.5 | gdpr-erasure | Medium | single | retention-policy
+%problem Policy says transaction details older than 7 years must be deleted monthly.
+%req
+- Automated, auditable deletion.
+%constraints
+- Delta tables clustered by txn_date.
+%q What should be built?
+%o
+Manual deletes once a year
+* A scheduled job that deletes rows older than 7 years by txn_date, then VACUUMs after the retention period, with results logged
+Drop the table each month
+Archive to CSV and keep the table
+%why A scheduled, logged job enforces retention; VACUUM removes old files.
+%wrong
+Yearly is late and manual.
+Dropping loses current data.
+Archiving keeps the data.
+%arch Monthly job: DELETE WHERE txn_date < add_months(current_date(), -84) → VACUUM → audit table.
+%tip Retention = scheduled DELETE + VACUUM.
+%kw retention, DELETE, VACUUM
+%ref purging
+%doc https://docs.databricks.com/aws/en/sql/language-manual/delta-vacuum | VACUUM
+
+@@ dep-p-201 | dep | 6.1 | secrets | Medium | single | secrets-acl
+%q Who can read a secret in a secret scope?
+%o
+Anyone in the workspace
+Only account admins
+* Principals with READ permission on the scope; values are redacted in notebook output
+Nobody, ever
+%why Secret scopes have ACLs; output is redacted.
+%wrong
+Access is controlled.
+Not only admins.
+Authorised principals can read.
+%ref least-privilege

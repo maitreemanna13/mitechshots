@@ -1,0 +1,143 @@
+#page security | Ensuring data security and compliance | 6 | Security and compliance
+#intro Least privilege across Unity Catalog and workspace objects, policies that protect sensitive columns and rows at scale, anonymization techniques and when each is reversible, a pipeline that detects and masks PII in batch and streaming, and a purge strategy that really removes data for erasure requests. Examples use a bank (cards, accounts) and an insurer (claims, policyholders).
+#revise
+- Least privilege: grant to groups, at the lowest level that works; production jobs run as service principals; separate dev and prod catalogs.
+- Workspace objects have their own ACLs: jobs (CAN_VIEW, CAN_MANAGE_RUN, IS_OWNER, CAN_MANAGE), clusters (CAN_ATTACH_TO, CAN_RESTART, CAN_MANAGE), notebooks and folders, SQL warehouses (CAN_USE, CAN_MONITOR, CAN_MANAGE).
+- ABAC: governed tags on columns or tables + policies on catalog or schema → masks and filters apply to every matching table, including new ones.
+- Hashing is one-way but linkable (use a secret salt); tokenization is reversible through a protected vault table; suppression removes; generalization coarsens (age bands, postcode district).
+- Pseudonymized data is still personal data under GDPR; anonymized data must not allow re-identification.
+- Erasure: DELETE (logical) → VACUUM after retention (physical) → also handle time travel, CDF files, clones, downstream copies, exports, backups and logs.
+#link page:databricks-advanced/security/ | Databricks Advanced: security
+#link page:databricks-advanced/governance/protection/ | Databricks Advanced: data protection
+#link page:databricks-advanced/case-studies/pii-platform/ | Case study: PII platform
+
+@@ least-privilege | Least privilege on Unity Catalog and workspace resources | 6.1 | privileges, service-principals, secrets
+%what Least privilege means each principal has only the access it needs. In Unity Catalog, grant to groups, use USE CATALOG / USE SCHEMA as gates and SELECT or MODIFY on the narrowest objects; use ownership by a group, not a person. In the workspace, set permissions on jobs, clusters, warehouses, notebooks and folders. Production jobs run as a service principal that owns only what the job needs; people get CAN_MANAGE_RUN or CAN_VIEW on the job, not the service principal's data access.
+%code sql Banking example: three teams
+-- engineers write silver; analysts read gold; fraud team reads cards with full PAN
+GRANT USE CATALOG ON CATALOG prod_bank TO `bank_engineers`, `bank_analysts`, `fraud_team`;
+GRANT USE SCHEMA, SELECT, MODIFY ON SCHEMA prod_bank.silver TO `etl_service_principal`;
+GRANT USE SCHEMA, SELECT ON SCHEMA prod_bank.gold TO `bank_analysts`;
+GRANT USE SCHEMA ON SCHEMA prod_bank.cards TO `fraud_team`;
+GRANT SELECT ON TABLE prod_bank.cards.card_transactions TO `fraud_team`;
+ALTER SCHEMA prod_bank.silver OWNER TO `bank_data_owners`;
+%table
+Workspace object | Permission levels (examples) | Least-privilege use
+Job | CAN_VIEW, CAN_MANAGE_RUN, IS_OWNER, CAN_MANAGE | Operators get CAN_MANAGE_RUN; run as a service principal
+Cluster | CAN_ATTACH_TO, CAN_RESTART, CAN_MANAGE | Users attach; admins manage
+SQL warehouse | CAN_USE, CAN_MONITOR, CAN_MANAGE | Analysts CAN_USE
+Notebook / folder | CAN_READ, CAN_RUN, CAN_EDIT, CAN_MANAGE | Read for reviewers
+Secret scope | READ, WRITE, MANAGE | Jobs' service principal READ only
+%traps
+- Workspace admin is not a data permission: without Unity Catalog grants a workspace admin cannot read a table (metastore admins and owners can grant themselves access).
+- Granting ALL PRIVILEGES on a catalog to analysts is never least privilege.
+%keywords least privilege, groups, service principal, run as, CAN_MANAGE_RUN, CAN_ATTACH_TO, CAN_USE, ownership, secret scope ACL
+%check Operators must be able to start and stop a production job but not change its definition or its run-as identity. Which permission? || CAN_MANAGE ;; IS_OWNER ;; *CAN_MANAGE_RUN ;; CAN_VIEW || CAN_MANAGE_RUN allows running and cancelling, not editing.
+%see dea:governance#grant-revoke | Associate: GRANT, REVOKE and the hierarchy
+%see compare:workspace-uc-perms | Workspace vs Unity Catalog permissions
+%doc https://docs.databricks.com/aws/en/security/auth/access-control/ | Access control lists
+
+@@ abac-scale | ABAC with governed tags at scale | 6.2 | abac, tags, row-filters-masks
+%what Attribute-based access control separates classification from protection. Data stewards apply governed tags (whose allowed values are controlled) to columns and tables; policy owners write a few policies on a catalog or schema that apply row filters or column masks to every object whose tags match, for chosen principals with exceptions. New tables inherit protection as soon as their columns are tagged, manually or by data classification.
+%code sql Insurance example: mask policyholder identifiers, filter claims by region
+ALTER TABLE main.claims.policyholders ALTER COLUMN national_id SET TAGS ('pii' = 'national_id');
+
+CREATE FUNCTION main.gov.redact(v STRING) RETURN '***REDACTED***';
+CREATE POLICY redact_national_ids ON CATALOG main
+COLUMN MASK main.gov.redact
+TO `account users` EXCEPT `claims_investigators`
+FOR TABLES
+MATCH COLUMNS has_tag_value('pii', 'national_id') AS c ON COLUMN c;
+
+CREATE FUNCTION main.gov.uk_only(region STRING) RETURN region = 'UK';
+CREATE POLICY uk_claims_only ON SCHEMA main.claims
+ROW FILTER main.gov.uk_only
+TO `uk_claims_handlers`
+FOR TABLES
+WHEN has_tag_value('domain', 'claims')
+MATCH COLUMNS has_tag('region') AS r USING COLUMNS (r);
+%table
+Approach | Scope | Effort as tables grow
+Column mask / row filter on a table | One table | Repeat for each table
+Dynamic view | One view | Users must query the view; base table still needs protection
+ABAC policy + governed tags | Catalog or schema, all matching objects | Tag new columns; policy covers them
+%traps
+- Unity Catalog has no plain DENY privilege; exclusions in ABAC use EXCEPT in the policy.
+- Masks still need the user to have SELECT; ABAC restricts what they see, it does not grant access.
+%keywords ABAC, governed tags, CREATE POLICY, COLUMN MASK, ROW FILTER, MATCH COLUMNS, has_tag_value, EXCEPT
+%check A company has 600 tables with email columns and adds new tables weekly. Emails must be masked for everyone except the privacy team. What scales best? || A column mask on each table ;; A dynamic view per table ;; *Tag email columns with a governed tag and create one ABAC column-mask policy on the catalog, excepting the privacy team ;; Revoke SELECT from everyone || One policy covers every tagged column, including future tables.
+%see dea:governance#abac-basics | Associate: ABAC basics
+%see code:masks-ex | Masks and policies example
+%doc https://docs.databricks.com/aws/en/data-governance/unity-catalog/abac/ | Unity Catalog attribute-based access control (ABAC)
+
+@@ anonymization | Anonymization and pseudonymization techniques | 6.3 | anonymization, secrets
+%what Pseudonymization replaces identifiers with values that can be linked back with extra information (a key, a salt or a token vault); anonymization removes the possibility of re-identification. Choose by whether anyone must ever get the original back and whether records must still join across tables.
+%table
+Technique | Example | Reversible | Joinable | Typical use
+Hashing with secret salt | sha2(concat(salt, national_id), 256) | No (but brute-forceable without salt) | Yes, same salt | Joining datasets without exposing IDs
+Tokenization | Replace card number with token; vault table maps back | Yes, for vault readers | Yes | Payments, support teams needing occasional lookup
+Encryption | aes_encrypt(pan, key) | Yes, with the key | No (unless deterministic) | Storing values needed later in clear
+Masking | **** **** **** 1234 | No | No | Display
+Suppression | Drop the column or the rare rows | No | No | Analytics that do not need the field
+Generalization | Age 37 → 30-39; postcode SW1A 1AA → SW1A | No | Coarsely | Statistics, research extracts
+%code sql Hashing and generalization with the salt from a secret
+SELECT sha2(concat(secret('privacy', 'salt'), national_id), 256) AS person_key,
+       floor(age / 10) * 10 AS age_band,
+       regexp_extract(postcode, '^([A-Z0-9]+)', 1) AS postcode_district,
+       claim_amount
+FROM main.claims.claims_detail;
+%traps
+- Plain unsalted hashes of national IDs or phone numbers can be reversed by brute force: they are not anonymous.
+- Pseudonymized data is still personal data; anonymized data must survive linkage attacks (combine generalization and suppression of rare combinations).
+%keywords anonymization, pseudonymization, sha2, salt, tokenization, vault, aes_encrypt, generalization, suppression, k-anonymity
+%check Analysts must join claims and policy tables on a person key but must never see national IDs, and nobody needs the ID back. Which technique fits best? || Encryption with a shared key ;; *Salted hashing with the salt stored as a secret ;; Masking to the last 4 digits ;; Suppression || A salted hash is consistent for joins and not reversible without the secret.
+%see compare:mask-tokenize | Masking vs tokenization
+%doc https://docs.databricks.com/aws/en/sql/language-manual/functions/sha2 | sha2 function
+
+@@ pii-pipeline | A compliant pipeline: detect and mask PII in batch and streaming | 6.4 | data-classification, ai-functions, expectations, abac
+%what A compliant pipeline protects PII from the first write. Bronze holds raw data in a restricted schema; silver applies pseudonymization in code (the same function for batch and streaming); tags mark sensitive columns so ABAC masks apply to anyone reading them; data classification scans catalogs to find columns that were missed; expectations or checks catch PII in free text before it reaches gold.
+%flow
+Landing (restricted volume) -> Bronze (restricted schema, raw) -> Silver: hash IDs, tokenize PAN, ai_mask free text -> Tag columns (pii) -> ABAC masks for readers -> Gold (no direct identifiers) -> Data classification scans for missed PII
+%code python One function for batch and streaming
+from pyspark.sql import DataFrame, functions as F
+
+def protect(df: DataFrame) -> DataFrame:
+    salt = dbutils.secrets.get("privacy", "salt")
+    return (df.withColumn("person_key", F.sha2(F.concat(F.lit(salt), F.col("national_id")), 256))
+              .withColumn("notes", F.expr("ai_mask(notes, array('person', 'phone', 'email'))"))
+              .drop("national_id"))
+
+spark.table("main.claims_raw.claims").transform(protect).write.mode("overwrite").saveAsTable("main.claims.claims")
+(spark.readStream.table("main.claims_raw.claim_events").transform(protect)
+     .writeStream.option("checkpointLocation", "/Volumes/main/claims/meta/cp/claim_events")
+     .toTable("main.claims.claim_events"))
+%traps
+- Masking only in the gold layer leaves PII readable in silver to everyone with access.
+- Logs and error messages can leak PII; avoid printing rows in production code.
+%keywords PII detection, data classification, ai_mask, pseudonymization, restricted schema, batch and streaming, tags
+%see svc:data-classification | Data classification
+%doc https://docs.databricks.com/aws/en/data-governance/unity-catalog/data-classification | Data classification
+
+@@ purging | Data purging and erasure: logical, physical and retained copies | 6.5 | gdpr-erasure, optimize-vacuum, deletion-vectors
+%what Erasing a person's data has three levels. Logical deletion (DELETE, or a MERGE delete) removes rows from the current table version, but old data files still hold them and time travel can read them. Physical deletion removes those files: VACUUM after the retention period (and REORG TABLE ... APPLY (PURGE) when deletion vectors only marked the rows). Retained copies must also be handled: change data feed files, shallow and deep clones, downstream tables built from the source, exports, streaming checkpoints with state, backups and logs.
+%code sql Erasure request for customer C1042
+DELETE FROM main.bank.customers WHERE customer_id = 'C1042';
+DELETE FROM main.bank.silver_transactions WHERE customer_id = 'C1042';
+REORG TABLE main.bank.customers APPLY (PURGE);        -- rewrite files where deletion vectors only marked the rows
+VACUUM main.bank.customers;                           -- after the retention period, physically removes old files
+-- repeat for every table holding the customer's data (use lineage to find them)
+%table
+Level | What it does | Data still recoverable by
+Logical DELETE | Removes rows from the current version | Time travel, old files, CDF, clones, copies
+REORG ... APPLY (PURGE) | Rewrites files to remove soft-deleted rows | Old files until VACUUM
+VACUUM | Deletes unreferenced files older than retention | Copies outside the table (exports, backups)
+Downstream handling | Deletes in gold, extracts, feature tables, clones | Backups and archives with their own policy
+%mistakes
+- Lowering retention to 0 hours to delete immediately: breaks concurrent readers and streams; follow the documented process and agree a retention period that meets the policy.
+- Forgetting tables found only through lineage.
+%traps
+- "The row is gone from SELECT" does not mean the data is erased.
+%keywords GDPR, right to erasure, DELETE, VACUUM, REORG PURGE, deletion vectors, retention, time travel, clones, lineage
+%check After DELETE removes a customer for an erasure request, what else is needed before the data is physically gone from the table's storage? || OPTIMIZE ;; *VACUUM after the retention period (and REORG ... APPLY (PURGE) if deletion vectors are used) ;; RESTORE ;; Nothing || DELETE is logical; VACUUM removes the old files.
+%see svc:gdpr-erasure | GDPR erasure
+%doc https://docs.databricks.com/aws/en/security/privacy/gdpr-delta | GDPR and CCPA compliance with Delta Lake

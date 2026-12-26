@@ -1,4 +1,5 @@
-/* AWS Solutions Architect courses (source: tools/awscert/assets/aws.js).
+/* Certification course engine, shared by the AWS Solutions Architect and Databricks Data Engineer courses (source: tools/awscert/assets/aws.js).
+   window.MT_AWS may set: ck (course key store), def (default course), sk, mk, pk (scenario, mock and planner stores), scoreNote.
    Knowledge checks, filters, the compare picker, the keyword decoder, scenario practice, the mock exam engine, My Progress,
    the study planner and the architect tools. Everything is stored in this browser only; nothing is sent anywhere. */
 (function () {
@@ -26,14 +27,16 @@
   function doneKeys(store) { var d = get(store); return (d && d.done) || {}; }
 
   // ---------------------------------------------------------------- course switch (shared pages) and course tabs
-  var CK = 'mt_aws_course';
-  function course() { return A.course || get(CK) || 'saa'; }
+  var CK = A.ck || 'mt_aws_course';
+  function course() { return A.course || get(CK) || A.def || 'saa'; }
   if (A.course) put(CK, A.course);
   function retarget() {
     var k = course(), c = A.courses && A.courses[k];
     if (!c) return;
     $$('[data-ctab]').forEach(function (a) {
-      a.setAttribute('href', a.getAttribute('href').replace(/certifications\/aws-solutions-architect-(associate|professional)\//, 'certifications/' + c.slug + '/'));
+      var h = a.getAttribute('href');
+      Object.keys(A.courses).forEach(function (x) { h = h.replace('certifications/' + A.courses[x].slug + '/', 'certifications/' + c.slug + '/'); });
+      a.setAttribute('href', h);
     });
     $$('.aw-switch [data-course]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-course') === k)); });
   }
@@ -172,10 +175,12 @@
       .concat((q.dc || []).map(function (d) { return '<a href="' + esc(d[0]) + '" rel="noopener" target="_blank">' + esc(d[1]) + '</a>'; }));
     return '<div class="aw-sexp"><h4>Why the answer is right</h4><p>' + q.y + '</p>' +
       '<h4>Why the other options are wrong</h4><ul>' + wrong.map(function (i, n) { return '<li><strong>' + 'ABCDEFGH'[i] + '.</strong> ' + (q.w[n] || '') + '</li>'; }).join('') + '</ul>' +
-      (q.ar ? '<h4>Architecture</h4><p>' + q.ar + '</p>' : '') +
+      (q.ar ? '<h4>' + esc(A.arLabel || 'Architecture') + '</h4><p>' + q.ar + '</p>' : '') +
+      (q.tp ? '<h4>Exam tip</h4><p>' + q.tp + '</p>' : '') +
       (q.kw && q.kw.length ? '<h4>Exam keywords</h4><p>' + q.kw.map(function (k) { return '<span class="py-chip">' + esc(k) + '</span>'; }).join(' ') + '</p>' : '') +
       (links.length ? '<h4>Revise</h4><p>' + links.join(' · ') + '</p>' : '') + '</div>';
   }
+  function codeHtml(q) { return q.cd ? '<pre class="aw-qcode"><code>' + esc(q.cd.body) + '</code></pre>' : ''; }
   function reqHtml(q) {
     return (q.pb ? '<p>' + q.pb + '</p>' : '') + (q.rq || q.cn ? '<div class="aw-reqs">' +
       (q.rq ? '<div><h4>Requirements</h4><ul>' + q.rq.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ul></div>' : '') +
@@ -183,7 +188,7 @@
   }
 
   // ---------------------------------------------------------------- scenario practice
-  var SK = 'mt_awsscen_v1';
+  var SK = A.sk || 'mt_awsscen_v1';
   var scen = $('.aw-scen');
   if (scen) {
     var exam = scen.getAttribute('data-exam'), QS = [], shownN = 10;
@@ -203,7 +208,7 @@
       return '<article class="aw-sq" id="' + esc(q.id) + '" data-id="' + esc(q.id) + '"><div class="aw-sqmeta"><span>Domain ' + q.d + '</span><span>Task ' + esc(q.t) + '</span>' +
         '<span>' + q.df + '</span>' + (q.ty === 'multi' ? '<span>Multiple response</span>' : '') +
         (s ? '<span class="' + (s.first ? 'is-ok' : 'is-no') + '">First try: ' + (s.first ? 'correct' : 'incorrect') + '</span>' : '') + '</div>' +
-        reqHtml(q) + '<h3>' + q.q + (q.ty === 'multi' ? ' <em>(Choose ' + q.a.length + '.)</em>' : '') + '</h3>' +
+        reqHtml(q) + '<h3>' + q.q + (q.ty === 'multi' ? ' <em>(Choose ' + q.a.length + '.)</em>' : '') + '</h3>' + codeHtml(q) +
         optsHtml(q, 'sq-' + q.id, done ? s.a : null, !!done) +
         (done ? '<p class="aw-res ' + (same(s.a, q.a) ? 'ok">Correct.' : 'no">Incorrect: the correct answer is highlighted.') + '</p>' + explainHtml(q) +
           '<button type="button" class="btn btn-line" data-again>Try again</button>' :
@@ -246,7 +251,7 @@
   }
 
   // ---------------------------------------------------------------- full mock exams
-  var MK = 'mt_awsmock_v1';
+  var MK = A.mk || 'mt_awsmock_v1';
   var mockApp = $('.aw-mockapp');
   if (mockApp) {
     var M = null, QM = [], tick = null;
@@ -278,7 +283,7 @@
       var id = M.ids[M.i], q = byId[id];
       M.seen = Date.now();
       mockApp.innerHTML = bar() + '<div class="aw-mq"><p class="aw-count">Question ' + (M.i + 1) + ' of ' + M.ids.length + '</p>' + reqHtml(q) +
-        '<h3 id="aw-mqt" tabindex="-1">' + q.q + '</h3>' + (q.ty === 'multi' ? '<p class="qc-hint">Choose ' + q.a.length + '.</p>' : '') +
+        '<h3 id="aw-mqt" tabindex="-1">' + q.q + '</h3>' + codeHtml(q) + (q.ty === 'multi' ? '<p class="qc-hint">Choose ' + q.a.length + '.</p>' : '') +
         optsHtml(q, 'mq', M.ans[id], false).replace('class="aw-opts"', 'class="aw-opts aw-mopts"') +
         '<label class="aw-flagl"><input type="checkbox" data-flag' + (M.flag[id] ? ' checked' : '') + '> Flag for review</label>' +
         '<div class="aw-mnav"><button type="button" class="btn btn-line" data-m="prev"' + (M.i ? '' : ' disabled') + '>Previous</button>' +
@@ -310,12 +315,12 @@
       var items = rec.ids.map(function (qid, i) {
         var q = byId[qid]; if (!q) return '';
         var g = same(rec.ans[qid], q.a);
-        return '<details><summary>' + (g ? '✓' : '✗') + ' Question ' + (i + 1) + ' · domain ' + q.d + ' · ' + Math.round(rec.tq[qid] || 0) + ' s</summary>' + reqHtml(q) + '<p><strong>' + q.q + '</strong></p>' +
+        return '<details><summary>' + (g ? '✓' : '✗') + ' Question ' + (i + 1) + ' · domain ' + q.d + ' · ' + Math.round(rec.tq[qid] || 0) + ' s</summary>' + reqHtml(q) + '<p><strong>' + q.q + '</strong></p>' + codeHtml(q) +
           optsHtml(q, 'r-' + qid, rec.ans[qid], true) + explainHtml(q) + '</details>';
       }).join('');
       mockApp.hidden = false;
       mockApp.innerHTML = '<div class="aw-mq aw-mres"><h2>' + esc(title) + ': result</h2>' + (rec.timeUp ? '<p><strong>Time ran out, so the exam was submitted automatically.</strong></p>' : '') +
-        '<p class="aw-big">' + p + '%</p><p>' + rec.ok + ' of ' + rec.n + ' correct in ' + clock(rec.sec) + '. This is your raw percentage. It does not convert to an AWS scaled score and does not predict a pass.</p>' +
+        '<p class="aw-big">' + p + '%</p><p>' + rec.ok + ' of ' + rec.n + ' correct in ' + clock(rec.sec) + '. This is your raw percentage. ' + (A.scoreNote || 'It does not convert to an AWS scaled score and does not predict a pass.') + '</p>' +
         '<h3>Results by domain</h3><div class="py-tbl"><table><thead><tr><th>Domain</th><th>Correct</th><th>Score</th></tr></thead><tbody>' + doms + '</tbody></table></div>' +
         '<h3>Time</h3><p>Average ' + Math.round(rec.sec / rec.n) + ' s a question. Longest: ' + slow.map(function (q) { return 'Q' + (rec.ids.indexOf(q) + 1) + ' (' + Math.round(rec.tq[q] || 0) + ' s)'; }).join(', ') + '.</p>' +
         '<h3>Every question with its explanation</h3>' + items +
@@ -435,6 +440,7 @@
       var mocksTaken = DS.mocks.filter(function (n) { return ((m.md.res || {})[DS.key + '-' + n] || []).length; }).length;
       var streak = P && P.streak ? P.streak() : 0;
       var weak = m.doms.slice().sort(function (a, b) { return a.score - b.score || b.w - a.w; }).slice(0, 2);
+      var strong = m.doms.filter(function (d) { return d.score > 0; }).sort(function (a, b) { return b.score - a.score || b.w - a.w; })[0];
       var nx = nextLesson(DS, m.done);
       var wrongIds = Object.keys(m.sc).filter(function (k) { return !m.sc[k].ok; });
       var revise = DS.next.filter(function (x) { var t = m.done[x[0]]; if (!t) return false; var days = (Date.now() - t) / 864e5; return days > 6; })
@@ -453,6 +459,7 @@
             ' · estimate ' + Math.round(100 * d.score) + '%</small><span class="dash-track" aria-hidden="true"><span style="width: ' + Math.round(100 * d.score) + '%"></span></span></li>';
         }).join('') + '</ul></section>' +
         '<section class="rm-box"><h2>What to do next</h2><ul>' +
+        (strong ? '<li>Strongest domain so far: domain ' + strong.id + ', ' + esc(strong.name) + ' (estimate ' + Math.round(100 * strong.score) + '%).</li>' : '') +
         (nx ? '<li>Next lesson: <a href="/' + nx[2] + '">' + esc(nx[1]) + '</a></li>' : '<li>All lessons completed.</li>') +
         weak.map(function (d) { return '<li>Weak area: domain ' + d.id + ', ' + esc(d.name) + '. <a href="/' + DS.quiz + '?dom=' + d.id + '#quiz-modes">Practise it</a> · <a href="' + CU + 'scenarios/?dom=' + d.id + '">scenarios</a></li>'; }).join('') +
         (wrongIds.length ? '<li>' + wrongIds.length + ' scenario question' + (wrongIds.length > 1 ? 's' : '') + ' still answered wrong: ' + wrongIds.slice(0, 6).map(function (id) { return '<a href="' + CU + 'scenarios/?kind=all#' + esc(id) + '">' + esc(id) + '</a>'; }).join(', ') + '</li>' : '') +
@@ -467,7 +474,7 @@
   }
 
   // ---------------------------------------------------------------- personal study planner
-  var PK = 'mt_awsplan_v1';
+  var PK = A.pk || 'mt_awsplan_v1';
   var pl = $('.aw-planner');
   if (pl) {
     var PS = JSON.parse(pl.getAttribute('data-planner'));
@@ -482,6 +489,8 @@
         '<label>Custom minutes<input type="number" name="cm" min="15" max="480" step="5" value="' + (v.custom ? v.mpd : 45) + '"></label>' +
         '<label>Start date<input type="date" name="start" value="' + (v.start || iso(today0())) + '"></label>' +
         '<label>Exam date (optional)<input type="date" name="exam" value="' + (v.exam || '') + '"></label>' +
+        (PS.accel ? '<label class="aw-pfast"><input type="checkbox" name="fast"' + (v.fast ? ' checked' : '') + '> Accelerated path for experienced Spark and Databricks engineers: skip the lessons in domains where you already score 80% or more (at least 4 answers). ' +
+          '<a href="/' + PS.quiz + '?mode=diagnostic#quiz-modes">Take the diagnostic first</a> so the plan knows what you have mastered. Small domains get only one or two diagnostic questions, so add a domain quiz for any domain you want to skip.</label>' : '') +
         '<button type="submit" class="btn btn-rust">' + (v.start ? 'Rebuild my plan' : 'Build my plan') + '</button></form>';
     };
     var weakOrder = function () {   // domains by need: lowest course quiz score first, then by exam weight
@@ -491,12 +500,18 @@
         return sa - sb || b.w - a.w;
       });
     };
+    var mastered = function (v) {   // accelerated path: domains scored >= 80% over at least 4 course-quiz answers
+      var out = {}; if (!PS.accel || !v.fast) return out;
+      var qd = quizDomains(PS.slug);
+      PS.doms.forEach(function (d) { var s = qd[d.name]; if (s && s[1] >= 4 && s[0] / s[1] >= 0.8) out[d.id] = d.name; });
+      return out;
+    };
     var build = function (v) {
-      var start = parseDay(v.start), days = v.len === 'exam' ? Math.max(1, Math.round((parseDay(v.exam) - start) / 864e5)) : +v.len;
+      var skip = mastered(v), start = parseDay(v.start), days = v.len === 'exam' ? Math.max(1, Math.round((parseDay(v.exam) - start) / 864e5)) : +v.len;
       var mpd = +v.mpd, learn = Math.round(mpd / 2), prac = Math.round(mpd / 3), rev = mpd - learn - prac;
       var done = doneKeys(PS.store);
       var order = [];
-      PS.doms.forEach(function (d) { d.items.forEach(function (it) { if (!v.skipDone || !done[it[0]]) order.push({ k: it[0], t: it[1], u: it[2], m: it[3], d: d.id }); }); });
+      PS.doms.forEach(function (d) { d.items.forEach(function (it) { if ((!v.skipDone || !done[it[0]]) && !skip[d.id]) order.push({ k: it[0], t: it[1], u: it[2], m: it[3], d: d.id }); }); });
       var finalDays = Math.max(2, Math.min(PS.mocks.length + 3, Math.round(days * 0.2)));
       var studyDays = Math.max(1, days - finalDays);
       var need = order.reduce(function (a, x) { return a + x.m; }, 0), have = 0;
@@ -526,7 +541,7 @@
         }
         plan.push(items);
       }
-      return { days: days, plan: plan, short: q.length, need: need, mpd: mpd, learn: learn };
+      return { skip: skip, days: days, plan: plan, short: q.length, need: need, mpd: mpd, learn: learn };
     };
     var render = function () {
       var v = ps();
@@ -540,6 +555,12 @@
         else if (left < 15) warn.push('Only ' + left + ' day' + (left === 1 ? '' : 's') + ' to the exam: focus on mocks, weak domains and the last-day cheat sheet.');
         var end = new Date(start.getTime()); end.setDate(end.getDate() + B.days - 1);
         if (v.len !== 'exam' && end > parseDay(v.exam)) warn.push('This plan ends on ' + fmtDay(end) + ', after your exam. Choose a shorter plan or “Until my exam date”.');
+      }
+      if (PS.accel && v.fast) {
+        var sk = Object.keys(B.skip);
+        warn.push(sk.length ? 'Accelerated path: lessons skipped for domain' + (sk.length > 1 ? 's ' : ' ') + sk.map(function (id) { return id + ' (' + B.skip[id] + ')'; }).join(', ') +
+          ', where your quiz score is 80% or more. Practice and mocks still cover every domain. Rebuild the plan after more quizzes to update this.' :
+          'Accelerated path: no domain is mastered yet (80% or more over at least 4 answers), so no lessons are skipped. Take the diagnostic, then rebuild the plan.');
       }
       if (B.short) warn.push(B.short + ' lesson' + (B.short > 1 ? 's do' : ' does') + ' not fit (about ' + Math.round(B.need / 60) + ' hours of lessons, ' + B.learn + ' learning minutes a day). Add minutes a day or choose a longer plan.');
       // behind schedule: learning items on past days not ticked and not completed
@@ -580,7 +601,7 @@
       var f = e.target, old = ps() || {};
       var custom = f.mpd.value === 'custom', mpd = custom ? Math.max(15, Math.min(480, +f.cm.value || 30)) : +f.mpd.value;
       if (f.len.value === 'exam' && !f.exam.value) { window.alert('Add your exam date, or choose a fixed length.'); return; }
-      psave({ len: f.len.value === 'exam' ? 'exam' : +f.len.value, mpd: mpd, custom: custom, start: f.start.value || iso(today0()), exam: f.exam.value || '', ticks: {}, note: old.note || '', skipDone: !!old.start });
+      psave({ len: f.len.value === 'exam' ? 'exam' : +f.len.value, mpd: mpd, custom: custom, start: f.start.value || iso(today0()), exam: f.exam.value || '', ticks: {}, note: old.note || '', skipDone: !!old.start, fast: !!(f.fast && f.fast.checked) });
       render();
     });
     pl.addEventListener('change', function (e) {

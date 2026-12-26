@@ -1,0 +1,56 @@
+@@ dataframe-api | PySpark DataFrame API and Spark SQL | Transformation | A,P | A3.1, A3.2, A3.3, A3.4, P3.1
+%purpose The two equal ways to transform data on Databricks: DataFrame methods in Python and SQL statements, both compiled by the same optimizer.
+%what DataFrames are distributed tables with a schema. Transformations (`select`, `withColumn`, `filter`, `join`, `groupBy`, `dropDuplicates`) are lazy; actions (`show`, `count`, `write`) run them. SQL and DataFrame code produce the same plans, so choose by readability. `DataFrame.transform` chains your own functions for testable pipelines.
+%keywords DataFrame, PySpark, Spark SQL, lazy evaluation, transformation, action, Catalyst, transform
+%card spark/pyspark-api/
+%doc https://docs.databricks.com/aws/en/pyspark/ | PySpark on Databricks
+%related variant, udfs, aqe
+
+@@ variant | VARIANT type | Transformation | P | P3.2, A2.7
+%purpose A column type that stores semi-structured data (JSON) in an efficient binary form, queryable with paths, without fixing a schema up front.
+%what `parse_json(str)` turns a JSON string into a VARIANT. Read fields with the `:` path syntax and a cast (`raw:customer.id::string`), or with `variant_get(v, '$.path', 'type')` and `try_variant_get`. `schema_of_variant` and `variant_explode` help explore it. VARIANT is faster and more flexible than storing JSON as strings, and keeps working when fields are added.
+%code sql Parse and query
+CREATE TABLE main.demo.events_v AS
+SELECT parse_json(raw) AS v FROM main.demo.raw_events;
+
+SELECT v:user.id::string AS user_id,
+       variant_get(v, '$.amount', 'decimal(10,2)') AS amount
+FROM main.demo.events_v;
+%use Use it for JSON whose fields vary or change often.
+%avoid Avoid it for stable, well-known schemas you query heavily: typed columns (structs) are simplest.
+%keywords VARIANT, parse_json, variant_get, try_variant_get, schema_of_variant, semi-structured, JSON path
+%doc https://docs.databricks.com/aws/en/semi-structured/variant | Query variant data
+%related dataframe-api
+
+@@ udfs | User-defined functions (Python, pandas, SQL, Unity Catalog) | Transformation | P | P1.3
+%purpose Custom logic callable from SQL or DataFrames when built-in functions are not enough.
+%what Python UDFs process one row at a time; pandas UDFs (vectorised, `@pandas_udf`) process Arrow batches as pandas Series and are much faster. SQL UDFs are expressions the optimizer can inline. Unity Catalog functions (`CREATE FUNCTION main.util.f(...)`, in SQL or Python) are governed, shareable objects with `EXECUTE` privilege, and are also used for row filters and column masks.
+%code sql A governed SQL function
+CREATE OR REPLACE FUNCTION main.util.mask_email(email STRING)
+RETURNS STRING
+RETURN concat(left(email, 1), '***@', split(email, '@')[1]);
+%code python A pandas UDF
+import pandas as pd
+from pyspark.sql.functions import pandas_udf
+
+@pandas_udf("double")
+def to_eur(amount: pd.Series, rate: pd.Series) -> pd.Series:
+    return amount * rate
+%use Prefer built-in functions; then SQL UDFs; then pandas UDFs; plain Python UDFs last.
+%keywords UDF, pandas_udf, vectorized UDF, SQL UDF, Unity Catalog function, CREATE FUNCTION, EXECUTE
+%doc https://docs.databricks.com/aws/en/udf/ | User-defined functions
+%related dataframe-api, row-filters-masks
+
+@@ ai-functions | AI functions (ai_query and task functions) | AI and BI | P | P3.3
+%purpose SQL functions that call large language models and other served models from queries and pipelines, for enrichment and classification.
+%what Task-specific functions such as `ai_classify`, `ai_extract`, `ai_analyze_sentiment`, `ai_summarize`, `ai_mask` and `ai_translate` need no setup. `ai_query(endpoint, request)` calls any Model Serving endpoint, including foundation models and your own models, with optional `responseFormat` for structured output. They run in batch over tables in SQL warehouses, notebooks and pipelines.
+%code sql Classify support tickets
+SELECT ticket_id,
+       ai_classify(body, ARRAY('billing', 'bug', 'feature request')) AS category
+FROM main.demo.tickets;
+%use Use them for batch enrichment inside ETL without building a separate inference service.
+%mistakes
+- Calling a model per row in a Python UDF loop instead of the batch-optimised AI functions.
+%keywords ai_query, ai_classify, ai_extract, ai_mask, Model Serving, batch inference, enrichment
+%doc https://docs.databricks.com/aws/en/large-language-models/ai-functions | AI functions on Databricks
+%related udfs, lakeflow-pipelines
