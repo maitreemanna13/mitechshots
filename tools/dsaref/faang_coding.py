@@ -13,7 +13,21 @@ TRACK = {
 }
 
 
+ORDER = ['method', 'patterns', 'python-toolkit', 'warmups', 'arrays-hashing', 'window-pointers', 'search-problems', 'stacks-heaps',
+         'backtracking-problems', 'trees-graphs-dp', 'tree-graph-problems', 'dp-problems', 'mock-1']
+
+
 def chapters():
+    import re
+    from dsaref import faang_more
+    found = {c['id']: c for c in _core() + faang_more.chapters()}
+    assert sorted(found) == sorted(ORDER), sorted(set(found) ^ set(ORDER))
+    ids = re.findall(r'<div class="dsa-prob" id="([^"]+)"', ''.join(c['html'] for c in found.values()))
+    assert len(ids) == len(set(ids)), 'duplicate problem ids'
+    return [found[i] for i in ORDER]
+
+
+def _core():
     return [
         chapter('method', 'A 15-Step Method for Coding Interviews', 'Beginner',
             ol('**Understand** the problem; restate it in your words.', '**Clarify** assumptions: input types, duplicates, negatives, empty input, sorted or not.',

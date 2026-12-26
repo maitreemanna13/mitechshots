@@ -12,7 +12,18 @@ TRACK = {
 PY_TIME = ('Python time complexity', 'https://wiki.python.org/moin/TimeComplexity')
 
 
+ORDER = ['complexity', 'arrays', 'strings', 'hashing', 'searching', 'sorting', 'lists-stacks-queues', 'heaps', 'trees', 'graphs',
+         'recursion', 'dp-greedy', 'maths-bits']
+
+
 def chapters():
+    from dsaref import classical_more
+    found = {c['id']: c for c in _core() + classical_more.chapters()}
+    assert sorted(found) == sorted(ORDER), sorted(set(found) ^ set(ORDER))
+    return [found[i] for i in ORDER]
+
+
+def _core():
     return [
         chapter('complexity', 'Complexity Analysis That Survives Production', 'Beginner',
             p('**Big O** is an upper bound on growth, **Big Omega** a lower bound, and **Big Theta** a tight bound (both at once). '

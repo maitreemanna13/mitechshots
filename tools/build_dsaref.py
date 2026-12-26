@@ -109,6 +109,12 @@ def build(ns):
         f'<li><a class="dsa-card dsa-{t["tone"]}" href="{HUB}{t["slug"]}/">{svg(t["icon"])}<strong>{esc(t["short"])}</strong>'
         f'<span>{esc(t["card"])}</span><small>{counts(t)}</small></a></li>'
         for t in tracks)
+    from dsaref import roadmaps
+    road = roadmaps.html()
+    anchors = {f'{HUB}{t["slug"]}/#{c["id"]}' for t in tracks for c in t['chapters']}
+    anchors |= {f'{HUB}{t["slug"]}/#{i}' for t in tracks for c in t['chapters'] for i in re.findall(r'class="dsa-prob" id="([^"]+)"', c['html'])}
+    bad = [u for u in re.findall(r'href="(dsa/[^"]+)"', road) if u not in anchors]
+    assert not bad, f'roadmap links to missing anchors: {bad}'
     order = ''.join(f'<li><strong>{esc(t["short"])}</strong>: {kit.inline(t["when"])}</li>' for t in tracks)
     hub_body = f'''<article class="gd">
 <h1 class="display">DSA <span>Learning Tracks</span></h1>
@@ -116,6 +122,8 @@ def build(ns):
 <ul class="dsa-cards">{cards}</ul>
 <h2 id="how-to-use">How to use the tracks</h2>
 <ol>{order}</ol>
+<h2 id="roadmaps">Preparation roadmaps</h2>
+{road}
 <p>The <a href="{GUIDE_URL}">Quick Reference</a> keeps the one-page summary of every core topic. Every Python example on these pages runs when the site is built and shows its real output; SQL and PySpark examples say plainly when they were not run.</p>
 </article>'''
     desc = 'DSA learning tracks for data engineers: classical algorithms, FAANG-style coding, distributed algorithms and platform internals.'
