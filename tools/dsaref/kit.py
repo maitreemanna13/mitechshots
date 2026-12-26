@@ -108,10 +108,15 @@ def complexity(time, space, notes=''):
 def problem(pid, title, level, pattern, statement, example, hints, approach, code, cost, edges='', brute='', follow=()):
     """A practice problem: statement and example visible; hints, approaches and the tested solution folded."""
     STATS['problems'] += 1
+    from dsaref.problem_extras import EXTRAS
+    extra = EXTRAS.get(pid, {})
+    brute = brute or extra.get('b', '')
+    follow = tuple(follow) + tuple(extra.get('f', ()))
+    limits = f'<p><strong>Constraints:</strong> {inline(extra["c"])}</p>' if extra.get('c') else ''
     lv = LEVELS[level]
     hint_html = '<ol class="dsa-hints">' + ''.join(f'<li>{inline(h)}</li>' for h in hints) + '</ol>'
     body = (f'<div class="dsa-pmeta"><span class="lvl lvl-{lv}">{level}</span><span class="py-chip">{esc(pattern)}</span>'
-            f'<span class="py-chip">{pid}</span></div>' + p(statement) + f'<p><strong>Example:</strong> {inline(example)}</p>'
+            f'<span class="py-chip">{pid}</span></div>' + p(statement) + f'<p><strong>Example:</strong> {inline(example)}</p>' + limits
             + f'<details class="py-more"><summary>Hints ({len(hints)})</summary>{hint_html}</details>'
             + '<details class="py-sol"><summary>Approach and tested solution</summary>'
             + (p('**Brute force:** ' + brute) if brute else '') + p('**Optimised:** ' + approach) + py(code)

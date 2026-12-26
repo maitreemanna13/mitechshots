@@ -24,6 +24,8 @@ def chapters():
     assert sorted(found) == sorted(ORDER), sorted(set(found) ^ set(ORDER))
     ids = re.findall(r'<div class="dsa-prob" id="([^"]+)"', ''.join(c['html'] for c in found.values()))
     assert len(ids) == len(set(ids)), 'duplicate problem ids'
+    from dsaref.problem_extras import EXTRAS
+    assert set(EXTRAS) <= {i.upper() for i in ids}, sorted(set(EXTRAS) - {i.upper() for i in ids})
     return [found[i] for i in ORDER]
 
 
