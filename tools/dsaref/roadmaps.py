@@ -27,7 +27,7 @@ DAY15 = [
     ('12', ch(C, 'dp-greedy', 'DP and greedy'), pr('DP-06', 'DP-04', 'DP-01')),
     ('13', ch(D, 'aggregation-topk', 'Distributed Top-K') + ', ' + ch(D, 'skew', 'skew'), 'Explain the Top-K trap aloud'),
     ('14', ch(D, 'sketches', 'Sketches') + ', ' + ch(D, 'streaming', 'streaming'), 'Design: deduplicate a stream with bounded memory'),
-    ('15', '**Final mock**: two random Medium problems in 45 minutes', 'Review your error log'),
+    ('15', '**Final mock**: ' + ch(F, 'mock-2', 'Mock 2') + ' and ' + ch(F, 'mock-3', 'Mock 3') + ', 45 minutes each', 'Review your error log'),
 ]
 
 DAY30 = [
@@ -44,7 +44,7 @@ DAY30 = [
     ('25-27', 'Dynamic programming', pr('DP-01', 'DP-02', 'DP-03', 'DP-04', 'DP-05', 'DP-06', 'DP-07', 'DP-08', 'DP-09')),
     ('28', 'Maths and bits', pr('MTH-01', 'MTH-02')),
     ('29', 'Distributed and streaming follow-ups (Distributed track)', 'Scaling answers for every mock'),
-    ('30', '**Final**: two 45-minute mocks', 'Review'),
+    ('30', '**Final**: ' + ch(F, 'mock-5', 'Mock 5') + ' and ' + ch(F, 'mock-9', 'Mock 9') + ' (45 minutes each)', 'Review'),
 ]
 
 DAY60 = [
@@ -52,9 +52,9 @@ DAY60 = [
     ('6-10', 'Classical: sorting, lists, stacks, queues, heaps', 'Easy and Medium problems from those chapters'),
     ('11-15', 'Classical: trees, graphs, recursion, DP, maths', 'Medium problems from those chapters'),
     ('16-30', 'FAANG Coding: follow the 30-day plan at half speed', 'Two problems a day with the 15-step method'),
-    ('31-38', 'Distributed Algorithms: all chapters', 'Re-run every simulation with your own parameters'),
+    ('31-38', 'Distributed Algorithms: all chapters, including the ' + ch(D, 'scenarios-batch', '30 production scenarios'), 'Re-run every simulation with your own parameters'),
     ('39-45', 'Platform Internals: all chapters', 'Explain each in two minutes'),
-    ('46-55', 'Hard problems and timed mocks', 'Every Hard problem; one mock every other day'),
+    ('46-55', 'Hard problems and timed mocks: ' + ', '.join(ch(F, f'mock-{n}', f'Mock {n}') for n in (4, 6, 7, 8, 10)), 'Every Hard problem; one mock every other day'),
     ('56-60', 'Revision with the Quick Reference', 'Final mocks and your error log'),
 ]
 
