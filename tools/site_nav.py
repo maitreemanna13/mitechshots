@@ -1,7 +1,8 @@
 """Main navigation, shared by every page (site pages and guide pages).
 
-Seven sections in a fixed order, each a disclosure button with a dropdown panel:
-Learn, Courses, Roadmaps, Practice, Quizzes, Certifications, Interview Prep.
+Eight sections in a fixed order, each a disclosure button with a dropdown panel:
+Learn, Courses, Roadmaps, Practice, Quizzes, Certifications, Interview Prep, FAANG.
+A section may give `groups` (heading, items) instead of `items`; its panel then shows the groups side by side.
 Personal links live in the profile menu (My learning). Search is a header icon that opens the home page search.
 
 NAV_CSS uses the shared tokens with fallbacks, because guide pages do not load site.css.
@@ -15,6 +16,7 @@ def sections(tracks, roadmaps_by_slug):
     learn = [(html.unescape(t['name']), f'{t["slug"]}.html', html.unescape(t['tagline'])) for t in tracks if t['slug'] != 'interview-prep']
     rm = [('data-engineer', None), ('senior-data-engineer', None), ('lead-data-engineer', None), ('data-architect', None),
           ('data-engineering-manager', None), ('cloud-data-engineer', None), ('generative-ai-engineer', None)]
+    fg = 'faang-interview-preparation/'
     return [
         dict(key='learn', label='Learn', overview=('All learning tracks', 'index.html#tracks'),
              items=learn),
@@ -49,6 +51,16 @@ def sections(tracks, roadmaps_by_slug):
                     ('Production troubleshooting', 'interview-prep.html#troubleshooting', None),
                     ('Architecture and system design', 'interview-prep.html#design', None),
                     ('Mock interviews', 'interview-prep.html#mock', None)]),
+        dict(key='faang', label='FAANG', overview=('FAANG preparation home', f'{fg}'),
+             groups=[('Technical', [('DSA and coding', f'{fg}coding/'), ('System design', f'{fg}system-design/'),
+                                    ('High-level design', f'{fg}system-design/#essential'), ('Low-level design', f'{fg}system-design/#lld'),
+                                    ('Data engineering design', f'{fg}data-engineering/#de-design'),
+                                    ('Advanced SQL', f'{fg}sql-python/#sql-advanced'), ('Python coding', f'{fg}sql-python/#python'),
+                                    ('Distributed systems', f'{fg}system-design/#distributed')]),
+                     ('Interview', [('Company-wise', f'{fg}companies/'), ('Role-based', f'{fg}roles/'),
+                                    ('Behavioral', f'{fg}behavioral/'), ('Leadership', f'{fg}leadership/'),
+                                    ('Mock interviews', f'{fg}mock-interviews/'), ('Roadmaps', f'{fg}roadmaps/'),
+                                    ('Revision cheat sheets', f'{fg}revision/#cheat-sheets')])]),
     ]
 
 
@@ -63,12 +75,19 @@ def render(secs, icon, chevron):
     out = []
     for s in secs:
         pid = f'mn-{s["key"]}'
-        links = ''.join(
-            f'<li><a href="{u}">{html.escape(lbl)}' + (f'<small>{html.escape(d)}</small>' if d else '') + '</a></li>'
-            for lbl, u, d in s['items'])
-        cols = ' mn-wide' if any(d for _, _, d in s['items']) else ''
+        if s.get('groups'):
+            body = '<div class="mn-groups">' + ''.join(
+                f'<div><p class="mn-gh" id="{pid}-{i}">{html.escape(h)}</p><ul aria-labelledby="{pid}-{i}">'
+                + ''.join(f'<li><a href="{u}">{html.escape(lbl)}</a></li>' for lbl, u in items) + '</ul></div>'
+                for i, (h, items) in enumerate(s['groups'])) + '</div>'
+            cols = ' mn-cols mn-right'
+        else:
+            body = '<ul>' + ''.join(
+                f'<li><a href="{u}">{html.escape(lbl)}' + (f'<small>{html.escape(d)}</small>' if d else '') + '</a></li>'
+                for lbl, u, d in s['items']) + '</ul>'
+            cols = ' mn-wide' if any(d for _, _, d in s['items']) else ''
         out.append(f'<li class="mn-item" data-sec="{s["key"]}"><button type="button" class="mn-top" aria-expanded="false" aria-controls="{pid}">'
-                   f'{s["label"]}{chevron}</button><div class="mn-panel{cols}" id="{pid}"><ul>{links}</ul>'
+                   f'{s["label"]}{chevron}</button><div class="mn-panel{cols}" id="{pid}">{body}'
                    f'<a class="mn-all" href="{s["overview"][1]}">{s["overview"][0]} {icon("arrow", 16)}</a></div></li>')
     # phones: the personal links move into the menu (the header has no room for the My learning button)
     out.append(f'<li class="mn-item mn-mob" data-sec="me"><button type="button" class="mn-top" aria-expanded="false" aria-controls="mn-me">'
@@ -99,6 +118,9 @@ NAV_CSS = r'''
   background: var(--paper, #fcf8f2); border-radius: 18px; box-shadow: 0 18px 40px rgba(47,38,25,.16); border: 1px solid var(--line, #e3d3bd); }
 .mn-panel.mn-wide { min-width: 360px; }
 .mn-panel.mn-right { left: auto; right: 0; }
+.mn-panel.mn-cols { min-width: 420px; }
+.mn-groups { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; }
+.mn-gh { margin: 4px 12px 4px; font: 700 11.5px var(--sans, 'DM Sans', sans-serif); letter-spacing: .12em; text-transform: uppercase; color: var(--muted, #66594a); }
 .mn-top[aria-expanded="true"] + .mn-panel { display: block; }
 .mn-panel ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .mn-panel a { display: block; padding: 9px 12px; border-radius: 12px; text-decoration: none; color: var(--ink, #2f2619);
@@ -114,12 +136,12 @@ NAV_CSS = r'''
 .mn-prof { flex-shrink: 0; }
 .mn-prof .mn-top { padding: 8px 10px; }
 .mn-prof .mn-top span { display: none; }
-@media (min-width: 1440px) { .mn-prof .mn-top span { display: inline; } }
 .mn-burger { display: none; background: none; border: 1px solid var(--line, #e3d3bd); border-radius: 12px; padding: 8px; color: var(--ink, #2f2619); cursor: pointer; }
 .mn-panel::before { content: ''; position: absolute; left: 0; right: 0; top: -10px; height: 10px; }
 .mn-prof.is-current > .mn-top { color: var(--rust, #a9471f); background: none; }
-@media (min-width: 1200px) and (max-width: 1599px) { .mn-top { padding: 10px 8px; letter-spacing: .07em; font-size: 12px; } }
-@media (min-width: 1200px) and (max-width: 1365px) { .site-header .container { gap: 10px; } .mn-top { padding: 10px 5px; letter-spacing: .04em; } }
+/* the header container stops at 1360px, so from 1200px up the eight sections share one compact spacing (the profile button is icon-only) */
+@media (min-width: 1200px) { .mn-top { padding: 10px 6px; letter-spacing: .05em; font-size: 12px; gap: 4px; } }
+@media (min-width: 1200px) and (max-width: 1365px) { .site-header .container { gap: 10px; } .mn-top { padding: 10px 3px; letter-spacing: .02em; font-size: 11.5px; } }
 @media (hover: hover) and (min-width: 1200px) { .mn-item:hover > .mn-panel { display: block; } }
 @media (max-width: 1199px) {
   .mn-burger { display: inline-flex; margin-left: 0; }
@@ -130,7 +152,8 @@ NAV_CSS = r'''
   .mn-list { flex-direction: column; }
   .mn-top { width: 100%; justify-content: space-between; padding: 14px 12px; font-size: 13px; }
   .mn-item.is-current > .mn-top { color: var(--rust, #a9471f); background: none; }
-  .mn-panel, .mn-panel.mn-wide { position: static; min-width: 0; box-shadow: none; border: 0; padding: 0 0 8px 8px; background: none; }
+  .mn-groups { grid-template-columns: 1fr; }
+  .mn-panel, .mn-panel.mn-wide, .mn-panel.mn-cols { position: static; min-width: 0; box-shadow: none; border: 0; padding: 0 0 8px 8px; background: none; }
   .mn-prof .mn-panel { position: absolute; top: calc(100% + 8px); right: 0; left: auto; min-width: 240px; padding: 10px; background: var(--paper, #fcf8f2);
     box-shadow: 0 18px 40px rgba(47,38,25,.16); border: 1px solid var(--line, #e3d3bd); }
 }
