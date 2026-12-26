@@ -27,7 +27,7 @@ def svg(name):
 # ---------------------------------------------------------------- coding collections (original MiTechShots selections)
 TOPIC = {'ARR': 'Arrays and hashing', 'WIN': 'Sliding window and intervals', 'SRT': 'Binary search and selection', 'STK': 'Stacks',
          'HEP': 'Heaps', 'CAC': 'Caches', 'REC': 'Recursion and backtracking', 'GRF': 'Graphs', 'TRE': 'Trees',
-         'DP': 'Dynamic programming', 'MTH': 'Maths and bits'}
+         'DP': 'Dynamic programming', 'MTH': 'Maths and bits', 'STR': 'Strings', 'LST': 'Linked lists', 'HSH': 'Hashing', 'DSN': 'Data structure design', 'QUE': 'Queues'}
 ESSENTIALS = ['arr-01', 'arr-03', 'arr-05', 'arr-06', 'arr-08', 'win-01', 'win-04', 'win-05', 'srt-01', 'srt-02', 'srt-03', 'stk-02',
               'stk-03', 'hep-01', 'hep-02', 'rec-01', 'rec-05', 'grf-01', 'grf-03', 'grf-04', 'grf-05', 'tre-02', 'tre-04', 'tre-05',
               'dp-01', 'dp-04', 'dp-06', 'dp-08']
@@ -47,7 +47,7 @@ def problem_table(x, cid, rows):
     """rows: registry entries. Done tick, problem, difficulty, topic, pattern, time box, level, priority."""
     body = ''.join(
         f'<tr><td>{x["done_box"](r["id"])}</td><td><a href="{html.escape(r["url"])}">{r["code"]}. {x["esc"](r["title"])}</a></td>'
-        f'<td><span class="lvl lvl-{x["kit"].LEVELS[r["level"]]}">{r["level"]}</span></td><td>{TOPIC[r["code"].split("-")[0]]}</td>'
+        f'<td><span class="lvl lvl-{x["kit"].LEVELS[r["level"]]}">{r["level"]}</span></td><td>{TOPIC.get(r["code"].split("-")[0], "Other")}</td>'
         f'<td>{x["esc"](r["pattern"])}</td><td>{r["minutes"]} min</td><td>{LEVEL_FOR[r["level"]]}</td><td>{priority(r)}</td></tr>'
         for r in rows)
     return (f'<p class="fg-count" data-set="{cid}" hidden></p><div class="py-tbl fg-tbl" tabindex="0" data-set="{cid}"><table><thead><tr>'
