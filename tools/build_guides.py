@@ -234,6 +234,9 @@ def practice_links(name):
     return out
 
 def section_tabs(name, page, toc):
+    if name == 'DSA for Data Engineers':              # shares its tab bar with the learning-track pages (build_dsaref.py)
+        import build_dsaref
+        return build_dsaref.guide_tabs()
     out, used = [('Quick Reference', page)], set()
     for pat, text in PARTS:
         for i, t in toc:

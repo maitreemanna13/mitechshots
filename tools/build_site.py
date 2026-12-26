@@ -1582,6 +1582,11 @@ QPAGES = QPAGES + DBPAGES
 QSEARCH += _dbsearch
 for _g in build_dbxref.GUIDES:
     build_guides.STATS[_g.HUB] = dict(_g.STATS, minutes=_g.hub_minutes())
+# DSA learning tracks (tools/dsaref/, tools/build_dsaref.py): pages beside the DSA guide
+import build_dsaref
+DSPAGES, _dssearch = build_dsaref.build(globals())
+QPAGES = QPAGES + DSPAGES
+QSEARCH += _dssearch
 _seen = set()
 for _r in search_index():                       # guides, questions, practice, courses: one row each, before the sections
     _u = _r['url']
