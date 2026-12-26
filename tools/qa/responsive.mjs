@@ -17,7 +17,8 @@ export const PAGES = [
   ['quiz centre', 'quizzes/databricks/'], ['exam page', 'certifications/aws-solutions-architect-associate/'], ['aws service', 'certifications/aws-architect/services/s3/'],
   ['dbx course', 'certifications/databricks-data-engineer-professional/'], ['dbx tools', 'certifications/databricks-data-engineer/tools/'],
   ['dbx lab', 'certifications/databricks-data-engineer-professional/labs/watermark-lab/'], ['dbx plan', 'certifications/databricks-data-engineer-associate/study-plan/'],
-  ['roadmap', 'roadmaps/databricks-data-engineer/'], ['interview hub', 'interview-prep.html'], ['my learning', 'my-learning.html'], ['404', '404.html'],
+  ['roadmap', 'roadmaps/databricks-data-engineer/'], ['system design hub', 'System%20Design%20Reference.html'], ['system design track', 'system-design/high-level-design/'],
+  ['interview hub', 'interview-prep.html'], ['my learning', 'my-learning.html'], ['404', '404.html'],
 ];
 const WIDTHS = [320, 375, 390, 768, 1024, 1366, 1440, 1920];
 const IGNORE = /goatcounter|gc\.zgo|clerk|fonts\.g|mitechshots-feedback|workers\.dev/;

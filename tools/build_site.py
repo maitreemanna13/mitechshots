@@ -22,7 +22,7 @@ TRACKS = [
                pillbg='#e9e2ff', pilltext='#4c1d95', codebg='#1e1338', desk='#ece6ff', g1='#6d28d9', g2='#be185d')),
  dict(slug='advanced-data-engineering', key='adv', name='Advanced Data Engineering', short='Advanced DE',
       tagline='A complete programme: SQL to GenAI, with tested examples',
-      desc='A six-module path from advanced SQL and Python through warehousing, modelling case studies, tools, cloud, DevOps, DSA and GenAI systems, every topic explained with tested examples.',
+      desc='A seven-module path from advanced SQL and Python through warehousing, modelling case studies, tools, cloud, DevOps, DSA, system design and GenAI systems, every topic explained with tested examples.',
       icon='layers',
       pal=dict(page='#f2f8f7', card='#e0efec', border='#c3e0da', accent='#2c5a55', heading='#23514c', kicker='#2f6b64',
                pillbg='#d8ece8', pilltext='#1f4a45', codebg='#10241f', desk='#e8f3f1', g1='#2f6b64', g2='#6d28d9')),
@@ -832,8 +832,9 @@ import build_courses
 import build_pyref
 import build_sparkref
 import build_dbxref, legacy_guides
+import build_sysdesign
 legacy_guides.NS = globals()       # the old Spark & Databricks page is split into 'In depth' chapters with the helpers of this file
-STATIC_HUBS = {build_pyref.HUB: build_pyref, build_sparkref.HUB: build_sparkref, **build_dbxref.HUBS}   # guides built from tools/, not from a template
+STATIC_HUBS = {build_pyref.HUB: build_pyref, build_sparkref.HUB: build_sparkref, **build_dbxref.HUBS, build_sysdesign.HUB: build_sysdesign}   # guides built from tools/, not from a template
 SITE_CSS += build_courses.COURSE_CSS
 SITE_JS += build_courses.COURSE_JS
 import interview_hub as _ih
@@ -1587,6 +1588,11 @@ import build_dsaref
 DSPAGES, _dssearch = build_dsaref.build(globals())
 QPAGES = QPAGES + DSPAGES
 QSEARCH += _dssearch
+# System Design track (tools/sysdesign/, tools/build_sysdesign.py): a static hub and one page per track
+SDPAGES, _sdsearch = build_sysdesign.build(globals())
+QPAGES = QPAGES + SDPAGES
+QSEARCH += _sdsearch
+build_guides.STATS[build_sysdesign.HUB] = dict(build_sysdesign.STATS)
 _seen = set()
 for _r in search_index():                       # guides, questions, practice, courses: one row each, before the sections
     _u = _r['url']
