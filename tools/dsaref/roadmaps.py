@@ -53,7 +53,7 @@ DAY60 = [
     ('11-15', 'Classical: trees, graphs, recursion, DP, maths', 'Medium problems from those chapters'),
     ('16-30', 'FAANG Coding: follow the 30-day plan at half speed', 'Two problems a day with the 15-step method'),
     ('31-38', 'Distributed Algorithms: all chapters, including the ' + ch(D, 'scenarios-batch', '30 production scenarios'), 'Re-run every simulation with your own parameters'),
-    ('39-45', 'Platform Internals: all chapters', 'Explain each in two minutes'),
+    ('39-45', 'Platform Internals: all chapters, then two ' + ch(P, 'projects-storage', 'mini projects'), 'Explain each chapter in two minutes; build the projects before reading the reference code'),
     ('46-55', 'Hard problems and timed mocks: ' + ', '.join(ch(F, f'mock-{n}', f'Mock {n}') for n in (4, 6, 7, 8, 10)), 'Every Hard problem; one mock every other day'),
     ('56-60', 'Revision with the Quick Reference', 'Final mocks and your error log'),
 ]

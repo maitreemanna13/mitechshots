@@ -3,9 +3,9 @@ from dsaref.kit import chapter, diagram, followups, h3, mistakes, p, py, refs, t
 
 TRACK = {
     'slug': 'platform-internals', 'short': 'Platform Internals', 'title': 'Platform', 'accent': 'Internals', 'icon': 'database', 'tone': 'sand',
-    'card': 'Spark, Databricks, Kafka, database indexes and storage engines.',
+    'card': 'Spark, Databricks, Kafka, database indexes, storage engines and 10 build-it-yourself projects.',
     'when': 'read it to connect algorithms to the tools you run: why a query is fast, a table needs compaction, or a filter skips files.',
-    'desc': 'The algorithms inside data platforms: B+Trees and LSM trees, columnar encodings, min-max data skipping, bitmap indexes, query execution and Kafka logs.',
+    'desc': 'The algorithms inside data platforms: B+Trees and LSM trees, columnar encodings, min-max data skipping, bitmap indexes, query execution, Kafka logs and 10 mini projects.',
     'lead': 'Databases, lakehouses and streaming systems are built from the structures in the other tracks. Each chapter simulates the general idea in plain Python, then says how specific platforms apply it, with links to their own documentation. General computer science and platform-specific behaviour are kept apart.',
 }
 
@@ -13,6 +13,11 @@ SQL_NOTE = 'needs a running database, which this site build does not start. Read
 
 
 def chapters():
+    from dsaref import projects
+    return _core() + projects.chapters()
+
+
+def _core():
     return [
         chapter('btree-lsm', 'B+Trees versus LSM Trees', 'Advanced',
             p('A **B+Tree** keeps keys sorted in wide pages: internal pages hold separator keys, leaf pages hold the entries and are linked for range scans. With a fan-out of a few hundred, a billion keys need only four or five levels, so a lookup reads a handful of pages. Updates change pages **in place**.'),

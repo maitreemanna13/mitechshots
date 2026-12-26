@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 from pyref.lib import inline           # noqa: E402
 
 esc = lambda s: html.escape(s, quote=False)
-STATS = {'run': 0, 'untested': 0, 'problems': 0, 'scenarios': 0}
+STATS = {'run': 0, 'untested': 0, 'problems': 0, 'scenarios': 0, 'projects': 0}
 LEVELS = {'Beginner': 1, 'Intermediate': 2, 'Advanced': 3, 'Expert': 4, 'Easy': 1, 'Medium': 2, 'Hard': 3}
 
 
@@ -134,3 +134,13 @@ def scenario(sid, title, business, scale, structure, algorithm, code, limits, di
             + h3('At scale') + p(distributed) + (untested(spark[1], spark[0], spark[2]) if spark else '')
             + p('**Failure scenarios:** ' + failures, '**Trade-offs:** ' + tradeoffs) + (followups(*follow) if follow else ''))
     return f'<div class="dsa-scen" id="{sid.lower()}"><h3>{sid}. {inline(title)}</h3>{body}</div>'
+
+
+def project(pid, title, level, goal, builds, skills, milestones, code, extend):
+    """A mini project: goal, milestones to attempt first, then a reference implementation tested at build time."""
+    STATS['projects'] += 1
+    facts = table(('Aspect', 'Details'), ('Level', level), ('What you build', builds), ('Ideas it practises', skills))
+    body = (p(goal) + facts + h3('Milestones') + ol(*milestones) + h3('Reference implementation')
+            + p('Try the milestones yourself first. This is one working version, run and tested when the page is built.')
+            + py(code) + h3('Extend it') + ul(*extend))
+    return f'<div class="dsa-proj" id="{pid.lower()}"><h3>{pid}. {inline(title)}</h3>{body}</div>'

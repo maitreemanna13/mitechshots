@@ -59,9 +59,11 @@ def guide_tabs():
 
 def counts(t):
     n_prob = sum(c['html'].count('class="dsa-prob"') for c in t['chapters'])
+    n_proj = sum(c['html'].count('class="dsa-proj"') for c in t['chapters'])
     n_scen = sum(c['html'].count('class="dsa-scen"') for c in t['chapters'])
     return (f'{len(t["chapters"])} chapters' + (f' · {n_prob} problems' if n_prob else '')
-            + (f' · {n_scen} scenarios' if n_scen else ''))
+            + (f' · {n_scen} scenarios' if n_scen else '')
+            + (f' · {n_proj} projects' if n_proj else ''))
 
 
 def build(ns):
@@ -156,5 +158,6 @@ def build(ns):
         for c in t['chapters']:
             search.append(dict(title=c['title'], desc=t['short'], topics=['DSA'], url=f'{path}#{c["id"]}', track=NAME, key='adv', q=1))
     print(f'dsaref: {len(tracks)} tracks, {sum(len(t["chapters"]) for t in tracks)} chapters, {kit.STATS["run"]} examples run, '
-          f'{kit.STATS["untested"]} not run, {kit.STATS["problems"]} problems')
+          f'{kit.STATS["untested"]} not run, {kit.STATS["problems"]} problems, '
+          f'{kit.STATS["scenarios"]} scenarios, {kit.STATS["projects"]} projects')
     return pages, search
