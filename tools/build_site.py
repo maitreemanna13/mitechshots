@@ -1351,7 +1351,7 @@ def interview_hub_html():
     import interview_hub
     from roadmaps import ROADMAPS as _rms
     import quizbank as _qb
-    paths = {'questions/sql/', 'roadmaps/', 'challenges/', 'certifications/', 'quizzes/mixed/'} |         {f'roadmaps/{r["slug"]}/' for r in _rms} | {f'quizzes/{x["slug"]}/' for x in _qb.TECHS}
+    paths = {'questions/sql/', 'roadmaps/', 'challenges/', 'certifications/', 'quizzes/mixed/', 'faang-interview-preparation/'} |         {f'roadmaps/{r["slug"]}/' for r in _rms} | {f'quizzes/{x["slug"]}/' for x in _qb.TECHS}
     return interview_hub.render({(GUIDES[gi][0], a) for gi, _, a in section_index()}, {g[0] for g in GUIDES}, paths, url)
 
 def track_card(n, g):
@@ -1593,6 +1593,11 @@ SDPAGES, _sdsearch = build_sysdesign.build(globals())
 QPAGES = QPAGES + SDPAGES
 QSEARCH += _sdsearch
 build_guides.STATS[build_sysdesign.HUB] = dict(build_sysdesign.STATS)
+# FAANG interview preparation hub (tools/faang/, tools/build_faang.py): curates the DSA, system design and guide material above
+import build_faang
+FGPAGES, _fgsearch = build_faang.build(globals())
+QPAGES = QPAGES + FGPAGES
+QSEARCH += _fgsearch
 _seen = set()
 for _r in search_index():                       # guides, questions, practice, courses: one row each, before the sections
     _u = _r['url']

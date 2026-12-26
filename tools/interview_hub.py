@@ -15,6 +15,7 @@ CATEGORIES = [
         ('AWS and data lakes', DEQ + '#aws'), ('Python for data engineers', DEQ + '#python'), ('Data modelling and warehousing', DEQ + '#modeling'),
         ('Airflow FAQ', 'Apache Airflow Reference.html#faq'), ('Generative AI FAQ', 'Generative AI Reference.html#faq')]),
     ('roles', 'By role', 'What each role is expected to know, and the path to get there.', [
+        ('FAANG interview preparation: companies, roles, behavioural and mocks', 'faang-interview-preparation/'),
         ('Role-specific preparation', DEQ + '#roles'), ('Behavioural questions', DEQ + '#behavioral'),
         ('Streaming interviews: 60 questions for six roles', SIQ + '#learning-map'),
         ('Data Engineer roadmap', 'roadmaps/data-engineer/'), ('Senior Data Engineer roadmap', 'roadmaps/senior-data-engineer/'),
