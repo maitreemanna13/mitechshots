@@ -8,7 +8,8 @@ import os, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the repository root (works on any machine)
 TRACK = 'advanced-data-engineering'
 M1, M2, M3 = 'Module 1 · Programming', 'Module 2 · Data Engineering Fundamentals', 'Module 3 · Data Engineering Tools'
-M4, M5, M6 = 'Module 4 · Cloud Technologies', 'Module 5 · DSA for Data Engineers', 'Module 6 · GenAI &amp; Agentic Systems'
+M4, M5, M6 = 'Module 4 · Cloud Technologies', 'Module 5 · DSA for Data Engineers', 'Module 6 · System Design'
+M7 = 'Module 7 · GenAI &amp; Agentic Systems'
 
 # module, file, title, card description, topics, group, page subtitle, letter
 CARDS = [
@@ -53,9 +54,14 @@ CARDS = [
   'Complexity, arrays, maths, bits, strings, binary search, recursion, backtracking, sorting, two pointers, hashing, stacks, queues, linked lists, trees, DP and graphs.',
   ['Algorithms', 'Python', 'Interviews'], M5,
   'The data structures and algorithms data engineering interviews actually ask, each with a tested Python solution, its complexity and where it appears in real data systems.', 'A'),
+ # static pages built by build_sysdesign.py (hub + one page per track under system-design/); the module name must not exist
+ ('sysdesign_static', 'System Design Reference.html', 'System Design',
+  'Beginner to principal architect: fundamentals, distributed systems, high-level and low-level design, data engineering design, cloud, AI and GenAI design, and interview preparation.',
+  ['HLD', 'LLD', 'Distributed'], M6,
+  'How to design systems that scale, stay correct and survive failure, with tested Python, architecture case studies and interview practice.', 'Z'),
  ('adv_genai', 'GenAI for Data Engineers Reference.html', 'GenAI &amp; Agentic Systems',
   'LLM fundamentals and cost, prompting, structured outputs, failure modes, embeddings, vector databases, chunking, semantic search, RAG and practical agents.',
-  ['LLMs', 'RAG', 'Agents'], M6,
+  ['LLMs', 'RAG', 'Agents'], M7,
   'Practical GenAI for data workflows: how LLMs work and what they cost, reliable structured outputs, retrieval systems and simple, dependable agents.', 'G'),
 ]
 
