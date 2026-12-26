@@ -14,13 +14,13 @@ TRACK = {
 
 
 ORDER = ['method', 'patterns', 'python-toolkit', 'warmups', 'easy-arrays-hashing', 'easy-strings', 'easy-structures', 'arrays-hashing', 'window-pointers', 'search-problems', 'stacks-heaps',
-         'backtracking-problems', 'trees-graphs-dp', 'tree-graph-problems', 'dp-problems', 'medium-arrays-strings', 'medium-structures', 'medium-graphs-search', 'medium-arrays-windows-2', 'medium-design-trees', 'medium-graphs-dp-2', 'hard-arrays-strings', 'hard-stacks-heaps-design', 'hard-graphs', 'mock-1'] + [f'mock-{n}' for n in range(2, 11)]
+         'backtracking-problems', 'trees-graphs-dp', 'tree-graph-problems', 'dp-problems', 'medium-arrays-strings', 'medium-structures', 'medium-graphs-search', 'medium-arrays-windows-2', 'medium-design-trees', 'medium-graphs-dp-2', 'hard-arrays-strings', 'hard-stacks-heaps-design', 'hard-graphs', 'hard-dp', 'hard-search-graphs', 'mock-1'] + [f'mock-{n}' for n in range(2, 11)]
 
 
 def chapters():
     import re
-    from dsaref import faang_more, mocks, problems_easy, problems_hard, problems_medium, problems_medium_b
-    found = {c['id']: c for c in _core() + faang_more.chapters() + problems_easy.chapters() + problems_medium.chapters() + problems_medium_b.chapters() + problems_hard.chapters() + mocks.chapters()}
+    from dsaref import faang_more, mocks, problems_easy, problems_hard, problems_hard_b, problems_medium, problems_medium_b
+    found = {c['id']: c for c in _core() + faang_more.chapters() + problems_easy.chapters() + problems_medium.chapters() + problems_medium_b.chapters() + problems_hard.chapters() + problems_hard_b.chapters() + mocks.chapters()}
     assert sorted(found) == sorted(ORDER), sorted(set(found) ^ set(ORDER))
     ids = re.findall(r'<div class="dsa-prob" id="([^"]+)"', ''.join(c['html'] for c in found.values()))
     assert len(ids) == len(set(ids)), 'duplicate problem ids'
