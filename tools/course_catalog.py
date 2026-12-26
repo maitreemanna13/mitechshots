@@ -460,6 +460,7 @@ CONTENT = {
     ('rag-enterprise-ai', 'rag-fundamentals'): ('ch_rag_fundamentals', 'review'),
     ('rag-enterprise-ai', 'unstructured-ingestion'): ('ch_unstructured_ingestion', 'review'),
     ('rag-enterprise-ai', 'embeddings-vector-stores'): ('ch_vector_stores', 'review'),
+    ('rag-enterprise-ai', 'vector-indexes-hnsw-ivf'): ('ch_vector_indexes', 'review'),
     ('platform-system-design', 'sla-slo-sli'): ('ch_dataslo', 'review'),
     ('platform-system-design', 'capacity-planning-method'): ('ch_capacity', 'review'),
     ('platform-system-design', 'requirements-to-design'): ('ch_reqdesign', 'review'),

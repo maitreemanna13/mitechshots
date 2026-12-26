@@ -230,6 +230,7 @@ LABS = {
     'rag_basics': [(['rag_lab.py'], 'rag_lab', 'numpy'), (['-m', 'unittest', 'test_rag.py'], None, 'numpy')],
     'doc_ingest': [(['ingest_lab.py'], 'ingest_lab', False), (['-m', 'unittest', 'test_ingest.py'], None, False)],
     'vector_store': [(['vstore_lab.py'], 'vstore_lab', 'numpy'), (['-m', 'unittest', 'test_vstore.py'], None, 'numpy')],
+    'ann_index': [(['ann_lab.py'], 'ann_lab', 'numpy'), (['-m', 'unittest', 'test_ann.py'], None, 'numpy')],
 }
 
 
