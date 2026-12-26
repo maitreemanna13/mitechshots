@@ -5,7 +5,7 @@ TRACK = {
     'slug': 'distributed', 'short': 'Distributed Algorithms', 'title': 'Distributed', 'accent': 'Algorithms', 'icon': 'network', 'tone': 'rose',
     'card': 'Partitioning, shuffling, distributed joins, streaming, and production scenarios at scale.',
     'when': 'go here once the classical ideas are solid: it shows what changes when data is split across machines and arrives as a stream.',
-    'desc': 'Distributed algorithms for data engineers: cost models, partitioning, consistent hashing, distributed Top-K, skew and salting, joins, sketches, streaming windows, reconciliation and 17 production scenarios.',
+    'desc': 'Distributed algorithms for data engineers: cost models, partitioning, consistent hashing, distributed Top-K, skew and salting, joins, sketches, streaming windows, reconciliation and 30 production scenarios.',
     'lead': 'What changes when data no longer fits on one machine: cost is dominated by data movement, keys are not evenly spread, and answers must survive retries. Each idea is simulated in plain Python that runs when the page is built.',
 }
 

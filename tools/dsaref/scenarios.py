@@ -5,6 +5,11 @@ NR = 'needs a Spark cluster or a database, which this site build does not run; i
 
 
 def chapters():
+    from dsaref import scenarios_more
+    return _batch1() + scenarios_more.chapters()
+
+
+def _batch1():
     return [
         chapter('scenarios-batch', 'Production Scenarios: Batch Data', 'Advanced',
             p('Each scenario starts from a business need, picks a structure and algorithm, tests a single-machine version, then explains what changes at scale. The single-machine code is the thing to reason about in an interview; the distributed version is what you would run.'),
