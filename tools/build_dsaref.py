@@ -59,7 +59,9 @@ def guide_tabs():
 
 def counts(t):
     n_prob = sum(c['html'].count('class="dsa-prob"') for c in t['chapters'])
-    return f'{len(t["chapters"])} chapters' + (f' · {n_prob} problems' if n_prob else '')
+    n_scen = sum(c['html'].count('class="dsa-scen"') for c in t['chapters'])
+    return (f'{len(t["chapters"])} chapters' + (f' · {n_prob} problems' if n_prob else '')
+            + (f' · {n_scen} scenarios' if n_scen else ''))
 
 
 def build(ns):

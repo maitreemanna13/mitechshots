@@ -122,3 +122,15 @@ def problem(pid, title, level, pattern, statement, example, hints, approach, cod
 
 def chapter(cid, title, level, *blocks):
     return {'id': cid, 'title': title, 'level': level, 'html': ''.join(blocks)}
+
+
+def scenario(sid, title, business, scale, structure, algorithm, code, limits, distributed, failures, tradeoffs,
+             spark=None, follow=()):
+    """A production scenario. spark: (language, source, reason not run) or None when plain Python is the right tool."""
+    STATS['scenarios'] += 1
+    facts = table(('Aspect', 'Decision'), ('Business problem', business), ('Data size and constraints', scale),
+                  ('Data structure', structure), ('Algorithm', algorithm))
+    body = (facts + h3('Single-machine implementation') + py(code) + p('**Limits of this version:** ' + limits)
+            + h3('At scale') + p(distributed) + (untested(spark[1], spark[0], spark[2]) if spark else '')
+            + p('**Failure scenarios:** ' + failures, '**Trade-offs:** ' + tradeoffs) + (followups(*follow) if follow else ''))
+    return f'<div class="dsa-scen" id="{sid.lower()}"><h3>{sid}. {inline(title)}</h3>{body}</div>'

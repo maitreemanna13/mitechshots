@@ -3,9 +3,9 @@ from dsaref.kit import chapter, complexity, diagram, followups, h3, mistakes, p,
 
 TRACK = {
     'slug': 'distributed', 'short': 'Distributed Algorithms', 'title': 'Distributed', 'accent': 'Algorithms', 'icon': 'network', 'tone': 'rose',
-    'card': 'Partitioning, shuffling, distributed joins, streaming and large-scale processing.',
+    'card': 'Partitioning, shuffling, distributed joins, streaming, and production scenarios at scale.',
     'when': 'go here once the classical ideas are solid: it shows what changes when data is split across machines and arrives as a stream.',
-    'desc': 'Distributed algorithms for data engineers: cost models, partitioning, consistent hashing, distributed Top-K, skew and salting, joins, sketches, streaming windows and reconciliation.',
+    'desc': 'Distributed algorithms for data engineers: cost models, partitioning, consistent hashing, distributed Top-K, skew and salting, joins, sketches, streaming windows, reconciliation and 17 production scenarios.',
     'lead': 'What changes when data no longer fits on one machine: cost is dominated by data movement, keys are not evenly spread, and answers must survive retries. Each idea is simulated in plain Python that runs when the page is built.',
 }
 
@@ -14,6 +14,11 @@ SPARK_TUNING = ('Spark SQL performance tuning', 'https://spark.apache.org/docs/l
 
 
 def chapters():
+    from dsaref import scenarios
+    return _core() + scenarios.chapters()
+
+
+def _core():
     return [
         chapter('cost-model', 'From Big O to Distributed Cost', 'Intermediate',
             p('On one machine we count operations. On a cluster the expensive parts are different: reading from storage, **shuffling** data across the network (with serialization and often a write to local disk on both sides), **skew** (the slowest task sets the stage time) and **fault tolerance** (retries, checkpoints). A distributed job is roughly a sequence of stages separated by shuffles.'),
