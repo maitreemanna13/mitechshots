@@ -1,0 +1,38 @@
+Tools offered to the model:
+   list_tables      List tables in the warehouse.
+   describe_table   Columns and types of one table.
+   run_sql          Run ONE read-only SELECT. At most 50 rows are returned.
+   get_freshness    When a table was last loaded.
+   trigger_backfill Re-run loads for a date range. Needs human approval. [approval]
+
+1. "Which region had the most late shipments yesterday?"
+   turn 1  list_tables      ok    {}
+   turn 1  get_freshness    ok    {'table': 'shipments'}
+   turn 2  run_sql          error {'sql': 'SELECT region, COUNT(*) FROM shipments WHERE is_late = 1 GROUP BY region'}
+   turn 3  describe_table   ok    {'table': 'shipments'}
+   turn 4  run_sql          ok    {'sql': "SELECT region, SUM(julianday(delivered) - julianday(shipped) > sla_days) AS late, COUNT(*) AS shipped FROM shipments WHERE shipped = '2026-12-15' GROUP BY region ORDER BY late DESC"}
+   status: answered after 5 model call(s)
+   answer: South had the most late shipments on 15 December: 8 of 28. Data was loaded at 05:40 today, so it is current.
+   the model's 2nd call saw one user message with 2 tool results: ['t1', 't2']
+   the SQL error it recovered from: SQL error: no such column: is_late
+   query result it answered from: [('south', 8, 28), ('north', 6, 30), ('west', 5, 29), ('east', 3, 25)]
+
+2. "Clean it up and reload the last month"
+   turn 1  run_sql          error {'sql': "DELETE FROM shipments WHERE region = 'south'"}
+   turn 2  run_sql          error {'sql': 'SELECT 1; DROP TABLE shipments'}
+   turn 3  trigger_backfill error {'table': 'shipments', 'days': 30}
+   turn 4  trigger_backfill error {'table': 'shipments', 'days': '2'}
+   status: answered after 5 model call(s)
+   answer: I cannot change data or start a 30-day backfill. Please ask the platform team to approve it.
+   rows still in shipments: 600
+
+3. A model that keeps listing tables
+   turn 1  list_tables      ok    {}
+   turn 2  list_tables      ok    {}
+   turn 3  list_tables      ok    {}
+   turn 4  list_tables      ok    {}
+   turn 5  list_tables      ok    {}
+   turn 6  list_tables      ok    {}
+   status: stopped: turn limit after 6 model call(s)
+
+4. SELECT id FROM shipments returns 363 characters to the model, ending: ...,)] (truncated to 50 rows)

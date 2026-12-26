@@ -215,6 +215,18 @@ LABS = {
     'platform_golden': [(['golden_lab.py'], 'golden_lab', False), (['-m', 'unittest', 'test_golden.py'], None, False)],
     'cost_gov': [(['cost_lab.py'], 'cost_lab', False), (['-m', 'unittest', 'test_cost.py'], None, False)],
     'deploy_framework': [(['framework_lab.py'], 'framework_lab', False), (['-m', 'unittest', 'test_framework.py'], None, False)],
+    'genai_basics': [(['basics_lab.py'], 'basics_lab', 'numpy'), (['-m', 'unittest', 'test_basics.py'], None, 'numpy')],
+    'attention': [(['tfm_lab.py'], 'tfm_lab', 'numpy'), (['-m', 'unittest', 'test_tfm.py'], None, 'numpy')],
+    'embeddings': [(['emb_lab.py'], 'emb_lab', 'numpy'), (['-m', 'unittest', 'test_emb.py'], None, 'numpy')],
+    'structured_output': [(['structured_lab.py'], 'structured_lab', False), (['-m', 'unittest', 'test_structured.py'], None, False)],
+    'tool_calling': [(['tools_lab.py'], 'tools_lab', False), (['-m', 'unittest', 'test_tools.py'], None, False)],
+    'model_routing': [(['router_lab.py'], 'router_lab', False), (['-m', 'unittest', 'test_router.py'], None, False)],
+    'finetune_rag': [(['ftrag_lab.py'], 'ftrag_lab', False), (['-m', 'unittest', 'test_ftrag.py'], None, False)],
+    'llm_eval': [(['evalh_lab.py'], 'evalh_lab', False), (['-m', 'unittest', 'test_evalh.py'], None, False)],
+    'llm_cost': [(['llmcost_lab.py'], 'llmcost_lab', False), (['-m', 'unittest', 'test_llmcost.py'], None, False)],
+    'ai_guardrails': [(['guard_lab.py'], 'guard_lab', False), (['-m', 'unittest', 'test_guard.py'], None, False)],
+    'llm_gateway': [(['gateway_lab.py'], 'gateway_lab', False), (['-m', 'unittest', 'test_gateway.py'], None, False)],
+    'arch_recommender': [(['recommender_lab.py'], 'recommender_lab', False), (['-m', 'unittest', 'test_recommender.py'], None, False)],
 }
 
 

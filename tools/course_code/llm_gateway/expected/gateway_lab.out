@@ -1,0 +1,50 @@
+1. Conformance: the same contract checks run against every adapter
+   provider-a   text answer: pass  usage reported: pass  tool call: pass
+   provider-b   text answer: pass  usage reported: pass  tool call: pass
+   self-hosted  text answer: pass  usage reported: pass  tool call: n/a
+
+2. The same tool request in each wire format (application code never sees these)
+   provider-a wire: {'type': 'tool_use', 'id': 'tu_1', 'name': 'count_rows', 'input': {'table': 'orders'}}
+   provider-a neutral: tool=count_rows args={'table': 'orders'} stop=tool
+   provider-b wire: {'id': 'call_9', 'function': {'name': 'count_rows', 'arguments': '{"table": "orders"}'}}
+   provider-b neutral: tool=count_rows args={'table': 'orders'} stop=tool
+
+3. Routing by data policy and capability, normal day
+   consulting internal     tools=no   eligible ['provider-a', 'provider-b', 'self-hosted']  -> provider-a
+   platform   internal     tools=yes  eligible ['provider-a', 'provider-b']  -> provider-a
+   partners   confidential tools=no   eligible ['provider-a', 'self-hosted']  -> provider-a
+   partners   confidential tools=yes  eligible ['provider-a']  -> provider-a
+
+4. Provider A outage: failover within policy
+   consulting internal     -> provider-b
+   platform   internal     -> provider-b
+   partners   confidential -> self-hosted
+   partners   confidential -> refused: all eligible providers failed: provider-a: 503 overloaded
+
+5. Gateway log (who, data class, provider, why)
+   consulting | internal | provider-a | primary
+   platform | internal | provider-a | primary
+   partners | confidential | provider-a | primary
+   partners | confidential | provider-a | primary
+   consulting | internal | provider-b | failover after provider-a: 503 overloaded
+   platform | internal | provider-b | failover after provider-a: 503 overloaded
+   partners | confidential | self-hosted | failover after provider-a: 503 overloaded
+   partners | confidential | failed | provider-a: 503 overloaded
+
+6. Usage metered per team and provider (tokens, from each provider's own usage fields)
+   consulting provider-a 60, provider-b 67
+   platform   provider-a 93, provider-b 113
+   partners   provider-a 153, self-hosted 38
+
+7. Prompt registry: one logical prompt, a variant per provider family
+   provider-a   pipeline-help@v3: You help Fenwick engineers with pipelines. Answer briefly.
+   self-hosted  pipeline-help@v3: You are a helpful assistant for data pipelines. Keep answers under 100 words.
+
+8. Switching the default provider is configuration, not code
+   new default for internal chat: provider-b; confidential still: provider-a
+
+9. Lock-in review of features the application uses
+   chat messages                    portable
+   tool calling                     portable
+   structured outputs               portable
+   prompt caching                   provider-specific: keep behind the gateway, plan a fallback

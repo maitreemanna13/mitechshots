@@ -1,0 +1,67 @@
+1. Extracted requirements (missing facts become questions, never guesses)
+   Norrland Retail       fresh 24 hours      200 GB/day  sources database,files  team  4  budget    6000  pii yes  residency eu
+   Aster Mobility        fresh 5 seconds     900 GB/day  sources events          team 12  budget   40000  pii yes  residency none
+   Brightwell Insurance  fresh 15 minutes     40 GB/day  sources database        team  3  budget    5000  pii no   residency none
+   Quarry Group          fresh 24 hours     3000 GB/day  sources files,saas      team 80  budget  120000  pii yes  residency eu
+   Orrin Labs            fresh 1 hour         60 GB/day  sources events          team  2  budget       ?  pii no   residency none
+   Tidewater Ports       fresh 30 seconds     50 GB/day  sources events          team  2  budget    3000  pii no   residency none
+   Halden Energy         fresh 10 minutes    400 GB/day  sources events          team  5  budget   15000  pii no   residency none
+
+2. Decisions: rules score the patterns; the model only writes
+   Norrland Retail       -> batch-lakehouse  score 100  est.  3,500/month  add pii-controls+eu-residency others: cdc-warehouse 70
+   Aster Mobility        -> streaming        score 100  est. 26,500/month  add pii-controls              others: -
+   Brightwell Insurance  -> cdc-warehouse    score 100  est.  2,200/month  add -                         others: -
+   Quarry Group          -> data-mesh        score 125  est. 56,000/month  add pii-controls+eu-residency others: batch-lakehouse 90
+   Orrin Labs            -> batch-lakehouse  score  90  est.  2,100/month  add -                         others: streaming 60
+                            risk: complex for a team of 2
+                            question: What is the monthly budget?
+   Tidewater Ports       -> streaming        score  50  est.  5,250/month  add -                         others: -
+                            risk: complex for a team of 2
+                            risk: estimated 5,250 a month is over the budget of 3,000
+   Halden Energy         -> streaming        score  95  est. 14,000/month  add -                         others: -
+                            risk: complex for a team of 5
+
+3. Rejected patterns for one client (Aster Mobility) and why
+   batch-lakehouse  needs fresher data than hourly batch gives
+   cdc-warehouse    needs database sources, freshness of 5 minutes or more and under 500 GB a day
+   data-mesh        needs 5 or more domains and 30 or more engineers
+
+4. Retrieval as a cross-check (it finds related patterns; it does not decide)
+   Norrland Retail       query "hourly daily databases operational storage small teams" -> cdc-warehouse   (differs from the rules)
+   Aster Mobility        query "seconds event" -> streaming
+   Brightwell Insurance  query "minutes databases operational small teams" -> cdc-warehouse
+   Quarry Group          query "hourly daily storage large volumes many domains organisations" -> batch-lakehouse   (differs from the rules)
+   Orrin Labs            query "hourly daily event small teams" -> batch-lakehouse
+   Tidewater Ports       query "seconds event small teams" -> streaming
+   Halden Energy         query "minutes event small teams" -> cdc-warehouse   (differs from the rules)
+   retrieval top result matches the rules for 4 of 7 clients
+
+5. Draft checks (grounding, sections, citations, required controls)
+   Aster Mobility        draft 1 rejected: required control pii-controls not mentioned; Airflow is not part of the chosen pattern; claims batch timing for a seconds-level requirement
+   Quarry Group          draft 1 rejected: required control pii-controls not mentioned; required control eu-residency not mentioned; Snowflake is not part of the chosen pattern
+   writer calls 9, rejected drafts 2
+
+6. Final recommendation for Aster Mobility (after one rejected draft)
+   ## Recommendation
+   Streaming pipeline for Aster Mobility [kb/streaming].
+   ## Why
+   Freshness target 5 seconds and about 900 GB a day. Components: Kafka, Flink, serving store, data catalog, masking policies, audit log.
+   ## Risks
+   No major risks found by the rules.
+   ## Open questions
+   None.
+   Also apply Personal data controls [kb/pii-controls].
+
+7. Evaluation against a senior architect's choices
+   Norrland Retail       tool batch-lakehouse  expert batch-lakehouse                                      match  status ready
+   Aster Mobility        tool streaming        expert streaming                                            match  status ready
+   Brightwell Insurance  tool cdc-warehouse    expert cdc-warehouse                                        match  status ready
+   Quarry Group          tool data-mesh        expert data-mesh                                            match  status ready
+   Orrin Labs            tool batch-lakehouse  expert batch-lakehouse                                      match  status human review
+   Tidewater Ports       tool streaming        expert streaming                                            match  status human review
+   Halden Energy         tool streaming        expert micro-batch lakehouse (not in the knowledge base)    DIFFERENT  status human review
+   matches 6 of 7; sent to human review 3 of 7
+
+8. Audit log and token estimate
+   audit entries 23; statuses: human review 3, ready 4
+   about 856 tokens of briefs and drafts for 7 clients if a hosted model did the writing (illustrative)
