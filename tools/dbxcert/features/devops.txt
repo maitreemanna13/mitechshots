@@ -1,0 +1,90 @@
+@@ bundles | Declarative Automation Bundles (formerly Databricks Asset Bundles) | DevOps | A,P | A5.2, A5.3, A5.4, P1.1, P8.3
+%purpose Infrastructure as code for Databricks: jobs, pipelines and other resources plus their code, described in YAML and deployed per environment with the CLI.
+%what A bundle is a folder with `databricks.yml` that declares the bundle name, included files, variables, resources (jobs, pipelines, dashboards, schemas, volumes, model serving endpoints and more) and targets (dev, test, prod) with per-target overrides. `databricks bundle validate`, `deploy -t <target>` and `run` deploy and start resources. Development mode prefixes resource names per user and pauses schedules; production mode enforces checks. Declarative Automation Bundles is the March 2026 name for Databricks Asset Bundles (DABs); the CLI commands and YAML did not change.
+%code yaml A small databricks.yml
+bundle:
+  name: orders_etl
+variables:
+  catalog:
+    default: dev
+resources:
+  jobs:
+    nightly_orders:
+      name: nightly-orders
+      tasks:
+        - task_key: load
+          notebook_task:
+            notebook_path: ./src/load_orders.py
+            base_parameters:
+              catalog: ${var.catalog}
+targets:
+  dev:
+    mode: development
+    default: true
+  prod:
+    mode: production
+    variables:
+      catalog: prod
+%code bash Deploy and run from CI
+databricks bundle validate -t prod
+databricks bundle deploy -t prod
+databricks bundle run -t prod nightly_orders
+%use Use it for every job and pipeline that moves between environments, deployed from CI/CD.
+%mistakes
+- Hard-coding catalog names instead of variables.
+- Deploying to production from a laptop with a personal token instead of a CI service principal.
+%keywords Declarative Automation Bundles, Databricks Asset Bundles, DABs, databricks.yml, targets, variables, ${var.name}, mode development, mode production, bundle deploy, BUNDLE_VAR_
+%card databricks/workflows/bundles/
+%doc https://docs.databricks.com/aws/en/dev-tools/bundles/ | What are Declarative Automation Bundles?
+%related databricks-cli, git-folders, service-principals
+
+@@ git-folders | Git folders (formerly Repos) | DevOps | A,P | A5.1, P8.4
+%purpose A Git client inside the workspace: clone a repository, switch and create branches, commit, push, pull and open pull requests.
+%what A Git folder links a workspace folder to a remote repository (GitHub, GitLab, Azure DevOps, Bitbucket). From the Git dialog you create branches, see changes, commit and push, and pull updates. Pull requests are reviewed and merged in the Git provider. A production Git folder can be updated by CI (`databricks repos update`) so jobs run tested code, though bundles are the recommended deployment path.
+%use Use it for day-to-day development of notebooks and files under version control.
+%mistakes
+- Editing directly on the main branch shared by a production job.
+%keywords Git folders, Repos, branch, commit, push, pull request, Git integration
+%doc https://docs.databricks.com/aws/en/repos/ | Git integration for Databricks Git folders
+%related bundles
+
+@@ databricks-cli | Databricks CLI | DevOps | A,P | A5.4, P1.5, P4.2
+%purpose The command-line tool for bundles and for the workspace and account APIs (jobs, pipelines, clusters, secrets, files).
+%what The CLI authenticates with a profile in `~/.databrickscfg` or environment variables (`DATABRICKS_HOST` plus OAuth client credentials for service principals). Groups of commands map to APIs: `databricks jobs list`, `jobs run-now`, `jobs get-run`, `pipelines start-update`, `secrets put-secret`, `fs cp`, and `bundle ...` for deployments.
+%code bash Common commands
+databricks jobs run-now 123456
+databricks jobs list-runs --job-id 123456 --limit 5
+databricks pipelines get-update <pipeline-id> <update-id>
+%keywords Databricks CLI, databricks.cfg, profile, OAuth, jobs run-now, bundle validate
+%doc https://docs.databricks.com/aws/en/dev-tools/cli/ | What is the Databricks CLI?
+%related bundles, sdk-api
+
+@@ sdk-api | REST API and Python SDK | DevOps | P | P1.5, P4.2, P4.5
+%purpose Programmatic control and monitoring of jobs, pipelines and the workspace from scripts and services.
+%what Every UI action has a REST endpoint (for example Jobs API `jobs/create`, `jobs/run-now`, `jobs/runs/get`, `jobs/runs/repair`). The Databricks SDK for Python (`databricks-sdk`, `WorkspaceClient`) wraps them with typed methods and handles authentication.
+%code python List recent failed runs with the SDK
+from databricks.sdk import WorkspaceClient
+w = WorkspaceClient()
+for run in w.jobs.list_runs(job_id=123456, limit=20):
+    if run.state and str(run.state.result_state) == "RunResultState.FAILED":
+        print(run.run_id, run.start_time)
+%keywords REST API, Jobs API, runs/get, repair, databricks-sdk, WorkspaceClient
+%doc https://docs.databricks.com/aws/en/dev-tools/sdk-python | Databricks SDK for Python
+%related databricks-cli, lakeflow-jobs
+
+@@ pyspark-testing | Testing PySpark code | DevOps | P | P1.11
+%purpose Unit and integration tests for transformations, using PySpark's testing utilities and plain test frameworks.
+%what `pyspark.testing` provides `assertDataFrameEqual` (rows and schema, with options such as `checkRowOrder` and tolerances) and `assertSchemaEqual`. Write transformations as functions that take and return DataFrames, chain them with `DataFrame.transform`, and test them with small in-memory DataFrames in pytest. Integration tests run the job or pipeline against test data in a dev target.
+%code python A pytest unit test
+from pyspark.testing import assertDataFrameEqual
+
+def add_total(df):
+    return df.withColumn("total", df.qty * df.price)
+
+def test_add_total(spark):
+    df = spark.createDataFrame([(2, 5.0)], "qty INT, price DOUBLE")
+    expected = spark.createDataFrame([(2, 5.0, 10.0)], "qty INT, price DOUBLE, total DOUBLE")
+    assertDataFrameEqual(df.transform(add_total), expected)
+%keywords assertDataFrameEqual, assertSchemaEqual, pyspark.testing, pytest, DataFrame.transform, unit test, integration test
+%doc https://docs.databricks.com/aws/en/notebooks/testing | Unit testing for notebooks
+%related bundles

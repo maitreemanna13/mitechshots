@@ -1,0 +1,506 @@
+@@ dea-p-163 | dea | 7.1 | unity-catalog | Easy | single | managed
+%q What happens to the data files when a managed Unity Catalog table is dropped?
+%o
+* The table and its data are removed (files are deleted from managed storage after a retention period)
+Nothing; files stay in place forever
+Files move to the external location
+The table becomes an external table
+%why Unity Catalog manages the storage of managed tables, so dropping removes the data (recoverable with UNDROP for a limited period).
+%wrong
+That describes external tables.
+Data is not moved.
+Dropping does not convert tables.
+%ref managed-external
+
+@@ dea-p-164 | dea | 7.1 | external-locations, unity-catalog | Medium | single | external
+%problem An insurer shares raw policy files in S3 with another platform that reads the same path. The Databricks table over that data must not delete files if it is dropped.
+%req
+- Table in Unity Catalog over the existing S3 path.
+- Dropping the table keeps the files.
+%constraints
+- The path is covered by an external location.
+%q Which table type and statement fit?
+%o
+A managed table created with CTAS
+A volume
+A materialized view
+* An external table: CREATE TABLE ... LOCATION 's3://...'
+%why External tables point at a path you manage; DROP TABLE removes only metadata.
+%wrong
+Managed tables delete data on drop.
+Volumes hold files, not a table schema.
+Materialized views are managed results of queries.
+%arch External location → external table (LOCATION) → other platform reads the same path.
+%tip Data shared with other tools at a fixed path → external table.
+%kw external table, LOCATION, drop keeps files
+%ref managed-external
+%doc https://docs.databricks.com/aws/en/tables/external | Work with external tables
+
+@@ dea-p-165 | dea | 7.1 | unity-catalog | Medium | single | convert
+%q Which statement converts an external Delta table to a Unity Catalog managed table in place on recent runtimes?
+%o
+CONVERT TO DELTA t
+CREATE TABLE t2 SHALLOW CLONE t
+DROP TABLE t; CREATE TABLE t
+* ALTER TABLE t SET MANAGED
+%why SET MANAGED moves an external Delta table under managed storage with minimal downtime (DBR 17.3+).
+%wrong
+CONVERT TO DELTA converts Parquet to Delta.
+A shallow clone creates a new table pointing at the old files.
+Dropping and recreating loses data and history.
+%ref managed-external
+
+@@ dea-p-166 | dea | 7.1 | unity-catalog | Medium | single | managed-benefits
+%problem A bank runs nightly OPTIMIZE and VACUUM jobs on 200 external tables and wants Databricks to handle layout and maintenance. Other tools do not read the S3 paths directly.
+%req
+- Less maintenance.
+- Keep table names and history.
+%constraints
+- Delta tables only.
+%q What should the bank do?
+%o
+* Convert them to managed tables (ALTER TABLE ... SET MANAGED) and enable predictive optimization
+Keep them external and add more maintenance jobs
+Export them to Parquet
+Move them into volumes
+%why Managed tables get predictive optimization; SET MANAGED keeps the table name and history.
+%wrong
+More jobs increase maintenance.
+Parquet loses Delta features.
+Volumes are for files.
+%arch External tables → SET MANAGED → predictive optimization.
+%tip If no other tool needs the path, managed tables are recommended.
+%kw managed table, SET MANAGED, predictive optimization
+%ref managed-external
+%doc https://docs.databricks.com/aws/en/tables/convert-external-managed | Convert an external table to a managed Unity Catalog table
+
+@@ dea-p-167 | dea | 7.1 | unity-catalog | Easy | single | undrop
+%q A managed table was dropped by mistake an hour ago. Which command can bring it back?
+%o
+RESTORE TABLE t
+CREATE TABLE t CLONE t
+* UNDROP TABLE t
+VACUUM t
+%why UNDROP recovers recently dropped managed tables within the retention window.
+%wrong
+RESTORE rolls back an existing table.
+You cannot clone a dropped table.
+VACUUM deletes files.
+%ref managed-external
+
+@@ dea-p-168 | dea | 7.2 | privileges | Easy | single | gates
+%q A group has SELECT on table prod.sales.orders but gets a permission error. What is the most likely missing grant?
+%o
+MODIFY on the table
+* USE CATALOG on prod and USE SCHEMA on prod.sales
+CREATE TABLE on the schema
+ALL PRIVILEGES on the metastore
+%why Access to an object requires USE CATALOG and USE SCHEMA on its parents.
+%wrong
+MODIFY is for writes.
+CREATE TABLE is for creating objects.
+ALL PRIVILEGES is far more than needed.
+%ref grant-revoke
+
+@@ dea-p-169 | dea | 7.2 | privileges | Medium | single | inheritance
+%problem The risk team must read every table in schema prod_bank.risk, including tables created next month, without new grants each time.
+%req
+- Read all current and future tables in the schema.
+%constraints
+- Least privilege.
+%q Which grants fit?
+%o
+* USE CATALOG on prod_bank, and USE SCHEMA and SELECT on schema prod_bank.risk to the risk group
+SELECT on each table, repeated monthly
+ALL PRIVILEGES on catalog prod_bank
+Make the group owner of the catalog
+%why Privileges granted on a schema inherit to all current and future objects in it.
+%wrong
+Table grants miss new tables.
+ALL PRIVILEGES gives write and manage rights.
+Ownership gives full control.
+%arch Catalog USE → schema USE + SELECT → all tables.
+%tip Future objects are covered by grants on the parent.
+%kw inheritance, schema grant, future tables
+%ref grant-revoke
+%doc https://docs.databricks.com/aws/en/data-governance/unity-catalog/manage-privileges/privileges | Unity Catalog privileges and securable objects
+
+@@ dea-p-170 | dea | 7.2 | privileges | Medium | single | revoke
+%q Which statement removes MODIFY on table t from group etl?
+%o
+DENY MODIFY ON TABLE t TO `etl`
+* REVOKE MODIFY ON TABLE t FROM `etl`
+GRANT NOT MODIFY ON TABLE t TO `etl`
+DROP PRIVILEGE MODIFY FROM `etl`
+%why REVOKE removes a privilege that was granted.
+%wrong
+Unity Catalog has no DENY statement; DENY exists only for legacy hive_metastore table ACLs.
+GRANT NOT is not SQL.
+DROP PRIVILEGE is not SQL.
+%ref grant-revoke
+
+@@ dea-p-171 | dea | 7.2 | privileges, abac | Hard | single | deny
+%problem A bank's analysts have SELECT on schema prod_bank.gold through a schema grant. One table, gold.salaries, must be excluded for them. A colleague suggests a DENY on that table.
+%req
+- Analysts read all gold tables except salaries.
+%constraints
+- Unity Catalog, no legacy table ACLs.
+%q What is the correct approach?
+%o
+DENY SELECT ON TABLE gold.salaries TO analysts
+REVOKE SELECT ON TABLE gold.salaries FROM analysts while keeping the schema grant
+Rename the table
+* Move salaries to a separate schema without the analysts' grant (or grant SELECT per table instead of on the schema); use row/column policies if they need partial access
+%why Unity Catalog has no DENY privilege, and a table-level REVOKE does not remove an inherited schema grant; restructure grants so the schema grant does not cover salaries.
+%wrong
+DENY is not available in Unity Catalog (only in legacy hive_metastore).
+The schema-level SELECT still applies after a table REVOKE.
+Renaming keeps it in the granted schema.
+%arch gold (analysts SELECT) | hr_restricted.salaries (no analyst grant).
+%tip When a question says DENY, check whether it is legacy table ACLs; in Unity Catalog, exclusions come from structure or ABAC EXCEPT.
+%kw DENY, inheritance, schema design
+%ref grant-revoke
+%doc https://docs.databricks.com/aws/en/data-governance/unity-catalog/manage-privileges/ | Manage privileges in Unity Catalog
+
+@@ dea-p-172 | dea | 7.2 | privileges, service-principals | Medium | single | service-principal
+%q A nightly job runs as service principal etl-sp and must insert into prod.bank.silver_txn. What does etl-sp need?
+%o
+Workspace admin
+* USE CATALOG, USE SCHEMA, and MODIFY (plus SELECT) on the table
+CREATE CATALOG
+Ownership of the metastore
+%why Writing requires MODIFY; reading existing data for MERGE needs SELECT; parents need USE.
+%wrong
+Workspace admin does not give data privileges.
+Creating catalogs is unrelated.
+Metastore ownership is excessive.
+%ref grant-revoke
+
+@@ dea-p-173 | dea | 7.2 | privileges | Medium | single | ui-grants
+%q Where in the UI can a data owner grant SELECT on a schema to a group?
+%o
+Cluster settings
+* Catalog Explorer, on the schema's Permissions tab
+The job's settings
+The notebook sharing dialog
+%why Catalog Explorer shows and edits Unity Catalog permissions.
+%wrong
+Clusters do not hold data grants.
+Job permissions are workspace object permissions.
+Notebook sharing controls notebook access.
+%ref grant-revoke
+
+@@ dea-p-174 | dea | 7.2 | privileges | Medium | single | volume
+%problem A data science group must read PDF statements stored in volume prod_bank.docs.statements, but must not be able to add or delete files.
+%req
+- Read files only.
+%constraints
+- Least privilege.
+%q Which grants fit?
+%o
+* USE CATALOG, USE SCHEMA and READ VOLUME on the volume
+WRITE VOLUME on the volume
+SELECT on the volume
+ALL PRIVILEGES on the schema
+%why READ VOLUME allows reading files; WRITE VOLUME would allow changes.
+%wrong
+WRITE VOLUME allows adding and deleting files.
+SELECT applies to tables and views.
+ALL PRIVILEGES includes writes.
+%arch Catalog/schema USE → READ VOLUME.
+%tip Volumes: READ VOLUME and WRITE VOLUME, not SELECT and MODIFY.
+%kw READ VOLUME, volumes, least privilege
+%ref grant-revoke
+%doc https://docs.databricks.com/aws/en/volumes/privileges | Volume privileges
+
+@@ dea-p-175 | dea | 7.2 | privileges | Easy | single | show-grants
+%q Which statement lists the privileges granted on a table?
+%o
+DESCRIBE HISTORY t
+* SHOW GRANTS ON TABLE t
+SHOW TBLPROPERTIES t
+DESCRIBE DETAIL t
+%why SHOW GRANTS lists principals and privileges on a securable.
+%wrong
+History lists commits.
+Table properties are configuration.
+DESCRIBE DETAIL shows storage details.
+%ref grant-revoke
+
+@@ dea-p-176 | dea | 7.3 | row-filters-masks | Easy | single | mask
+%q A column mask function is applied with which statement?
+%o
+ALTER TABLE t SET ROW FILTER f ON (c)
+* ALTER TABLE t ALTER COLUMN c SET MASK f
+GRANT MASK ON COLUMN c
+CREATE VIEW v AS SELECT mask(c)
+%why SET MASK attaches a mask function to a column.
+%wrong
+SET ROW FILTER filters rows.
+There is no GRANT MASK.
+A view is a different approach, not a mask on the table.
+%ref row-col-security
+
+@@ dea-p-177 | dea | 7.3 | row-filters-masks | Medium | single | mask-design
+%problem Card numbers in prod_bank.cards.transactions must be shown in full only to the fraud team; everyone else sees only the last four digits. Many tools query the table directly.
+%req
+- Same table for everyone.
+- Masking based on group membership.
+%constraints
+- One table.
+%q What should be implemented?
+%o
+A view for the fraud team and another view for others
+Encrypt the column and share the key with the fraud team
+* A column mask function that returns the full value when is_account_group_member('fraud_team') and the masked value otherwise, set on the column
+Revoke SELECT from everyone except the fraud team
+%why Column masks apply on the table itself for every query and decide by group membership.
+%wrong
+Views can be bypassed if users can query the table.
+Encryption needs key distribution and breaks queries.
+Revoking SELECT blocks the whole table.
+%arch mask_pan(pan) → ALTER COLUMN pan SET MASK.
+%tip Hide values in one column = column mask.
+%kw column mask, is_account_group_member
+%ref row-col-security
+%doc https://docs.databricks.com/aws/en/tables/row-and-column-filters | Row filters and column masks
+
+@@ dea-p-178 | dea | 7.3 | row-filters-masks | Medium | single | row-filter
+%problem Branch managers must see only their own region's customers in prod_bank.silver.customers; head office sees all.
+%req
+- Row-level restriction by group.
+%constraints
+- Same table.
+%q What fits?
+%o
+A column mask on region
+A separate table per region
+* A row filter function returning true for head office or when the row's region matches the user's group, applied with SET ROW FILTER
+A WHERE clause in each dashboard
+%why Row filters return a boolean per row based on the user, applied to every query on the table.
+%wrong
+A mask changes values but returns all rows.
+Separate tables multiply maintenance.
+Dashboard filters can be bypassed.
+%arch region_filter(region) → ALTER TABLE ... SET ROW FILTER region_filter ON (region).
+%tip Hide rows = row filter; hide values = column mask.
+%kw row filter, row-level security
+%ref row-col-security
+%doc https://docs.databricks.com/aws/en/tables/row-and-column-filters | Row filters and column masks
+
+@@ dea-p-179 | dea | 7.3 | row-filters-masks | Medium | single | return-type
+%q What must a row filter function return?
+%o
+A value of the column's type
+A table
+An integer row count
+* BOOLEAN
+%why Row filters return true to keep a row; masks return the column type.
+%wrong
+That is a column mask.
+Filters are scalar functions.
+They do not count rows.
+%ref row-col-security
+
+@@ dea-p-180 | dea | 7.3 | row-filters-masks | Medium | single | dynamic-view
+%q What is the main difference between a dynamic view and a row filter?
+%o
+There is none
+Row filters only work on views
+* A dynamic view is a separate object users must query instead of the table; a row filter protects the table itself
+Dynamic views are faster in all cases
+%why Row filters and masks attach to the table, so every query is protected; dynamic views protect only queries through the view.
+%wrong
+They differ in where protection applies.
+Row filters apply to tables.
+Performance is not the distinguishing point.
+%ref row-col-security
+
+@@ dea-p-181 | dea | 7.4 | abac, tags | Easy | single | abac
+%q What does an ABAC policy in Unity Catalog match on to decide which columns to mask?
+%o
+Column names only
+The table owner
+The storage location
+* Governed tags on columns or tables
+%why ABAC policies use tags (for example has_tag_value('pii','email')) to find columns and tables.
+%wrong
+Names are not the matching mechanism.
+Owners are not attributes for masking.
+Location is unrelated.
+%ref abac-basics
+
+@@ dea-p-182 | dea | 7.4 | abac, tags | Medium | single | abac-scale
+%problem A bank has PII columns in 300 tables across one catalog and adds new tables weekly. All PII must be masked for everyone except the privacy team.
+%req
+- One central control.
+- New tables protected automatically once tagged.
+%constraints
+- Unity Catalog.
+%q What should be implemented?
+%o
+A column mask on every PII column, added manually per table
+Revoke SELECT on all tables
+* Tag PII columns with a governed tag and create one ABAC column-mask policy on the catalog, excepting the privacy team
+A view per table
+%why One ABAC policy applies to every tagged column in its scope, including new tables.
+%wrong
+Manual masks do not scale and miss new tables.
+Revoking blocks all access.
+Views duplicate objects and can be bypassed.
+%arch Governed tag pii → CREATE POLICY ... COLUMN MASK ... MATCH COLUMNS has_tag_value(...) → all tables.
+%tip Many tables + "centrally" = ABAC with tags.
+%kw ABAC, governed tags, central policy
+%ref abac-basics
+%doc https://docs.databricks.com/aws/en/data-governance/unity-catalog/abac/ | Unity Catalog attribute-based access control (ABAC)
+
+@@ dea-p-183 | dea | 7.4 | abac | Medium | single | abac-except
+%q In an ABAC policy, how is the privacy team excluded from masking?
+%o
+DENY the privacy team
+* Use EXCEPT `privacy_team` in the policy's principal list
+Make the privacy team owner of each table
+Remove tags from their view
+%why Policies apply TO principals EXCEPT listed ones.
+%wrong
+There is no DENY privilege in Unity Catalog.
+Ownership is unrelated to policy exceptions.
+Tags are on data, not on users.
+%ref abac-basics
+
+@@ dea-p-184 | dea | 7.4 | abac, row-filters-masks | Medium | single | abac-rows
+%problem An insurer wants claims rows from EU customers hidden from US-based analysts in every claims table, now and in future.
+%req
+- Row filtering across many tables.
+- Driven by data attributes.
+%constraints
+- Central management.
+%q What fits?
+%o
+A row filter added manually to each table
+* An ABAC row filter policy on the claims schema matching tables and columns by tags (for example a region tag)
+A view per table
+A Delta CHECK constraint
+%why ABAC row filter policies apply a filter function to every matching table in scope.
+%wrong
+Manual row filters do not scale to future tables.
+Views can be bypassed and multiply objects.
+CHECK constraints validate writes; they do not filter reads.
+%arch Tag region columns → CREATE POLICY ... ROW FILTER ... on schema.
+%tip Row and column protection at scale both use ABAC.
+%kw ABAC, row filter policy
+%ref abac-basics
+%doc https://docs.databricks.com/aws/en/data-governance/unity-catalog/abac/policies | Create and manage ABAC policies
+
+@@ dea-p-185 | dea | 7.4 | tags | Medium | single | governed-tags
+%q Why use governed tags rather than free-form tags for ABAC?
+%o
+They are faster to query
+They encrypt the column
+They are required for lineage
+* Governed tags have controlled allowed values and control over who can assign them, so policy-driving tags cannot be changed by anyone
+%why Policies rely on tags; governed tags restrict values and assignment permissions.
+%wrong
+Speed is not the point.
+Tags do not encrypt.
+Lineage is captured independently.
+%ref abac-basics
+
+@@ dea-p-186 | dea | 7.1 | volumes, external-locations | Medium | single | external-location
+%problem A bank needs Unity Catalog governance over files in s3://acme-bank-landing/ so engineers can read them with Auto Loader, without giving them AWS keys.
+%req
+- Governed access to the S3 path.
+- No cloud credentials for users.
+%constraints
+- An IAM role for Databricks exists.
+%q What should an admin create?
+%o
+* A storage credential for the IAM role and an external location for the path, then grant READ FILES (or an external volume)
+A mount point with access keys
+A managed table over the bucket
+A secret scope with AWS keys for each engineer
+%why Storage credentials wrap the IAM role; external locations govern paths with Unity Catalog privileges.
+%wrong
+Mounts with keys are legacy and ungoverned.
+Managed tables are stored in managed storage.
+Distributing keys breaks the requirement.
+%arch IAM role → storage credential → external location (s3://acme-bank-landing/) → grants.
+%tip Path governance = storage credential + external location.
+%kw storage credential, external location, READ FILES
+%ref managed-external
+%doc https://docs.databricks.com/aws/en/connect/unity-catalog/cloud-storage/ | Connect to cloud object storage using Unity Catalog
+
+@@ dea-p-187 | dea | 7.2 | privileges | Medium | single | ownership
+%q Who can grant privileges on a Unity Catalog table by default?
+%o
+Any user with SELECT
+Only workspace admins
+Nobody; grants are fixed at creation
+* The table owner (and users with MANAGE on it, or metastore admins)
+%why Owners and principals with MANAGE (and metastore admins) can grant privileges.
+%wrong
+SELECT does not allow granting.
+Workspace admin is not the data authority.
+Grants can change at any time.
+%ref grant-revoke
+
+@@ dea-p-188 | dea | 7.3 | row-filters-masks | Hard | single | mask-and-filter
+%problem An insurer's analysts must see only UK claims and must not see policyholders' national IDs; claims investigators see everything.
+%req
+- Row and column restrictions on the same table.
+%constraints
+- One table; group-based.
+%q What is needed?
+%o
+Only a column mask
+Only a row filter
+A view that selects UK rows without the ID column, while analysts keep SELECT on the table
+* A row filter for region and a column mask for national_id, both checking group membership
+%why Rows and columns need separate controls; both can be applied to one table.
+%wrong
+A mask alone shows every row.
+A filter alone shows IDs.
+Keeping SELECT on the base table lets analysts bypass the view.
+%arch Table: SET ROW FILTER (region) + SET MASK (national_id).
+%tip Both requirements, both features.
+%kw row filter, column mask, combined
+%ref row-col-security
+%doc https://docs.databricks.com/aws/en/tables/row-and-column-filters | Row filters and column masks
+
+@@ dea-p-189 | dea | 7.2 | privileges | Hard | single | least-privilege
+%problem A new analytics team needs to create its own tables in schema prod_bank.sandbox_analytics and read curated tables in prod_bank.gold. It must not change gold.
+%req
+- Create tables in sandbox.
+- Read gold only.
+%constraints
+- Least privilege.
+%q Which grants fit?
+%o
+* USE CATALOG on prod_bank; USE SCHEMA and CREATE TABLE on sandbox_analytics; USE SCHEMA and SELECT on gold
+ALL PRIVILEGES on catalog prod_bank
+MODIFY on gold and CREATE TABLE on sandbox
+Ownership of both schemas
+%why Each requirement maps to the smallest privilege at the right level.
+%wrong
+ALL PRIVILEGES allows changing gold.
+MODIFY on gold allows changes.
+Ownership gives full control.
+%arch prod_bank (USE CATALOG) → sandbox (USE SCHEMA, CREATE TABLE) + gold (USE SCHEMA, SELECT).
+%tip Map each verb in the requirement to one privilege.
+%kw least privilege, CREATE TABLE, SELECT
+%ref grant-revoke
+%doc https://docs.databricks.com/aws/en/data-governance/unity-catalog/manage-privileges/privileges | Unity Catalog privileges and securable objects
+
+@@ dea-p-190 | dea | 7.1 | unity-catalog | Medium | single | drop-external
+%q DROP TABLE is run on an external Unity Catalog table. What happens?
+%o
+* The table metadata is removed; the files at the location remain
+The data files are deleted
+The external location is deleted
+The table becomes managed
+%why External tables do not own their files; dropping removes only the registration.
+%wrong
+Only managed tables delete data.
+External locations are separate securables.
+Dropping does not convert.
+%ref managed-external

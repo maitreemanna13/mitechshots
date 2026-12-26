@@ -1518,6 +1518,9 @@ import quizbank, build_quizzes
 import build_awscert                             # AWS Solutions Architect courses (tools/awscert/, tools/build_awscert.py)
 AWS_SITE = build_awscert.prepare(globals())
 import topic_links; topic_links.AWS = AWS_SITE      # quiz questions link to AWS service guides (tools/topic_links.py)
+import build_dbxcert                             # Databricks Data Engineer courses (tools/dbxcert/, tools/build_dbxcert.py)
+DBX_SITE = build_dbxcert.prepare(globals())
+topic_links.DBX = DBX_SITE                          # and Databricks course questions to the feature guides
 from quizbank_pyspark import QUESTIONS as _QB_PYSPARK
 from quizbank_streaming import KAFKA as _QB_KAFKA, AIRFLOW as _QB_AIRFLOW
 from quizbank_design import ARCHITECTURE as _QB_ARCH, GENAI as _QB_GENAI
@@ -1525,7 +1528,7 @@ from quizbank_sql_dbx import SQL as _QB_SQL, DATABRICKS as _QB_DBX
 _QB_SRC = {'sql-fundamentals': 'tools/quiz_sql.py', 'databricks-data-engineer-associate': 'tools/cert_practice.py',
            'aws-data-engineer-associate': 'tools/cert_practice.py'}
 QBANK = quizbank.build_bank([SQL_QUIZ] + PYTHON_SETS + CERT_SETS,
-                            {'sql': _QB_SQL, 'pyspark': _QB_PYSPARK, 'databricks': _QB_DBX, 'kafka': _QB_KAFKA,
+                            {'sql': _QB_SQL, 'pyspark': _QB_PYSPARK, 'databricks': _QB_DBX + build_dbxcert.bank_records(DBX_SITE), 'kafka': _QB_KAFKA,
                              'airflow': _QB_AIRFLOW, 'data-architecture': _QB_ARCH, 'generative-ai': _QB_GENAI,
                              'aws': build_awscert.bank_records(AWS_SITE)},
                             lambda z: git_date(_QB_SRC.get(z['slug'], z.get('source') or 'tools/certs.py')))
@@ -1552,6 +1555,9 @@ QPAGES = QPAGES + XPAGES
 AWPAGES, _awsearch = build_awscert.build(globals())
 QPAGES = QPAGES + AWPAGES
 QSEARCH += _awsearch
+DBPAGES, _dbsearch = build_dbxcert.build(globals())
+QPAGES = QPAGES + DBPAGES
+QSEARCH += _dbsearch
 # Daily Tech Shot: data file, archive, day and article pages (tools/techshots.py, tools/build_techshots.py)
 import build_techshots
 TSPAGES, TS_SCHEDULED, TS_HOME, TS_RECENT = build_techshots.build(globals(), QBANK, _sections, {g[0]: g[1] for g in GUIDES},

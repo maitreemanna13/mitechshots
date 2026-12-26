@@ -1,0 +1,455 @@
+@@ metadata-ingest | Metadata-driven ingestion for many feeds | dep | 40 | free | 1.1, 1.4
+%objective Load several file feeds with one parameterised function driven by a configuration table, instead of one notebook per feed.
+%level Intermediate
+%flow
+Config table: feeds -> loop: Auto Loader per feed (availableNow) -> bronze table per feed + load log
+%prereq
+- The `workspace.bank_lab` schema and `landing` volume (create them as in the Associate setup labs if needed).
+%data
+- Three generated feeds: cards (JSON), branches (CSV), fx_rates (CSV), each in its own folder.
+%cost
+- No charge on Free Edition.
+%steps
+- Generate sample files for the three feeds.
+- Create the config table: feed name, path, format, target table.
+- Run the generic loader over every config row; each feed gets its own checkpoint.
+- Add a fourth feed by inserting a config row only, and run again.
+%cli python Sample files
+import json
+v = "/Volumes/workspace/bank_lab/landing/feeds"
+dbutils.fs.put(f"{v}/cards/c1.json", "\n".join(json.dumps({"card_id": i, "account_id": i % 7, "status": "active"}) for i in range(20)), True)
+dbutils.fs.put(f"{v}/branches/b1.csv", "branch_id,city\n1,Pune\n2,Leeds\n3,Austin", True)
+dbutils.fs.put(f"{v}/fx_rates/r1.csv", "ccy,rate_to_inr,day\nGBP,107.5,2026-12-01\nUSD,84.9,2026-12-01", True)
+%cli sql Configuration table
+CREATE OR REPLACE TABLE bank_lab.feed_config AS SELECT * FROM VALUES
+ ('cards', 'cards', 'json', 'bronze_cards'),
+ ('branches', 'branches', 'csv', 'bronze_branches'),
+ ('fx_rates', 'fx_rates', 'csv', 'bronze_fx_rates') AS t(feed, folder, fmt, target);
+%cli python Generic loader
+from pyspark.sql.functions import col, current_timestamp, lit
+v = "/Volumes/workspace/bank_lab/landing/feeds"
+def load_feed(feed, folder, fmt, target):
+    reader = (spark.readStream.format("cloudFiles").option("cloudFiles.format", fmt)
+              .option("cloudFiles.schemaLocation", f"{v}/_chk/{feed}/schema"))
+    if fmt == "csv":
+        reader = reader.option("header", "true")
+    q = (reader.load(f"{v}/{folder}/")
+         .withColumn("_file", col("_metadata.file_path")).withColumn("_loaded_at", current_timestamp())
+         .writeStream.option("checkpointLocation", f"{v}/_chk/{feed}").trigger(availableNow=True)
+         .toTable(f"workspace.bank_lab.{target}"))
+    q.awaitTermination()
+    return q.lastProgress["numInputRows"] if q.lastProgress else 0
+for r in spark.table("workspace.bank_lab.feed_config").collect():
+    print(r.feed, load_feed(r.feed, r.folder, r.fmt, r.target))
+%expect
+- Three bronze tables: 20 cards, 3 branches, 2 FX rates, each with _file and _loaded_at.
+- A second run with no new files prints 0 for each feed.
+%validate
+- `SHOW TABLES IN workspace.bank_lab LIKE 'bronze_*'` lists the three tables.
+%trouble
+Symptom | Cause | Fix
+Feeds mixed up | Shared checkpoint path | One checkpoint and schema location per feed
+CSV header loaded as data | header option missing for CSV | Set header for csv feeds
+%cleanup
+- Drop the bronze_* tables and feed_config; remove `/Volumes/workspace/bank_lab/landing/feeds`.
+%check Why does each feed need its own checkpoint? || To save storage ;; *A checkpoint tracks the progress of exactly one stream ;; Auto Loader requires unique table names ;; For schema hints || Sharing checkpoints corrupts progress tracking.
+
+@@ kafka-bronze | Kafka to a bronze Delta table | dep | 45 | paid | 2.1, 1.12
+%objective Read a Kafka topic with Structured Streaming, keep the raw payload plus Kafka metadata in bronze, and parse JSON in silver.
+%level Intermediate
+%flow
+Kafka topic: card-auth -> readStream kafka -> Bronze: raw value + topic/partition/offset -> from_json -> Silver
+%prereq
+- A Kafka cluster you already run or are allowed to use (for example Amazon MSK or a managed Kafka service). This lab does not create one.
+- The broker credentials stored in a secret scope by you; the code reads them with dbutils.secrets.
+- Network access from your workspace compute to the brokers (Free Edition limits outbound internet to trusted domains, so use a paid workspace).
+%data
+- JSON authorisation events: {"auth_id", "card_id", "amount", "merchant", "event_time"} produced by your own test producer.
+%cost
+- Your Kafka cluster's charges plus a small amount of serverless or job compute.
+%steps
+- Store the Kafka username and password in a secret scope `kafka_lab` (Databricks CLI: `databricks secrets put-secret kafka_lab user`).
+- Run the bronze stream with availableNow, keeping key, value, topic, partition, offset and timestamp.
+- Parse value with from_json into a silver table.
+%cli python Bronze from Kafka
+from pyspark.sql.functions import col
+user = dbutils.secrets.get("kafka_lab", "user")
+pw = dbutils.secrets.get("kafka_lab", "password")
+jaas = f'kafkashaded.org.apache.kafka.common.security.plain.PlainLoginModule required username="{user}" password="{pw}";'
+raw = (spark.readStream.format("kafka")
+       .option("kafka.bootstrap.servers", "<broker-1>:9096,<broker-2>:9096")
+       .option("subscribe", "card-auth")
+       .option("startingOffsets", "earliest")
+       .option("kafka.security.protocol", "SASL_SSL")
+       .option("kafka.sasl.mechanism", "PLAIN")
+       .option("kafka.sasl.jaas.config", jaas)
+       .load())
+(raw.select(col("key").cast("string"), col("value").cast("string").alias("value"), "topic", "partition", "offset", "timestamp")
+    .writeStream.option("checkpointLocation", "/Volumes/workspace/bank_lab/landing/_chk/kafka_bronze")
+    .trigger(availableNow=True).toTable("workspace.bank_lab.auth_bronze").awaitTermination())
+%cli sql Silver parse
+CREATE OR REPLACE TABLE bank_lab.auth_silver AS
+SELECT p.*, topic, partition, offset
+FROM (SELECT from_json(value, 'auth_id STRING, card_id STRING, amount DECIMAL(12,2), merchant STRING, event_time TIMESTAMP') AS p, topic, partition, offset
+      FROM bank_lab.auth_bronze);
+%expect
+- Bronze holds one row per Kafka message with its offset; silver has typed columns.
+%validate
+- `SELECT partition, min(offset), max(offset), count(*) FROM bank_lab.auth_bronze GROUP BY partition` matches your producer's counts.
+%trouble
+Symptom | Cause | Fix
+TimeoutException | Brokers not reachable | Check network path and ports from the compute
+SaslAuthenticationException | Wrong JAAS or mechanism | Match the cluster's SASL mechanism
+All parsed fields NULL | Schema does not match JSON | Check field names and types
+%cleanup
+- Drop auth_bronze and auth_silver, remove the checkpoint folder, and delete the secret scope if not needed.
+%check Why keep the raw value and offset in bronze? || Kafka requires it ;; *So the data can be reparsed and traced to its source position ;; To make silver faster ;; To avoid checkpoints || Bronze keeps the raw record for replay and audit.
+
+@@ incremental-stream | Incremental streaming transformation | dep | 35 | free | 1.12, 1.4
+%objective Build a bronze → silver streaming transformation that processes only new rows each run, using a Delta table as the streaming source.
+%level Intermediate
+%flow
+Delta: auth_events (append) -> readStream -> clean + enrich (stream-static join) -> Silver: auth_clean
+%prereq
+- The lab schema.
+%data
+- `auth_events`: generated authorisations appended in batches; `merchants`: a small static table.
+%cost
+- No charge on Free Edition.
+%steps
+- Create both tables and append batch 1.
+- Run the streaming transformation with availableNow.
+- Append batch 2 and run again; only new rows are processed.
+%cli sql Source tables
+CREATE OR REPLACE TABLE bank_lab.merchants AS SELECT * FROM VALUES (1, 'Grocer', 'food'), (2, 'Rail', 'travel'), (3, 'Cafe', 'food') AS t(merchant_id, name, category);
+CREATE OR REPLACE TABLE bank_lab.auth_events (auth_id BIGINT, card_id INT, merchant_id INT, amount DECIMAL(12,2), event_time TIMESTAMP);
+INSERT INTO bank_lab.auth_events SELECT id, id % 40, id % 3 + 1, round(rand(11) * 500, 2), timestamp'2026-12-01 09:00:00' + make_interval(0, 0, 0, 0, 0, CAST(id AS INT), 0) FROM range(0, 500);
+%cli python Streaming transformation
+from pyspark.sql import functions as F
+m = spark.table("workspace.bank_lab.merchants")
+(spark.readStream.table("workspace.bank_lab.auth_events")
+   .filter("amount > 0")
+   .join(m, "merchant_id", "left")
+   .withColumn("is_large", F.col("amount") > 400)
+   .writeStream.option("checkpointLocation", "/Volumes/workspace/bank_lab/landing/_chk/auth_clean")
+   .trigger(availableNow=True).toTable("workspace.bank_lab.auth_clean").awaitTermination())
+print(spark.table("workspace.bank_lab.auth_clean").count())
+%cli sql Batch 2
+INSERT INTO bank_lab.auth_events SELECT id, id % 40, id % 3 + 1, round(rand(12) * 500, 2), timestamp'2026-12-01 18:00:00' + make_interval(0, 0, 0, 0, 0, CAST(id AS INT), 0) FROM range(500, 700);
+%expect
+- First run writes about 500 rows (minus zero-amount rows); the second adds about 200 more.
+%validate
+- `DESCRIBE HISTORY bank_lab.auth_clean` shows two STREAMING UPDATE commits.
+%trouble
+Symptom | Cause | Fix
+Whole table reprocessed | Checkpoint deleted or changed | Keep the checkpoint
+Source has non-append changes | Updates or deletes on auth_events | Keep the source append-only or use skipChangeCommits
+%cleanup
+- Keep auth_events and merchants for the next labs; drop auth_clean at the end.
+%check In a stream-static join, when is the static table read? || Once when the stream starts ;; *For each micro-batch, using its current version ;; Never after the first run ;; Only on full refresh || Each batch joins against the latest static snapshot.
+
+@@ checkpoint-recovery | Checkpoint recovery after a failure | dep | 30 | free | 1.12
+%objective Show that a restarted stream resumes from its checkpoint without duplicates, and what goes wrong if the checkpoint is lost.
+%level Intermediate
+%flow
+Stream with checkpoint -> simulated crash -> restart same checkpoint: no duplicates
+Delete checkpoint -> restart: duplicates
+%prereq
+- The incremental streaming lab tables (auth_events).
+%data
+- auth_events.
+%cost
+- No charge on Free Edition.
+%steps
+- Run a stream from auth_events into `auth_copy` with checkpoint A.
+- Append a few rows and simulate a crash by raising an error inside foreachBatch on the first attempt.
+- Fix and restart with checkpoint A; check for duplicates.
+- In a scratch copy, delete the checkpoint and restart to see duplicates; then drop that copy.
+%cli python Stream with a simulated crash
+import os
+state = {"crash": True}
+def write(df, batch_id):
+    df.write.mode("append").saveAsTable("workspace.bank_lab.auth_copy")
+    if state["crash"]:
+        state["crash"] = False
+        raise RuntimeError(f"Simulated crash after writing batch {batch_id}")
+def run(chk):
+    (spark.readStream.table("workspace.bank_lab.auth_events").writeStream
+        .foreachBatch(write).option("checkpointLocation", chk).trigger(availableNow=True).start().awaitTermination())
+chk = "/Volumes/workspace/bank_lab/landing/_chk/auth_copy"
+try:
+    run(chk)
+except Exception as e:
+    print("first run failed:", str(e)[:80])
+run(chk)
+%cli sql Count duplicates
+SELECT count(*) AS rows, count(DISTINCT auth_id) AS distinct_ids FROM bank_lab.auth_copy;
+%expect
+- The crash happens after the write but before the batch is committed, so the batch is replayed and rows are duplicated once: rows > distinct_ids.
+- This shows why foreachBatch writes must be idempotent (see the next lab); a plain Delta sink (toTable) would not duplicate because Delta records the batch commit.
+%validate
+- After switching to toTable (no foreachBatch) with a fresh checkpoint and target, rows = distinct_ids after a restart.
+%trouble
+Symptom | Cause | Fix
+No duplicates | Crash raised before the write | Raise after the write, as in the code
+%cleanup
+- `DROP TABLE bank_lab.auth_copy;` and remove the auth_copy checkpoint folder.
+%check What makes a plain Delta streaming sink exactly-once on restart? || Bigger clusters ;; *The checkpoint plus Delta's record of committed batch ids ;; Complete mode ;; Disabling retries || Delta sinks are idempotent per batch.
+
+@@ idempotent-foreachbatch | Idempotent foreachBatch with txnVersion | dep | 25 | free | 1.12
+%objective Fix the duplicates from the previous lab by making foreachBatch writes idempotent with txnAppId and txnVersion.
+%level Advanced
+%flow
+foreachBatch(df, batch_id) -> write with txnAppId + txnVersion=batch_id -> replayed batch is skipped
+%prereq
+- The checkpoint recovery lab.
+%data
+- auth_events.
+%cost
+- No charge on Free Edition.
+%steps
+- Run the same crash experiment, but write with the two options.
+- Count rows and distinct ids.
+%cli python Idempotent write
+state = {"crash": True}
+def write(df, batch_id):
+    (df.write.mode("append")
+       .option("txnAppId", "auth_copy_idem")
+       .option("txnVersion", batch_id)
+       .saveAsTable("workspace.bank_lab.auth_copy_idem"))
+    if state["crash"]:
+        state["crash"] = False
+        raise RuntimeError("Simulated crash")
+chk = "/Volumes/workspace/bank_lab/landing/_chk/auth_copy_idem"
+for attempt in range(2):
+    try:
+        (spark.readStream.table("workspace.bank_lab.auth_events").writeStream.foreachBatch(write)
+            .option("checkpointLocation", chk).trigger(availableNow=True).start().awaitTermination())
+    except Exception as e:
+        print("attempt", attempt, "failed")
+%cli sql Check
+SELECT count(*) AS rows, count(DISTINCT auth_id) AS distinct_ids FROM bank_lab.auth_copy_idem;
+%expect
+- rows = distinct_ids: Delta skipped the replayed write with the same app id and version.
+%validate
+- `DESCRIBE HISTORY bank_lab.auth_copy_idem` shows one WRITE per batch.
+%trouble
+Symptom | Cause | Fix
+Still duplicated | txnAppId changes between runs | Use a constant app id per target
+%cleanup
+- Drop auth_copy_idem and its checkpoint folder.
+%check Which pair of options makes a Delta write inside foreachBatch idempotent? || mergeSchema and overwriteSchema ;; *txnAppId and txnVersion ;; checkpointLocation and trigger ;; maxFilesPerTrigger and maxBytesPerTrigger || Delta skips a write already committed for the same app id and version.
+
+@@ watermark-lab | Watermarks and late events | dep | 35 | free | 1.12
+%objective Aggregate authorisations in 10-minute windows with a 15-minute watermark, then add on-time and very late events and see which are counted.
+%level Advanced
+%flow
+auth_stream (Delta) -> withWatermark(15 min) -> window(10 min) count -> append -> auth_windows
+%prereq
+- The lab schema.
+%data
+- A Delta table `auth_stream` you append to in three steps: on-time events, events that move the watermark forward, and a very late event.
+%cost
+- No charge on Free Edition.
+%steps
+- Create auth_stream with events at 09:00–09:25.
+- Run the windowed aggregation (availableNow, append mode).
+- Append events at 10:30 (watermark moves to 10:15) and run again: earlier windows are emitted.
+- Append an event at 09:05 (now very late) and run again: it is dropped.
+%cli sql Step 1 data
+CREATE OR REPLACE TABLE bank_lab.auth_stream (card_id INT, amount DOUBLE, event_time TIMESTAMP);
+INSERT INTO bank_lab.auth_stream VALUES (1, 10, '2026-12-01 09:01:00'), (2, 20, '2026-12-01 09:04:00'), (1, 30, '2026-12-01 09:12:00'), (3, 40, '2026-12-01 09:24:00');
+%cli python Windowed aggregation
+from pyspark.sql import functions as F
+def run():
+    (spark.readStream.table("workspace.bank_lab.auth_stream")
+       .withWatermark("event_time", "15 minutes")
+       .groupBy(F.window("event_time", "10 minutes"))
+       .agg(F.count("*").alias("auths"), F.sum("amount").alias("total"))
+       .writeStream.outputMode("append")
+       .option("checkpointLocation", "/Volumes/workspace/bank_lab/landing/_chk/auth_windows")
+       .trigger(availableNow=True).toTable("workspace.bank_lab.auth_windows").awaitTermination())
+run()
+%cli sql Step 2 and step 3 data (run the Python cell after each)
+INSERT INTO bank_lab.auth_stream VALUES (4, 50, '2026-12-01 10:30:00');
+-- run(), then:
+INSERT INTO bank_lab.auth_stream VALUES (5, 99, '2026-12-01 09:05:00');
+-- run() again
+%expect
+- After step 1, auth_windows may be empty: no window is final yet in append mode.
+- After step 2, windows 09:00, 09:10 and 09:20 appear (09:00 window: 2 auths). Windows can be emitted one run late, because the watermark used in a batch is the one computed at the end of the previous batch.
+- After step 3, the 09:05 event is not counted; the 09:00 window still shows 2.
+%validate
+- `SELECT * FROM bank_lab.auth_windows ORDER BY window.start` shows no 99 amount anywhere.
+%trouble
+Symptom | Cause | Fix
+Nothing ever emitted | No later events to move the watermark | Append later events and run again
+Late event still counted | It arrived before the watermark passed its window | Append it only after the 10:30 events have been processed
+%cleanup
+- Drop auth_stream and auth_windows and remove the checkpoint folder.
+%check An event is older than the current watermark. What happens in a windowed append aggregation? || It updates the emitted window ;; *It may be dropped ;; The query fails ;; It goes to a dead-letter table || Data later than the watermark is not guaranteed to be included.
+
+@@ scd1-pipeline | SCD Type 1 with AUTO CDC | dep | 35 | free | 1.7, 2.2
+%objective Apply a CDC feed of inserts, updates and deletes to a current-state customer table with AUTO CDC in a declarative pipeline.
+%level Intermediate
+%flow
+Delta: customers_cdc_raw -> AUTO CDC (KEYS customer_id, SEQUENCE BY seq, deletes) -> ST customers_scd1
+%prereq
+- Free Edition allows one active pipeline per type; stop other pipelines first.
+%data
+- `customers_cdc_raw`: op (I/U/D), seq, customer_id, name, segment, city.
+%cost
+- No charge on Free Edition.
+%steps
+- Create the CDC source table with the SQL below (outside the pipeline).
+- Create a pipeline (catalog workspace, schema bank_lab) with the pipeline SQL.
+- Run it and check the result.
+- Append a second batch of changes and run again.
+%cli sql CDC source (run in the SQL editor)
+CREATE OR REPLACE TABLE bank_lab.customers_cdc_raw AS SELECT * FROM VALUES
+ ('I', 1, 1, 'Asha', 'retail', 'Pune'), ('I', 2, 2, 'Ben', 'retail', 'Leeds'), ('I', 3, 3, 'Chen', 'premium', 'Austin'),
+ ('U', 4, 1, 'Asha', 'premium', 'Pune'), ('D', 5, 2, NULL, NULL, NULL) AS t(op, seq, customer_id, name, segment, city);
+%cli sql Pipeline source
+CREATE OR REFRESH STREAMING TABLE customers_scd1;
+CREATE FLOW customers_scd1_flow AS AUTO CDC INTO customers_scd1
+FROM stream(bank_lab.customers_cdc_raw)
+KEYS (customer_id)
+APPLY AS DELETE WHEN op = 'D'
+SEQUENCE BY seq
+COLUMNS * EXCEPT (op, seq)
+STORED AS SCD TYPE 1;
+%cli sql Second batch (SQL editor), then run the pipeline again
+INSERT INTO bank_lab.customers_cdc_raw VALUES ('U', 7, 3, 'Chen', 'private', 'Austin'), ('U', 6, 3, 'Chen', 'premium', 'Dallas');
+%expect
+- After run 1: customers 1 (premium) and 3; customer 2 deleted.
+- After run 2: customer 3 is 'private' in Austin: seq 7 wins although seq 6 arrived in the same batch.
+%validate
+- `SELECT * FROM workspace.bank_lab.customers_scd1 ORDER BY customer_id` shows two rows.
+%trouble
+Symptom | Cause | Fix
+Source change errors | The source table was updated, not appended | Only INSERT into customers_cdc_raw
+Deleted row reappears | Old insert with higher seq | Check sequence values
+%cleanup
+- Keep the source for the next lab; delete the pipeline at the end.
+%check In SCD Type 1, what does a delete event do? || Adds a row with an end date ;; *Removes the current row from the target ;; Is ignored ;; Sets all columns to NULL || Type 1 keeps current state only.
+
+@@ scd2-pipeline | SCD Type 2 history with AUTO CDC | dep | 35 | free | 1.7, 9.2
+%objective Keep full customer history with validity periods, and limit new versions to the columns that matter with TRACK HISTORY ON.
+%level Intermediate
+%flow
+customers_cdc_raw -> AUTO CDC SCD TYPE 2 (TRACK HISTORY ON segment, city) -> customers_scd2 (__START_AT, __END_AT)
+%prereq
+- The SCD Type 1 lab's source table.
+%data
+- `customers_cdc_raw` plus changes to name only (not tracked).
+%cost
+- No charge on Free Edition.
+%steps
+- Add the SCD2 flow to the same pipeline file.
+- Run the pipeline and inspect versions per customer.
+- Insert a change to name only and run again: no new version, the current row updates.
+%cli sql Add to the pipeline source
+CREATE OR REFRESH STREAMING TABLE customers_scd2;
+CREATE FLOW customers_scd2_flow AS AUTO CDC INTO customers_scd2
+FROM stream(bank_lab.customers_cdc_raw)
+KEYS (customer_id)
+APPLY AS DELETE WHEN op = 'D'
+SEQUENCE BY seq
+COLUMNS * EXCEPT (op, seq)
+STORED AS SCD TYPE 2
+TRACK HISTORY ON segment, city;
+%cli sql Name-only change, then rerun the pipeline
+INSERT INTO bank_lab.customers_cdc_raw VALUES ('U', 8, 1, 'Asha K', 'premium', 'Pune');
+SELECT customer_id, name, segment, city, __START_AT, __END_AT FROM workspace.bank_lab.customers_scd2 ORDER BY customer_id, __START_AT;
+%expect
+- Customer 1 has two versions (retail, then premium); the open version has __END_AT NULL.
+- Customer 3 has versions for premium/Austin, premium/Dallas and private/Austin, ordered by seq.
+- The name-only change updates the current row of customer 1 without a new version.
+%validate
+- `SELECT customer_id, count(*) FROM workspace.bank_lab.customers_scd2 GROUP BY customer_id` gives 2 for customer 1.
+%trouble
+Symptom | Cause | Fix
+New version for every change | TRACK HISTORY ON missing | Add the clause with the tracked columns
+%cleanup
+- Delete the pipeline (drops its tables); `DROP TABLE bank_lab.customers_cdc_raw;`
+%check What does TRACK HISTORY ON segment, city do? || Tracks only those columns' values in the target ;; *Creates new versions only when those columns change ;; Deletes other columns ;; Partitions by those columns || Other column changes update the current version in place.
+
+@@ out-of-order-cdc | Out-of-order and late CDC events | dep | 25 | free | 2.2, 1.7
+%objective See how SEQUENCE BY resolves out-of-order changes, including an update that arrives after a newer one, in AUTO CDC.
+%level Advanced
+%flow
+Batch 1: seq 10 -> Batch 2: seq 8 (late) -> AUTO CDC keeps seq 10
+%prereq
+- An SCD Type 1 pipeline like the earlier lab (you can reuse it with a new source table).
+%data
+- `balances_cdc`: account_id, balance, seq, arriving in two batches with seq out of order.
+%cost
+- No charge on Free Edition.
+%steps
+- Create the source with seq 10 for account 11 (balance 900).
+- Add an AUTO CDC SCD1 flow from balances_cdc into balances and run.
+- Append a late event seq 8 (balance 500) and run again.
+%cli sql Source and late event
+CREATE OR REPLACE TABLE bank_lab.balances_cdc AS SELECT * FROM VALUES (11, 900.0, 10), (12, 50.0, 3) AS t(account_id, balance, seq);
+-- after the first pipeline run:
+INSERT INTO bank_lab.balances_cdc VALUES (11, 500.0, 8);
+%cli sql Pipeline source
+CREATE OR REFRESH STREAMING TABLE balances;
+CREATE FLOW balances_flow AS AUTO CDC INTO balances
+FROM stream(bank_lab.balances_cdc) KEYS (account_id) SEQUENCE BY seq STORED AS SCD TYPE 1;
+%expect
+- Account 11 stays at 900.0 after the late event: the older sequence does not overwrite the newer state.
+%validate
+- `SELECT balance FROM workspace.bank_lab.balances WHERE account_id = 11` returns 900.0.
+%trouble
+Symptom | Cause | Fix
+500 wins | Sequence column not monotonic in the source | Use a source log sequence number or commit timestamp
+%cleanup
+- Remove the flow from the pipeline or delete the pipeline; drop balances_cdc.
+%check With AUTO CDC, a change with a lower sequence value than the stored row arrives later. What happens? || It overwrites the row ;; *It does not overwrite the newer state ;; The pipeline fails ;; It creates a duplicate row || SEQUENCE BY decides the winner.
+
+@@ cdf-downstream-lab | Change data feed for downstream processing | dep | 30 | free | 5.4
+%objective Enable change data feed on a silver table, make inserts, updates and deletes, and apply only those changes to a downstream table.
+%level Intermediate
+%flow
+silver accounts (CDF on) -> table_changes since version N -> MERGE -> gold account_flags
+%prereq
+- The lab schema.
+%data
+- `accounts_cdf`: five accounts; then one update, one insert and one delete.
+%cost
+- No charge on Free Edition.
+%steps
+- Create the table with CDF enabled and note the version after creation.
+- Make the changes.
+- Read changes with table_changes and look at _change_type.
+- Apply the post-images and deletes to a downstream table with MERGE.
+%cli sql CDF table and changes
+CREATE OR REPLACE TABLE bank_lab.accounts_cdf (account_id INT, balance DECIMAL(12,2)) TBLPROPERTIES (delta.enableChangeDataFeed = true);
+INSERT INTO bank_lab.accounts_cdf VALUES (11, 1500), (12, -200), (21, 830.5), (41, 25000), (51, 90);
+CREATE OR REPLACE TABLE bank_lab.account_flags AS SELECT account_id, balance < 0 AS overdrawn FROM bank_lab.accounts_cdf;
+UPDATE bank_lab.accounts_cdf SET balance = -10 WHERE account_id = 51;
+INSERT INTO bank_lab.accounts_cdf VALUES (61, 300);
+DELETE FROM bank_lab.accounts_cdf WHERE account_id = 41;
+SELECT account_id, balance, _change_type, _commit_version FROM table_changes('bank_lab.accounts_cdf', 2) ORDER BY _commit_version;
+%cli sql Apply only the changes
+MERGE INTO bank_lab.account_flags t
+USING (SELECT * FROM table_changes('bank_lab.accounts_cdf', 2) WHERE _change_type IN ('insert', 'update_postimage', 'delete')
+       QUALIFY row_number() OVER (PARTITION BY account_id ORDER BY _commit_version DESC) = 1) s
+ON t.account_id = s.account_id
+WHEN MATCHED AND s._change_type = 'delete' THEN DELETE
+WHEN MATCHED THEN UPDATE SET overdrawn = s.balance < 0
+WHEN NOT MATCHED AND s._change_type != 'delete' THEN INSERT (account_id, overdrawn) VALUES (s.account_id, s.balance < 0);
+SELECT * FROM bank_lab.account_flags ORDER BY account_id;
+%expect
+- table_changes from version 2 shows update_preimage and update_postimage for 51, insert for 61 and delete for 41.
+- account_flags: 51 overdrawn, 61 added, 41 removed.
+%validate
+- `SELECT count(*) FROM bank_lab.account_flags` returns 5.
+%trouble
+Symptom | Cause | Fix
+Error: change data not available | CDF enabled after those versions | Start from a version after enabling
+Version numbers differ | Extra commits | Use DESCRIBE HISTORY to find the first change version
+%cleanup
+- `DROP TABLE bank_lab.accounts_cdf; DROP TABLE bank_lab.account_flags;`
+%check Which _change_type rows should a downstream upsert use for updates? || update_preimage ;; *update_postimage ;; both, in any order ;; neither || The post-image holds the new values.

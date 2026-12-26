@@ -1,0 +1,772 @@
+@@ dea-p-053 | dea | 3.1 | dataframe-api | Easy | single | nulls
+%q Which PySpark call replaces NULL values in the string column `channel` with "unknown"?
+%o
+df.dropna(subset=["channel"])
+df.na.drop("all")
+df.where("channel IS NULL")
+* df.fillna({"channel": "unknown"})
+%why fillna with a dict sets a replacement per column.
+%wrong
+dropna removes rows instead of filling.
+na.drop removes rows.
+where filters rows; it does not replace values.
+%ref clean-silver
+
+@@ dea-p-054 | dea | 3.1 | dataframe-api | Medium | single | casting
+%problem Bronze card transactions store `amount` as STRING. A few rows contain values like "N/A". The silver job casts with CAST(amount AS DECIMAL(12,2)) and fails on these rows in ANSI mode.
+%req
+- Silver must load every row.
+- Unparseable amounts become NULL and are counted.
+%constraints
+- SQL only.
+%q Which expression fits?
+%o
+CAST(amount AS DECIMAL(12,2))
+* try_cast(amount AS DECIMAL(12,2))
+CAST(amount AS STRING)
+coalesce(amount, 0)
+%why try_cast returns NULL instead of raising an error when the value cannot be converted, so the job loads every row and NULLs can be counted.
+%wrong
+CAST raises an error under ANSI mode for invalid input.
+Casting to STRING does not produce a decimal.
+coalesce replaces NULLs; it does not handle "N/A".
+%arch bronze (STRING) → silver SELECT try_cast(...) → quality check on NULL amounts.
+%tip "Do not fail on bad values" with casts means try_cast (or try_to_timestamp for dates).
+%kw try_cast, ANSI, data types
+%ref clean-silver
+%doc https://docs.databricks.com/aws/en/sql/language-manual/functions/try_cast | try_cast
+
+@@ dea-p-055 | dea | 3.1 | dataframe-api | Easy | single | dates
+%q Which pattern parses "17/12/2026" as 17 December 2026 with to_date?
+%o
+MM/dd/yyyy
+d/m/yyyy
+* dd/MM/yyyy
+yyyy/MM/dd
+%why dd is day, MM is month, yyyy is year; mm means minutes.
+%wrong
+MM/dd reads 17 as a month.
+Lower-case m means minutes, not month.
+The year is last in the string.
+%ref clean-silver
+
+@@ dea-p-056 | dea | 3.1 | dataframe-api, delta | Medium | single | silver
+%problem A bank's bronze table of account openings has inconsistent country codes ("uk", "GB ", "gb"), string dates and duplicate rows from a source replay.
+%req
+- Standard ISO country codes in upper case.
+- Proper DATE type.
+- One row per account_id.
+%constraints
+- Write the result to a silver Delta table.
+%q Which transformation set meets all requirements?
+%o
+upper(country) only, then append to silver
+* upper(trim(country)) with a mapping of 'UK' to 'GB', to_date(open_date, pattern), deduplicate on account_id, then write silver
+CAST(open_date AS STRING) and dropDuplicates() on all columns
+Write bronze as-is and clean in each report
+%why Trim and upper-case standardise codes, a mapping fixes non-ISO values, to_date converts types, and deduplicating on the key removes replays before writing silver.
+%wrong
+upper alone leaves spaces and the non-ISO "UK".
+Casting to STRING keeps the wrong type; dropDuplicates on all columns misses near-duplicates.
+Cleaning in every report duplicates work and gives inconsistent results.
+%arch bronze → clean (trim, upper, map, to_date, dedupe) → silver Delta.
+%tip Silver = cleaned, typed, deduplicated, conformed.
+%kw silver, standardise, data types, dedupe
+%ref clean-silver
+%doc https://docs.databricks.com/aws/en/lakehouse/medallion | What is the medallion lakehouse architecture?
+
+@@ dea-p-057 | dea | 3.1 | dataframe-api | Medium | single | nulls
+%q In PySpark, which filter keeps rows where `email` is NULL?
+%o
+df.where(df.email == None)
+* df.where(df.email.isNull())
+df.where("email = NULL")
+df.where(F.col("email") == "")
+%why isNull() (or SQL IS NULL) tests for NULL; comparing with = NULL returns NULL, not true.
+%wrong
+== None builds an equality that evaluates to NULL.
+= NULL is never true in SQL.
+An empty string is not NULL.
+%ref clean-silver
+
+@@ dea-p-058 | dea | 3.2 | dataframe-api | Easy | single | joins
+%q customers has 4 rows; accounts has 6 rows, all with customer_ids present in customers. How many rows does customers INNER JOIN accounts on customer_id return?
+%o
+4
+10
+* 6
+24
+%why Each account matches exactly one customer, so the inner join returns one row per account.
+%wrong
+4 would ignore customers with several accounts.
+10 adds the tables' counts.
+24 is a cross join.
+%ref joins-unions
+
+@@ dea-p-059 | dea | 3.2 | dataframe-api | Medium | single | anti-join
+%problem A bank must find customers who have no active account to send them a re-engagement offer.
+%req
+- Return customers only, without account columns.
+- Exclude customers with at least one active account.
+%constraints
+- One query in PySpark.
+%q Which code fits?
+%o
+customers.join(active_accounts, "customer_id", "inner")
+customers.join(active_accounts, "customer_id", "left")
+customers.crossJoin(active_accounts)
+* customers.join(active_accounts, "customer_id", "left_anti")
+%why A left anti join returns rows of the left side with no match on the right, with only left columns.
+%wrong
+Inner returns customers who do have accounts.
+Left keeps everyone and adds account columns.
+Cross join pairs every row.
+%arch customers ⟕ anti active_accounts → offer list.
+%tip "Has no" or "not in" across tables usually means a left anti join.
+%kw left anti, not exists
+%ref joins-unions
+%doc https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-syntax-qry-select-join | JOIN
+
+@@ dea-p-060 | dea | 3.2 | dataframe-api | Medium | single | multi-key
+%q Transactions must be joined to daily FX rates on both currency and date. Which PySpark call is correct?
+%o
+txns.join(rates, "currency")
+txns.join(rates, "currency" and "rate_date")
+* txns.join(rates, ["currency", "rate_date"])
+txns.union(rates)
+%why A list of column names joins on all of them (equality on each, columns not duplicated).
+%wrong
+Joining on currency only multiplies rows by every date.
+Python's and returns only "rate_date".
+union stacks rows; it does not join.
+%ref joins-unions
+
+@@ dea-p-061 | dea | 3.2 | dataframe-api | Medium | single | union
+%problem Two branch systems export customer tables with the same columns in a different order. A combined table must keep every row, including duplicates, for reconciliation.
+%req
+- Match columns by name.
+- Keep duplicates.
+%constraints
+- PySpark.
+%q Which call is correct?
+%o
+uk.union(ie)
+uk.union(ie).distinct()
+* uk.unionByName(ie)
+uk.join(ie, "customer_id")
+%why unionByName matches columns by name and keeps duplicates like UNION ALL.
+%wrong
+union matches by position, so columns would be misaligned.
+distinct removes duplicates.
+A join combines columns, not rows.
+%arch uk ∪ ie (by name) → reconciliation table.
+%tip Different column order is the cue for unionByName.
+%kw unionByName, union all
+%ref joins-unions
+%doc https://spark.apache.org/docs/latest/api/python/reference/pyspark.sql/api/pyspark.sql.DataFrame.unionByName.html | unionByName
+
+@@ dea-p-062 | dea | 3.2 | dataframe-api | Easy | single | union
+%q In SQL, which operator stacks two result sets and removes duplicate rows?
+%o
+UNION ALL
+INTERSECT ALL
+* UNION
+JOIN
+%why UNION removes duplicates; UNION ALL keeps them.
+%wrong
+UNION ALL keeps duplicates.
+INTERSECT returns common rows only.
+JOIN combines columns.
+%ref joins-unions
+
+@@ dea-p-063 | dea | 3.2 | dataframe-api, aqe | Medium | single | broadcast
+%problem A daily job joins 2 billion card transactions with a 30 MB merchant category table. The Spark UI shows a sort-merge join with a large shuffle of the transactions.
+%req
+- Avoid shuffling the large table.
+%constraints
+- The merchant table fits comfortably in executor memory.
+%q What should the engineer do?
+%o
+Repartition the transactions to 10,000 partitions
+Convert the join to a cross join
+Cache the transactions table
+* Broadcast the merchant table, for example with broadcast() or a BROADCAST hint
+%why Broadcasting sends the small table to every executor so the large table is joined in place without a shuffle.
+%wrong
+More partitions add shuffle work.
+A cross join produces every combination.
+Caching does not change the join strategy.
+%arch transactions ⋈ broadcast(merchants) → enriched.
+%tip A small dimension (tens of MB) in a sort-merge join is the classic broadcast cue.
+%kw broadcast join, shuffle
+%ref joins-unions
+%doc https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-syntax-qry-select-hints | Join hints
+
+@@ dea-p-064 | dea | 3.2 | dataframe-api | Medium | single | cross-join
+%q When is a cross join appropriate?
+%o
+Matching transactions to their account
+Removing duplicates
+* Creating every combination of a small list of branches and a calendar of dates
+Joining on a foreign key
+%why A cross join produces every combination, useful to build a complete branch × date grid.
+%wrong
+Matching on a key is an inner or left join.
+Cross joins create rows; they do not remove duplicates.
+Key-based joins are equi-joins.
+%ref joins-unions
+
+@@ dea-p-065 | dea | 3.3 | dataframe-api | Easy | single | columns
+%q Which call renames column `acct_no` to `account_id`?
+%o
+df.withColumn("account_id")
+df.alias("account_id")
+* df.withColumnRenamed("acct_no", "account_id")
+df.rename("acct_no")
+%why withColumnRenamed(existing, new) renames a column.
+%wrong
+withColumn needs an expression and adds a column.
+alias renames the DataFrame, not a column.
+rename is pandas, not PySpark.
+%ref columns-rows
+
+@@ dea-p-066 | dea | 3.3 | dataframe-api | Medium | single | split
+%problem An insurer's policy file has a `holder` column like "Rao, Asha". Reports need separate first and last names.
+%req
+- Two new columns, first_name and last_name.
+- Drop the original column.
+%constraints
+- PySpark.
+%q Which code fits?
+%o
+df.withColumn("first_name", F.col("holder")[1])
+df.select(F.explode(F.split("holder", ", ")))
+* df.withColumn("parts", F.split("holder", ", ")).withColumn("last_name", F.col("parts")[0]).withColumn("first_name", F.col("parts")[1]).drop("holder", "parts")
+df.withColumnRenamed("holder", "first_name, last_name")
+%why split creates an array; elements 0 and 1 give last and first names; drop removes helper columns.
+%wrong
+Indexing a string column does not split it.
+explode makes two rows instead of two columns.
+Renaming does not split.
+%arch holder → split → last_name, first_name.
+%tip Split into columns = split + getItem; into rows = explode.
+%kw split, getItem, drop
+%ref columns-rows
+%doc https://docs.databricks.com/aws/en/sql/language-manual/functions/split | split
+
+@@ dea-p-067 | dea | 3.3 | dataframe-api | Medium | single | when
+%q Which expression labels balances below zero as "overdrawn" and all others as "ok"?
+%o
+* F.when(F.col("balance") < 0, "overdrawn").otherwise("ok")
+F.when(F.col("balance") < 0, "overdrawn")
+F.expr("IF balance < 0")
+F.lit("overdrawn")
+%why when ... otherwise covers both branches; without otherwise, other rows become NULL.
+%wrong
+Without otherwise, non-negative balances are NULL.
+The expression is incomplete SQL.
+lit sets one value for every row.
+%ref columns-rows
+
+@@ dea-p-068 | dea | 3.3 | delta | Medium | single | table-structure
+%problem A silver accounts table needs a new nullable column `risk_band`, and a column `legacy_code` must be removed. Analysts query the table all day.
+%req
+- Add risk_band.
+- Remove legacy_code from the table.
+%constraints
+- Avoid rewriting all data files where possible.
+%q Which approach fits?
+%o
+Recreate the table with CTAS every time
+UPDATE the table to set legacy_code = NULL
+Create a view without legacy_code and keep the column
+* ALTER TABLE ... ADD COLUMN risk_band STRING; and drop legacy_code with ALTER TABLE ... DROP COLUMN (column mapping enabled)
+%why ADD COLUMN is a metadata change; DROP COLUMN is supported as a metadata change when column mapping is enabled on the table.
+%wrong
+CTAS rewrites all data and breaks history.
+Setting NULL keeps the column and rewrites files.
+A view hides the column but does not remove it from the table.
+%arch ALTER TABLE ADD / DROP COLUMN (column mapping) → no full rewrite.
+%tip DROP and RENAME COLUMN on Delta need column mapping.
+%kw ALTER TABLE, ADD COLUMN, DROP COLUMN, column mapping
+%ref columns-rows
+%doc https://docs.databricks.com/aws/en/delta/column-mapping | Rename and drop columns with Delta Lake column mapping
+
+@@ dea-p-069 | dea | 3.3 | dataframe-api | Easy | single | filter
+%q Which call keeps only transactions over 1,000 in GBP?
+%o
+df.select("amount > 1000")
+df.filter(F.col("amount") > 1000 and F.col("ccy") == "GBP")
+df.drop("amount")
+* df.filter((F.col("amount") > 1000) & (F.col("ccy") == "GBP"))
+%why Combine column conditions with & (and wrap each in parentheses).
+%wrong
+select returns a column, not a filter.
+Python's and does not combine Column objects.
+drop removes a column.
+%ref columns-rows
+
+@@ dea-p-070 | dea | 3.3 | dataframe-api | Medium | single | explode
+%problem Each policy row holds an array `drivers` of named drivers. The insurer needs one row per driver for a pricing model, and policies without drivers must still appear.
+%req
+- One row per driver.
+- Keep policies with an empty array.
+%constraints
+- PySpark.
+%q Which function fits?
+%o
+F.explode("drivers")
+F.flatten("drivers")
+F.size("drivers")
+* F.explode_outer("drivers")
+%why explode_outer creates one row per element and keeps rows whose array is empty or NULL (with NULL).
+%wrong
+explode drops policies with no drivers.
+flatten merges nested arrays.
+size returns a count.
+%arch policies → explode_outer(drivers) → driver-level rows.
+%tip "Keep rows with empty arrays" = explode_outer.
+%kw explode_outer, arrays
+%ref columns-rows
+%doc https://docs.databricks.com/aws/en/sql/language-manual/functions/explode_outer | explode_outer
+
+@@ dea-p-071 | dea | 3.4 | dataframe-api | Easy | single | dedupe
+%q Which call keeps one row per txn_id, with no guarantee which one?
+%o
+* df.dropDuplicates(["txn_id"])
+df.distinct()
+df.groupBy("txn_id").count()
+df.orderBy("txn_id")
+%why dropDuplicates on a subset keeps one arbitrary row per key.
+%wrong
+distinct removes only fully identical rows.
+groupBy.count returns counts, not rows.
+orderBy sorts.
+%ref dedup-aggregate
+
+@@ dea-p-072 | dea | 3.4 | dataframe-api | Medium | single | latest-row
+%problem The customer feed sends a full row for each change. Silver must keep only the most recent row per customer, by `updated_at`.
+%req
+- Deterministic: always the latest row.
+%constraints
+- Ties are not possible in the source.
+%q Which approach fits?
+%o
+dropDuplicates(["customer_id"])
+* row_number() over a window partitioned by customer_id ordered by updated_at desc, keep rank 1
+distinct()
+groupBy("customer_id").agg(F.max("updated_at"))
+%why Ranking with row_number in a window keeps the whole latest row deterministically.
+%wrong
+dropDuplicates keeps an arbitrary row.
+distinct only removes identical rows.
+max(updated_at) returns the timestamp, not the whole row.
+%arch window(customer_id, updated_at desc) → rn = 1 → silver.
+%tip "Latest per key" = ROW_NUMBER / QUALIFY.
+%kw row_number, latest, deterministic
+%ref dedup-aggregate
+%doc https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-syntax-qry-select-qualify | QUALIFY clause
+
+@@ dea-p-073 | dea | 3.4 | dataframe-api | Medium | single | approx
+%q A dashboard shows the number of distinct customers per day across billions of rows; 2% error is acceptable. Which function is cheapest?
+%o
+count(DISTINCT customer_id)
+countDistinct over a window
+collect_set then size
+* approx_count_distinct(customer_id)
+%why approx_count_distinct uses a sketch (HyperLogLog++) with bounded error and much less memory.
+%wrong
+Exact distinct counts need more memory and shuffle.
+Windows do not reduce the cost.
+collect_set holds every value.
+%ref dedup-aggregate
+
+@@ dea-p-074 | dea | 3.4 | dataframe-api | Medium | single | summary
+%q Which DataFrame method returns count, mean, stddev, min, quartiles and max for numeric columns?
+%o
+* df.summary()
+df.count()
+df.agg("mean")
+df.groupBy().pivot()
+%why summary() returns these statistics (describe() returns a subset without quartiles).
+%wrong
+count returns the row count.
+agg needs explicit functions.
+pivot reshapes data.
+%ref dedup-aggregate
+
+@@ dea-p-075 | dea | 3.4 | dataframe-api | Medium | single | having
+%problem A bank wants branches whose total card spend yesterday exceeded 1 million, with the total.
+%req
+- Aggregate per branch.
+- Keep only branches over the threshold.
+%constraints
+- SQL.
+%q Which query fits?
+%o
+* SELECT branch_id, SUM(amount) AS total FROM t WHERE txn_date = current_date() - 1 GROUP BY branch_id HAVING SUM(amount) > 1000000
+SELECT branch_id, SUM(amount) FROM t WHERE SUM(amount) > 1000000 GROUP BY branch_id
+SELECT branch_id, amount FROM t WHERE amount > 1000000
+SELECT DISTINCT branch_id FROM t HAVING amount > 1000000
+%why WHERE filters rows before grouping; HAVING filters groups after aggregation.
+%wrong
+Aggregates are not allowed in WHERE.
+This filters single transactions, not totals.
+HAVING without aggregation on amount is invalid here.
+%arch WHERE (yesterday) → GROUP BY branch → HAVING total > 1M.
+%tip Filter on an aggregate = HAVING.
+%kw HAVING, GROUP BY
+%ref dedup-aggregate
+%doc https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-syntax-qry-select-having | HAVING clause
+
+@@ dea-p-076 | dea | 3.4 | dataframe-api | Easy | single | count
+%q A column has 100 rows, 20 of them NULL. What does count(column) return?
+%o
+100
+20
+NULL
+* 80
+%why count(column) counts non-NULL values; count(*) counts rows.
+%wrong
+100 is count(*).
+20 is the NULL count.
+count never returns NULL.
+%ref dedup-aggregate
+
+@@ dea-p-077 | dea | 3.5 | aqe | Medium | single | shuffle-partitions
+%problem A job's shuffle stages always create 200 tasks, even for a 50 MB intermediate result, and the Spark UI shows many tasks that take milliseconds.
+%req
+- Reduce the overhead of tiny shuffle partitions.
+%constraints
+- Keep the code unchanged.
+%q Which setting is most relevant?
+%o
+spark.executor.memory
+* spark.sql.shuffle.partitions (or leave Adaptive Query Execution on so it coalesces partitions)
+spark.driver.maxResultSize
+spark.sql.autoBroadcastJoinThreshold = -1
+%why shuffle.partitions sets the number of post-shuffle partitions (200 by default); AQE coalesces small ones automatically.
+%wrong
+Executor memory does not change partition count.
+maxResultSize limits data collected to the driver.
+Disabling broadcast does not reduce partitions.
+%arch Lower shuffle partitions or AQE coalescing → fewer, larger tasks → re-measure.
+%tip After changing a tuning parameter, re-measure on the same input.
+%kw shuffle partitions, AQE, coalesce
+%ref tuning-basics
+%doc https://docs.databricks.com/aws/en/optimizations/aqe | Adaptive query execution
+
+@@ dea-p-078 | dea | 3.5 | aqe | Medium | single | broadcast-threshold
+%q What does spark.sql.autoBroadcastJoinThreshold control?
+%o
+The number of shuffle partitions
+The executor memory
+* The maximum size of a table Spark will automatically broadcast in a join
+The number of cores per task
+%why Tables smaller than the threshold are broadcast automatically; -1 disables it.
+%wrong
+Partitions are spark.sql.shuffle.partitions.
+Memory is spark.executor.memory.
+Cores per task is spark.task.cpus.
+%ref tuning-basics
+
+@@ dea-p-079 | dea | 3.5 | classic-compute | Medium | single | memory
+%problem A classic job fails with executor out-of-memory errors in a wide aggregation. The same tasks spill heavily before failing.
+%req
+- Let the job finish without changing the logic.
+%constraints
+- Classic job cluster.
+%q Which change addresses the cause most directly?
+%o
+Increase spark.driver.memory
+Lower spark.sql.shuffle.partitions to 10
+* Use memory-optimised workers or increase executor memory, and allow more shuffle partitions so each task holds less data
+Disable Photon
+%why Executors run out of memory because partitions are too big for them; more memory per executor or smaller partitions solves it.
+%wrong
+The driver is not where the failure occurs.
+Fewer partitions make each one larger.
+Photon is not the cause of executor OOM.
+%arch More executor memory or more, smaller partitions → no spill/OOM → re-measure.
+%tip Driver OOM: collect/toPandas. Executor OOM: partition size or skew.
+%kw executor memory, OOM, spill
+%ref tuning-basics
+%doc https://docs.databricks.com/aws/en/optimizations/spark-ui-guide/spark-memory-issues | Spark memory issues
+
+@@ dea-p-080 | dea | 3.5 | classic-compute | Hard | single | parallelism
+%q What does spark.default.parallelism mainly affect?
+%o
+Shuffle partitions for DataFrame and SQL operations
+* The default number of partitions for RDD operations such as parallelize and RDD shuffles
+The number of executors
+Broadcast join threshold
+%why default.parallelism applies to RDD APIs; DataFrame shuffles use spark.sql.shuffle.partitions.
+%wrong
+DataFrame shuffles use spark.sql.shuffle.partitions.
+Executors are set by the cluster.
+Broadcast is spark.sql.autoBroadcastJoinThreshold.
+%ref tuning-basics
+
+@@ dea-p-081 | dea | 3.6 | materialized-views | Easy | single | gold
+%q Which gold object stores a query's result and refreshes it as the source changes?
+%o
+* Materialized view
+View
+Temporary view
+Volume
+%why A materialized view stores precomputed results and refreshes, incrementally when possible.
+%wrong
+A view stores only the query.
+A temporary view exists for a session only.
+Volumes hold files.
+%ref gold-objects
+
+@@ dea-p-082 | dea | 3.6 | materialized-views, streaming-tables | Medium | single | gold, choose
+%problem The finance team's dashboard aggregates silver transactions by branch and day. Silver rows are corrected by MERGE several times a day. Totals must reflect corrections at the next refresh.
+%req
+- Precomputed totals.
+- Corrections in silver must appear in gold.
+%constraints
+- Managed in Unity Catalog with little maintenance.
+%q Which gold object fits?
+%o
+A streaming table over silver
+A temporary view
+* A materialized view over silver
+A table filled by INSERT INTO each hour
+%why A materialized view reflects updates and deletes in its source at each refresh and stores the result for fast dashboards.
+%wrong
+A streaming table sees only appended rows, not corrections.
+A temporary view is not stored or shared.
+INSERT INTO duplicates and misses corrections.
+%arch silver (MERGE) → materialized view (scheduled refresh) → dashboard.
+%tip Changing source + aggregates = materialized view.
+%kw materialized view, corrections, refresh
+%ref gold-objects
+%doc https://docs.databricks.com/aws/en/views/materialized | Materialized views
+
+@@ dea-p-083 | dea | 3.6 | unity-catalog | Medium | single | views
+%q A gold view must always return the latest data from silver with no storage cost. Which object fits?
+%o
+Materialized view
+Streaming table
+Deep clone
+* View
+%why A view is a stored query, computed when queried, so results are always current and no data is stored.
+%wrong
+A materialized view stores results.
+A streaming table stores rows.
+A deep clone copies data.
+%ref gold-objects
+
+@@ dea-p-084 | dea | 3.6 | streaming-tables | Medium | single | streaming-table
+%problem Card authorisations arrive continuously as files. The fraud team needs a gold table of raw authorisations enriched with a static merchant category, appended within minutes.
+%req
+- Append-only, incremental.
+- Each new row processed once.
+%constraints
+- Merchant categories rarely change.
+%q Which object fits?
+%o
+A materialized view recomputing all authorisations
+A view over the raw files
+* A streaming table reading the source incrementally and joining the merchant table
+A table rebuilt daily with CTAS
+%why A streaming table processes new rows once with low latency; a stream-static join enriches them with the merchant table.
+%wrong
+A materialized view recomputes rather than appending.
+A view over raw files is slow and ungoverned.
+A daily rebuild misses the latency.
+%arch files → streaming table (join merchants) → fraud consumers.
+%tip Append-only + low latency = streaming table.
+%kw streaming table, append-only, incremental
+%ref gold-objects
+%doc https://docs.databricks.com/aws/en/ldp/streaming-tables | Streaming tables
+
+@@ dea-p-085 | dea | 3.6 | delta | Medium | single | ctas
+%q Which statement creates a gold table from a query and replaces it if it exists?
+%o
+CREATE VIEW gold AS SELECT ...
+INSERT INTO gold SELECT ...
+CREATE TEMP VIEW gold AS SELECT ...
+* CREATE OR REPLACE TABLE gold AS SELECT ...
+%why CREATE OR REPLACE TABLE AS SELECT writes the result as a new table version, keeping history.
+%wrong
+A view stores no data.
+INSERT INTO appends.
+A temporary view is session-scoped.
+%ref gold-objects
+
+@@ dea-p-086 | dea | 3.7 | expectations | Easy | single | expectations
+%q In a pipeline, which clause drops rows that fail a rule but keeps the update running?
+%o
+* EXPECT (amount > 0) ON VIOLATION DROP ROW
+EXPECT (amount > 0)
+EXPECT (amount > 0) ON VIOLATION FAIL UPDATE
+CHECK (amount > 0)
+%why DROP ROW removes failing rows and records the metric.
+%wrong
+EXPECT alone keeps the rows.
+FAIL UPDATE stops the pipeline.
+CHECK is a Delta constraint that rejects the whole write.
+%ref data-quality
+
+@@ dea-p-087 | dea | 3.7 | expectations | Medium | single | quarantine
+%problem An insurer's claim feed contains some rows with a missing policy_id. Claims handlers must review these rows; they must not reach silver.
+%req
+- Keep bad rows for review.
+- Silver contains only valid rows.
+%constraints
+- Lakeflow pipeline.
+%q What design fits?
+%o
+* DROP ROW on silver plus a separate quarantine table selecting rows that fail the rule
+EXPECT ... ON VIOLATION FAIL UPDATE on silver
+EXPECT ... ON VIOLATION DROP ROW only
+A view that hides NULL policy_ids
+%why Dropping in silver protects consumers; a quarantine dataset with the inverted rule keeps the bad rows for review.
+%wrong
+FAIL UPDATE stops all processing.
+DROP ROW alone loses the bad rows.
+A view leaves bad rows in the table.
+%arch bronze → silver (DROP ROW) + quarantine (NOT rule) → review.
+%tip "Keep for review" = quarantine table.
+%kw quarantine, DROP ROW
+%ref data-quality
+%doc https://docs.databricks.com/aws/en/ldp/expectation-patterns | Expectation recommendations and advanced patterns
+
+@@ dea-p-088 | dea | 3.7 | delta | Medium | single | check-constraint
+%q A Delta table must reject any write that contains a negative balance, from any writer. What should be added?
+%o
+A pipeline expectation
+A column comment
+* A CHECK constraint: ALTER TABLE ... ADD CONSTRAINT positive CHECK (balance >= 0)
+A view with WHERE balance >= 0
+%why Delta CHECK constraints are enforced on every write; violations fail the transaction.
+%wrong
+Expectations apply only inside the pipeline.
+Comments do not enforce.
+A view does not stop writes.
+%ref data-quality
+
+@@ dea-p-089 | dea | 3.7 | expectations | Medium | single | reconciliation
+%problem After moving a card feed to a new pipeline, auditors ask the bank to prove that no rows were lost between bronze and silver.
+%req
+- Evidence per load date.
+%constraints
+- Some rows are deliberately quarantined.
+%q Which check gives the evidence?
+%o
+Compare file counts in S3
+* For each load date, bronze rows = silver rows + quarantined rows (and totals of amount match)
+Check that silver is not empty
+Run OPTIMIZE and compare file sizes
+%why A reconciliation of counts and totals across layers, accounting for quarantined rows, shows nothing was lost.
+%wrong
+File counts say nothing about rows.
+Non-empty is not completeness.
+File sizes change with compaction.
+%arch Reconciliation query per load_date → dashboard or alert.
+%tip Reconciliation = counts and sums match across layers.
+%kw reconciliation, completeness
+%ref data-quality
+%doc https://docs.databricks.com/aws/en/ldp/expectations | Manage data quality with pipeline expectations
+
+@@ dea-p-090 | dea | 3.4 | dataframe-api | Hard | single | window
+%q Which query returns each account's transaction amount and the previous transaction's amount?
+%o
+SELECT amount, MAX(amount) OVER (PARTITION BY account_id) FROM t
+* SELECT amount, LAG(amount) OVER (PARTITION BY account_id ORDER BY txn_ts) FROM t
+SELECT amount, LEAD(amount) OVER (ORDER BY account_id) FROM t
+SELECT amount, FIRST(amount) FROM t GROUP BY account_id
+%why LAG reads the previous row within the partition in the given order.
+%wrong
+MAX over the partition returns the largest amount.
+LEAD reads the next row and the partition is missing.
+GROUP BY collapses rows.
+%ref window-functions
+
+@@ dea-p-091 | dea | 3.4 | dataframe-api | Medium | single | running-total
+%problem A bank's app shows a running balance after each transaction for every account.
+%req
+- Running total per account in time order.
+%constraints
+- SQL.
+%q Which expression computes it?
+%o
+* SUM(amount) OVER (PARTITION BY account_id ORDER BY txn_ts ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)
+SUM(amount) OVER (PARTITION BY account_id)
+SUM(amount) GROUP BY account_id
+COUNT(*) OVER (ORDER BY txn_ts)
+%why An ordered window with a frame from the start to the current row gives the running total.
+%wrong
+Without ORDER BY the sum is the account total on every row.
+GROUP BY returns one row per account.
+COUNT counts rows across all accounts.
+%arch Window(account_id, txn_ts) → running total.
+%tip Running totals need ORDER BY and a frame.
+%kw running total, window frame
+%ref window-functions
+%doc https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-window-functions | Window functions
+
+@@ dea-p-092 | dea | 3.1 | delta | Medium | single | merge
+%problem Every night the core banking system sends changed customer rows. Silver must update existing customers and insert new ones, in one atomic operation.
+%req
+- Upsert.
+- Atomic.
+%constraints
+- The batch may contain the same customer twice.
+%q What should the engineer do?
+%o
+INSERT INTO silver SELECT * FROM batch
+DELETE all customers then INSERT the batch
+* Deduplicate the batch to the latest row per customer, then MERGE INTO silver with WHEN MATCHED UPDATE and WHEN NOT MATCHED INSERT
+UPDATE silver from batch, then INSERT the rest in a second job
+%why MERGE performs the upsert atomically; deduplicating first avoids the error when two source rows match one target row.
+%wrong
+INSERT creates duplicates.
+Delete-and-insert loses unchanged customers.
+Two separate steps are not atomic.
+%arch batch → dedupe → MERGE → silver.
+%tip MERGE fails if several source rows match one target row: dedupe first.
+%kw MERGE, upsert, deduplicate
+%ref delta-dml
+%doc https://docs.databricks.com/aws/en/delta/merge | Upsert into a Delta Lake table using merge
+
+@@ dea-p-093 | dea | 3.6 | delta, unity-catalog | Medium | single | gold-for-bi
+%problem Analysts need a gold table of monthly product revenue for BI. The query takes 15 minutes on silver. The numbers may be up to a day old.
+%req
+- Fast dashboard queries.
+- Daily freshness.
+%constraints
+- Little maintenance.
+%q Which approach fits best?
+%o
+* A materialized view scheduled to refresh daily
+A view over silver used directly by the dashboard
+A temporary view created in each analyst's session
+A streaming table with a 1-second trigger
+%why A materialized view precomputes the expensive aggregation and refreshes on a schedule.
+%wrong
+A view runs the 15-minute query on every dashboard load.
+Temporary views are per session and not stored.
+A streaming table with a fast trigger is costly and wrong for aggregates over changing data.
+%arch silver → materialized view (daily refresh) → BI.
+%tip Slow query + tolerable staleness = materialized view.
+%kw materialized view, BI, refresh schedule
+%ref gold-objects
+%doc https://docs.databricks.com/aws/en/views/materialized | Materialized views
+
+@@ dea-p-094 | dea | 3.7 | expectations | Medium | single | fail
+%q A pipeline must stop immediately if any transaction lacks a currency, because downstream FX conversion would be wrong. Which expectation?
+%o
+EXPECT (ccy IS NOT NULL)
+EXPECT (ccy IS NOT NULL) ON VIOLATION DROP ROW
+A comment on the column
+* EXPECT (ccy IS NOT NULL) ON VIOLATION FAIL UPDATE
+%why FAIL UPDATE stops the update when a row violates the rule.
+%wrong
+EXPECT alone only records the violation.
+DROP ROW continues without those rows.
+A comment does not validate data.
+%ref data-quality

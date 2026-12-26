@@ -1,0 +1,208 @@
+#page monitoring | Monitoring and alerting: system tables, event logs, APIs and alerts | 4 | Monitoring
+#intro How a production team knows what ran, what failed, what it cost and whether the data is right: system tables for billing, compute, access and Lakeflow jobs; pipeline event logs for health and data quality; the REST API, CLI and SDK for automation; and SQL alerts and job notifications to act on it. Every query below uses table and column names from the system tables reference (checked December 2026); enable the system schemas and grant SELECT before using them.
+#revise
+- system.billing.usage (usage_quantity, sku_name, usage_metadata.job_id, usage_date) × system.billing.list_prices (pricing.default) = estimated list cost.
+- system.lakeflow.jobs (job names; several rows per job over time), job_run_timeline and job_task_run_timeline (runs split into time slices; result_state on the final slice).
+- system.compute.clusters and node_timeline (CPU and memory per node); system.query.history for SQL warehouse and serverless queries.
+- system.access.audit for who did what; lineage tables for which job read which table.
+- Pipeline event log: event_log(pipeline_id or TABLE(...)); event_type flow_progress holds row counts and expectation metrics.
+- Alerts: SQL alerts run a query on a schedule and notify when a condition is met. Job notifications: start, success, failure, duration and streaming backlog thresholds.
+- Jobs API 2.2: runs/list, runs/get; CLI `databricks jobs list-runs`; SDK `w.jobs.list_runs()`.
+#link page:databricks-advanced/case-studies/observability/ | Case study: observability
+#link page:databricks-advanced/cost/ | Databricks Advanced: cost
+
+@@ system-tables-tour | System tables for cost, compute, access and jobs | 4.1 | system-tables
+%what System tables are Databricks-managed Delta tables in the `system` catalog, account-wide, read with SQL. Most schemas must be enabled by an account admin, and readers need USE and SELECT grants. Data arrives with some delay (typically minutes to hours), so they suit monitoring and analysis, not second-level alerting.
+%table
+Table | Answers | Key columns
+system.billing.usage | What was consumed, by what | usage_date, sku_name, usage_quantity, usage_unit, usage_metadata (job_id, dlt_pipeline_id, warehouse_id, cluster_id), custom_tags
+system.billing.list_prices | List price per SKU over time | sku_name, usage_unit, price_start_time, price_end_time, pricing.default
+system.lakeflow.jobs | Job names and settings over time | workspace_id, job_id, name, change_time
+system.lakeflow.job_run_timeline | Job runs | job_id, run_id, period_start_time, period_end_time, result_state, trigger_type
+system.lakeflow.job_task_run_timeline | Task runs | job_id, job_run_id, task_key, result_state
+system.compute.clusters | Cluster configuration over time | cluster_id, cluster_name, owned_by, change_time
+system.compute.node_timeline | Per-node utilisation by minute | cluster_id, instance_id, driver, cpu_user_percent, mem_used_percent
+system.query.history | SQL statements | statement_id, executed_by, total_duration_ms, read_bytes, execution_status
+system.access.audit | Who did what | event_time, user_identity.email, service_name, action_name, request_params
+system.access.table_lineage | Reads and writes between tables | source_table_full_name, target_table_full_name, entity_type, entity_id
+%traps
+- list_prices are list prices: discounts are not included, and classic compute also has a separate cloud-provider bill for the VMs.
+- job_run_timeline is sliced: a 3-hour run appears as several rows. Aggregate per run_id before computing durations.
+%keywords system tables, system.billing.usage, list_prices, system.lakeflow, job_run_timeline, node_timeline, query.history, access.audit, table_lineage
+%check A team computes job durations by summing period_end_time - period_start_time per row of job_run_timeline and divides by row count. What is wrong? || Nothing ;; *Runs are split into several time slices, so averaging rows under-states run duration; aggregate per run first ;; The table has no end time ;; Durations are in a different table || Slices must be combined per run_id before averaging.
+%doc https://docs.databricks.com/aws/en/admin/system-tables/ | Monitor account activity with system tables
+
+@@ monitoring-queries | Ten monitoring queries | 4.1 | system-tables
+%what Ready-to-adapt queries for the questions the guide and real teams ask. They estimate list cost; join workspace_id as well as job_id when you have several workspaces.
+%code sql 1. Most expensive jobs (last 30 days, list price)
+WITH job_names AS (
+  SELECT workspace_id, job_id, name FROM system.lakeflow.jobs
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY workspace_id, job_id ORDER BY change_time DESC) = 1)
+SELECT u.workspace_id, u.usage_metadata.job_id AS job_id, j.name,
+       SUM(u.usage_quantity * p.pricing.default) AS est_list_cost
+FROM system.billing.usage u
+JOIN system.billing.list_prices p
+  ON u.sku_name = p.sku_name AND u.usage_unit = p.usage_unit
+ AND u.usage_end_time >= p.price_start_time AND (p.price_end_time IS NULL OR u.usage_end_time < p.price_end_time)
+LEFT JOIN job_names j ON j.workspace_id = u.workspace_id AND j.job_id = u.usage_metadata.job_id
+WHERE u.usage_date >= current_date() - INTERVAL 30 DAYS AND u.usage_metadata.job_id IS NOT NULL
+GROUP BY ALL ORDER BY est_list_cost DESC LIMIT 10;
+%code sql 2. Long-running jobs and 3. duration trend (per run, then per day)
+WITH runs AS (
+  SELECT workspace_id, job_id, run_id, MIN(period_start_time) AS started, MAX(period_end_time) AS ended,
+         MAX_BY(result_state, period_end_time) AS result_state
+  FROM system.lakeflow.job_run_timeline
+  WHERE period_start_time >= current_date() - INTERVAL 30 DAYS
+  GROUP BY ALL)
+SELECT job_id, to_date(started) AS run_day,
+       AVG(timestampdiff(MINUTE, started, ended)) AS avg_minutes,
+       MAX(timestampdiff(MINUTE, started, ended)) AS max_minutes
+FROM runs WHERE result_state = 'SUCCEEDED'
+GROUP BY ALL ORDER BY job_id, run_day;
+%code sql 4. Failed runs in the last 24 hours and 5. repeated failures
+SELECT job_id, run_id, result_state, termination_code, period_end_time
+FROM system.lakeflow.job_run_timeline
+WHERE result_state IN ('FAILED', 'TIMED_OUT', 'ERROR')
+  AND period_end_time >= current_timestamp() - INTERVAL 24 HOURS;
+
+SELECT job_id, COUNT(DISTINCT run_id) AS failed_runs
+FROM system.lakeflow.job_run_timeline
+WHERE result_state IN ('FAILED', 'TIMED_OUT', 'ERROR') AND period_end_time >= current_date() - INTERVAL 7 DAYS
+GROUP BY job_id HAVING COUNT(DISTINCT run_id) >= 3 ORDER BY failed_runs DESC;
+%code sql 6. High DBU consumption by product and 7. unexpected cost increase (week over week)
+SELECT billing_origin_product, sku_name, SUM(usage_quantity) AS dbus
+FROM system.billing.usage
+WHERE usage_unit = 'DBU' AND usage_date >= current_date() - INTERVAL 7 DAYS
+GROUP BY ALL ORDER BY dbus DESC;
+
+WITH weekly AS (
+  SELECT usage_metadata.job_id AS job_id, date_trunc('WEEK', usage_date) AS wk, SUM(usage_quantity) AS dbus
+  FROM system.billing.usage
+  WHERE usage_unit = 'DBU' AND usage_metadata.job_id IS NOT NULL AND usage_date >= current_date() - INTERVAL 8 WEEKS
+  GROUP BY ALL)
+SELECT job_id, wk, dbus, LAG(dbus) OVER (PARTITION BY job_id ORDER BY wk) AS prev_dbus
+FROM weekly
+QUALIFY prev_dbus > 0 AND dbus > 1.5 * prev_dbus;
+%code sql 8. Data access history, 9. resource utilisation, 10. pipeline quality metrics
+SELECT event_time, user_identity.email, action_name, request_params
+FROM system.access.audit
+WHERE event_date >= current_date() - INTERVAL 90 DAYS
+  AND service_name = 'unityCatalog'
+  AND request_params.full_name_arg = 'main.bank.customers';
+
+SELECT cluster_id, driver, AVG(cpu_user_percent + cpu_system_percent) AS avg_cpu, AVG(mem_used_percent) AS avg_mem
+FROM system.compute.node_timeline
+WHERE start_time >= current_timestamp() - INTERVAL 1 DAY
+GROUP BY ALL ORDER BY avg_cpu;                                      -- low CPU for long periods: oversized
+
+SELECT e.dataset, e.name, SUM(e.passed_records) AS passed, SUM(e.failed_records) AS failed
+FROM (
+  SELECT explode(from_json(details:flow_progress:data_quality:expectations,
+         'array<struct<name: string, dataset: string, passed_records: bigint, failed_records: bigint>>')) AS e
+  FROM event_log(TABLE(main.bank.silver_txn))
+  WHERE event_type = 'flow_progress')
+GROUP BY ALL;
+%limits
+- System table freshness is not real time; use job notifications for immediate failure alerts.
+- Classic compute VM costs are billed by the cloud provider and do not appear in list_prices. Serverless prices already include the infrastructure.
+%keywords most expensive jobs, failed runs, duration trend, MAX_BY, timestampdiff, week over week, node_timeline, audit, event_log, expectations metrics
+%see code:system-tables-ex | Short system table examples
+%doc https://docs.databricks.com/aws/en/admin/system-tables/jobs | Jobs system table reference
+
+@@ event-log | Pipeline event logs for health and data quality | 4.3 | pipeline-event-log
+%what Every pipeline writes an event log: update starts and ends, flow progress with row counts, expectation results, errors, autoscaling and lineage. Read it with the `event_log()` table-valued function (by pipeline ID or by one of the pipeline's tables), or publish it to a Unity Catalog table in the pipeline settings so dashboards and alerts can use it.
+%table
+event_type | Contains | Use for
+create_update / update_progress | Update state (RUNNING, COMPLETED, FAILED) | Health, durations
+flow_progress | Rows written, backlog, data_quality.expectations | Throughput, quality metrics
+flow_definition | Input and output datasets | Lineage
+user_action | Who started or changed the pipeline | Audit
+cluster_resources | Autoscaling decisions and task slots | Capacity
+%code sql Failed updates in the last day
+SELECT timestamp, origin.update_id, details:update_progress:state AS state, message
+FROM event_log('0b2e1f3a-...pipeline-id...')
+WHERE event_type = 'update_progress' AND details:update_progress:state = 'FAILED'
+  AND timestamp >= current_timestamp() - INTERVAL 1 DAY;
+%traps
+- The event log is the answer for expectation pass and fail counts; the Spark UI and system.billing do not have them.
+%keywords event_log, flow_progress, update_progress, expectations, data_quality, publish event log
+%check Where do you find how many rows failed a pipeline expectation in the last update? || system.billing.usage ;; *The pipeline event log (flow_progress events) ;; The Spark UI SQL tab ;; DESCRIBE HISTORY of the source || Expectation metrics are recorded in flow_progress events.
+%see svc:pipeline-event-log | Pipeline event log
+%doc https://docs.databricks.com/aws/en/ldp/monitor-event-logs | Pipeline event log
+
+@@ apis-monitoring | Monitoring with the REST API, CLI and SDK | 4.2, 4.5 | sdk-api, databricks-cli, lakeflow-jobs
+%what Everything the Jobs and Pipelines UIs show is available programmatically. The Jobs API 2.2 lists and inspects runs (`/api/2.2/jobs/runs/list`, `/runs/get`), the Pipelines API lists updates and events, the CLI wraps these (`databricks jobs list-runs`, `databricks pipelines list-pipeline-events`), and the Python SDK returns typed objects. Use them for custom checks in CI or for runbooks; use system tables for history across all jobs.
+%code python Recent failures for one job with the SDK
+from databricks.sdk import WorkspaceClient
+from databricks.sdk.service.jobs import RunResultState
+w = WorkspaceClient()
+for r in w.jobs.list_runs(job_id=123456789, limit=25):
+    if r.state and r.state.result_state == RunResultState.FAILED:
+        print(r.run_id, r.start_time, r.state.state_message, r.run_page_url)
+%code bash CLI
+databricks jobs list-runs --job-id 123456789 --limit 10 -o json
+databricks jobs get-run 987654321
+databricks pipelines list-pipeline-events 0b2e1f3a-... --max-results 50
+%table
+Tool | Best for
+Jobs UI (runs list, matrix view) | Spotting failures and duration changes by eye
+REST API | Any language, integrations, other schedulers
+CLI | Scripts and CI pipelines
+SDK | Python automation with typed objects and pagination
+System tables | History and trends across every job and workspace
+%keywords Jobs API 2.2, runs/list, runs/get, list-runs, get-run, list-pipeline-events, WorkspaceClient, list_runs
+%check An external scheduler must start a Databricks job and wait for the result. Which is the most direct? || Query system.lakeflow.job_run_timeline every second ;; *Call the Jobs API run-now and poll runs/get (or use the SDK run_now(...).result()) ;; Read the event log ;; Open the Jobs UI || run-now returns a run_id; runs/get or the SDK waiter reports its state.
+%see compare:cli-api-sdk | CLI vs REST API vs SDK
+%doc https://docs.databricks.com/api/workspace/jobs/listruns | Jobs API: list job runs
+
+@@ alerts-notifications | SQL alerts, job notifications and SLA monitoring | 4.4, 4.5 | alerts, lakeflow-jobs
+%what SQL alerts run a saved query on a schedule and notify destinations (email, Slack, Teams, PagerDuty, webhooks) when a condition on a result value is met. Use them for business metrics, data freshness, quality failures, cost thresholds and audit events. Job notifications fire on start, success, failure and on health rules: run duration above a threshold, and streaming backlog (bytes, records, seconds or files) above a threshold. An alert can also feed job branching: a job task can check a condition and route the run.
+%code sql Freshness alert query (alert when minutes_since_last > 60)
+SELECT timestampdiff(MINUTE, MAX(txn_ts), current_timestamp()) AS minutes_since_last
+FROM main.bank.silver_transactions;
+%code yaml Job health rules and notifications
+resources:
+  jobs:
+    card_stream:
+      name: card-stream
+      health:
+        rules:
+          - metric: RUN_DURATION_SECONDS
+            op: GREATER_THAN
+            value: 3600
+          - metric: STREAMING_BACKLOG_SECONDS
+            op: GREATER_THAN
+            value: 300
+      email_notifications:
+        on_failure: [data-oncall@acme-bank.example]
+        on_duration_warning_threshold_exceeded: [data-oncall@acme-bank.example]
+        on_streaming_backlog_exceeded: [data-oncall@acme-bank.example]
+%table
+Monitor | Tool
+Job failed | Job failure notification
+Job slower than its SLA | Duration health rule
+Stream falling behind | Streaming backlog health rule
+Table not updated for an hour | SQL alert on MAX(timestamp)
+Daily cost above budget | SQL alert on system.billing.usage, or budgets
+Too many quarantined rows | SQL alert on the event log or quarantine table
+Unusual access to sensitive data | SQL alert on system.access.audit
+%traps
+- A SQL alert checks data on a schedule; it does not react to job events. A job notification reacts to the run, not to the data.
+%keywords SQL alerts, notification destinations, health rules, RUN_DURATION_SECONDS, STREAMING_BACKLOG_SECONDS, freshness, SLA, on_failure
+%check A streaming job must page on-call if it falls more than 5 minutes behind. What should be configured? || A SQL alert on system.billing.usage ;; *A job health rule on streaming backlog seconds with a notification ;; A materialized view ;; Increase retries || Streaming backlog health rules notify when lag exceeds the threshold.
+%see svc:alerts | Alerts
+%doc https://docs.databricks.com/aws/en/sql/user/alerts/ | Databricks SQL alerts
+
+@@ job-monitoring-ui | Job and query monitoring in the UI | 4.5 | lakeflow-jobs, query-profile
+%what The Jobs UI shows each job's runs as a matrix of tasks over time, durations against previous runs, and the run's DAG with the failed task highlighted. Query history (SQL warehouses and serverless) lists statements with duration, rows and bytes; each opens a query profile showing operators, time spent and rows per step.
+%table
+Question | Where to look
+Which task failed and why | Job run page: failed task output and error
+Is today slower than usual | Runs list: duration column and matrix view
+Which upstream task blocked others | Run DAG graph
+Which SQL statement was slow | Query history, then query profile
+Did a query read far more data than expected | Query profile: files and bytes read, pruning
+%keywords Jobs UI, matrix view, run DAG, query history, query profile, duration
+%see dea:troubleshooting#run-history | Associate: run history and baselines
+%see dea:troubleshooting#job-graph-health | Associate: pipeline health in the Jobs UI
+%doc https://docs.databricks.com/aws/en/jobs/monitor | Monitoring and observability for Lakeflow Jobs

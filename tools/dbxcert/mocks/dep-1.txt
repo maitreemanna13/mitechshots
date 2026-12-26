@@ -1,0 +1,912 @@
+@@ dep-m1-001 | dep | 1.1 | bundles | Medium | single | src-layout
+%q In a bundle project, where should reusable transformation code live so both jobs and unit tests can import it?
+%o
+* In a Python package (for example src/<package>/) built and deployed by the bundle
+Inside each notebook cell
+In the databricks.yml comments
+In a Delta table
+%why A package can be imported by jobs and tested locally or in CI.
+%wrong
+Notebook cells are not importable modules.
+YAML comments are not code.
+Tables store data, not code.
+%ref project-structure
+
+@@ dep-m1-002 | dep | 1.2 | serverless | Medium | single | requirements-file
+%q A serverless notebook needs the same five PyPI packages every time it runs in a job. What is the cleanest approach?
+%o
+Run pip install commands in the first cell of every notebook
+Use an init script
+Install them on the driver with apt
+* List the packages in the job's serverless environment dependencies (or a requirements file referenced there)
+%why The environment specification installs dependencies consistently for serverless tasks.
+%wrong
+Per-notebook installs repeat work and drift.
+Serverless does not support init scripts.
+apt is not available for this purpose.
+%ref dependencies
+
+@@ dep-m1-003 | dep | 1.3 | udfs | Medium | single | python-udf-cost
+%q Why is a row-at-a-time Python UDF usually slower than built-in functions?
+%o
+It runs on the driver only
+It disables caching
+* Each row is serialised between the JVM and a Python worker, and the optimizer cannot see inside it
+It cannot return strings
+%why Serialisation overhead and opacity to the optimizer slow Python UDFs.
+%wrong
+UDFs run on executors.
+Caching is unaffected.
+UDFs can return strings.
+%ref udf-choice
+
+@@ dep-m1-004 | dep | 1.4 | lakeflow-pipelines, auto-loader | Medium | single | schema-location
+%q In a declarative pipeline, how does Auto Loader keep its inferred schema and file progress?
+%o
+In a manually created checkpoint path
+It re-infers from all files every update
+* The pipeline manages the schema location and checkpoints for the streaming table automatically
+In the table comment
+%why Pipelines manage checkpoints and schema tracking for their flows.
+%wrong
+Manual checkpoints are not needed in pipelines.
+Re-inference of all files does not happen each update.
+Comments do not store state.
+%ref production-pipelines
+
+@@ dep-m1-005 | dep | 1.5 | lakeflow-jobs | Medium | single | job-params
+%q How should a job pass the same run_date value to all of its tasks?
+%o
+* Define a job parameter run_date; tasks receive it automatically
+Hard-code it in each notebook
+Set an environment variable on the laptop
+Use a table comment
+%why Job parameters are pushed down to all tasks.
+%wrong
+Hard-coding blocks reruns for other dates.
+Laptop variables do not reach the job.
+Comments are not parameters.
+%ref jobs-automation
+
+@@ dep-m1-006 | dep | 1.6 | materialized-views | Medium | single | mv-refresh-serverless
+%q Which statement about materialized view refresh in Lakeflow pipelines is true?
+%o
+It always recomputes everything
+* On serverless, refreshes can be incremental when the query and sources support it, otherwise a full recompute is done
+It only appends new rows
+It never reflects deletes
+%why Incremental refresh is used where possible; correctness is kept either way.
+%wrong
+Not always a full recompute.
+MVs are not append-only.
+MVs reflect deletes.
+%ref st-or-mv
+
+@@ dep-m1-007 | dep | 1.7 | auto-cdc | Hard | single | scd2-columns
+%problem A Type 2 dimension built by AUTO CDC must be joined to facts by validity period.
+%req
+- Know which columns mark validity.
+%constraints
+- Default column names.
+%q Which columns does AUTO CDC add for SCD Type 2?
+%o
+* __START_AT and __END_AT
+valid_from and valid_to
+_commit_version and _commit_timestamp
+effective_date and expiry_date
+%why AUTO CDC Type 2 targets carry __START_AT and __END_AT based on the sequence column.
+%wrong
+These are not the generated names.
+These are change data feed columns.
+These are not the generated names.
+%arch fact JOIN dim ON key AND fact.ts >= __START_AT AND (fact.ts < __END_AT OR __END_AT IS NULL).
+%tip SCD2 columns = __START_AT / __END_AT.
+%kw __START_AT, __END_AT
+%ref auto-cdc-api
+
+@@ dep-m1-008 | dep | 1.7 | auto-cdc | Medium | single | cdc-target
+%q What must exist before create_auto_cdc_flow can write to a target?
+%o
+A materialized view with the same name
+An external table in Hive metastore
+* A streaming table declared as the target (for example with dp.create_streaming_table)
+A Kafka topic
+%why AUTO CDC writes into a streaming table target.
+%wrong
+MVs are not CDC targets.
+Hive metastore tables are not used.
+Kafka is a source, not the target.
+%ref auto-cdc-api
+
+@@ dep-m1-009 | dep | 1.8 | structured-streaming, lakeflow-pipelines | Medium | single | sss-control
+%q Which need points to hand-written Structured Streaming in a job rather than a declarative pipeline?
+%o
+Built-in data quality expectations
+Automatic dependency management
+* Fine-grained control of a custom sink and per-batch logic not supported by pipeline sinks
+Least code for a medallion flow
+%why Custom sinks and logic suit Structured Streaming with foreachBatch.
+%wrong
+Expectations favour pipelines.
+Dependency management favours pipelines.
+Least code favours pipelines.
+%ref sss-or-sdp
+
+@@ dep-m1-010 | dep | 1.9 | control-flow | Medium | single | condition-values
+%q Which values can an If/else condition task compare?
+%o
+* Job parameters, task values and dynamic references such as job or run metadata
+Only constants
+Only table row counts read automatically
+Only notebook widget defaults
+%why Condition tasks compare operands that can be parameters or dynamic values.
+%wrong
+Not only constants.
+Row counts must be passed as task values.
+Widget defaults are not the only source.
+%ref jobs-automation
+
+@@ dep-m1-011 | dep | 1.10 | serverless | Medium | single | serverless-tradeoff
+%q Which is a limitation of serverless jobs compared with classic job compute?
+%o
+They cannot run Python
+* You cannot choose instance types or use init scripts
+They do not support Unity Catalog
+They cannot be scheduled
+%why Serverless manages infrastructure, so instance choice and init scripts are not available.
+%wrong
+Python is supported.
+UC is required.
+Scheduling is supported.
+%ref compute-config
+
+@@ dep-m1-012 | dep | 1.11 | pyspark-testing | Medium | single | test-data
+%q What is the best input for a unit test of a PySpark transformation?
+%o
+* A small DataFrame built in the test with edge cases (nulls, duplicates, boundaries)
+The full production table
+A random sample of production each run
+No input
+%why Small, explicit inputs make tests fast and deterministic.
+%wrong
+Production tables are slow and change.
+Random samples are not deterministic.
+Tests need input.
+%ref testing-code
+
+@@ dep-m1-013 | dep | 1.12 | structured-streaming | Hard | single | late-data
+%problem A window aggregation with a 10-minute watermark receives an event 30 minutes late.
+%req
+- Know what happens to it.
+%constraints
+- Append output mode.
+%q What happens?
+%o
+* It may be dropped, because its window is older than the watermark and its state was already finalised
+It updates the old window result already written
+It fails the query
+It is written to a dead letter table automatically
+%why Events later than the watermark are not guaranteed to be processed.
+%wrong
+Append mode does not rewrite emitted windows.
+Late data does not fail the query.
+There is no automatic dead letter table.
+%arch Choose the watermark from the real lateness distribution.
+%tip Later than watermark = may be dropped.
+%kw watermark, late data
+%ref stateful-streaming
+
+@@ dep-m1-014 | dep | 1.12 | structured-streaming | Medium | single | checkpoint-content
+%q What does a streaming checkpoint store?
+%o
+* Source progress (offsets), commit logs and state for stateful operators
+The target table data
+The cluster configuration
+Notebook source code
+%why Checkpoints record progress and state for recovery.
+%wrong
+Data is in the target.
+Cluster config is separate.
+Code is not stored.
+%ref stateful-streaming
+
+@@ dep-m1-015 | dep | 2.1 | structured-streaming | Medium | single | kafka-key
+%q A Kafka topic is keyed by account_id. How can a consumer keep the key as a string column?
+%o
+It is lost on read
+Read it from the value only
+Use the partition number
+* CAST(key AS STRING) from the key column of the Kafka source
+%why The Kafka source exposes key, value, topic, partition, offset and timestamp.
+%wrong
+The key is available.
+The value is a different field.
+Partition numbers are not keys.
+%ref message-buses
+
+@@ dep-m1-016 | dep | 2.1 | auto-loader | Medium | single | read-files-format
+%q Which SQL function reads Parquet, JSON or CSV files from a volume into a query, and can be used with STREAM in a streaming table?
+%o
+read_kafka
+* read_files
+table_changes
+event_log
+%why read_files reads files in many formats and supports streaming.
+%wrong
+read_kafka reads Kafka.
+table_changes reads CDF.
+event_log reads pipeline logs.
+%ref file-formats
+
+@@ dep-m1-017 | dep | 2.2 | auto-cdc | Medium | single | cdc-sql
+%q Which SQL statement applies a CDC feed in a declarative pipeline?
+%o
+MERGE INTO with STREAM
+INSERT OVERWRITE ... CHANGES
+* CREATE FLOW ... AS AUTO CDC INTO target FROM stream(source) KEYS (...) SEQUENCE BY ...
+COPY INTO ... CDC
+%why AUTO CDC INTO is the SQL syntax for the CDC flow.
+%wrong
+MERGE is not the pipeline CDC syntax.
+That syntax does not exist.
+COPY INTO has no CDC mode.
+%ref pipeline-cdc
+
+@@ dep-m1-018 | dep | 2.3 | lakeflow-connect | Medium | single | connect-schedule
+%q How is a Lakeflow Connect database ingestion pipeline usually run?
+%o
+Manually from a notebook
+Only once
+* On a schedule (for example from a job) while the gateway keeps capturing changes continuously
+Through Clean Rooms
+%why The gateway captures continuously; the ingestion pipeline applies changes on its schedule.
+%wrong
+Manual runs are not the pattern.
+It runs repeatedly.
+Clean Rooms are unrelated.
+%ref connect-db-cdc
+
+@@ dep-m1-019 | dep | 2.4 | opensharing | Medium | single | recipient-catalog
+%q How does a Databricks recipient query tables from a share?
+%o
+By copying the provider's files
+* By creating a catalog from the share and granting access to it like any catalog
+By logging into the provider's workspace
+By using Lakehouse Federation
+%why Shares are mounted as catalogs in the recipient metastore.
+%wrong
+No copy is needed.
+No provider login is needed.
+Federation is different.
+%ref opensharing
+
+@@ dep-m1-020 | dep | 2.4 | clean-rooms | Medium | single | clean-room-output
+%q What do clean room collaborators receive from an approved notebook run?
+%o
+Full copies of each other's tables
+Each other's workspace credentials
+* Output tables with the results the notebook produced
+Nothing; results are hidden
+%why Results land in output tables; raw data stays private.
+%wrong
+Raw tables are not exposed.
+Credentials are never shared.
+Results are available.
+%ref clean-rooms
+
+@@ dep-m1-021 | dep | 2.5 | lakehouse-federation | Medium | single | pushdown
+%q Why does Lakehouse Federation push filters down to the source database?
+%o
+To change the source data
+To copy the table
+To create indexes in Databricks
+* To reduce the data transferred and use the source's own processing
+%why Pushdown sends filters to the source so fewer rows travel.
+%wrong
+Federation reads, it does not change data.
+It does not copy tables.
+No indexes are created.
+%ref federation
+
+@@ dep-m1-022 | dep | 3.1 | dataframe-api | Medium | single | lag
+%q Which function returns the previous transaction amount for the same account?
+%o
+lead(amount) OVER (PARTITION BY account_id ORDER BY ts)
+* lag(amount) OVER (PARTITION BY account_id ORDER BY ts)
+first(amount)
+sum(amount) OVER ()
+%why lag returns the value from the previous row in the window.
+%wrong
+lead returns the next row.
+first returns the first value.
+A full sum is not the previous value.
+%ref advanced-transforms
+
+@@ dep-m1-023 | dep | 3.1 | delta | Hard | single | merge-insert-only
+%problem A daily file of new card applications may repeat applications already loaded. The table must not get duplicates.
+%req
+- Insert only new applications.
+%constraints
+- Delta table.
+%q Which statement fits?
+%o
+INSERT INTO target SELECT * FROM src
+* MERGE INTO target t USING src s ON t.app_id = s.app_id WHEN NOT MATCHED THEN INSERT *
+UPDATE target SET ...
+INSERT OVERWRITE target SELECT * FROM src
+%why An insert-only MERGE skips rows that already exist.
+%wrong
+Plain insert duplicates.
+UPDATE changes existing rows.
+Overwrite loses history.
+%arch Insert-only MERGE (dedupe source first).
+%tip Avoid duplicates on reload = insert-only MERGE.
+%kw MERGE, insert-only
+%ref complex-merge
+
+@@ dep-m1-024 | dep | 3.2 | variant | Medium | single | schema-of-variant
+%q Which function shows the structure of the values in a VARIANT column?
+%o
+typeof only
+* schema_of_variant (or schema_of_variant_agg across rows)
+describe_variant
+to_json
+%why schema_of_variant returns the schema of a VARIANT value.
+%wrong
+typeof gives the top-level type only.
+describe_variant does not exist.
+to_json converts to text.
+%ref variant-modeling
+
+@@ dep-m1-025 | dep | 3.3 | ai-functions | Medium | single | ai-summarize
+%q Which AI function produces a short summary of long claim notes?
+%o
+* ai_summarize
+ai_classify
+ai_mask
+ai_extract
+%why ai_summarize generates summaries.
+%wrong
+ai_classify picks labels.
+ai_mask hides entities.
+ai_extract pulls entities.
+%ref ai-functions
+
+@@ dep-m1-026 | dep | 3.4 | expectations | Medium | single | expect-views
+%q Where can expectations be defined in a declarative pipeline?
+%o
+Only on bronze tables
+* On streaming tables, materialized views and views defined in the pipeline
+Only on external tables
+Only in SQL alerts
+%why Expectations attach to pipeline datasets.
+%wrong
+Not only bronze.
+External tables are outside pipelines.
+Alerts are separate.
+%ref quality-rules
+
+@@ dep-m1-027 | dep | 3.4 | expectations | Hard | single | multi-action
+%problem Records with a missing account_id must be dropped, but any record with a negative balance must stop the update.
+%req
+- Two different actions.
+%constraints
+- One table.
+%q How should the table be defined?
+%o
+* Two expectations: account_id IS NOT NULL with DROP ROW, and balance >= 0 with FAIL UPDATE
+One expectation combining both conditions with DROP ROW
+One expectation with FAIL UPDATE for both
+A WHERE clause for both
+%why Each expectation has its own action.
+%wrong
+Combining loses the fail behaviour.
+Failing on missing ids is too strict.
+WHERE loses metrics and fail behaviour.
+%arch CONSTRAINT id EXPECT (...) ON VIOLATION DROP ROW, CONSTRAINT bal EXPECT (...) ON VIOLATION FAIL UPDATE.
+%tip Different actions = separate expectations.
+%kw expectations, DROP ROW, FAIL UPDATE
+%ref quality-rules
+
+@@ dep-m1-028 | dep | 3.1 | dataframe-api | Medium | single | broadcast-threshold
+%q Which setting controls the size under which Spark broadcasts a join side automatically?
+%o
+spark.sql.shuffle.partitions
+spark.executor.memory
+* spark.sql.autoBroadcastJoinThreshold
+spark.sql.files.maxPartitionBytes
+%why The threshold sets the maximum table size for automatic broadcast.
+%wrong
+Shuffle partitions set partition count.
+Executor memory is unrelated.
+maxPartitionBytes sets read split size.
+%ref advanced-transforms
+
+@@ dep-m1-029 | dep | 4.1 | system-tables | Medium | single | billing-product
+%q Which column of system.billing.usage separates jobs, SQL and pipelines spend at a high level?
+%o
+workspace_id
+usage_unit
+* billing_origin_product
+record_id
+%why billing_origin_product names the product that generated usage.
+%wrong
+workspace_id identifies the workspace.
+usage_unit is the unit.
+record_id identifies the row.
+%ref system-tables-tour
+
+@@ dep-m1-030 | dep | 4.1 | system-tables | Medium | single | warehouse-events
+%q Which system table shows when SQL warehouses started, stopped and scaled?
+%o
+system.billing.list_prices
+* system.compute.warehouse_events
+system.access.audit only
+system.lakeflow.jobs
+%why warehouse_events records warehouse state changes.
+%wrong
+Prices are rates.
+Audit records actions, not scaling events.
+Jobs table lists jobs.
+%ref system-tables-tour
+
+@@ dep-m1-031 | dep | 4.2 | databricks-cli | Medium | single | pipeline-cli
+%q Which CLI command group inspects pipeline updates?
+%o
+* databricks pipelines
+databricks jobs
+databricks fs
+databricks secrets
+%why The pipelines group manages and inspects pipelines.
+%wrong
+jobs manages jobs.
+fs manages files.
+secrets manages secrets.
+%ref apis-monitoring
+
+@@ dep-m1-032 | dep | 4.3 | pipeline-event-log | Medium | single | lineage-events
+%q Which pipeline event log information shows how datasets depend on each other?
+%o
+* flow_definition events (input and output datasets)
+cluster_resources
+user_action
+maintenance_progress
+%why Flow definitions record each flow's inputs and outputs.
+%wrong
+Cluster resources describe compute.
+User actions describe user operations.
+Maintenance progress covers maintenance tasks.
+%ref event-log
+
+@@ dep-m1-033 | dep | 4.4 | alerts | Medium | single | alert-schedule
+%q What decides how often a Databricks SQL alert checks its condition?
+%o
+* The alert's schedule
+The warehouse auto-stop time
+The dashboard refresh
+The table's retention
+%why Alerts run on their own schedule.
+%wrong
+Auto-stop controls the warehouse.
+Dashboards are separate.
+Retention is unrelated.
+%ref alerts-notifications
+
+@@ dep-m1-034 | dep | 4.5 | lakeflow-jobs | Hard | single | slow-task
+%problem One task of a job slowed from 10 to 45 minutes after a code change last Tuesday.
+%req
+- Confirm when it started and find the cause.
+%constraints
+- Jobs UI and Spark UI available.
+%q What is the best sequence?
+%o
+Increase cluster size immediately
+* Use the job runs matrix to find the first slow run, compare its code version and open the task's Spark UI for the slow stages
+Delete the job history
+Restart the workspace
+%why The matrix shows when durations changed; Spark UI shows why.
+%wrong
+Scaling hides the cause.
+Deleting history removes evidence.
+Restarting does nothing.
+%arch Runs matrix → first slow run → Git commit → Spark UI stages.
+%tip When + why = runs matrix + Spark UI.
+%kw runs matrix, Spark UI
+%ref job-monitoring-ui
+
+@@ dep-m1-035 | dep | 5.1 | predictive-optimization | Medium | single | po-analyze
+%q Besides OPTIMIZE and VACUUM, what else can predictive optimization run for managed tables?
+%o
+GRANT statements
+DROP TABLE
+Schema changes
+* ANALYZE to collect statistics
+%why Predictive optimization can also maintain statistics.
+%wrong
+It does not change grants.
+It does not drop tables.
+It does not change schemas.
+%ref managed-po
+
+@@ dep-m1-036 | dep | 5.1 | unity-catalog | Medium | single | managed-drop
+%q What happens to the data files when a Unity Catalog managed table is dropped?
+%o
+* They are deleted by Unity Catalog after a retention period (the table can be undropped within a short window)
+They stay forever
+They move to the workspace root
+They are copied to an external location
+%why Managed tables' data lifecycle is managed by UC.
+%wrong
+Files are removed after the window.
+They are not moved.
+They are not copied.
+%ref managed-po
+
+@@ dep-m1-037 | dep | 5.2 | liquid-clustering | Medium | single | lc-max-keys
+%q How many clustering keys does liquid clustering support per table?
+%o
+* Up to 4
+Unlimited
+Exactly 1
+Up to 32
+%why Liquid clustering supports up to four keys.
+%wrong
+There is a limit.
+More than one is allowed.
+32 is the default statistics column count.
+%ref choose-layout
+
+@@ dep-m1-038 | dep | 5.2 | deletion-vectors | Medium | single | dv-reads
+%q How do readers handle rows marked deleted by deletion vectors?
+%o
+They return them until VACUUM
+They fail
+* They read the deletion vector and skip the marked rows
+They rewrite the file
+%why Readers apply deletion vectors when reading.
+%wrong
+Marked rows are not returned.
+Reads do not fail.
+Readers do not rewrite files.
+%ref choose-layout
+
+@@ dep-m1-039 | dep | 5.3 | disk-cache | Medium | single | cache-instances
+%q Which compute benefits most from the disk cache?
+%o
+Instances without local disks
+Only the driver
+* Workers with local SSDs (and SQL warehouses), where it is enabled by default
+Single-user laptops
+%why The disk cache uses local SSD storage on workers.
+%wrong
+Instances without disks cannot use it.
+The driver is not the cache target.
+Laptops are not Databricks compute.
+%ref caching
+
+@@ dep-m1-040 | dep | 5.4 | change-data-feed | Hard | single | cdf-batch
+%problem A nightly batch job processes changes of silver.loans since the last run. It stores the last processed version in a control table.
+%req
+- Read only new changes.
+%constraints
+- Batch, not streaming.
+%q Which read fits?
+%o
+spark.read.table("silver.loans")
+DESCRIBE HISTORY silver.loans
+* spark.read.option("readChangeFeed", "true").option("startingVersion", last + 1).table("silver.loans")
+spark.readStream with a new checkpoint each night
+%why CDF batch reads take a starting version.
+%wrong
+A plain read returns all rows.
+History lists commits only.
+A new checkpoint each night reprocesses everything.
+%arch control table (last_version) → CDF read → MERGE → update control.
+%tip Batch CDF = startingVersion from a control table.
+%kw CDF, startingVersion
+%ref cdf-downstream
+
+@@ dep-m1-041 | dep | 5.5 | query-profile | Medium | single | pruned
+%q In a query profile, which metric shows data skipping working well?
+%o
+High shuffle bytes
+High spill
+Many tasks
+* A high number of files or bytes pruned relative to the total
+%why Pruned files are files skipped by statistics.
+%wrong
+Shuffle shows data movement.
+Spill shows memory pressure.
+Task count is not skipping.
+%ref query-tuning
+
+@@ dep-m1-042 | dep | 5.5 | aqe | Medium | single | aqe-coalesce
+%q Which AQE feature reduces many tiny shuffle partitions after a shuffle?
+%o
+Skew join splitting
+Dynamic partition pruning
+Broadcast threshold
+* Coalescing shuffle partitions
+%why AQE merges small post-shuffle partitions.
+%wrong
+Skew handling splits large partitions.
+Dynamic partition pruning skips partitions.
+Threshold is a setting for broadcasts.
+%ref query-tuning
+
+@@ dep-m1-043 | dep | 5.6 | partitioning-zorder | Medium | single | over-partition
+%problem A 200 GB table is partitioned by customer_id and has 3 million tiny partitions. Queries are slow.
+%req
+- Fix the layout.
+%constraints
+- Rewrite allowed.
+%q What should be done?
+%o
+Add ZORDER by customer_id inside each partition
+Partition by customer_id and date
+Increase file size settings only
+* Rewrite without partitioning and use liquid clustering on customer_id
+%why Over-partitioning creates tiny files; clustering handles high-cardinality keys.
+%wrong
+ZORDER cannot fix tiny partitions.
+More partition columns make it worse.
+Settings do not merge partitions.
+%arch CREATE TABLE new CLUSTER BY (customer_id) AS SELECT * FROM old.
+%tip High-cardinality partitions = rewrite with clustering.
+%kw over-partitioning, liquid clustering
+%ref choose-layout
+
+@@ dep-m1-044 | dep | 5.6 | partitioning-zorder | Medium | single | zorder-cols
+%q On which kind of column is ZORDER most effective?
+%o
+Low-cardinality partition columns
+Columns never queried
+* High-cardinality columns used in filters
+Boolean flags only
+%why ZORDER co-locates values of high-cardinality filter columns.
+%wrong
+Partition columns are already separated.
+Unqueried columns gain nothing.
+Booleans have little to skip.
+%ref choose-layout
+
+@@ dep-m1-045 | dep | 6.1 | privileges | Medium | single | execute
+%q A masking function lives in schema sec.fns. Besides USE CATALOG and USE SCHEMA, which privilege must analysts have on it so their queries can invoke it directly?
+%o
+SELECT
+MODIFY
+USE CONNECTION
+* EXECUTE
+%why EXECUTE allows invoking functions.
+%wrong
+SELECT is for tables and views.
+MODIFY writes data.
+USE CONNECTION is for federation.
+%ref least-privilege
+
+@@ dep-m1-046 | dep | 6.2 | row-filters-masks | Medium | single | mask-fn
+%q How is a column mask attached to a column?
+%o
+COMMENT ON COLUMN
+* ALTER TABLE t ALTER COLUMN c SET MASK mask_function
+GRANT MASK ON COLUMN
+CREATE VIEW only
+%why SET MASK attaches a masking function.
+%wrong
+Comments do not mask.
+There is no GRANT MASK.
+Views are an older workaround.
+%ref abac-scale
+
+@@ dep-m1-047 | dep | 6.3 | anonymization | Medium | single | suppression
+%q Removing the exact address column from an analyst dataset is an example of which technique?
+%o
+Tokenization
+* Suppression
+Generalization
+Hashing
+%why Suppression removes values entirely.
+%wrong
+Tokenization replaces with tokens.
+Generalization reduces detail.
+Hashing transforms values.
+%ref anonymization
+
+@@ dep-m1-048 | dep | 6.4 | data-classification | Hard | single | pii-stream
+%problem A streaming pipeline ingests chat transcripts. PII must never reach the silver table that 300 analysts read.
+%req
+- Mask before silver.
+- Keep raw data restricted.
+%constraints
+- Streaming.
+%q Which design fits?
+%o
+Mask in the analysts' dashboard queries
+Ask analysts not to look
+Mask once a month in batch
+* Keep raw bronze in a restricted schema, mask in the streaming transformation that writes silver, and grant analysts only silver
+%why Masking in the pipeline before silver, with restricted raw data, prevents exposure.
+%wrong
+Dashboard masking is too late.
+Trust is not a control.
+Monthly masking leaves PII exposed.
+%arch bronze (restricted) → stream mask → silver (analysts).
+%tip Mask before the readable layer.
+%kw PII, streaming, masking
+%ref pii-pipeline
+
+@@ dep-m1-049 | dep | 6.5 | gdpr-erasure | Medium | single | erasure-all-layers
+%q For a GDPR erasure, which tables must be considered?
+%o
+* Every layer and copy holding the person's data, including bronze, silver, gold and derived tables
+Only gold
+Only the source system
+Only tables with comments
+%why Erasure must cover every copy.
+%wrong
+Gold is not the only copy.
+Lakehouse copies remain.
+Comments are irrelevant.
+%ref purging
+
+@@ dep-m1-050 | dep | 7.1 | tags | Medium | single | tag-privilege
+%q Which privilege lets a user assign tags to a table?
+%o
+SELECT
+* APPLY TAG (on the object)
+EXECUTE
+READ VOLUME
+%why APPLY TAG allows adding and removing tags.
+%wrong
+SELECT reads data.
+EXECUTE calls functions.
+READ VOLUME reads files.
+%ref tags-comments
+
+@@ dep-m1-051 | dep | 7.2 | privileges | Medium | single | revoke-inherit
+%q SELECT was granted on schema prod.cards. Can it be revoked for a single table in that schema?
+%o
+Yes, with REVOKE on the table
+* No; the inherited grant applies to all tables in the schema, so grant at table level instead of schema level if one table must be excluded
+Yes, with DENY in Unity Catalog
+Yes, by renaming the table
+%why Inherited privileges cannot be revoked on a child.
+%wrong
+A table REVOKE does not remove inherited access.
+UC has no general DENY.
+Renaming does not change access.
+%ref inheritance
+
+@@ dep-m1-052 | dep | 7.2 | privileges | Medium | single | show-grants
+%q How can an engineer list who has privileges on a table?
+%o
+DESCRIBE HISTORY
+* SHOW GRANTS ON TABLE t
+SHOW TBLPROPERTIES t
+SELECT * FROM t
+%why SHOW GRANTS lists privileges.
+%wrong
+History lists operations.
+Properties are configuration.
+SELECT reads data.
+%ref ownership
+
+@@ dep-m1-053 | dep | 8.1 | spark-ui | Medium | single | stage-skew
+%q In the Spark UI stage page, which sign indicates data skew?
+%o
+All tasks with similar duration
+Zero shuffle
+Many completed stages
+* A max task duration far above the median, with much larger input for that task
+%why Skew shows as a few tasks with far more data and time.
+%wrong
+Similar durations mean balance.
+Zero shuffle is not skew.
+Stage count is unrelated.
+%ref diagnostics
+
+@@ dep-m1-054 | dep | 8.1 | classic-compute | Medium | single | driver-logs
+%q Where do print statements from a job's notebook appear?
+%o
+In system.billing.usage
+In the table history
+In the query profile
+* In the driver logs (stdout) and the task run output
+%why Driver stdout captures prints.
+%wrong
+Billing has usage.
+History lists table operations.
+Profiles show SQL operators.
+%ref diagnostics
+
+@@ dep-m1-055 | dep | 8.2 | lakeflow-jobs | Medium | single | repair-scope
+%q When repairing a job run, which tasks are rerun by default?
+%o
+* The failed tasks and the tasks that depend on them
+All tasks
+Only the first task
+Only successful tasks
+%why Repair reruns failed and skipped downstream tasks.
+%wrong
+Not all tasks.
+Not only the first.
+Successful tasks are not rerun.
+%ref repair-overrides
+
+@@ dep-m1-056 | dep | 8.3 | bundles | Medium | single | run-as
+%q In a bundle's prod target, what does run_as with a service principal do?
+%o
+* Makes the deployed jobs and pipelines run with that service principal's identity
+Deploys code as that principal only
+Grants admin rights
+Encrypts the bundle
+%why run_as sets the identity workloads run as.
+%wrong
+It affects runtime identity, not only deployment.
+It grants no rights.
+It does not encrypt.
+%ref git-cicd
+
+@@ dep-m1-057 | dep | 8.3 | bundles | Hard | single | bundle-init
+%problem A new team wants a standard bundle project with jobs, tests and a package layout, instead of starting from an empty folder.
+%req
+- Quick standard start.
+%constraints
+- Databricks CLI.
+%q What should they run?
+%o
+databricks bundle deploy in an empty folder
+databricks jobs create
+git init only
+* databricks bundle init with a template (for example the default Python template)
+%why bundle init creates a project from a template.
+%wrong
+Deploying an empty folder has nothing to deploy.
+jobs create makes one job.
+git init creates an empty repo.
+%arch bundle init → edit resources/ and src/ → validate → deploy.
+%tip New bundle project = bundle init.
+%kw bundle init, template
+%ref sample-repo
+
+@@ dep-m1-058 | dep | 8.4 | git-folders | Medium | single | git-branch
+%q Where does an engineer switch branches for a Git folder in the workspace?
+%o
+In the cluster settings
+In Catalog Explorer
+In system tables
+* In the Git folder's Git dialog
+%why The Git dialog handles branches, commits and pulls.
+%wrong
+Clusters are unrelated.
+Catalog Explorer shows data.
+System tables are read-only data.
+%ref git-cicd
+
+@@ dep-m1-059 | dep | 9.1 | liquid-clustering | Medium | single | layout-access
+%q Clustering keys should be chosen mainly from what?
+%o
+The table's alphabetical column order
+* The columns most often used in query filters and joins
+The largest columns
+Random columns
+%why Clustering helps skipping on filtered columns.
+%wrong
+Column order is irrelevant.
+Size is not the criterion.
+Random keys give no benefit.
+%ref layout-design
+
+@@ dep-m1-060 | dep | 9.2 | metric-views | Medium | single | metric-yaml
+%q How is a Unity Catalog metric view defined?
+%o
+With a Python decorator
+* With a YAML specification (source, dimensions, measures) in CREATE VIEW ... WITH METRICS LANGUAGE YAML
+With a JSON file in a volume
+With a dashboard setting
+%why Metric views are defined in YAML through SQL.
+%wrong
+No Python decorator defines them.
+They are not JSON files.
+Dashboards consume them.
+%ref metric-views

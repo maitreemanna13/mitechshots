@@ -1,0 +1,201 @@
+#page ingestion | Data ingestion and acquisition: streams, files, database CDC, federation and sharing | 2 | Ingestion and acquisition
+#intro How data gets into, or becomes reachable from, the lakehouse at production scale: message buses (Kafka, Kinesis, Pub/Sub), every file format, change data capture from operational databases with Lakeflow Connect, query federation, and sharing with OpenSharing (formerly Delta Sharing) and Clean Rooms. The Associate lesson covers Auto Loader and COPY INTO basics; this lesson focuses on choices, prerequisites and limits.
+#revise
+- Kafka: `format("kafka")`, `subscribe`, `startingOffsets`; value is binary, so `CAST(value AS STRING)` then from_json. SQL: `read_kafka`. Kinesis: `format("kinesis")`, `streamName`, `region`, `initialPosition`.
+- Message buses keep data for a limited time: once it is in bronze Delta, bronze is the replayable history.
+- Binary files: `binaryFile` format gives path, modificationTime, length and content.
+- Lakeflow Connect database CDC = ingestion gateway (classic compute, reads the change log) + ingestion pipeline (serverless, applies changes to streaming tables). Needs CDC or change tracking (SQL Server), binlog (MySQL), logical replication (PostgreSQL).
+- Lakehouse Federation: CONNECTION + FOREIGN CATALOG, queried in place, governed by Unity Catalog, read-only. Catalog federation reads another catalog's tables directly from storage.
+- OpenSharing (formerly Delta Sharing): Databricks-to-Databricks (recipient by sharing identifier, no tokens) or Databricks-to-Open (token or OIDC). Shares are read-only and live: no copies.
+- Clean Rooms: several parties run approved code on combined data without seeing each other's raw rows.
+#link page:databricks-advanced/streaming/ | Databricks Advanced: streaming
+#link page:databricks/ingestion/ | Databricks track: ingestion
+
+@@ message-buses | Kafka, Kinesis and Pub/Sub | 2.1 | structured-streaming
+%what Databricks reads message buses with Structured Streaming connectors. Kafka returns key and value as binary with topic, partition, offset and timestamp columns; startingOffsets (earliest or latest) only applies when there is no checkpoint. Kinesis is similar with streamName, region and initialPosition. Pub/Sub is read with the pubsub format and a subscription. In pipelines and SQL, `read_kafka` and `read_kinesis` table-valued functions feed streaming tables.
+%why Task 2.1. Questions test the binary value column, offsets after restart, credentials and retention.
+%code python Kafka to bronze
+raw = (spark.readStream.format("kafka")
+       .option("kafka.bootstrap.servers", dbutils.secrets.get("kafka", "brokers"))
+       .option("subscribe", "card-authorisations")
+       .option("startingOffsets", "earliest")          # first run only; later runs resume from the checkpoint
+       .option("kafka.security.protocol", "SASL_SSL")
+       .load())
+bronze = raw.selectExpr("CAST(key AS STRING) AS key", "CAST(value AS STRING) AS json",
+                        "topic", "partition", "offset", "timestamp AS kafka_ts")
+(bronze.writeStream.option("checkpointLocation", "/Volumes/main/bank/meta/checkpoints/auth_bronze")
+       .toTable("main.bank.bronze_authorisations"))
+%code sql Kafka in a pipeline
+CREATE OR REFRESH STREAMING TABLE bronze_authorisations AS
+SELECT CAST(value AS STRING) AS json, topic, partition, offset, timestamp AS kafka_ts
+FROM STREAM read_kafka(bootstrapServers => secret('kafka', 'brokers'), subscribe => 'card-authorisations');
+%table
+Source | Format | Position option | Note
+Kafka | kafka | startingOffsets | value and key are binary
+Amazon Kinesis | kinesis | initialPosition | streamName and region; IAM role or instance profile
+Google Pub/Sub | pubsub | subscription based | Acknowledged messages are not replayed
+Azure Event Hubs | kafka (Kafka endpoint) | startingOffsets | Uses the Kafka protocol
+%mistakes
+- Parsing `value` with from_json without casting it to STRING.
+- Changing startingOffsets and expecting a restarted stream with the same checkpoint to reread history.
+%traps
+- Kafka retention is not storage: keep the raw payload in bronze if you may need to reprocess.
+%keywords format kafka, subscribe, startingOffsets, kafka.bootstrap.servers, read_kafka, kinesis, initialPosition, pubsub, binary value
+%check A stream restarted with the same checkpoint has startingOffsets changed from latest to earliest. Which offsets are read? || From the earliest available offset ;; *From the offsets stored in the checkpoint ;; From the latest offset ;; The stream fails || startingOffsets applies only to a new query; a checkpoint always wins.
+%see dea:ingestion#kafka-ingest | Associate: Kafka to Delta
+%doc https://docs.databricks.com/aws/en/connect/streaming/kafka | Stream processing with Apache Kafka and Databricks
+
+@@ file-formats | Delta, Parquet, JSON, CSV, Iceberg and binary sources | 2.1 | read-files, auto-loader, iceberg
+%what Auto Loader and read_files handle JSON, CSV, XML, Parquet, Avro, ORC, text and binaryFile. Delta tables are read directly (as streams or batch). Iceberg tables are read through Unity Catalog (managed Iceberg tables, or foreign Iceberg tables via catalog federation), and Delta tables can be exposed to Iceberg readers with UniForm. Binary files (images, PDFs) land as rows with their content for later AI parsing.
+%why Task 2.1 lists formats; questions ask which reader and which options.
+%code python Binary documents with Auto Loader
+docs = (spark.readStream.format("cloudFiles")
+        .option("cloudFiles.format", "binaryFile")
+        .option("pathGlobFilter", "*.pdf")
+        .load("/Volumes/main/bank/landing/loan_documents/"))
+# columns: path, modificationTime, length, content
+docs.select("path", "length").writeStream.option("checkpointLocation", "/Volumes/main/bank/meta/checkpoints/docs") \
+    .toTable("main.bank.bronze_loan_documents")
+%table
+Format | Typical options | Watch out for
+CSV | header, delimiter, schemaHints, multiLine | Inferred types are strings unless inferColumnTypes
+JSON | multiLine, schemaHints | One document per line by default
+Parquet / Avro / ORC | mergeSchema | Schema in the file; schema changes across files
+Delta | readStream.table, readChangeFeed | Non-append changes break plain streams
+Iceberg | Unity Catalog managed or federated Iceberg tables | Feature support differs from Delta
+binaryFile | pathGlobFilter | Large files in content increase memory use
+%keywords binaryFile, pathGlobFilter, read_files, Iceberg, UniForm, managed Iceberg, multiLine, inferColumnTypes
+%check Which columns does the binaryFile source return? || value only ;; *path, modificationTime, length and content ;; key and value ;; file_name and text || binaryFile gives file metadata plus the raw bytes in content.
+%see compare:delta-iceberg | Delta vs Iceberg
+%doc https://docs.databricks.com/aws/en/query/formats/binary | Binary file
+
+@@ pipeline-cdc | Incremental CDC in pipelines with Delta or Iceberg targets | 2.2 | auto-cdc, lakeflow-pipelines, iceberg
+%what A CDC pipeline has three steps: land the raw change records in bronze (Auto Loader, Kafka, or Lakeflow Connect staging), clean and type them in a view or streaming table, and apply them to the target with AUTO CDC. The target is a streaming table (Delta by default). The exam guide also mentions Iceberg targets: Unity Catalog managed Iceberg tables can be written by Databricks, but check the current docs for which pipeline features support them before relying on it.
+%why Task 2.2: configure an incremental CDC pipeline.
+%code sql End-to-end CDC in a pipeline
+CREATE OR REFRESH STREAMING TABLE customers_cdc_raw AS
+SELECT * FROM STREAM read_files('s3://acme-bank-landing/cdc/customers/', format => 'json');
+
+CREATE TEMPORARY VIEW customers_cdc_clean AS
+SELECT customer_id, full_name, segment, op, CAST(lsn AS BIGINT) AS lsn
+FROM STREAM(customers_cdc_raw) WHERE customer_id IS NOT NULL;
+
+CREATE OR REFRESH STREAMING TABLE customers;
+CREATE FLOW customers_apply AS AUTO CDC INTO customers
+FROM STREAM(customers_cdc_clean)
+KEYS (customer_id)
+APPLY AS DELETE WHEN op = 'D'
+SEQUENCE BY lsn
+COLUMNS * EXCEPT (op, lsn)
+STORED AS SCD TYPE 1;
+%mistakes
+- Filtering out delete events in the cleaning step, so deletes never reach the target.
+%keywords CDC pipeline, AUTO CDC, streaming table, temporary view, SEQUENCE BY, Iceberg target
+%see dep:code#auto-cdc-api | AUTO CDC in depth
+%see dep:manipulation#cdc-worked | A complete CDC worked example
+%doc https://docs.databricks.com/aws/en/ldp/cdc | The AUTO CDC APIs
+
+@@ connect-db-cdc | Lakeflow Connect CDC from SQL Server, MySQL and PostgreSQL | 2.3 | lakeflow-connect
+%what Managed database connectors capture changes from the source database's change log. An ingestion gateway runs on classic compute (it needs network access to the database) and writes snapshots and changes to a Unity Catalog volume; an ingestion pipeline on serverless applies them to streaming tables as SCD Type 1 (default) or Type 2. Credentials live in a Unity Catalog connection. Each database needs its log enabled and a user with the right permissions.
+%why Task 2.3: know prerequisites and limitations, not every screen.
+%table
+Source | Change capture prerequisite | Typical failure
+SQL Server | Change tracking or change data capture enabled on the database and tables | Tables without a primary key need CDC, not change tracking
+MySQL | Binary log enabled, row-based format, retention long enough | Binlog purged before the gateway read it
+PostgreSQL | Logical replication (wal_level = logical), publication and replication slot | Slot not created or WAL growth if the gateway stops
+All | Network path from gateway compute to the database; UC connection with credentials | Firewall blocks the gateway
+%limits
+- The gateway uses classic compute, so these connectors are not available in Free Edition (serverless only).
+- Schema changes in the source may need a pipeline full refresh of the table, depending on the change.
+%mistakes
+- Treating the gateway as optional: without it no changes are captured.
+%keywords Lakeflow Connect, ingestion gateway, ingestion pipeline, change tracking, CDC, binlog, logical replication, publication, replication slot, connection
+%check A PostgreSQL source should feed Databricks through Lakeflow Connect. Which database setting is required? || binlog_format = ROW ;; *wal_level = logical with a publication and replication slot ;; Change tracking on each table ;; A read replica only || PostgreSQL CDC uses logical replication.
+%see dea:ingestion#lakeflow-connect | Associate: Lakeflow Connect basics
+%see compare:autoloader-connect | Auto Loader vs Lakeflow Connect
+%doc https://docs.databricks.com/aws/en/ingestion/lakeflow-connect/ | Managed connectors in Lakeflow Connect
+
+@@ federation | Lakehouse Federation: query and catalog federation | 2.5 | lakehouse-federation, privileges
+%what Query federation runs queries against an external database (PostgreSQL, MySQL, SQL Server, Snowflake, Redshift, BigQuery and others) through a Unity Catalog connection and a foreign catalog, pushing filters down where it can. Catalog federation reads tables registered in another catalog (such as a Hive metastore or AWS Glue) directly from storage. Both are governed by Unity Catalog permissions; the connection holds the credentials, so users never see them.
+%why Task 2.5: configure federation with governance.
+%code sql Query federation to PostgreSQL
+CREATE CONNECTION core_pg TYPE postgresql
+OPTIONS (host 'core-db.internal', port '5432',
+         user secret('core_pg', 'user'), password secret('core_pg', 'password'));
+
+CREATE FOREIGN CATALOG core_banking USING CONNECTION core_pg OPTIONS (database 'core');
+
+GRANT USE CATALOG, USE SCHEMA, SELECT ON CATALOG core_banking TO `risk_analysts`;
+SELECT * FROM core_banking.public.loans WHERE status = 'arrears';
+%table
+Need | Use
+Occasional, fresh queries on small to medium operational data | Query federation
+Heavy, repeated analytics or ML on the data | Ingest (Lakeflow Connect) into Delta
+Legacy Hive metastore or Glue tables, read in place | Catalog federation
+Give a partner read access to curated tables | OpenSharing, not federation
+%traps
+- Federation does not copy data: every query hits the source database's load and latency.
+- Users need UC privileges on the foreign catalog; USE CONNECTION is for creating foreign catalogs, not for querying.
+%keywords Lakehouse Federation, CREATE CONNECTION, FOREIGN CATALOG, pushdown, catalog federation, secret(), USE CONNECTION
+%check Analysts need ad hoc, current reads of a small PostgreSQL reference table, governed in Unity Catalog, without building a pipeline. What fits? || Lakeflow Connect CDC pipeline ;; *Lakehouse Federation: a connection and a foreign catalog ;; OpenSharing ;; COPY INTO from a dump || Federation queries the data in place under Unity Catalog permissions.
+%see compare:jdbc-federation | JDBC vs federation
+%see compare:federation-sharing | Federation vs sharing
+%doc https://docs.databricks.com/aws/en/query-federation/ | What is Lakehouse Federation?
+
+@@ opensharing | OpenSharing: Databricks-to-Databricks and Databricks-to-Open | 2.4 | opensharing
+%what OpenSharing (renamed from Delta Sharing in June 2026; the SQL commands are unchanged) shares live, read-only data without copying it. A provider creates a share, adds tables, views, volumes or models, creates a recipient and grants the share. Databricks-to-Databricks recipients are identified by their metastore's sharing identifier and mount the share as a catalog. Databricks-to-Open recipients use a credential file with a bearer token or OIDC federation and read with Spark, pandas or BI tools.
+%why Task 2.4.
+%code sql Provider and recipient
+-- provider
+CREATE SHARE fraud_signals COMMENT 'Daily fraud aggregates for partner bank';
+ALTER SHARE fraud_signals ADD TABLE main.bank_gold.fraud_daily WITH HISTORY;   -- allows CDF and streaming reads
+CREATE RECIPIENT partner_bank USING ID 'aws:eu-west-1:2f3c...';                -- Databricks-to-Databricks
+GRANT SELECT ON SHARE fraud_signals TO RECIPIENT partner_bank;
+
+-- recipient (in their workspace)
+CREATE CATALOG partner_fraud USING SHARE acme_bank.fraud_signals;
+SELECT * FROM partner_fraud.bank_gold.fraud_daily;
+%table
+Aspect | Databricks-to-Databricks | Databricks-to-Open
+Recipient | Another Unity Catalog metastore | Any platform
+Authentication | Sharing identifier, no token | Bearer token or OIDC federation
+Shared assets | Tables, views, volumes, models, notebooks | Mainly tables
+Governance on recipient side | Their Unity Catalog permissions on the mounted catalog | Whoever holds the credential
+%traps
+- Shares are read-only for recipients. Sharing is not federation: the provider controls the data, the recipient does not connect to the provider's database.
+%keywords OpenSharing, Delta Sharing, CREATE SHARE, CREATE RECIPIENT, sharing identifier, WITH HISTORY, bearer token, open sharing
+%check A partner using Databricks in another region needs live read access to two gold tables without copies or tokens. What should the provider set up? || A Databricks-to-Open share with a bearer token ;; *A Databricks-to-Databricks share to a recipient identified by the partner's sharing identifier ;; Lakehouse Federation ;; A nightly export to S3 || D2D sharing uses the recipient metastore's sharing identifier and needs no token.
+%see dea:governance#sharing-basics | Associate: sharing fundamentals
+%doc https://docs.databricks.com/aws/en/opensharing/ | What is OpenSharing?
+
+@@ clean-rooms | Clean Rooms for privacy-preserving collaboration | 2.4 | clean-rooms
+%what A clean room is a secure environment where two or more organisations bring data and run approved code (notebooks) that joins it, while no party can read the others' raw data. Results are written to output tables that the requesting party can read. Clean rooms use Unity Catalog and sharing under the hood and run on serverless.
+%why Task 2.4 distinguishes clean rooms from plain shares.
+%table
+Need | Use
+Partner reads my curated table | OpenSharing
+Both sides join private data, only aggregated results leave | Clean room
+Query an external database in place | Federation
+%traps
+- In a clean room, collaborators approve the code that runs; nobody browses the other party's tables.
+%keywords Clean Rooms, collaborator, notebook approval, output tables, privacy-preserving
+%check A bank and an insurer want to count shared customers without exposing their customer lists to each other. What fits? || Share both tables with OpenSharing ;; *A Databricks Clean Room running an approved notebook that outputs only the aggregate ;; Lakehouse Federation ;; Export both tables to a common bucket || Clean rooms let parties combine data while seeing only approved outputs.
+%doc https://docs.databricks.com/aws/en/clean-rooms/ | What is Databricks Clean Rooms?
+
+@@ choose-acquisition | Decision exercise: ingest, federate or share? | 2.1, 2.3, 2.4, 2.5 | lakeflow-connect, lakehouse-federation, opensharing
+%what Four questions decide most acquisition choices. Who owns the data (us, a partner)? How fresh must it be? How heavy and repeated is the use? Must raw rows stay private?
+%table
+Situation | Best choice | Why not the others
+Core banking tables needed for daily heavy ETL, changes every minute | Lakeflow Connect CDC into Delta | Federation would load the source with every query
+Monthly reconciliation query on a small PostgreSQL table | Query federation | A CDC pipeline is more to run than the use justifies
+Partner needs our gold fraud tables | OpenSharing | Federation is for reading external databases, not publishing
+Two companies must match customers privately | Clean room | Sharing exposes the raw rows
+Files from a vendor land in S3 daily | Auto Loader | Lakeflow Connect is for databases and SaaS sources
+SaaS CRM (Salesforce) objects | Lakeflow Connect managed connector | Custom REST code is more maintenance
+%exercise text | Choose the approach | An insurer's claims team wants to query the bank's live account status table once a week, without copies, from their own Databricks workspace. Which acquisition method, and who configures what?
+# your answer
+---
+OpenSharing, Databricks-to-Databricks: the bank (provider) creates a share with the table and a recipient using the insurer's sharing identifier; the insurer mounts the share as a catalog and grants its analysts access.
+%check An ML team needs fresh data from SQL Server for training runs several times a day on 2 TB of history. What is most appropriate? || Query federation for each training run ;; *Lakeflow Connect CDC into Delta tables ;; OpenSharing from SQL Server ;; COPY INTO from SQL Server || Heavy repeated reads favour ingesting once and processing changes incrementally.
+%see compare:ingestion-methods | Ingestion methods compared
+%doc https://docs.databricks.com/aws/en/ingestion/ | Ingest data into a Databricks lakehouse

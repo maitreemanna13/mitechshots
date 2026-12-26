@@ -1,0 +1,368 @@
+#page transformation | Data transformation and modeling: cleaning, joins, windows, Delta DML, gold objects and data quality | 3 | Transformation
+#intro The biggest Associate domain (22%). Cleaning bronze into silver with SQL and PySpark, joins and unions, column and row operations, deduplication and aggregation, window functions, Delta DML including MERGE, basic tuning settings, gold objects (views, materialized views, streaming tables) and data quality rules. One bank dataset runs through every example: `main.bank.customers`, `main.bank.accounts` and `main.bank.transactions`.
+#revise
+- NULL handling: `coalesce`, `fillna`, `dropna`, `IS NULL`; casting with `CAST` / `.cast()`; `try_cast` returns NULL instead of failing.
+- Joins: inner, left, cross, broadcast hint for a small side; multiple keys with `on=[...]`.
+- DataFrame `union` matches columns by position and keeps duplicates (like SQL UNION ALL); `unionByName` matches by name; SQL `UNION` removes duplicates.
+- Dedup: `dropDuplicates([keys])` keeps an arbitrary row; ROW_NUMBER over a window ordered by time keeps the latest.
+- `approx_count_distinct` is fast and approximate; `count(DISTINCT)` is exact.
+- MERGE for upserts; INSERT OVERWRITE replaces; `mergeSchema` adds columns, `overwriteSchema` replaces the schema.
+- Gold: views (no storage), materialized views (stored, refreshed), streaming tables (incremental append).
+- Quality: CHECK and NOT NULL constraints fail the write; pipeline expectations warn, drop or fail.
+#link page:spark/pyspark-api/transformations/ | Spark: DataFrame transformations
+#link page:spark/pyspark-api/windows/ | Spark: window functions
+#link page:databricks/delta-lake/dml/ | Databricks track: Delta DML
+
+@@ clean-silver | Cleaning bronze into silver | 3.1 | dataframe-api, delta
+%what Silver tables hold cleaned, typed, standardised records. Typical steps: cast strings to proper types, trim and standardise text, parse dates, handle NULLs, reject or quarantine invalid rows, and add audit columns. Write the result as a Delta table.
+%why The guide asks you to read bronze with PySpark or SQL, clean NULLs, standardise types and write silver.
+%input main.bank.bronze_transactions (all strings)
+txn_id | account_id | amount | currency | txn_ts | channel
+T1 | A10 | 40.50 | usd | 2026-12-01 09:15:00 | APP
+T2 | A11 | null | EUR | 2026-12-01 10:02:00 | null
+T3 | A10 | abc | USD | 01/12/2026 | Branch
+%code sql Bronze to silver in SQL
+CREATE OR REPLACE TABLE main.bank.silver_transactions AS
+SELECT txn_id,
+       account_id,
+       try_cast(amount AS DECIMAL(12,2))                        AS amount,
+       upper(trim(currency))                                    AS currency,
+       coalesce(try_to_timestamp(txn_ts, 'yyyy-MM-dd HH:mm:ss'),
+                try_to_timestamp(txn_ts, 'dd/MM/yyyy'))         AS txn_ts,
+       coalesce(lower(channel), 'unknown')                      AS channel
+FROM main.bank.bronze_transactions
+WHERE txn_id IS NOT NULL;
+%code python The same in PySpark
+from pyspark.sql import functions as F
+bronze = spark.table("main.bank.bronze_transactions")
+silver = (bronze.where(F.col("txn_id").isNotNull())
+    .withColumn("amount", F.expr("try_cast(amount AS DECIMAL(12,2))"))
+    .withColumn("currency", F.upper(F.trim("currency")))
+    .withColumn("txn_ts", F.coalesce(F.expr("try_to_timestamp(txn_ts, 'yyyy-MM-dd HH:mm:ss')"),
+                                     F.expr("try_to_timestamp(txn_ts, 'dd/MM/yyyy')")))
+    .withColumn("channel", F.coalesce(F.lower("channel"), F.lit("unknown"))))
+silver.write.mode("overwrite").saveAsTable("main.bank.silver_transactions")
+%output main.bank.silver_transactions
+txn_id | account_id | amount | currency | txn_ts | channel
+T1 | A10 | 40.50 | USD | 2026-12-01 09:15:00 | app
+T2 | A11 | null | EUR | 2026-12-01 10:02:00 | unknown
+T3 | A10 | null | USD | 2026-12-01 00:00:00 | branch
+%features
+- `try_cast`, `try_to_timestamp` and `try_divide` return NULL instead of failing the query (with ANSI mode on, plain CAST of 'abc' fails).
+- `regexp_replace`, `regexp_extract`, `split`, `trim`, `initcap` for text.
+- `fillna({'channel': 'unknown'})` and `dropna(subset=[...])` in PySpark.
+%mistakes
+- Using CAST on dirty data with ANSI mode on, so one bad value fails the whole job.
+- Silently turning invalid amounts into NULL without counting or quarantining them.
+%keywords cleaning, silver, NULL, coalesce, fillna, dropna, cast, try_cast, to_date, to_timestamp, trim, regexp_replace, standardise
+%check With ANSI SQL mode on, which expression returns NULL instead of failing for the value 'abc'? || CAST('abc' AS INT) ;; *try_cast('abc' AS INT) ;; INT('abc') ;; 'abc'::INT || try_cast returns NULL on invalid input; CAST raises an error under ANSI mode.
+%exercise python | Complete the missing code | Replace NULL channels with 'unknown' and drop rows with no account_id.
+clean = (spark.table("main.bank.bronze_transactions")
+    .fillna(____)
+    .dropna(____))
+---
+clean = (spark.table("main.bank.bronze_transactions")
+    .fillna({"channel": "unknown"})
+    .dropna(subset=["account_id"]))
+%see code:null-handling | SQL & PySpark: NULL handling and casting
+%doc https://docs.databricks.com/aws/en/sql/language-manual/functions/try_cast | try_cast function
+
+@@ joins-unions | Joins and unions | 3.2 | dataframe-api, aqe
+%what Joins combine DataFrames on keys: inner (matches only), left (all left rows), full outer, left anti (left rows with no match), left semi (left rows with a match) and cross (every combination). A broadcast join sends a small table to every executor and avoids shuffling the large one. Unions stack rows: by position (`union`, SQL `UNION ALL`) or by name (`unionByName`); SQL `UNION` also removes duplicates.
+%input accounts and customers
+account_id | customer_id | type
+A10 | C1 | current
+A11 | C2 | savings
+A12 | C9 | current
+%code sql Accounts with their customer (left join, two keys example)
+SELECT a.account_id, a.type, c.full_name
+FROM main.bank.accounts a
+LEFT JOIN main.bank.customers c
+  ON a.customer_id = c.customer_id AND a.country = c.country;
+
+SELECT /*+ BROADCAST(b) */ t.*, b.branch_name
+FROM main.bank.transactions t JOIN main.bank.branches b ON t.branch_id = b.branch_id;
+%code python The same in PySpark
+from pyspark.sql.functions import broadcast
+accounts = spark.table("main.bank.accounts")
+customers = spark.table("main.bank.customers")
+joined = accounts.join(customers, on=["customer_id", "country"], how="left")
+with_branch = spark.table("main.bank.transactions").join(broadcast(spark.table("main.bank.branches")), "branch_id")
+%output Left join result (customer C9 does not exist)
+account_id | type | full_name
+A10 | current | Asha Rao
+A11 | savings | Ben Ode
+A12 | current | null
+%table
+Operation | Matches columns | Duplicates
+DataFrame union / unionAll | By position | Kept
+DataFrame unionByName (allowMissingColumns=True) | By name, missing become NULL | Kept
+SQL UNION ALL | By position | Kept
+SQL UNION | By position | Removed
+%mistakes
+- `union` of two DataFrames whose columns are in a different order: values land in the wrong columns.
+- A cross join by accident (missing join condition) multiplying rows.
+- Joining on columns with the same name using an expression, then getting ambiguous duplicate columns; use `on=["key"]`.
+%keywords inner join, left join, anti join, semi join, cross join, broadcast, BROADCAST hint, union, unionByName, UNION ALL, UNION
+%tip "Combine two DataFrames whose columns are in different orders" is unionByName.
+%check df_a has columns (id, amount) and df_b has (amount, id). Which call combines them correctly by column name? || df_a.union(df_b) ;; *df_a.unionByName(df_b) ;; df_a.join(df_b, "id") ;; df_a.crossJoin(df_b) || union matches by position; unionByName matches by name.
+%exercise python | Choose the correct API | Keep only customers who have no account at all.
+customers = spark.table("main.bank.customers")
+accounts = spark.table("main.bank.accounts")
+no_account = customers.join(accounts, "customer_id", ____)
+---
+no_account = customers.join(accounts, "customer_id", "left_anti")
+---
+A left anti join returns left rows with no match and no right-side columns.
+%see code:joins | SQL & PySpark: joins
+%doc https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-syntax-qry-select-join | JOIN reference
+
+@@ columns-rows | Columns, rows and table structure | 3.3 | dataframe-api
+%what Add columns with `withColumn` or `selectExpr`, rename with `withColumnRenamed`, drop with `drop`, split strings into arrays with `split`, turn arrays into rows with `explode`, filter rows with `filter`/`where`, and derive categories with CASE WHEN (`when().otherwise()`). Pivot turns row values into columns; unpivot does the reverse.
+%code sql Derive, split and filter
+SELECT txn_id,
+       split(merchant, ' - ')[0]                      AS merchant_name,
+       CASE WHEN amount >= 1000 THEN 'large'
+            WHEN amount >= 100  THEN 'medium'
+            ELSE 'small' END                          AS size_band
+FROM main.bank.silver_transactions
+WHERE channel <> 'test';
+%code python The same in PySpark
+from pyspark.sql import functions as F
+df = (spark.table("main.bank.silver_transactions")
+    .filter(F.col("channel") != "test")
+    .withColumn("merchant_name", F.split("merchant", " - ").getItem(0))
+    .withColumn("size_band", F.when(F.col("amount") >= 1000, "large")
+                              .when(F.col("amount") >= 100, "medium").otherwise("small"))
+    .withColumnRenamed("txn_id", "transaction_id")
+    .drop("raw_payload"))
+%code sql Pivot monthly spend by channel
+SELECT * FROM (
+  SELECT account_id, channel, amount FROM main.bank.silver_transactions)
+PIVOT (SUM(amount) FOR channel IN ('app' AS app, 'branch' AS branch, 'atm' AS atm));
+%mistakes
+- Calling `withColumn` in a long Python loop (hundreds of times): use one `select` with all expressions.
+- Forgetting that `filter(col != 'x')` also drops rows where the column is NULL.
+%keywords withColumn, selectExpr, withColumnRenamed, drop, split, explode, filter, where, CASE WHEN, when otherwise, PIVOT, UNPIVOT
+%check Which rows does `WHERE channel <> 'test'` return for a row whose channel is NULL? || It is returned ;; *It is not returned, because the comparison is NULL ;; The query fails ;; It is returned with channel 'test' || Comparisons with NULL are not true, so the row is filtered out; add `OR channel IS NULL` to keep it.
+%see code:columns | SQL & PySpark: columns and rows
+%doc https://docs.databricks.com/aws/en/pyspark/basics | PySpark basics
+
+@@ dedup-aggregate | Deduplication and aggregation | 3.4 | dataframe-api
+%what Deduplicate with `DISTINCT` or `dropDuplicates([keys])` when any copy will do, or with ROW_NUMBER over a window when you must keep a specific copy (the latest). Aggregate with GROUP BY and functions such as `count`, `sum`, `avg` (mean), `min`, `max`, `count(DISTINCT x)` and the faster, approximate `approx_count_distinct`. `describe()` and `summary()` give quick statistics.
+%input Duplicate transaction events
+txn_id | amount | ingested_at
+T1 | 40.50 | 09:16
+T1 | 40.50 | 09:20
+T2 | 12.00 | 10:05
+%code sql Keep the latest copy, then aggregate
+CREATE OR REPLACE TABLE main.bank.silver_txn_dedup AS
+SELECT * EXCEPT (rn) FROM (
+  SELECT *, ROW_NUMBER() OVER (PARTITION BY txn_id ORDER BY ingested_at DESC) AS rn
+  FROM main.bank.silver_transactions)
+WHERE rn = 1;
+
+SELECT account_id, COUNT(*) AS txns, SUM(amount) AS total, AVG(amount) AS avg_amount,
+       approx_count_distinct(merchant) AS merchants
+FROM main.bank.silver_txn_dedup
+GROUP BY account_id
+HAVING COUNT(*) >= 5;
+%code python The same in PySpark
+from pyspark.sql import functions as F, Window
+w = Window.partitionBy("txn_id").orderBy(F.col("ingested_at").desc())
+dedup = (spark.table("main.bank.silver_transactions")
+    .withColumn("rn", F.row_number().over(w)).where("rn = 1").drop("rn"))
+stats = (dedup.groupBy("account_id")
+    .agg(F.count("*").alias("txns"), F.sum("amount").alias("total"), F.mean("amount").alias("avg_amount"),
+         F.approx_count_distinct("merchant").alias("merchants"))
+    .where("txns >= 5"))
+dedup.select("amount").summary("count", "mean", "min", "max").show()
+%output After dedup
+txn_id | amount | ingested_at
+T1 | 40.50 | 09:20
+T2 | 12.00 | 10:05
+%mistakes
+- Using `dropDuplicates(["txn_id"])` and expecting it to keep the latest row: which row survives is not defined.
+- Filtering aggregates in WHERE instead of HAVING.
+%keywords dropDuplicates, DISTINCT, ROW_NUMBER, dedup, GROUP BY, HAVING, count, approx_count_distinct, mean, avg, describe, summary
+%check You must keep, for each txn_id, the row with the latest ingested_at. Which approach is correct? || dropDuplicates(["txn_id"]) ;; DISTINCT ;; *ROW_NUMBER over PARTITION BY txn_id ORDER BY ingested_at DESC, keep rn = 1 ;; GROUP BY txn_id with MAX(amount) || Only an ordered window lets you choose which duplicate survives.
+%exercise sql | Rewrite inefficient code | Count distinct merchants per day on 5 billion rows; an approximate answer within a few percent is fine.
+SELECT txn_date, COUNT(DISTINCT merchant) FROM main.bank.silver_transactions GROUP BY txn_date;
+---
+SELECT txn_date, approx_count_distinct(merchant) FROM main.bank.silver_transactions GROUP BY txn_date;
+---
+approx_count_distinct (HyperLogLog++) avoids an exact distinct shuffle; use it when a small error is acceptable.
+%see code:dedup | SQL & PySpark: deduplication
+%doc https://docs.databricks.com/aws/en/sql/language-manual/functions/approx_count_distinct | approx_count_distinct
+
+@@ window-functions | Window functions: ranking, LAG and LEAD, running totals | 3.4 | dataframe-api
+%what Window functions compute a value per row from a group of related rows without collapsing them. ROW_NUMBER gives unique numbers, RANK leaves gaps after ties, DENSE_RANK does not. LAG and LEAD read the previous or next row. A running total is SUM over a window ordered by time with a frame from the start to the current row.
+%input transactions for account A10
+txn_ts | amount
+09:00 | 100
+10:00 | 50
+10:00 | 50
+11:00 | 20
+%code sql Rank, previous amount and running balance
+SELECT txn_ts, amount,
+       RANK()       OVER (ORDER BY amount DESC) AS rnk,
+       DENSE_RANK() OVER (ORDER BY amount DESC) AS dense_rnk,
+       LAG(amount)  OVER (ORDER BY txn_ts)      AS prev_amount,
+       SUM(amount)  OVER (ORDER BY txn_ts ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running_total
+FROM main.bank.silver_transactions WHERE account_id = 'A10';
+%code python The same in PySpark
+from pyspark.sql import functions as F, Window
+by_amt = Window.orderBy(F.col("amount").desc())
+by_time = Window.orderBy("txn_ts")
+running = by_time.rowsBetween(Window.unboundedPreceding, Window.currentRow)
+(spark.table("main.bank.silver_transactions").where("account_id = 'A10'")
+    .select("txn_ts", "amount",
+            F.rank().over(by_amt).alias("rnk"), F.dense_rank().over(by_amt).alias("dense_rnk"),
+            F.lag("amount").over(by_time).alias("prev_amount"),
+            F.sum("amount").over(running).alias("running_total")))
+%output Result (rows with equal txn_ts keep input order for the running total)
+txn_ts | amount | rnk | dense_rnk | prev_amount | running_total
+09:00 | 100 | 1 | 1 | null | 100
+10:00 | 50 | 2 | 2 | 100 | 150
+10:00 | 50 | 2 | 2 | 50 | 200
+11:00 | 20 | 4 | 3 | 50 | 220
+%mistakes
+- Using RANGE frames (the default with ORDER BY) and getting the same running total for rows with equal timestamps; use ROWS for a row-by-row total.
+- A window with no PARTITION BY on a huge table, which moves all rows to one task.
+%keywords window function, ROW_NUMBER, RANK, DENSE_RANK, LAG, LEAD, running total, ROWS BETWEEN, PARTITION BY
+%check Three rows tie for first place. What DENSE_RANK does the next row get? || 4 ;; *2 ;; 3 ;; 1 || DENSE_RANK has no gaps: the next distinct value gets 2 (RANK would give 4).
+%see code:windows | SQL & PySpark: window functions
+%doc https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-window-functions | Window functions
+
+@@ delta-dml | Delta DML: CTAS, INSERT, UPDATE, DELETE, MERGE and schema changes | 3.1 | delta
+%what Delta tables support full DML. CREATE TABLE AS SELECT (CTAS) creates and fills a table; INSERT INTO appends; INSERT OVERWRITE (or `mode("overwrite")`) replaces data; UPDATE and DELETE change rows; MERGE INTO upserts from a source in one atomic operation. Writes are checked against the schema: `mergeSchema` adds new columns, `overwriteSchema` replaces the schema on overwrite.
+%input Target main.bank.customers and source updates
+side | customer_id | email | segment
+target | C1 | asha@old.example | retail
+target | C2 | ben@example.com | retail
+source | C1 | asha@new.example | premium
+source | C3 | chen@example.com | retail
+%code sql Upsert customer changes
+MERGE INTO main.bank.customers AS t
+USING main.bank.customer_updates AS s
+ON t.customer_id = s.customer_id
+WHEN MATCHED THEN UPDATE SET email = s.email, segment = s.segment
+WHEN NOT MATCHED THEN INSERT (customer_id, email, segment) VALUES (s.customer_id, s.email, s.segment);
+%code python The same with the Delta Python API
+from delta.tables import DeltaTable
+t = DeltaTable.forName(spark, "main.bank.customers")
+(t.alias("t").merge(spark.table("main.bank.customer_updates").alias("s"), "t.customer_id = s.customer_id")
+  .whenMatchedUpdate(set={"email": "s.email", "segment": "s.segment"})
+  .whenNotMatchedInsert(values={"customer_id": "s.customer_id", "email": "s.email", "segment": "s.segment"})
+  .execute())
+%output main.bank.customers after the MERGE
+customer_id | email | segment
+C1 | asha@new.example | premium
+C2 | ben@example.com | retail
+C3 | chen@example.com | retail
+%table
+Command | Effect | Note
+CREATE TABLE ... AS SELECT | New table with the query's schema and rows | CREATE OR REPLACE keeps history
+INSERT INTO | Append rows | Fails on extra columns unless schema evolution is on
+INSERT OVERWRITE | Replace all rows (or matching partitions) | Schema must match
+UPDATE / DELETE | Change or remove rows | New version; old files kept until VACUUM
+MERGE INTO | Insert, update and delete in one transaction | Fails if several source rows match one target row
+%mistakes
+- A MERGE source with duplicate keys: the MERGE fails because several source rows match one target row. Deduplicate the source first.
+- Dropping and recreating a table to "refresh" it, which loses history and grants; use CREATE OR REPLACE or INSERT OVERWRITE.
+%keywords CTAS, INSERT INTO, INSERT OVERWRITE, UPDATE, DELETE, MERGE INTO, WHEN MATCHED, WHEN NOT MATCHED, mergeSchema, overwriteSchema, DeltaTable
+%check A MERGE fails with an error that multiple source rows matched the same target row. What fixes it? || Add WHEN NOT MATCHED BY SOURCE ;; *Deduplicate the source on the merge key before merging ;; Use INSERT OVERWRITE ;; Increase shuffle partitions || MERGE requires at most one source row per target row.
+%exercise sql | Complete the missing code | Also delete customers that are marked closed in the source.
+MERGE INTO main.bank.customers t
+USING main.bank.customer_updates s ON t.customer_id = s.customer_id
+WHEN MATCHED AND ____ THEN ____
+WHEN MATCHED THEN UPDATE SET *
+WHEN NOT MATCHED THEN INSERT *;
+---
+MERGE INTO main.bank.customers t
+USING main.bank.customer_updates s ON t.customer_id = s.customer_id
+WHEN MATCHED AND s.status = 'closed' THEN DELETE
+WHEN MATCHED THEN UPDATE SET *
+WHEN NOT MATCHED THEN INSERT *;
+---
+Clauses are checked in order, so the conditional DELETE must come before the unconditional UPDATE.
+%see code:merge | SQL & PySpark: MERGE
+%see compare:mergeschema-overwrite | Compare: mergeSchema vs overwriteSchema
+%doc https://docs.databricks.com/aws/en/delta/merge | Upsert into a Delta table using MERGE
+
+@@ tuning-basics | Basic tuning parameters and re-measuring | 3.5 | aqe, classic-compute, spark-ui
+%what A few settings shape Spark's parallelism and memory. `spark.sql.shuffle.partitions` (default 200) sets partitions after a shuffle for DataFrames and SQL; AQE coalesces them at runtime. `spark.default.parallelism` sets default partitions for RDD operations. `spark.sql.autoBroadcastJoinThreshold` (default 10 MB) is the size below which a table is broadcast in joins. Executor and driver memory are cluster settings on classic compute.
+%why The guide asks you to know these parameters and to re-measure after changing them.
+%how Change one setting, rerun with the same data, and compare duration, shuffle size and spill in the Spark UI or query profile. On serverless compute most of these cannot be set; the platform tunes them.
+%table
+Setting | Default | Raise when | Lower when
+spark.sql.shuffle.partitions | 200 (AQE adjusts) | Shuffle partitions are huge and spill | Many tiny partitions on small data
+spark.sql.autoBroadcastJoinThreshold | 10 MB | A dimension slightly over 10 MB could be broadcast | Broadcasts cause driver or executor memory errors (-1 disables)
+spark.default.parallelism | Total executor cores | RDD jobs have too few tasks | Rarely
+Executor memory | Node type dependent | Executors spill or run out of memory | Rarely
+Driver memory | Node type dependent | collect() or broadcast building fails on the driver | Rarely
+%mistakes
+- Setting shuffle partitions to a huge value for small data, creating thousands of tiny tasks.
+- Tuning on a hunch without comparing a baseline run.
+%keywords spark.sql.shuffle.partitions, spark.default.parallelism, autoBroadcastJoinThreshold, executor memory, driver memory, AQE, re-measure
+%check A join of a 2 TB fact table with a 30 MB dimension uses a sort-merge join. Which setting change lets Spark broadcast the dimension automatically? || Lower spark.sql.shuffle.partitions to 10 ;; *Raise spark.sql.autoBroadcastJoinThreshold above 30 MB ;; Raise spark.default.parallelism ;; Raise driver memory only || Tables under the threshold are broadcast automatically; a broadcast hint also works.
+%see svc:aqe | AQE and shuffle settings
+%doc https://docs.databricks.com/aws/en/optimizations/aqe | Adaptive query execution
+
+@@ gold-objects | Gold layer objects: views, materialized views, streaming tables and tables | 3.6 | materialized-views, streaming-tables, sql-warehouse, dashboards
+%what Gold objects serve BI and analytics. A view stores only its query and runs it each time. A temporary view lives for one session. A materialized view stores precomputed results and is refreshed (incrementally when possible). A streaming table processes new rows incrementally. A regular table is written by your own job. Dimensional models (fact and dimension tables in a star schema) are the usual gold shape.
+%code sql Gold objects for the bank's BI
+CREATE OR REPLACE VIEW main.bank_gold.v_active_customers AS
+SELECT * FROM main.bank.customers WHERE status = 'active';
+
+CREATE OR REPLACE MATERIALIZED VIEW main.bank_gold.daily_branch_revenue
+SCHEDULE EVERY 1 HOUR
+AS SELECT branch_id, to_date(txn_ts) AS txn_date, SUM(amount) AS revenue, COUNT(*) AS txns
+FROM main.bank.silver_transactions GROUP BY ALL;
+%table
+Object | Stores data | Freshness | Use for
+View | No | Always current, computed per query | Simple reuse, security filtering, light logic
+Temporary view | No | Session only | Notebook steps
+Materialized view | Yes | As of the last refresh | Expensive aggregates and joins for dashboards
+Streaming table | Yes | Incremental, near real time | Append-style ingestion and transformations
+Table (managed) | Yes | When your job writes it | Full control, any write pattern
+%table
+Model piece | Bank example
+Fact table | fact_transactions (one row per transaction: amount, keys to dimensions)
+Dimension table | dim_customer, dim_account, dim_branch, dim_date
+Star schema | Fact joined directly to each dimension
+Snowflake schema | Dimensions normalised further (branch to region)
+%keywords gold, view, temporary view, materialized view, streaming table, star schema, fact, dimension, data mart, SCHEDULE
+%tip "Dashboard query is slow and recomputes the same aggregate every time" points to a materialized view; "always show the latest rows with no storage" points to a view.
+%check An aggregate over 3 years of transactions feeds a dashboard opened hundreds of times a day; data changes hourly. Which object fits? || A temporary view ;; A standard view ;; *A materialized view refreshed hourly ;; A streaming table reading the dashboard || The result is stored and refreshed once an hour instead of recomputed per view.
+%see compare:st-vs-mv | Compare: streaming table vs materialized view
+%doc https://docs.databricks.com/aws/en/views/materialized | Materialized views in Databricks SQL
+
+@@ data-quality | Data quality checks, quarantine and reconciliation | 3.7 | expectations, delta
+%what Quality rules keep silver and gold trustworthy. Delta constraints (`NOT NULL`, `CHECK`) reject a whole write that breaks them. Pipeline expectations count, drop or fail on bad rows. In plain jobs, split good and bad rows, write bad rows to a quarantine table with a reason, and reconcile counts and totals between layers.
+%code sql Constraints and a quarantine split
+ALTER TABLE main.bank.silver_transactions ADD CONSTRAINT positive_amount CHECK (amount > 0);
+ALTER TABLE main.bank.silver_transactions ALTER COLUMN txn_id SET NOT NULL;
+
+INSERT INTO main.bank.quarantine_transactions
+SELECT *, 'missing amount or account' AS reason, current_timestamp() AS quarantined_at
+FROM main.bank.bronze_transactions_parsed WHERE amount IS NULL OR account_id IS NULL;
+%code python Reconcile bronze and silver totals
+from pyspark.sql import functions as F
+b = spark.table("main.bank.bronze_transactions_parsed").agg(F.count("*").alias("n"), F.sum("amount").alias("total")).first()
+s = spark.table("main.bank.silver_transactions").agg(F.count("*").alias("n"), F.sum("amount").alias("total")).first()
+q = spark.table("main.bank.quarantine_transactions").count()
+assert b.n == s.n + q, f"row mismatch: bronze {b.n}, silver {s.n}, quarantine {q}"
+%table
+Mechanism | On a bad row | Where
+CHECK / NOT NULL constraint | Whole write fails | Any Delta write
+Expectation (warn) | Row kept, counted | Pipelines
+Expectation ON VIOLATION DROP ROW | Row dropped, counted | Pipelines
+Expectation ON VIOLATION FAIL UPDATE | Update fails | Pipelines
+Quarantine split | Row written to a separate table with a reason | Any job
+%mistakes
+- Dropping bad rows with no count or quarantine, so nobody notices data loss.
+%keywords data quality, CHECK constraint, NOT NULL, expectations, quarantine, reconciliation, validation
+%check A silver write must never contain negative amounts, and a bad batch should stop rather than be partly written. What enforces this on a plain Delta table? || A view with a WHERE clause ;; *A CHECK constraint on the table ;; A comment on the column ;; spark.sql.shuffle.partitions || A CHECK constraint makes the whole transaction fail when any row breaks it.
+%see svc:expectations | Pipeline expectations
+%doc https://docs.databricks.com/aws/en/tables/constraints | Constraints on Databricks

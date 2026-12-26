@@ -1,0 +1,318 @@
+#page ingestion | Data ingestion and loading: COPY INTO, Auto Loader, Lakeflow Connect, JDBC, REST and Kafka | 2 | Ingestion
+#intro The largest Associate topic after transformation. How data gets into Unity Catalog tables: batch, incremental and streaming loads; COPY INTO; Auto Loader with schema inference, evolution and rescued data; Lakeflow Connect managed connectors; JDBC, REST and Kafka from notebooks; nested JSON; and how to choose between them. Examples use a bank: card transactions land in S3 (`s3://acme-bank-landing/`) or a volume, and become `main.bank.bronze_transactions`.
+#revise
+- COPY INTO: SQL, idempotent (skips files already loaded), thousands of files, scheduled; `force` reloads everything.
+- Auto Loader: `cloudFiles` stream, exactly-once file tracking in the checkpoint, scales to millions of files, schema inference and evolution; `availableNow` for scheduled incremental batches.
+- `schemaLocation` stores the inferred schema; `checkpointLocation` stores progress. Different jobs, never shared between streams.
+- Evolution modes: addNewColumns (default: stop once, restart with the column), rescue (unexpected data in `_rescued_data`), failOnNewColumns, none.
+- JSON and CSV columns are inferred as STRING unless `cloudFiles.inferColumnTypes` is true.
+- Lakeflow Connect managed connectors for SaaS and databases (CDC through an ingestion gateway); JDBC or REST code only when no connector fits.
+- Nested JSON: dot paths for structs, `explode` for arrays, `from_json` with a schema, or VARIANT.
+#link page:databricks/ingestion/ | Databricks track: ingestion
+#link page:databricks/ingestion/auto-loader/ | Databricks track: Auto Loader
+#link compare:copyinto-autoloader | Compare: COPY INTO vs Auto Loader
+
+@@ ingest-patterns | Batch, incremental and streaming ingestion | 2.1 | auto-loader, copy-into, read-files, file-upload
+%what A full load rereads the whole source every run; an incremental load reads only what is new since the last run; streaming ingestion processes new data continuously as it arrives. On Databricks, incremental file loads use COPY INTO or Auto Loader, and Auto Loader can run either continuously or as a scheduled batch (`availableNow`).
+%why The exam starts the domain by asking which pattern suits a source and a latency need, and how schema inference, enforcement and evolution behave.
+%how Schema inference reads sample files to work out columns and types. Schema enforcement (on every Delta write) rejects data whose columns or types do not match the table. Schema evolution lets new columns be added on write (`mergeSchema`) or in Auto Loader (`addNewColumns`).
+%table
+Pattern | Reads | Typical tool | Good for
+Full load | Everything, every run | CTAS or INSERT OVERWRITE with read_files | Small reference tables (branch list, currency codes)
+Incremental batch | New files or rows since last run | COPY INTO, Auto Loader with availableNow, JDBC with a watermark column | Hourly or nightly loads
+Streaming | New data continuously | Auto Loader, Kafka source, streaming tables | Card authorisations, fraud signals
+One-off upload | A local file | Add data UI, volume upload | A spreadsheet of branch targets
+%table
+Format | Schema in file? | Notes
+CSV | No (header names only) | Set header, delimiter; types inferred or given
+JSON | No | Nested structs and arrays; one object per line unless multiLine
+Parquet, Avro, ORC | Yes | Typed; Avro common from Kafka
+Delta | Yes, plus a transaction log | Read as a table or a stream
+Binary files | Path, size, content | `binaryFile` format for PDFs and images
+%keywords batch, incremental, streaming, full load, schema inference, schema enforcement, schema evolution, availableNow
+%traps
+- "Incremental" does not mean "streaming": an hourly COPY INTO is incremental batch.
+- Schema enforcement is a Delta write check; inference happens when reading files.
+%check Branch reference data (200 rows) is replaced every night by a new CSV. Which approach is simplest? || Auto Loader running continuously ;; *A full load: CREATE OR REPLACE TABLE ... AS SELECT from read_files ;; A Kafka stream ;; Lakeflow Connect managed connector || A tiny file replaced daily needs no incremental tracking; a full reload is simplest.
+%doc https://docs.databricks.com/aws/en/ingestion/ | Ingest data into a Databricks lakehouse
+
+@@ copy-into | COPY INTO for idempotent file loads | 2.2 | copy-into, volumes, external-locations
+%what `COPY INTO` loads files from a cloud path or volume into a Delta table and remembers which files it loaded, so reruns load only new files. It is plain SQL, so it fits SQL tasks in Lakeflow Jobs and SQL warehouses.
+%why Expect at least one question on what happens when COPY INTO runs twice, and when to prefer Auto Loader.
+%how The target table must exist; it can be created without columns and filled by `mergeSchema`. FILEFORMAT sets the format; FORMAT_OPTIONS pass reader options (header, inferSchema, multiLine); COPY_OPTIONS control loading (`mergeSchema`, `force`). PATTERN and FILES restrict which files load. A SELECT can cast and rename columns on the way in. `VALIDATE` checks files without loading them.
+%code sql S3 CSV to a bronze table
+CREATE TABLE IF NOT EXISTS main.bank.bronze_transactions;   -- empty, schema comes from the files
+
+COPY INTO main.bank.bronze_transactions
+FROM (SELECT *, _metadata.file_path AS source_file, current_timestamp() AS ingested_at
+      FROM 's3://acme-bank-landing/transactions/')
+FILEFORMAT = CSV
+PATTERN = '*.csv'
+FORMAT_OPTIONS ('header' = 'true', 'inferSchema' = 'true')
+COPY_OPTIONS ('mergeSchema' = 'true');
+%input Files in the landing path
+file | rows
+txn_2026-12-01.csv | 3
+txn_2026-12-02.csv | 2
+%output Result of running COPY INTO twice, then once after a new file
+run | num_affected_rows | num_inserted_rows
+First | 5 | 5
+Second (no new files) | 0 | 0
+After txn_2026-12-03.csv (4 rows) arrives | 4 | 4
+%features
+- Idempotent and retry-safe: a failed job can simply be rerun.
+- Supports CSV, JSON, XML, Avro, ORC, Parquet, text and binary files.
+- `_metadata` columns give the file path and modification time for lineage.
+%use Use it for scheduled SQL loads of up to thousands of files per run, especially from a SQL task.
+%avoid Avoid it for millions of files or near-real-time arrival: Auto Loader discovers files more efficiently.
+%limits
+- File tracking is by path: a file rewritten in place with new content is skipped unless you use `force`.
+%mistakes
+- Using `'force' = 'true'` to "retry", which duplicates every earlier file.
+- Expecting COPY INTO to delete source files: it never does.
+%keywords COPY INTO, idempotent, FILEFORMAT, FORMAT_OPTIONS, COPY_OPTIONS, mergeSchema, force, PATTERN, VALIDATE, _metadata
+%tip A "job reloads all files every day" question with COPY INTO usually hides `force = true`, or a target table that is recreated each run (which resets the load history).
+%scenario A COPY INTO job failed half-way and was rerun. Are rows duplicated? || No. Files committed before the failure are recorded as loaded and skipped; the rest load on the rerun.
+%check COPY INTO ran yesterday and loaded 10 files. Today 2 new files arrived and it runs again without options. How many files load? || 12 ;; *2 ;; 10 ;; 0, because COPY INTO only runs once || COPY INTO tracks loaded files and loads only the new ones.
+%exercise sql | Complete the missing code | Load JSON files from the volume `/Volumes/main/bank/landing/cards/` into `main.bank.bronze_cards`, adding new columns automatically.
+COPY INTO main.bank.bronze_cards
+FROM '/Volumes/main/bank/landing/cards/'
+FILEFORMAT = ____
+COPY_OPTIONS (____);
+---
+COPY INTO main.bank.bronze_cards
+FROM '/Volumes/main/bank/landing/cards/'
+FILEFORMAT = JSON
+COPY_OPTIONS ('mergeSchema' = 'true');
+---
+`mergeSchema` belongs in COPY_OPTIONS (how to load), not FORMAT_OPTIONS (how to read the files).
+%see svc:copy-into | COPY INTO feature card
+%doc https://docs.databricks.com/aws/en/sql/language-manual/delta-copy-into | COPY INTO reference
+
+@@ auto-loader-basics | Auto Loader: cloudFiles, checkpoints and availableNow | 2.3 | auto-loader, structured-streaming, volumes
+%what Auto Loader is a Structured Streaming source (`format("cloudFiles")`) that finds new files in a path and processes each exactly once. Its checkpoint records which files were processed; its schema location stores the inferred schema and its history. It can run continuously or, with `trigger(availableNow=True)`, process everything new and stop, which makes it a cheap scheduled incremental batch.
+%why Auto Loader is the most tested ingestion feature on both exams.
+%how On start, Auto Loader lists existing files (unless `cloudFiles.includeExistingFiles` is false), then discovers new ones by listing or file events. Each micro-batch is limited by `cloudFiles.maxFilesPerTrigger` and `maxBytesPerTrigger`. The write side needs its own `checkpointLocation`; on restart the stream resumes from the checkpoint, so no file is lost or loaded twice.
+%code python S3 JSON transactions to bronze, run hourly by a job
+(spark.readStream.format("cloudFiles")
+    .option("cloudFiles.format", "json")
+    .option("cloudFiles.schemaLocation", "/Volumes/main/bank/meta/schemas/transactions")
+    .option("cloudFiles.inferColumnTypes", "true")
+    .load("s3://acme-bank-landing/transactions/")
+    .selectExpr("*", "_metadata.file_path AS source_file", "current_timestamp() AS ingested_at")
+    .writeStream
+    .option("checkpointLocation", "/Volumes/main/bank/meta/checkpoints/bronze_transactions")
+    .trigger(availableNow=True)
+    .toTable("main.bank.bronze_transactions"))
+%code sql The same as a streaming table
+CREATE OR REFRESH STREAMING TABLE main.bank.bronze_transactions
+AS SELECT *, _metadata.file_path AS source_file
+FROM STREAM read_files('s3://acme-bank-landing/transactions/', format => 'json');
+%table
+Option | Purpose
+cloudFiles.format | Source file format (json, csv, parquet, avro, text, binaryFile, xml)
+cloudFiles.schemaLocation | Where the inferred schema and its versions are stored
+checkpointLocation (writeStream) | Progress: which files are done, stream offsets
+cloudFiles.inferColumnTypes | Infer real types for JSON and CSV instead of STRING
+cloudFiles.includeExistingFiles | Process files already in the path on first start (default true)
+cloudFiles.maxFilesPerTrigger | Cap files per micro-batch
+trigger(availableNow=True) | Process all available data, then stop
+%use Use it for any path where files keep arriving, from a few to millions per day.
+%mistakes
+- Pointing two different streams at the same checkpoint.
+- Deleting the checkpoint to "restart cleanly", which reprocesses every file into the table.
+- Running continuously on an all-purpose cluster when an hourly `availableNow` job would do.
+%keywords Auto Loader, cloudFiles, schemaLocation, checkpointLocation, availableNow, includeExistingFiles, maxFilesPerTrigger, exactly once
+%tip "Process existing and newly arriving files" is Auto Loader with the default `includeExistingFiles`; "only files from now on" sets it to false.
+%check An Auto Loader stream with availableNow is scheduled hourly. A run is cancelled half-way. What happens on the next run? || All files are reprocessed ;; *It resumes from the checkpoint and processes the remaining and new files once ;; Files from the cancelled run are lost ;; The table must be truncated first || The checkpoint records committed progress, so the next run continues exactly once.
+%exercise python | Identify the configuration error | Two jobs ingest card files and ATM files. What is wrong?
+cards = spark.readStream.format("cloudFiles").option("cloudFiles.format", "json") \
+    .option("cloudFiles.schemaLocation", "/Volumes/main/bank/meta/s1").load("/Volumes/main/bank/landing/cards/")
+atm = spark.readStream.format("cloudFiles").option("cloudFiles.format", "json") \
+    .option("cloudFiles.schemaLocation", "/Volumes/main/bank/meta/s1").load("/Volumes/main/bank/landing/atm/")
+cards.writeStream.option("checkpointLocation", "/Volumes/main/bank/meta/c1").toTable("main.bank.bronze_cards")
+atm.writeStream.option("checkpointLocation", "/Volumes/main/bank/meta/c1").toTable("main.bank.bronze_atm")
+---
+cards = spark.readStream.format("cloudFiles").option("cloudFiles.format", "json") \
+    .option("cloudFiles.schemaLocation", "/Volumes/main/bank/meta/schemas/cards").load("/Volumes/main/bank/landing/cards/")
+atm = spark.readStream.format("cloudFiles").option("cloudFiles.format", "json") \
+    .option("cloudFiles.schemaLocation", "/Volumes/main/bank/meta/schemas/atm").load("/Volumes/main/bank/landing/atm/")
+cards.writeStream.option("checkpointLocation", "/Volumes/main/bank/meta/checkpoints/cards").toTable("main.bank.bronze_cards")
+atm.writeStream.option("checkpointLocation", "/Volumes/main/bank/meta/checkpoints/atm").toTable("main.bank.bronze_atm")
+---
+Each stream needs its own schema location and its own checkpoint; sharing them mixes up schemas and progress.
+%see svc:auto-loader | Auto Loader feature card
+%see code:autoloader-stream | SQL & PySpark: Auto Loader
+%doc https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/ | What is Auto Loader?
+
+@@ auto-loader-schema | Auto Loader schema inference, hints, evolution and rescued data | 2.3 | auto-loader
+%what Auto Loader infers a schema from the first files, stores it in the schema location and evolves it as new columns appear. `cloudFiles.schemaEvolutionMode` decides what happens with new columns; the rescued data column `_rescued_data` keeps values that do not fit the schema (unexpected columns, wrong types, case mismatches) instead of losing them.
+%why "Automatically detect new columns" and "preserve unexpected fields" are classic exam requirements, and each points to a different mode.
+%how With `addNewColumns` (the default when no schema is given), a new column makes the stream fail with an UnknownFieldException after updating the stored schema; restarting (automatic with job retries) continues with the column added. `rescue` never evolves the schema and puts unexpected data into `_rescued_data`. `failOnNewColumns` stops until you update the schema yourself. `none` ignores new columns (and does not rescue them unless a rescued data column is set). `cloudFiles.schemaHints` pins types for named columns, for example `amount DECIMAL(12,2)`.
+%table
+Mode | New column arrives | Stream | Good for
+addNewColumns (default) | Added to the schema | Fails once, then continues after restart | Bronze tables that should follow the source
+rescue | Not added; value goes to _rescued_data | Keeps running | Fixed schemas where nothing may be lost
+failOnNewColumns | Not added | Fails until you change the schema | Strict contracts
+none | Ignored | Keeps running | Rarely: data is dropped silently
+%input Day 1 file, then a day 2 file with a new field
+day | record
+1 | {"txn_id": 1, "amount": 40.5}
+2 | {"txn_id": 2, "amount": "12,5", "channel": "app"}
+%output bronze_transactions with schemaEvolutionMode = rescue and amount hinted as DOUBLE
+txn_id | amount | _rescued_data
+1 | 40.5 | null
+2 | null | {"amount":"12,5","channel":"app","_file_path":"..."}
+%code python Rescue mode with a schema hint
+(spark.readStream.format("cloudFiles")
+    .option("cloudFiles.format", "json")
+    .option("cloudFiles.schemaLocation", "/Volumes/main/bank/meta/schemas/transactions")
+    .option("cloudFiles.schemaEvolutionMode", "rescue")
+    .option("cloudFiles.schemaHints", "amount DOUBLE")
+    .load("/Volumes/main/bank/landing/transactions/"))
+%mistakes
+- Not configuring job retries with `addNewColumns`, so the first new column leaves the job failed.
+- Treating `_rescued_data` as an error log and never reading it.
+%keywords schema evolution, schemaEvolutionMode, addNewColumns, rescue, failOnNewColumns, none, _rescued_data, schemaHints, UnknownFieldException
+%tip "Detect and add new columns automatically" means addNewColumns (with retries); "never lose unexpected values but keep the schema fixed" means rescue.
+%check A source adds a column. The stream uses the default schema evolution mode. What happens? || The column is silently ignored ;; *The stream stops once with an error, the schema is updated, and the restarted stream includes the column ;; The table is dropped and recreated ;; All earlier files are reprocessed || addNewColumns updates the stored schema and fails the stream so it restarts with the new schema.
+%see compare:schema-modes | Compare: inference vs enforcement vs evolution
+%doc https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/schema | Configure schema inference and evolution in Auto Loader
+
+@@ file-detection | Directory listing, file events and late or repeated files | 2.3 | auto-loader, external-locations
+%what Auto Loader finds new files by listing the input directory, or through notifications. File events (recommended) use a Databricks-managed queue on the external location, shared by all streams and file arrival triggers there (`cloudFiles.useManagedFileEvents`). Classic file notification mode (`cloudFiles.useNotifications`) creates a queue and subscription per stream in your cloud account.
+%why Questions ask which mode scales to millions of files and what permissions each needs.
+%table
+Mode | How it finds files | Setup | Best for
+Directory listing | Lists the path each micro-batch (incremental listing where possible) | None | Small to moderate folders
+File events | Managed event cache per external location | Enable file events on the external location | Large folders, many streams
+Classic file notification | Its own cloud queue per stream | Cloud permissions to create queues and subscriptions | Very low latency on one stream
+%how Late-arriving files are processed whenever they appear; Auto Loader does not care about file dates. A file with an already processed path is not processed again, even if its content changes, unless `cloudFiles.allowOverwrites` is true. Corrupt files stop the stream unless `spark.sql.files.ignoreCorruptFiles` is set; malformed records inside readable files go to the rescued data column.
+%keywords directory listing, file notification, file events, useManagedFileEvents, useNotifications, allowOverwrites, late-arriving files, corrupt files
+%traps
+- Re-uploading a corrected file under the same name does not reload it by default.
+%check A landing bucket receives two million files a day and several streams read it. Which discovery option needs least setup per stream and scales well? || Directory listing for each stream ;; *File events enabled on the external location ;; COPY INTO with PATTERN ;; A cron job that moves files || File events give one managed queue per location that every stream reuses.
+%doc https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/file-detection-modes | Compare Auto Loader file detection modes
+
+@@ lakeflow-connect | Lakeflow Connect: managed and standard connectors | 2.4 | lakeflow-connect, lakeflow-pipelines
+%what Lakeflow Connect is Databricks' ingestion layer. Managed connectors (SaaS such as Salesforce, Workday, ServiceNow; databases such as SQL Server, MySQL and PostgreSQL) are built and maintained by Databricks and create an ingestion pipeline into streaming tables. Standard connectors cover cloud object storage (Auto Loader), local file upload and message buses.
+%why The 2026 Associate guide names Lakeflow Connect in three objectives: patterns, configuration and choosing it over other methods.
+%how You create a Unity Catalog connection with the source credentials (requires `CREATE CONNECTION` and, to use it, `USE CONNECTION`), pick the objects to ingest and a destination catalog and schema. SaaS connectors pull incrementally through the source API. Database connectors read the change log through an ingestion gateway running on classic compute, staging changes in a volume; the ingestion pipeline (serverless) applies them. Monitor the pipeline's updates and event log like any pipeline.
+%flow
+Source: SaaS app or database -> Connection: credentials in Unity Catalog -> Gateway: databases only, reads change log -> Ingestion pipeline: serverless -> Streaming tables: main.bank.*
+%table
+Requirement | Lakeflow Connect managed connector | Your own JDBC or API code
+Maintenance | Databricks maintains it | You maintain it
+Incremental and CDC | Built in | You build watermarks or MERGE logic
+Credentials | Unity Catalog connection | Secret scope
+Source not supported | Not available | Works for anything reachable
+%limits
+- Database CDC needs change tracking or CDC enabled on the source and network access from the gateway; the gateway needs classic compute, so Free Edition cannot run it.
+- Each connector has its own limits on objects, data types and schema changes; check the connector page.
+%keywords Lakeflow Connect, managed connector, standard connector, connection, ingestion gateway, ingestion pipeline, SaaS, CDC
+%tip "Ingest Salesforce objects with minimal custom code and maintenance" is a managed connector, not a notebook calling the REST API.
+%check A team must replicate a SQL Server database with ongoing changes into Unity Catalog with the least custom code. Which option fits? || A notebook reading the full tables nightly over JDBC ;; *A Lakeflow Connect SQL Server connector with an ingestion gateway ;; COPY INTO from the database ;; Lakehouse Federation queries from every report || The managed connector reads the change log incrementally and is maintained by Databricks.
+%doc https://docs.databricks.com/aws/en/ingestion/lakeflow-connect/ | Lakeflow Connect
+
+@@ jdbc-rest | JDBC, ODBC and REST ingestion orchestrated by Lakeflow Jobs | 2.5 | jdbc-rest, lakeflow-jobs, secrets
+%what When no managed connector exists, a notebook can read a database with Spark's JDBC reader or call a REST API, land the data in a volume or a bronze table, and run on a schedule as a Lakeflow Jobs task. ODBC is the same idea for tools outside Spark (BI tools reach Databricks SQL warehouses over JDBC or ODBC).
+%how For incremental JDBC loads, keep a high-water mark (the largest `updated_at` already loaded) and push the filter down with a query. Read in parallel with `partitionColumn`, `lowerBound`, `upperBound` and `numPartitions`. For REST, page through results, write the raw JSON to a volume (so it can be replayed), then parse into bronze. Credentials come from a secret scope.
+%code python Incremental JDBC load using a high-water mark
+last = spark.sql("SELECT coalesce(max(updated_at), '1900-01-01') AS m FROM main.bank.bronze_loans").first().m
+query = f"(SELECT * FROM loans WHERE updated_at > '{last}') AS q"
+loans = (spark.read.format("jdbc")
+    .option("url", "jdbc:postgresql://core-db.internal:5432/bank")
+    .option("dbtable", query)
+    .option("user", dbutils.secrets.get("core", "user"))
+    .option("password", dbutils.secrets.get("core", "password"))
+    .load())
+loans.write.mode("append").saveAsTable("main.bank.bronze_loans")
+%code python REST API pages to a volume, then bronze
+import json, requests
+url, page, rows = "https://api.example.com/v1/fx-rates", 1, []
+while True:
+    r = requests.get(url, params={"page": page}, headers={"Authorization": "Bearer " + dbutils.secrets.get("fx", "token")}, timeout=30)
+    r.raise_for_status()
+    batch = r.json()["data"]
+    if not batch:
+        break
+    rows += batch
+    page += 1
+dbutils.fs.put("/Volumes/main/bank/landing/fx/fx_2026-12-17.json", "\n".join(json.dumps(x) for x in rows), True)
+spark.read.json("/Volumes/main/bank/landing/fx/fx_2026-12-17.json").write.mode("append").saveAsTable("main.bank.bronze_fx")
+%mistakes
+- Reading the whole source table every run and appending, which duplicates rows.
+- Putting passwords or API tokens in the notebook.
+%keywords JDBC, ODBC, REST API, high-water mark, partitionColumn, numPartitions, dbutils.secrets, Lakeflow Jobs
+%check A nightly notebook appends a full JDBC read of a 50-million-row table that changes by 10,000 rows a day. What is the best improvement? || Use more partitions ;; *Read only rows changed since the last loaded watermark, or use a managed CDC connector ;; Switch to overwrite mode with a larger cluster ;; Read through ODBC instead || Incremental reads avoid rereading and duplicating unchanged rows.
+%doc https://docs.databricks.com/aws/en/connect/external-systems/jdbc | Query databases using JDBC
+
+@@ kafka-ingest | Kafka and message buses to Delta | 2.1 | structured-streaming
+%what Structured Streaming reads Kafka (and Amazon Kinesis, Google Pub/Sub, Azure Event Hubs through its Kafka endpoint) as a stream of records with `key`, `value`, `topic`, `partition`, `offset` and `timestamp`. The value is bytes: cast it and parse JSON or Avro, then write to a bronze Delta table with a checkpoint.
+%code python Card authorisations from Kafka to bronze
+from pyspark.sql import functions as F
+schema = "auth_id STRING, card_id STRING, amount DOUBLE, merchant STRING, event_time TIMESTAMP"
+auths = (spark.readStream.format("kafka")
+    .option("kafka.bootstrap.servers", "broker1:9092")
+    .option("subscribe", "card-authorisations")
+    .option("startingOffsets", "earliest")
+    .load()
+    .select(F.from_json(F.col("value").cast("string"), schema).alias("a"), "timestamp")
+    .select("a.*", F.col("timestamp").alias("kafka_ts")))
+(auths.writeStream
+    .option("checkpointLocation", "/Volumes/main/bank/meta/checkpoints/bronze_auths")
+    .toTable("main.bank.bronze_authorisations"))
+%keywords Kafka, readStream, subscribe, startingOffsets, from_json, value, checkpoint
+%traps
+- `startingOffsets` applies only to a new query; once a checkpoint exists, the stream resumes from it.
+%check A Kafka stream to Delta is restarted after a cluster failure. Where does it resume? || From startingOffsets ;; *From the offsets stored in its checkpoint ;; From the latest offset, skipping the gap ;; From the beginning of the topic || The checkpoint wins over startingOffsets for an existing query.
+%doc https://docs.databricks.com/aws/en/connect/streaming/kafka | Stream processing with Apache Kafka and Databricks
+
+@@ choose-ingestion | Choosing an ingestion method | 2.6 | auto-loader, copy-into, lakeflow-connect, jdbc-rest, structured-streaming, lakehouse-federation
+%what Choose by source type, volume, frequency, latency, data types and governance. Files in cloud storage: Auto Loader (or COPY INTO for modest SQL loads). SaaS and databases with a supported connector: Lakeflow Connect. Message buses: Structured Streaming or a streaming table. Anything else: JDBC or REST code in a job. If data only needs to be queried, not copied, consider Lakehouse Federation.
+%table
+Need | Best fit | Why not the others
+Millions of files a day, schema drift | Auto Loader | COPY INTO lists more; JDBC not for files
+Hourly SQL load of a few hundred files | COPY INTO (or Auto Loader) | Both work; COPY INTO is simplest in SQL
+Salesforce or Workday objects | Lakeflow Connect managed connector | Custom API code must be maintained
+SQL Server with ongoing CDC | Lakeflow Connect database connector | Full JDBC reloads miss deletes and cost more
+Card events in Kafka, seconds of latency | Structured Streaming or a streaming table | File tools do not read topics
+Small internal API with no connector | REST in a notebook task | No connector exists
+Occasional query of an operational DB | Lakehouse Federation | No ingestion needed
+%keywords choose ingestion, decision, volume, frequency, latency, governance, partner connector
+%tip Read every requirement: "least maintenance" favours managed connectors; "millions of files" favours Auto Loader; "only query, do not copy" favours federation.
+%check New CSV files arrive every few minutes in S3, sometimes with new columns, and must be in a table within the hour with minimal code. What fits best? || A JDBC read ;; *Auto Loader with schema evolution, run by a job ;; A Lakeflow Connect Salesforce connector ;; Lakehouse Federation || Auto Loader handles incremental files and new columns with little code.
+%see compare:ingestion-methods | Compare: ingestion methods
+%doc https://docs.databricks.com/aws/en/ingestion/ | Ingest data into a Databricks lakehouse
+
+@@ semi-structured | Nested JSON, arrays and unstructured files | 2.7 | read-files, variant, dataframe-api
+%what Nested JSON lands as structs (objects) and arrays. Read struct fields with dot paths (`payload.card.id`), turn array elements into rows with `explode`, parse JSON strings with `from_json` and a schema, or store the whole document as VARIANT with `parse_json`. Unstructured files (PDF statements, images) load with the `binaryFile` format into a table of path, length and content, or stay in a volume.
+%input Raw JSON line
+raw
+{"txn_id": 7, "customer": {"id": "C1", "segment": "retail"}, "items": [{"sku": "fee", "amt": 2.5}, {"sku": "fx", "amt": 1.0}]}
+%code sql Flatten with SQL
+SELECT txn_id, customer.id AS customer_id, item.sku, item.amt
+FROM main.bank.bronze_txn_json
+LATERAL VIEW explode(items) AS item;
+%code python The same with PySpark
+from pyspark.sql import functions as F
+(spark.table("main.bank.bronze_txn_json")
+    .select("txn_id", F.col("customer.id").alias("customer_id"), F.explode("items").alias("item"))
+    .select("txn_id", "customer_id", "item.sku", "item.amt"))
+%output Result
+txn_id | customer_id | sku | amt
+7 | C1 | fee | 2.5
+7 | C1 | fx | 1.0
+%mistakes
+- Using `explode` when empty or null arrays must keep their parent row: use `explode_outer`.
+- Reading multi-line JSON without `multiLine`.
+%keywords nested JSON, struct, array, explode, explode_outer, from_json, schema_of_json, parse_json, VARIANT, binaryFile, multiLine
+%check A transaction has an empty items array. Which function keeps the transaction in the output with null item columns? || explode ;; *explode_outer ;; flatten ;; posexplode || explode drops rows whose array is empty or null; explode_outer keeps them.
+%exercise python | Translate SQL to PySpark | Rewrite: SELECT txn_id, customer.segment AS segment FROM main.bank.bronze_txn_json WHERE customer.segment = 'retail'
+df = spark.table("main.bank.bronze_txn_json")
+---
+from pyspark.sql import functions as F
+df = spark.table("main.bank.bronze_txn_json")
+df.select("txn_id", F.col("customer.segment").alias("segment")).where(F.col("customer.segment") == "retail")
+%see code:nested-json | SQL & PySpark: nested JSON
+%doc https://docs.databricks.com/aws/en/semi-structured/json | Query JSON strings

@@ -1,0 +1,350 @@
+@@ dea-p-144 | dea | 6.1 | lakeflow-jobs | Easy | single | run-history
+%q Where do you compare today's run duration of a job with its previous runs?
+%o
+* In the job's runs list or matrix view, which shows durations for recent runs
+In the cluster's Spark config
+In Catalog Explorer
+In the notebook's revision history
+%why The job runs page lists each run with its duration, making trends visible.
+%wrong
+Spark config shows settings, not history.
+Catalog Explorer shows data objects.
+Revision history shows code changes.
+%ref run-history
+
+@@ dea-p-145 | dea | 6.1 | lakeflow-jobs, system-tables | Medium | single | baseline
+%problem A nightly loan job normally takes 25 minutes. For the last week it has taken 70 minutes. The team needs to find when the slowdown started and which task causes it.
+%req
+- Identify the start of the trend.
+- Identify the slow task.
+%constraints
+- Use built-in run history.
+%q What should the engineer do first?
+%o
+Double the cluster size and see if it helps
+Rewrite the job as a pipeline
+* Compare recent runs in the job's run history (matrix view of task durations) to find the first slow run and the task whose duration grew
+Delete the job's run history
+%why Run history against the baseline shows when duration changed and which task grew; then investigate that task.
+%wrong
+Scaling before diagnosing hides the cause and adds cost.
+Rewriting is premature.
+Deleting history removes the evidence.
+%arch Runs matrix → slow task → Spark UI / query profile of that task.
+%tip Compare against the baseline before changing anything.
+%kw run history, baseline, matrix view
+%ref run-history
+%doc https://docs.databricks.com/aws/en/jobs/monitor | Monitoring and observability for Lakeflow Jobs
+
+@@ dea-p-146 | dea | 6.2 | lakeflow-jobs | Medium | single | dag-blocker
+%q A job run shows several tasks as "Upstream failed". Where do you find the real cause?
+%o
+* In the run's task graph: open the first failed task upstream of them and read its error
+In the skipped tasks' output
+In the cluster's metrics
+In the notebook's revision history
+%why Downstream tasks are skipped because a dependency failed; the error is in the failed upstream task.
+%wrong
+Skipped tasks produced no output.
+Metrics do not show the error.
+Revision history shows edits, not run errors.
+%ref job-graph-health
+
+@@ dea-p-147 | dea | 6.2 | lakeflow-jobs | Medium | single | failure-rate
+%problem An operations lead wants to know which of the bank's 40 jobs fail most often this month and whether any are currently running late.
+%req
+- Failure rate per job.
+- Current status of runs.
+%constraints
+- Prefer built-in views.
+%q Where should they look first?
+%o
+Each job's notebook source
+The SQL warehouse monitoring page only
+The cluster policies page
+* The Jobs and pipelines UI with job run lists and statuses (and the runs history across jobs)
+%why The Jobs UI lists jobs with recent run statuses and durations; history shows failure frequency and running runs.
+%wrong
+Source code has no run status.
+Warehouse monitoring covers SQL warehouses only.
+Policies define compute limits.
+%arch Jobs UI → runs per job → drill into failures.
+%tip Health of orchestration: Jobs UI. History across many jobs: system tables.
+%kw Jobs UI, failure rate, status
+%ref job-graph-health
+%doc https://docs.databricks.com/aws/en/jobs/monitor | Monitoring and observability for Lakeflow Jobs
+
+@@ dea-p-148 | dea | 6.3 | spark-ui | Medium | single | skew
+%q In the Spark UI stage page, the max task duration is 25 minutes while the median is 20 seconds. What does this indicate?
+%o
+Too many executors
+Disk cache is disabled
+The driver is too small
+* Data skew: a few partitions hold far more data than the others
+%why A large gap between maximum and median task time in one stage is the sign of skew.
+%wrong
+Executor count does not create one very slow task.
+Caching affects reads, not this pattern.
+The driver does not run these tasks.
+%ref spark-ui-bottlenecks
+
+@@ dea-p-149 | dea | 6.3 | spark-ui, aqe | Medium | single | skew-fix
+%problem A join of card transactions to merchants has one task running 40 minutes because a single large merchant accounts for 30% of transactions.
+%req
+- Reduce the time of the skewed stage.
+%constraints
+- The merchants table is 3 GB, too big to broadcast comfortably.
+%q What should the engineer try?
+%o
+* Make sure AQE skew join handling is on (default); if needed, salt the hot merchant key
+Add more workers only
+Lower spark.sql.shuffle.partitions to 1
+Cache the merchants table
+%why AQE splits skewed partitions at run time; salting spreads a hot key across partitions when AQE is not enough.
+%wrong
+More workers cannot split one oversized partition.
+One partition makes everything worse.
+Caching does not change data distribution.
+%arch AQE skew join → salt hot key → re-measure max vs median task time.
+%tip More hardware rarely fixes skew.
+%kw skew, AQE, salting
+%ref spark-ui-bottlenecks
+%doc https://docs.databricks.com/aws/en/optimizations/aqe | Adaptive query execution
+
+@@ dea-p-150 | dea | 6.3 | spark-ui | Medium | single | spill
+%q The Spark UI shows large "Spill (Disk)" for a stage whose tasks are all similar in size. What is the most likely cause?
+%o
+Data skew
+Too many small files
+Missing statistics
+* Partitions too large for the available execution memory
+%why Even partitions that do not fit in memory spill to disk; more partitions or more memory per core help.
+%wrong
+Skew shows uneven task sizes.
+Small files cause many tiny tasks.
+Statistics affect plans, not spill directly.
+%ref spark-ui-bottlenecks
+
+@@ dea-p-151 | dea | 6.3 | spark-ui | Medium | single | shuffle
+%problem A daily aggregation shows a stage writing 900 GB of shuffle data from a 1 TB input, although the final result has only 10,000 rows.
+%req
+- Reduce shuffle volume.
+%constraints
+- Same result.
+%q Which change helps most?
+%o
+* Filter rows and select only needed columns before the aggregation (and pre-aggregate where possible)
+Increase shuffle partitions
+Cache the input
+Use a larger driver
+%why Shuffles move whatever rows and columns reach them; filtering and projecting early reduces the data moved.
+%wrong
+More partitions do not reduce the amount shuffled.
+Caching does not reduce shuffle size.
+The driver does not perform shuffles.
+%arch Read → filter + select → aggregate → write.
+%tip Big shuffle, small result: push filters and projections earlier.
+%kw shuffle, filter early, column pruning
+%ref spark-ui-bottlenecks
+%doc https://docs.databricks.com/aws/en/optimizations/spark-ui-guide/ | Diagnose cost and performance issues using the Spark UI
+
+@@ dea-p-152 | dea | 6.4 | liquid-clustering | Easy | single | liquid
+%q Which command enables liquid clustering on an existing Delta table by account_id?
+%o
+ALTER TABLE t PARTITION BY (account_id)
+OPTIMIZE t ZORDER BY (account_id)
+* ALTER TABLE t CLUSTER BY (account_id)
+CREATE INDEX ON t (account_id)
+%why CLUSTER BY sets liquid clustering keys; OPTIMIZE then clusters data.
+%wrong
+Partitioning cannot be added with ALTER TABLE like this.
+Z-ORDER is the older technique.
+Delta has no CREATE INDEX for this.
+%ref layout-maintenance
+
+@@ dea-p-153 | dea | 6.4 | liquid-clustering, predictive-optimization | Medium | single | liquid-vs-partition
+%problem A bank's 6 TB transaction table is partitioned by customer_id and has millions of small directories and files. Queries filter by customer_id and txn_date.
+%req
+- Faster queries.
+- Fewer small files.
+%constraints
+- Filter columns may change next year.
+%q What should the engineer recommend?
+%o
+* Recreate the table with liquid clustering on (customer_id, txn_date) and enable predictive optimization
+Partition by txn_date and customer_id
+Z-ORDER the existing partitions daily
+Disable statistics collection
+%why Liquid clustering avoids the small-file explosion of high-cardinality partitions, serves both filters, and allows keys to change; predictive optimization maintains it.
+%wrong
+Adding partitions makes the small-file problem worse.
+Z-ORDER inside millions of partitions does not fix the layout.
+Statistics enable skipping.
+%arch Liquid clustering (customer_id, txn_date) + predictive optimization.
+%tip High-cardinality partitions are always wrong; liquid clustering is the modern answer.
+%kw liquid clustering, high cardinality, small files
+%ref layout-maintenance
+%doc https://docs.databricks.com/aws/en/delta/clustering | Use liquid clustering for tables
+
+@@ dea-p-154 | dea | 6.4 | predictive-optimization | Medium | single | po
+%q What does predictive optimization do for Unity Catalog managed tables?
+%o
+Predicts query results
+* Automatically runs maintenance such as OPTIMIZE, VACUUM and statistics collection when beneficial
+Moves tables to cheaper storage classes
+Rewrites queries in the dashboard
+%why Predictive optimization decides when maintenance is worth running and runs it.
+%wrong
+It does not predict query results.
+It does not change storage classes.
+It does not rewrite queries.
+%ref layout-maintenance
+
+@@ dea-p-155 | dea | 6.4 | liquid-clustering | Medium | single | cluster-keys
+%q Liquid clustering keys of a table are changed from (branch_id) to (account_id). What happens to existing data?
+%o
+The table is rewritten immediately
+* New and optimized data uses the new keys; existing data is reclustered over time by OPTIMIZE (OPTIMIZE FULL reclusters all)
+The change is rejected
+Old data becomes unreadable
+%why Changing keys is a metadata change; reclustering happens as OPTIMIZE runs.
+%wrong
+No immediate rewrite is needed.
+Liquid clustering allows key changes.
+Data stays readable.
+%ref layout-maintenance
+
+@@ dea-p-156 | dea | 6.5 | classic-compute | Medium | single | startup
+%problem A classic job cluster fails to start every night with a termination reason mentioning the init script. The job ran fine last month.
+%req
+- Find the cause.
+%constraints
+- Classic compute.
+%q Where should the engineer look first?
+%o
+The Spark UI
+* The cluster event log and the init script logs
+The query history
+The job's output of the last successful run
+%why Start-up failures happen before Spark runs; the event log gives the termination reason and init script logs show the failing command.
+%wrong
+The Spark UI does not exist until the cluster starts.
+Query history covers SQL statements.
+Old outputs do not show today's failure.
+%arch Cluster event log → init script log → fix script or move to serverless environment.
+%tip Cluster never started → event log, not Spark UI.
+%kw init script, termination reason, event log
+%ref compute-failures
+%doc https://docs.databricks.com/aws/en/init-scripts/logs | Init script logging
+
+@@ dea-p-157 | dea | 6.5 | classic-compute | Medium | single | quota
+%q A cluster fails to start with a cloud provider error about insufficient instance capacity. What is a reasonable fix?
+%o
+Increase shuffle partitions
+* Use a different instance type or availability zone, or use fleet or pool options with alternatives
+Restart the notebook
+Enable Photon
+%why Capacity errors come from the cloud provider; choosing other instances or zones avoids them.
+%wrong
+Shuffle settings matter after start.
+The notebook is not the problem.
+Photon does not affect provisioning.
+%ref compute-failures
+
+@@ dea-p-158 | dea | 6.5 | classic-compute, serverless | Medium | single | library-conflict
+%problem After adding a library to a job, the task fails with an ImportError inside numpy, although the same code worked yesterday.
+%req
+- Restore the job quickly.
+- Prevent recurrence.
+%constraints
+- The runtime version has not changed.
+%q What is the most likely cause and fix?
+%o
+A cluster quota problem; request more quota
+The table is corrupt; run RESTORE
+The driver is too small; double its size
+* The new library pulled a numpy version incompatible with the runtime's; pin compatible versions and test the environment before deploying
+%why Installing a package can upgrade or downgrade a dependency that the runtime's libraries expect; pinning compatible versions fixes it.
+%wrong
+Quota errors stop the cluster from starting.
+The error is in imports, not data.
+Driver size does not cause import errors.
+%arch Pin versions in requirements → test → deploy.
+%tip Import errors after adding a library = dependency conflict.
+%kw library conflict, pin versions, numpy
+%ref compute-failures
+%doc https://docs.databricks.com/aws/en/libraries/ | Install libraries
+
+@@ dea-p-159 | dea | 6.5 | classic-compute | Medium | single | driver-oom
+%q A notebook calls df.toPandas() on 200 million rows and the driver crashes. What is the best fix?
+%o
+* Keep the processing in Spark (aggregate or write a table) and only bring small results to the driver
+Increase executor memory
+Increase shuffle partitions
+Disable AQE
+%why toPandas collects all rows to the driver; keeping work distributed avoids driver OOM.
+%wrong
+Executors are not the failing process.
+Shuffle partitions do not affect toPandas.
+AQE is unrelated.
+%ref compute-failures
+
+@@ dea-p-160 | dea | 6.5 | classic-compute | Hard | single | executor-oom
+%problem A job fails with "executor lost" and out-of-memory errors in a stage that joins two large tables. Stage metrics show one partition of 40 GB while others are under 1 GB.
+%req
+- Make the stage complete.
+%constraints
+- Without changing business logic.
+%q What is the root cause and fix?
+%o
+* Skew on the join key; handle with AQE skew join or salting so no single task processes 40 GB
+Driver memory too small; increase it
+Too few files; run OPTIMIZE
+Photon is disabled; enable it
+%why The OOM is caused by one huge partition; fixing the skew fixes the memory issue.
+%wrong
+The driver does not process this partition.
+OPTIMIZE changes files, not the join's key distribution.
+Photon does not remove skew.
+%arch Diagnose with task metrics → AQE skew handling / salting → re-run.
+%tip Executor OOM on one task = skew; on all tasks = partition size or memory.
+%kw executor OOM, skew, salting
+%ref compute-failures
+%doc https://docs.databricks.com/aws/en/optimizations/spark-ui-guide/spark-memory-issues | Spark memory issues
+
+@@ dea-p-161 | dea | 6.4 | optimize-vacuum | Medium | single | small-files
+%q A streaming bronze table has accumulated many small files. Which command compacts them?
+%o
+VACUUM
+RESTORE
+ANALYZE
+* OPTIMIZE
+%why OPTIMIZE rewrites small files into larger ones (and clusters with liquid keys).
+%wrong
+VACUUM deletes old unreferenced files.
+RESTORE rolls back versions.
+ANALYZE collects statistics.
+%ref layout-maintenance
+
+@@ dea-p-162 | dea | 6.2 | lakeflow-jobs, lakeflow-pipelines | Medium | single | pipeline-health
+%problem A job runs a pipeline task followed by a SQL report task. The report has shown stale data for two days, but the job shows "Succeeded".
+%req
+- Find why the data is stale.
+%constraints
+- The pipeline is triggered by the job.
+%q What should the engineer check?
+%o
+* The pipeline task's update details and event log: whether the update processed new data or flows completed with zero rows or dropped records
+The SQL warehouse size
+The notebook's Git history
+The dashboard colours
+%why A succeeded job can wrap a pipeline update that processed nothing (for example no new files or all rows dropped by expectations); the pipeline's update and event log show this.
+%wrong
+Warehouse size affects speed, not freshness.
+Git history shows code changes, not data processed.
+Dashboard formatting is unrelated.
+%arch Job → pipeline update details / event log → source or expectations.
+%tip "Succeeded but stale" means check what was processed, not whether it ran.
+%kw pipeline health, event log, stale data
+%ref job-graph-health
+%doc https://docs.databricks.com/aws/en/ldp/monitor-event-logs | Pipeline event log

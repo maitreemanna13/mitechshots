@@ -53,7 +53,7 @@ def strip_scripts(s):
 def load(root):
     files = {}
     for dp, dn, fn in os.walk(root):
-        dn[:] = [d for d in dn if d not in SKIP_DIRS and not d.startswith('.')]
+        dn[:] = [d for d in dn if not d.startswith('.') and d not in SKIP_DIRS - ({'tools', 'admin'} if dp != root else set())]   # tools/ and admin/ only at the root (site pages may be called tools/)
         for f in fn:
             if f.endswith('.html'):
                 rel = os.path.relpath(os.path.join(dp, f), root).replace(os.sep, '/')

@@ -1,0 +1,914 @@
+@@ uc-objects | Create catalogs, schemas, tables and volumes | read-write | unity-catalog, volumes, external-locations | A7.1, A1.1
+%what The Unity Catalog objects every example below uses. Catalogs and schemas group tables; managed tables and volumes keep data in Unity Catalog managed storage; external ones point at a path in an external location.
+%code sql Set up the bank schema
+CREATE CATALOG IF NOT EXISTS main;
+CREATE SCHEMA IF NOT EXISTS main.bank COMMENT 'Retail banking demo';
+USE CATALOG main; USE SCHEMA bank;
+
+CREATE TABLE IF NOT EXISTS customers (
+  customer_id STRING NOT NULL, full_name STRING, country STRING, segment STRING, created_at TIMESTAMP)
+COMMENT 'One row per customer';
+
+CREATE TABLE IF NOT EXISTS archive_txn (txn_id STRING, amount DECIMAL(12,2))
+LOCATION 's3://acme-bank-archive/txn/';            -- external: needs an external location covering the path
+
+CREATE VOLUME IF NOT EXISTS landing;               -- /Volumes/main/bank/landing/
+%code python The same from Python
+spark.sql("CREATE SCHEMA IF NOT EXISTS main.bank")
+(spark.createDataFrame([("C1", "Asha Rao", "UK", "retail")], "customer_id STRING, full_name STRING, country STRING, segment STRING")
+    .write.mode("append").saveAsTable("main.bank.customers"))
+%limits
+- Needs CREATE CATALOG on the metastore (or an existing catalog), and CREATE SCHEMA, CREATE TABLE, CREATE VOLUME privileges. Free Edition: use the provided catalog (often `workspace`) instead of creating one; external tables need an external location, which Free Edition does not let you configure.
+%mistakes
+- Forgetting `USE SCHEMA`, then creating tables in `default`.
+%keywords CREATE CATALOG, CREATE SCHEMA, CREATE TABLE, CREATE VOLUME, LOCATION, managed, external
+%check Which statement creates an external table? || CREATE TABLE t (id INT) ;; *CREATE TABLE t (id INT) LOCATION 's3://bucket/path/' ;; CREATE VOLUME t ;; CREATE TABLE t AS SELECT 1 || A LOCATION clause makes the table external.
+%doc https://docs.databricks.com/aws/en/tables/ | Tables on Databricks
+
+@@ read-files | Read and write files: CSV, JSON, Parquet | read-write | read-files, volumes | A2.1, A2.7
+%what Read files with `spark.read` (Python) or `read_files` (SQL), and write DataFrames as Delta tables with `saveAsTable`. Write modes: append, overwrite, error (default), ignore.
+%input /Volumes/main/bank/landing/branches.csv
+branch_id,name,city
+B1,Central,London
+B2,Harbour,Leeds
+%code sql SQL
+CREATE OR REPLACE TABLE main.bank.branches AS
+SELECT * FROM read_files('/Volumes/main/bank/landing/branches.csv', format => 'csv', header => true);
+%code python PySpark
+branches = (spark.read.format("csv")
+    .option("header", "true").option("inferSchema", "true")
+    .load("/Volumes/main/bank/landing/branches.csv"))
+branches.write.mode("overwrite").saveAsTable("main.bank.branches")
+spark.table("main.bank.branches").write.mode("overwrite").parquet("/Volumes/main/bank/exports/branches/")
+%output main.bank.branches
+branch_id | name | city
+B1 | Central | London
+B2 | Harbour | Leeds
+%mistakes
+- Default write mode is error-if-exists: a second run fails unless you choose append or overwrite.
+- Forgetting header=true, so the header becomes a data row.
+%keywords spark.read, read_files, format, header, inferSchema, saveAsTable, mode overwrite, append
+%exercise python | Choose the correct API | The job runs daily and must add new rows to the table, not replace it.
+df.write.mode("____").saveAsTable("main.bank.daily_balances")
+---
+df.write.mode("append").saveAsTable("main.bank.daily_balances")
+%doc https://docs.databricks.com/aws/en/query/formats/csv | Read CSV files
+
+@@ copy-into-ex | COPY INTO, step by step | read-write | copy-into | A2.2
+%what A worked COPY INTO load with the result of reruns. See the ingestion lesson for when to use it.
+%code sql Load, rerun, inspect
+CREATE TABLE IF NOT EXISTS main.bank.bronze_fx;
+COPY INTO main.bank.bronze_fx
+FROM '/Volumes/main/bank/landing/fx/'
+FILEFORMAT = JSON
+COPY_OPTIONS ('mergeSchema' = 'true');
+-- run it again: num_inserted_rows = 0
+DESCRIBE HISTORY main.bank.bronze_fx;   -- each COPY INTO is a commit with operationMetrics
+%output First and second run
+run | num_affected_rows | num_inserted_rows
+1 | 120 | 120
+2 | 0 | 0
+%mistakes
+- `FORMAT_OPTIONS ('mergeSchema' = 'true')`: mergeSchema is a copy option.
+%keywords COPY INTO, mergeSchema, idempotent, DESCRIBE HISTORY
+%check COPY INTO is run with COPY_OPTIONS ('force' = 'true') on a path whose 10 files were loaded before. What happens? || Nothing loads ;; *All 10 files load again, duplicating rows ;; Only changed files load ;; It fails || force ignores the load history.
+%doc https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/copy-into/ | COPY INTO
+
+@@ autoloader-stream | Auto Loader with schema evolution and rescued data | streaming | auto-loader | A2.3, P1.4
+%what Auto Loader in Python and as a streaming table, with the options exams ask about.
+%code python Python, scheduled with availableNow
+q = (spark.readStream.format("cloudFiles")
+    .option("cloudFiles.format", "json")
+    .option("cloudFiles.schemaLocation", "/Volumes/main/bank/meta/schemas/cards")
+    .option("cloudFiles.schemaEvolutionMode", "addNewColumns")
+    .option("cloudFiles.schemaHints", "amount DECIMAL(12,2)")
+    .load("/Volumes/main/bank/landing/cards/")
+    .writeStream
+    .option("checkpointLocation", "/Volumes/main/bank/meta/checkpoints/cards")
+    .option("mergeSchema", "true")
+    .trigger(availableNow=True)
+    .toTable("main.bank.bronze_cards"))
+q.awaitTermination()
+%code sql SQL in a pipeline
+CREATE OR REFRESH STREAMING TABLE bronze_cards
+AS SELECT * FROM STREAM read_files('/Volumes/main/bank/landing/cards/',
+  format => 'json', schemaHints => 'amount DECIMAL(12,2)');
+%limits
+- Runs on serverless or classic compute (Free Edition included, with volumes as the source). File events need an external location with file events enabled.
+%mistakes
+- Omitting `mergeSchema` on the write side: the evolved stream cannot add the new column to the table.
+- Reusing a checkpoint for a different source path.
+%keywords cloudFiles, schemaLocation, schemaEvolutionMode, schemaHints, checkpointLocation, availableNow, awaitTermination
+%exercise python | Find the incorrect statement | Which line makes this Auto Loader stream fail to start?
+spark.readStream.format("cloudFiles") \
+    .option("cloudFiles.format", "csv") \
+    .load("/Volumes/main/bank/landing/atm/") \
+    .writeStream.option("checkpointLocation", "/Volumes/main/bank/meta/checkpoints/atm") \
+    .toTable("main.bank.bronze_atm")
+---
+spark.readStream.format("cloudFiles") \
+    .option("cloudFiles.format", "csv") \
+    .option("cloudFiles.schemaLocation", "/Volumes/main/bank/meta/schemas/atm") \
+    .load("/Volumes/main/bank/landing/atm/") \
+    .writeStream.option("checkpointLocation", "/Volumes/main/bank/meta/checkpoints/atm") \
+    .toTable("main.bank.bronze_atm")
+---
+Without a schema you must give cloudFiles.schemaLocation so Auto Loader can infer and store the schema (in pipelines it is managed for you).
+%doc https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/options | Auto Loader options
+
+@@ nested-json | Nested JSON: structs, arrays, from_json and explode | semi | read-files, dataframe-api | A2.7, P3.2
+%what Flatten nested documents: dot paths for struct fields, explode for arrays, from_json to parse JSON strings with a schema. Tested on Apache Spark 3.5.
+%input raw_events.value (a JSON string)
+value
+{"id":1,"customer":{"id":"C1"},"tags":["vip","new"]}
+{"id":2,"customer":{"id":"C2"},"tags":[]}
+%code sql SQL
+SELECT e.id, e.customer.id AS customer_id, tag
+FROM (SELECT from_json(value, 'id INT, customer STRUCT<id: STRING>, tags ARRAY<STRING>') AS e
+      FROM main.bank.raw_events)
+LATERAL VIEW OUTER explode(e.tags) t AS tag;
+%code python PySpark
+from pyspark.sql import functions as F
+schema = "id INT, customer STRUCT<id: STRING>, tags ARRAY<STRING>"
+(spark.table("main.bank.raw_events")
+    .select(F.from_json("value", schema).alias("e"))
+    .select("e.id", F.col("e.customer.id").alias("customer_id"), F.explode_outer("e.tags").alias("tag")))
+%output Result (OUTER keeps id 2)
+id | customer_id | tag
+1 | C1 | vip
+1 | C1 | new
+2 | C2 | null
+%mistakes
+- `explode` drops id 2 because its array is empty.
+%keywords from_json, explode, explode_outer, LATERAL VIEW, struct, array
+%check Which function returns one row per element of an array column and drops rows with empty arrays? || explode_outer ;; *explode ;; flatten ;; array_contains || explode skips empty and NULL arrays; explode_outer keeps them with NULL.
+%doc https://docs.databricks.com/aws/en/sql/language-manual/functions/from_json | from_json
+
+@@ variant-ex | VARIANT: parse_json, paths and variant_get | semi | variant | P3.2
+%what Store semi-structured JSON as VARIANT and query it with paths. Databricks Runtime 15.3 or above, or serverless.
+%input raw_events.value
+value
+{"txn":{"id":"T1","amount":12.5},"device":{"os":"ios"}}
+%code sql SQL
+CREATE OR REPLACE TABLE main.bank.events_v AS
+SELECT parse_json(value) AS v FROM main.bank.raw_events;
+
+SELECT v:txn.id::string             AS txn_id,
+       v:txn.amount::decimal(10,2)  AS amount,
+       variant_get(v, '$.device.os', 'string') AS os,
+       try_variant_get(v, '$.device.model', 'string') AS model
+FROM main.bank.events_v;
+%code python PySpark
+from pyspark.sql import functions as F
+v = spark.table("main.bank.raw_events").select(F.parse_json("value").alias("v"))
+v.select(F.variant_get("v", "$.txn.id", "string").alias("txn_id"),
+         F.variant_get("v", "$.txn.amount", "decimal(10,2)").alias("amount"))
+%output Result
+txn_id | amount | os | model
+T1 | 12.50 | ios | null
+%mistakes
+- Comparing a VARIANT path without a cast: `v:txn.id = 'T1'` compares a variant; cast with `::string`.
+%keywords VARIANT, parse_json, variant_get, try_variant_get, :path syntax
+%check Which returns NULL instead of an error when the path's value cannot be cast to the requested type? || variant_get ;; *try_variant_get ;; parse_json ;; schema_of_variant || The try_ version returns NULL on a failed cast.
+%doc https://docs.databricks.com/aws/en/semi-structured/variant | Query variant data
+
+@@ null-handling | NULL handling and safe casting | clean | dataframe-api | A3.1
+%what Replace, drop or keep NULLs deliberately, and cast dirty strings without failing the job. Tested on Apache Spark 3.5 (try_cast and try_to_timestamp exist there too).
+%input bronze rows
+txn_id | amount | channel
+T1 | 40.5 | app
+T2 | null | null
+T3 | abc | atm
+%code sql SQL
+SELECT txn_id,
+       try_cast(amount AS DOUBLE)              AS amount,
+       coalesce(channel, 'unknown')            AS channel,
+       nvl2(amount, 'has amount', 'missing')   AS amount_state
+FROM main.bank.bronze_transactions;
+%code python PySpark
+from pyspark.sql import functions as F
+(spark.table("main.bank.bronze_transactions")
+    .select("txn_id", F.expr("try_cast(amount AS DOUBLE)").alias("amount"), "channel")
+    .fillna({"channel": "unknown"}))
+%output Result
+txn_id | amount | channel
+T1 | 40.5 | app
+T2 | null | unknown
+T3 | null | atm
+%mistakes
+- `fillna(0)` only touches numeric columns; `fillna("x")` only string columns.
+- `col == None` in PySpark: use `isNull()`.
+%keywords coalesce, nvl, nvl2, fillna, dropna, isNull, try_cast
+%exercise python | Rewrite inefficient code | Replace NULL with 'unknown' in three columns without three withColumn calls.
+df = df.withColumn("channel", F.coalesce("channel", F.lit("unknown")))
+df = df.withColumn("city", F.coalesce("city", F.lit("unknown")))
+df = df.withColumn("segment", F.coalesce("segment", F.lit("unknown")))
+---
+df = df.fillna("unknown", subset=["channel", "city", "segment"])
+%doc https://docs.databricks.com/aws/en/sql/language-manual/functions/coalesce | coalesce
+
+@@ dates-strings | Dates, timestamps, strings and regular expressions | clean | dataframe-api | A3.1, A3.3
+%what The functions that standardise messy text and time values. Tested on Apache Spark 3.5.
+%input raw
+raw_ts | phone | iban
+01/12/2026 14:05 | +44 (0)20 7946-0000 | gb29 nwbk 6016 1331 9268 19
+%code sql SQL
+SELECT to_timestamp(raw_ts, 'dd/MM/yyyy HH:mm')        AS ts,
+       date_trunc('MONTH', to_timestamp(raw_ts, 'dd/MM/yyyy HH:mm')) AS month_start,
+       regexp_replace(phone, '[^0-9+]', '')             AS phone_clean,
+       upper(replace(iban, ' ', ''))                    AS iban_clean,
+       regexp_extract(upper(replace(iban, ' ', '')), '^([A-Z]{2})', 1) AS country
+FROM main.bank.raw_contacts;
+%code python PySpark
+from pyspark.sql import functions as F
+(spark.table("main.bank.raw_contacts").select(
+    F.to_timestamp("raw_ts", "dd/MM/yyyy HH:mm").alias("ts"),
+    F.regexp_replace("phone", r"[^0-9+]", "").alias("phone_clean"),
+    F.upper(F.regexp_replace("iban", " ", "")).alias("iban_clean")))
+%output Result
+ts | month_start | phone_clean | iban_clean | country
+2026-12-01 14:05:00 | 2026-12-01 00:00:00 | +4402079460000 | GB29NWBK60161331926819 | GB
+%mistakes
+- Using `MM` for minutes: minutes are `mm`, months are `MM`.
+%keywords to_date, to_timestamp, date_trunc, date_format, regexp_replace, regexp_extract, upper, trim
+%check Which pattern parses '01/12/2026 14:05' as 1 December 2026, 14:05? || MM/dd/yyyy HH:mm ;; *dd/MM/yyyy HH:mm ;; dd/mm/yyyy HH:MM ;; yyyy-MM-dd HH:mm || Day first, then month (MM), year; mm is minutes.
+%doc https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-datetime-pattern | Datetime patterns
+
+@@ columns | Add, rename, drop, split and categorise columns | clean | dataframe-api | A3.3
+%what Column operations side by side. Tested on Apache Spark 3.5.
+%input accounts
+account_id | holder | balance
+A10 | Rao, Asha | 1500
+A11 | Ode, Ben | -20
+%code sql SQL
+SELECT account_id AS acct,
+       split(holder, ', ')[1] AS first_name,
+       split(holder, ', ')[0] AS last_name,
+       CASE WHEN balance < 0 THEN 'overdrawn' ELSE 'ok' END AS status
+FROM main.bank.accounts;
+%code python PySpark
+from pyspark.sql import functions as F
+(spark.table("main.bank.accounts")
+    .withColumnRenamed("account_id", "acct")
+    .withColumn("first_name", F.split("holder", ", ").getItem(1))
+    .withColumn("last_name", F.split("holder", ", ").getItem(0))
+    .withColumn("status", F.when(F.col("balance") < 0, "overdrawn").otherwise("ok"))
+    .drop("holder", "balance"))
+%output Result
+acct | first_name | last_name | status
+A10 | Asha | Rao | ok
+A11 | Ben | Ode | overdrawn
+%mistakes
+- SQL arrays from split are 0-based with `[i]`; `element_at` is 1-based.
+%keywords withColumn, withColumnRenamed, drop, split, getItem, when, otherwise, CASE WHEN
+%exercise python | Translate SQL to PySpark | SELECT account_id, balance * 1.02 AS balance_with_interest FROM main.bank.accounts WHERE balance > 0
+from pyspark.sql import functions as F
+---
+from pyspark.sql import functions as F
+(spark.table("main.bank.accounts")
+    .where(F.col("balance") > 0)
+    .select("account_id", (F.col("balance") * 1.02).alias("balance_with_interest")))
+%doc https://docs.databricks.com/aws/en/pyspark/basics | PySpark basics
+
+@@ joins | Joins: inner, left, anti, broadcast | joins | dataframe-api, aqe | A3.2, P3.1
+%what The join types exams use, with the result on a tiny example. Tested on Apache Spark 3.5.
+%input customers and accounts
+table | key | value
+customers | C1 | Asha
+customers | C2 | Ben
+customers | C3 | Chen
+accounts | C1 | A10
+accounts | C1 | A12
+accounts | C9 | A99
+%code sql SQL
+SELECT c.customer_id, a.account_id FROM customers c JOIN accounts a USING (customer_id);        -- inner
+SELECT c.customer_id, a.account_id FROM customers c LEFT JOIN accounts a USING (customer_id);   -- left
+SELECT c.customer_id FROM customers c LEFT ANTI JOIN accounts a USING (customer_id);           -- no account
+SELECT /*+ BROADCAST(c) */ * FROM accounts a JOIN customers c USING (customer_id);             -- broadcast hint
+%code python PySpark
+from pyspark.sql.functions import broadcast
+c, a = spark.table("main.bank.customers"), spark.table("main.bank.accounts")
+inner = c.join(a, "customer_id")
+left = c.join(a, "customer_id", "left")
+none = c.join(a, "customer_id", "left_anti")
+bcast = a.join(broadcast(c), "customer_id")
+%output Row counts
+join | rows | note
+inner | 2 | C1 twice
+left | 4 | C1 twice, C2 and C3 with NULL account
+left_anti | 2 | C2, C3
+%mistakes
+- Expecting a left join to return one row per left key: duplicates on the right multiply rows.
+%keywords join, inner, left, left_anti, left_semi, broadcast, USING
+%check customers has 3 rows; accounts has 2 rows for C1 and 1 for an unknown customer. How many rows does customers LEFT JOIN accounts return? || 3 ;; *4 ;; 5 ;; 2 || C1 matches twice, C2 and C3 once each with NULLs: 4 rows.
+%doc https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-syntax-qry-select-join | JOIN
+
+@@ unions | UNION, UNION ALL, union and unionByName | joins | dataframe-api | A3.2
+%what Stack rows from two sources. The PySpark code and UNION ALL were tested on Apache Spark 3.5; UNION BY NAME is Databricks SQL and is not in open-source Spark 3.5.
+%code sql SQL
+SELECT customer_id, email FROM main.bank.customers_uk
+UNION ALL                                  -- keep duplicates
+SELECT customer_id, email FROM main.bank.customers_ie;
+
+SELECT * FROM main.bank.customers_uk UNION BY NAME SELECT * FROM main.bank.customers_ie;   -- match by column name
+%code python PySpark
+uk = spark.table("main.bank.customers_uk")
+ie = spark.table("main.bank.customers_ie")       # same columns, different order
+by_position = uk.union(ie)                        # WRONG if column order differs
+by_name = uk.unionByName(ie, allowMissingColumns=True)
+deduped = by_name.distinct()                      # SQL UNION behaviour
+%mistakes
+- DataFrame `union` does not remove duplicates (it behaves like UNION ALL).
+%keywords UNION, UNION ALL, UNION BY NAME, union, unionByName, allowMissingColumns
+%check Which PySpark call matches SQL UNION (distinct rows)? || df1.union(df2) ;; df1.unionByName(df2) ;; *df1.union(df2).distinct() ;; df1.join(df2) || DataFrame union keeps duplicates; add distinct() for UNION semantics.
+%doc https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-syntax-qry-select-setops | Set operators
+
+@@ dedup | Deduplication: DISTINCT, dropDuplicates, ROW_NUMBER | aggregate | dataframe-api | A3.4, P3.1
+%what Three ways to remove duplicates and when each is right. The PySpark code was tested on Apache Spark 3.5; QUALIFY is Databricks SQL (Databricks Runtime and SQL warehouses) and is not in open-source Spark 3.5.
+%input transactions (duplicated by the source)
+txn_id | amount | ingested_at
+T1 | 40.5 | 09:16
+T1 | 40.5 | 09:20
+T2 | 12.0 | 10:05
+%code sql SQL: keep the latest copy
+SELECT * FROM main.bank.silver_transactions
+QUALIFY ROW_NUMBER() OVER (PARTITION BY txn_id ORDER BY ingested_at DESC) = 1;
+%code python PySpark
+from pyspark.sql import functions as F, Window
+df = spark.table("main.bank.silver_transactions")
+exact_rows = df.distinct()                          # identical rows only
+any_copy = df.dropDuplicates(["txn_id"])            # one row per txn_id, which one is not defined
+w = Window.partitionBy("txn_id").orderBy(F.col("ingested_at").desc())
+latest = df.withColumn("rn", F.row_number().over(w)).where("rn = 1").drop("rn")
+%output latest
+txn_id | amount | ingested_at
+T1 | 40.5 | 09:20
+T2 | 12.0 | 10:05
+%mistakes
+- Relying on dropDuplicates to keep the newest row.
+%keywords distinct, dropDuplicates, ROW_NUMBER, QUALIFY, deduplication
+%exercise sql | Complete the missing code | Keep one row per account_id: the one with the highest balance.
+SELECT * FROM main.bank.balances
+QUALIFY ____ OVER (PARTITION BY ____ ORDER BY ____) = 1;
+---
+SELECT * FROM main.bank.balances
+QUALIFY ROW_NUMBER() OVER (PARTITION BY account_id ORDER BY balance DESC) = 1;
+%doc https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-syntax-qry-select-qualify | QUALIFY clause
+
+@@ aggregates | GROUP BY, HAVING, approx_count_distinct and summary | aggregate | dataframe-api | A3.4
+%what Aggregations and quick statistics. Tested on Apache Spark 3.5.
+%code sql SQL
+SELECT branch_id, COUNT(*) AS txns, SUM(amount) AS total, AVG(amount) AS mean_amount,
+       approx_count_distinct(account_id) AS accounts
+FROM main.bank.silver_transactions
+GROUP BY branch_id
+HAVING SUM(amount) > 10000
+ORDER BY total DESC;
+%code python PySpark
+from pyspark.sql import functions as F
+t = spark.table("main.bank.silver_transactions")
+(t.groupBy("branch_id")
+  .agg(F.count("*").alias("txns"), F.sum("amount").alias("total"), F.mean("amount").alias("mean_amount"),
+       F.approx_count_distinct("account_id").alias("accounts"))
+  .where("total > 10000").orderBy(F.desc("total")))
+t.select("amount").summary().show()     # count, mean, stddev, min, 25%, 50%, 75%, max
+%mistakes
+- Using `count("col")` expecting it to count NULLs: it counts non-NULL values; `count("*")` counts rows.
+%keywords GROUP BY, HAVING, count, sum, avg, mean, approx_count_distinct, summary, describe
+%check A column has 10 rows, 3 of them NULL. What does count(col) return? || 10 ;; *7 ;; 3 ;; NULL || count(col) ignores NULLs.
+%doc https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-syntax-qry-select-groupby | GROUP BY
+
+@@ pivot | PIVOT and UNPIVOT | aggregate | dataframe-api | A3.3
+%what Turn rows into columns and back. Tested on Apache Spark 3.5 (DataFrame.unpivot needs 3.4+).
+%input monthly spend
+account_id | channel | amount
+A10 | app | 100
+A10 | atm | 40
+A11 | app | 25
+%code sql SQL
+SELECT * FROM main.bank.spend
+PIVOT (SUM(amount) FOR channel IN ('app' AS app, 'atm' AS atm));
+%code python PySpark
+from pyspark.sql import functions as F
+wide = spark.table("main.bank.spend").groupBy("account_id").pivot("channel", ["app", "atm"]).agg(F.sum("amount"))
+long = wide.unpivot("account_id", ["app", "atm"], "channel", "amount")
+%output wide
+account_id | app | atm
+A10 | 100 | 40
+A11 | 25 | null
+%mistakes
+- Pivoting without listing values: Spark must first scan for distinct values (an extra job).
+%keywords PIVOT, UNPIVOT, pivot, unpivot, melt
+%doc https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-syntax-qry-select-pivot | PIVOT clause
+
+@@ windows | Window functions: ranking, LAG, running totals | windows | dataframe-api | A3.4, P3.1
+%what Ranking and running calculations per account. Tested on Apache Spark 3.5.
+%input transactions
+account_id | txn_ts | amount
+A10 | 09:00 | 100
+A10 | 10:00 | 50
+A10 | 11:00 | 20
+A11 | 09:30 | 75
+%code sql SQL
+SELECT account_id, txn_ts, amount,
+       ROW_NUMBER() OVER w AS n,
+       LAG(amount) OVER w AS prev_amount,
+       amount - LAG(amount) OVER w AS change,
+       SUM(amount) OVER (PARTITION BY account_id ORDER BY txn_ts
+                         ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running_total
+FROM main.bank.silver_transactions
+WINDOW w AS (PARTITION BY account_id ORDER BY txn_ts);
+%code python PySpark
+from pyspark.sql import functions as F, Window
+w = Window.partitionBy("account_id").orderBy("txn_ts")
+run = w.rowsBetween(Window.unboundedPreceding, Window.currentRow)
+(spark.table("main.bank.silver_transactions")
+    .withColumn("n", F.row_number().over(w))
+    .withColumn("prev_amount", F.lag("amount").over(w))
+    .withColumn("change", F.col("amount") - F.col("prev_amount"))
+    .withColumn("running_total", F.sum("amount").over(run)))
+%output Result
+account_id | txn_ts | amount | n | prev_amount | change | running_total
+A10 | 09:00 | 100 | 1 | null | null | 100
+A10 | 10:00 | 50 | 2 | 100 | -50 | 150
+A10 | 11:00 | 20 | 3 | 50 | -30 | 170
+A11 | 09:30 | 75 | 1 | null | null | 75
+%keywords window, PARTITION BY, ROW_NUMBER, LAG, LEAD, running total, WINDOW clause
+%exercise python | Predict the output | What is `prev_amount` for A11's only row, and why?
+# answer here
+---
+null: LAG looks at the previous row in the same partition (account A11), and there is none.
+%doc https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-window-functions | Window functions
+
+@@ merge | MERGE: upsert, delete and insert-only | delta-dml | delta | A3.1, P3.1
+%what MERGE patterns used in exams. Requires Delta (Databricks or the delta-spark package).
+%code sql SQL patterns
+-- Upsert
+MERGE INTO main.bank.customers t USING main.bank.customer_updates s
+ON t.customer_id = s.customer_id
+WHEN MATCHED THEN UPDATE SET *
+WHEN NOT MATCHED THEN INSERT *;
+
+-- Insert only new transactions (idempotent append)
+MERGE INTO main.bank.silver_transactions t USING new_batch s
+ON t.txn_id = s.txn_id
+WHEN NOT MATCHED THEN INSERT *;
+
+-- Sync: delete target rows missing from a full source snapshot
+MERGE INTO main.bank.branches t USING main.bank.branches_snapshot s
+ON t.branch_id = s.branch_id
+WHEN MATCHED THEN UPDATE SET *
+WHEN NOT MATCHED THEN INSERT *
+WHEN NOT MATCHED BY SOURCE THEN DELETE;
+%code python Python (delta.tables)
+from delta.tables import DeltaTable
+(DeltaTable.forName(spark, "main.bank.silver_transactions").alias("t")
+    .merge(new_batch.alias("s"), "t.txn_id = s.txn_id")
+    .whenNotMatchedInsertAll()
+    .execute())
+%mistakes
+- A source with two rows for one key fails the MERGE: deduplicate first.
+- Forgetting a partition or clustering filter in the ON clause on very large targets (scans everything).
+%keywords MERGE INTO, WHEN MATCHED, WHEN NOT MATCHED, WHEN NOT MATCHED BY SOURCE, UPDATE SET *, INSERT *, insert-only merge
+%check Which MERGE clause removes target rows that have no match in the source? || WHEN MATCHED THEN DELETE ;; *WHEN NOT MATCHED BY SOURCE THEN DELETE ;; WHEN NOT MATCHED THEN DELETE ;; DELETE WHERE NOT EXISTS || NOT MATCHED BY SOURCE refers to target rows the source does not contain.
+%doc https://docs.databricks.com/aws/en/sql/language-manual/delta-merge-into | MERGE INTO
+
+@@ dml-basic | INSERT, INSERT OVERWRITE, UPDATE, DELETE | delta-dml | delta | A3.1
+%what The other Delta write statements.
+%code sql SQL
+INSERT INTO main.bank.fees VALUES ('F1', 'A10', 2.50, current_date());
+INSERT OVERWRITE main.bank.daily_balances SELECT * FROM main.bank.balances_today;
+UPDATE main.bank.accounts SET status = 'dormant' WHERE last_txn_date < current_date() - INTERVAL 2 YEARS;
+DELETE FROM main.bank.fees WHERE fee_date < '2020-01-01';
+%code python PySpark
+from delta.tables import DeltaTable
+spark.table("main.bank.balances_today").write.mode("overwrite").saveAsTable("main.bank.daily_balances")
+DeltaTable.forName(spark, "main.bank.accounts").update(
+    condition="last_txn_date < current_date() - INTERVAL 2 YEARS", set={"status": "'dormant'"})
+%mistakes
+- In the Python `update`, string values need SQL quotes inside the Python string: `"'dormant'"`.
+%keywords INSERT INTO, INSERT OVERWRITE, UPDATE, DELETE, DeltaTable.update
+%doc https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-syntax-dml-insert-into | INSERT
+
+@@ history-restore | DESCRIBE HISTORY, time travel and RESTORE | delta-dml | delta | A1.1, P6.5
+%what Inspect, read and roll back table versions.
+%code sql SQL
+DESCRIBE HISTORY main.bank.accounts LIMIT 5;
+SELECT * FROM main.bank.accounts VERSION AS OF 41;
+SELECT * FROM main.bank.accounts TIMESTAMP AS OF '2026-12-16T22:00:00';
+RESTORE TABLE main.bank.accounts TO VERSION AS OF 41;
+%code python PySpark
+spark.read.option("versionAsOf", 41).table("main.bank.accounts")
+spark.read.option("timestampAsOf", "2026-12-16T22:00:00").table("main.bank.accounts")
+%output DESCRIBE HISTORY (excerpt)
+version | operation | operationMetrics
+42 | MERGE | numTargetRowsUpdated: 1200
+41 | WRITE | numOutputRows: 98000
+%mistakes
+- Expecting to time travel past the VACUUM retention.
+%keywords DESCRIBE HISTORY, VERSION AS OF, TIMESTAMP AS OF, versionAsOf, RESTORE
+%check A bad MERGE created version 42. Which statement makes version 41's data current? || SELECT * FROM t VERSION AS OF 41 ;; *RESTORE TABLE t TO VERSION AS OF 41 ;; VACUUM t RETAIN 41 HOURS ;; DROP TABLE t VERSION 42 || RESTORE writes a new version equal to version 41.
+%doc https://docs.databricks.com/aws/en/delta/history | Table history
+
+@@ maintenance | OPTIMIZE, VACUUM, liquid clustering and table properties | delta-dml | optimize-vacuum, liquid-clustering, predictive-optimization | A6.4, P5.2
+%what Maintenance commands and properties in one place.
+%code sql SQL
+ALTER TABLE main.bank.silver_transactions CLUSTER BY (account_id, txn_date);
+OPTIMIZE main.bank.silver_transactions;
+OPTIMIZE main.bank.silver_transactions FULL;              -- recluster all data after changing keys
+VACUUM main.bank.silver_transactions;                     -- default 7-day retention
+ALTER TABLE main.bank.silver_transactions SET TBLPROPERTIES (
+  'delta.enableChangeDataFeed' = 'true',
+  'delta.deletedFileRetentionDuration' = 'interval 14 days');
+SHOW TBLPROPERTIES main.bank.silver_transactions;
+DESCRIBE DETAIL main.bank.silver_transactions;
+%code python PySpark
+from delta.tables import DeltaTable
+t = DeltaTable.forName(spark, "main.bank.silver_transactions")
+t.optimize().executeCompaction()
+t.vacuum()          # retention from the table property
+%mistakes
+- Partitioning and liquid clustering together: not allowed.
+%keywords OPTIMIZE, OPTIMIZE FULL, VACUUM, CLUSTER BY, TBLPROPERTIES, DESCRIBE DETAIL, deletedFileRetentionDuration
+%exercise sql | Select the correct SQL command | A table's clustering keys changed from (branch_id) to (account_id). Which command reclusters existing data with the new keys?
+-- your command
+---
+OPTIMIZE main.bank.silver_transactions FULL;
+---
+Plain OPTIMIZE clusters new and unclustered data; FULL rewrites everything with the new keys.
+%doc https://docs.databricks.com/aws/en/delta/clustering | Liquid clustering
+
+@@ cdf-ex | Change data feed: enable, read, propagate | delta-dml | change-data-feed | P5.4
+%what Read only the rows that changed since a version, and apply them downstream.
+%code sql SQL
+ALTER TABLE main.bank.silver_customers SET TBLPROPERTIES (delta.enableChangeDataFeed = true);
+UPDATE main.bank.silver_customers SET segment = 'premium' WHERE customer_id = 'C1';
+SELECT customer_id, segment, _change_type, _commit_version
+FROM table_changes('main.bank.silver_customers', 12)
+ORDER BY _commit_version;
+%code python PySpark
+changes = (spark.read.option("readChangeFeed", "true")
+    .option("startingVersion", 12).table("main.bank.silver_customers"))
+latest = changes.where("_change_type != 'update_preimage'")
+%output table_changes after the UPDATE (version 12)
+customer_id | segment | _change_type | _commit_version
+C1 | retail | update_preimage | 12
+C1 | premium | update_postimage | 12
+%keywords CDF, table_changes, readChangeFeed, startingVersion, _change_type
+%check Which _change_type rows hold the new values after an UPDATE? || update_preimage ;; *update_postimage ;; insert ;; merge || The postimage is the row after the change.
+%doc https://docs.databricks.com/aws/en/delta/delta-change-data-feed | Change data feed
+
+@@ scd1-merge | SCD Type 1 and Type 2 with MERGE | delta-dml | delta, auto-cdc | P3.1, P9.2
+%what Without pipelines, SCD Type 1 is an upsert; SCD Type 2 closes the current row and inserts a new one. The Type 2 MERGE uses a union trick: changed keys appear twice, once to close the old row and once (with a NULL merge key) to insert the new row.
+%input dim_customer before, and today's change
+row | customer_id | segment | start_date | end_date | is_current
+dim | C1 | retail | 2025-01-01 | null | true
+update | C1 | premium | 2026-12-17 | - | -
+%code sql SCD Type 2 MERGE
+MERGE INTO main.bank.dim_customer t
+USING (
+  SELECT u.customer_id AS merge_key, u.* FROM main.bank.customer_updates u
+  UNION ALL
+  SELECT NULL AS merge_key, u.* FROM main.bank.customer_updates u
+  JOIN main.bank.dim_customer d ON u.customer_id = d.customer_id AND d.is_current AND u.segment <> d.segment
+) s
+ON t.customer_id = s.merge_key AND t.is_current
+WHEN MATCHED AND t.segment <> s.segment THEN
+  UPDATE SET is_current = false, end_date = s.change_date
+WHEN NOT MATCHED THEN
+  INSERT (customer_id, segment, start_date, end_date, is_current)
+  VALUES (s.customer_id, s.segment, s.change_date, NULL, true);
+%output dim_customer after
+customer_id | segment | start_date | end_date | is_current
+C1 | retail | 2025-01-01 | 2026-12-17 | false
+C1 | premium | 2026-12-17 | null | true
+%mistakes
+- Updating the current row in place (that is Type 1) when history is required.
+%keywords SCD Type 1, SCD Type 2, MERGE, merge_key, is_current, start_date, end_date
+%see svc:auto-cdc | AUTO CDC does this declaratively
+%doc https://docs.databricks.com/aws/en/delta/merge | MERGE examples including SCD Type 2
+
+@@ streaming-basics | readStream, writeStream, triggers and output modes | streaming | structured-streaming | P1.12
+%what A minimal streaming query from a Delta table to another, with the knobs exams ask about.
+%code python PySpark
+from pyspark.sql import functions as F
+(spark.readStream.table("main.bank.bronze_authorisations")
+    .where("amount > 0")
+    .writeStream
+    .outputMode("append")
+    .option("checkpointLocation", "/Volumes/main/bank/meta/checkpoints/silver_auths")
+    .trigger(processingTime="30 seconds")          # or availableNow=True
+    .toTable("main.bank.silver_authorisations"))
+%code sql The same as a streaming table
+CREATE OR REFRESH STREAMING TABLE silver_authorisations
+AS SELECT * FROM STREAM bronze_authorisations WHERE amount > 0;
+%keywords readStream, writeStream, outputMode, checkpointLocation, trigger, processingTime, availableNow, toTable
+%check A stream reads a Delta table that receives an UPDATE. What happens by default? || The update is streamed as new rows ;; *The stream fails because the source is not append-only, unless changes are skipped or read through CDF ;; The update is ignored silently ;; The stream restarts from version 0 || Streaming from Delta expects appends; use skipChangeCommits or the change data feed for changing sources.
+%doc https://docs.databricks.com/aws/en/structured-streaming/delta-lake | Delta table streaming reads and writes
+
+@@ watermark-window | Watermarks, windows and streaming dedup | streaming | structured-streaming | P1.12
+%what Count transactions per account in 10-minute event-time windows, allowing 15 minutes of lateness, and drop duplicate events.
+%code python PySpark
+from pyspark.sql import functions as F
+auths = (spark.readStream.table("main.bank.bronze_authorisations")
+    .withWatermark("event_time", "15 minutes")
+    .dropDuplicatesWithinWatermark(["auth_id"]))
+per_window = (auths.groupBy(F.window("event_time", "10 minutes"), "card_id")
+    .agg(F.count("*").alias("auths"), F.sum("amount").alias("total")))
+(per_window.writeStream.outputMode("append")
+    .option("checkpointLocation", "/Volumes/main/bank/meta/checkpoints/auth_windows")
+    .toTable("main.bank.auth_windows"))
+%output What append mode writes
+window | written when | late row for this window arriving after
+10:00-10:10 | watermark passes 10:10 (max event time seen reaches 10:25) | the watermark passed 10:10 may be dropped
+%mistakes
+- Append mode on an aggregation without a watermark: the query is rejected.
+- Expecting rows later than the watermark to be dropped every time: Spark guarantees to keep data within the threshold, not to drop every late row.
+%keywords withWatermark, window, dropDuplicatesWithinWatermark, append, event time, late data
+%check With withWatermark("event_time", "15 minutes"), the maximum event time seen is 10:40. Which event time is the watermark? || 10:40 ;; *10:25 ;; 10:55 ;; 10:15 || Watermark = max event time seen minus the delay.
+%doc https://docs.databricks.com/aws/en/structured-streaming/watermarks | Apply watermarks
+
+@@ foreachbatch-merge | foreachBatch MERGE (idempotent streaming upsert) | streaming | structured-streaming, delta | P1.12
+%what Upsert each micro-batch into a Delta table. Dedup inside the batch so MERGE never sees two source rows for a key.
+%code python PySpark
+from delta.tables import DeltaTable
+from pyspark.sql import functions as F, Window
+
+def upsert(batch_df, batch_id):
+    w = Window.partitionBy("account_id").orderBy(F.col("updated_at").desc())
+    latest = batch_df.withColumn("rn", F.row_number().over(w)).where("rn = 1").drop("rn")
+    (DeltaTable.forName(batch_df.sparkSession, "main.bank.account_balances").alias("t")
+        .merge(latest.alias("s"), "t.account_id = s.account_id")
+        .whenMatchedUpdateAll(condition="s.updated_at > t.updated_at")
+        .whenNotMatchedInsertAll()
+        .execute())
+
+(spark.readStream.table("main.bank.balance_events").writeStream
+    .foreachBatch(upsert)
+    .option("checkpointLocation", "/Volumes/main/bank/meta/checkpoints/balances")
+    .start())
+%mistakes
+- Using the global `spark` inside the function on shared compute: use `batch_df.sparkSession`.
+- No ordering condition, so a replayed older batch overwrites newer values.
+%keywords foreachBatch, batch_id, MERGE, idempotent, upsert
+%doc https://docs.databricks.com/aws/en/structured-streaming/foreach | Use foreachBatch
+
+@@ pipeline-sql | A Lakeflow pipeline in SQL and Python, with expectations | pipelines | lakeflow-pipelines, expectations | A3.6, A3.7, P1.4, P3.4
+%what Bronze, silver and gold datasets with quality rules, in both languages.
+%code sql SQL
+CREATE OR REFRESH STREAMING TABLE bronze_txn
+AS SELECT * FROM STREAM read_files('/Volumes/main/bank/landing/transactions/', format => 'json');
+
+CREATE OR REFRESH STREAMING TABLE silver_txn (
+  CONSTRAINT valid_id EXPECT (txn_id IS NOT NULL) ON VIOLATION DROP ROW,
+  CONSTRAINT positive EXPECT (amount > 0)
+) AS SELECT txn_id, account_id, CAST(amount AS DECIMAL(12,2)) AS amount, to_timestamp(txn_ts) AS txn_ts
+FROM STREAM bronze_txn;
+
+CREATE OR REFRESH MATERIALIZED VIEW gold_daily_account
+AS SELECT account_id, to_date(txn_ts) AS d, SUM(amount) AS total FROM silver_txn GROUP BY ALL;
+%code python Python
+from pyspark import pipelines as dp
+from pyspark.sql import functions as F
+
+@dp.table
+def bronze_txn():
+    return (spark.readStream.format("cloudFiles").option("cloudFiles.format", "json")
+            .load("/Volumes/main/bank/landing/transactions/"))
+
+@dp.table
+@dp.expect_or_drop("valid_id", "txn_id IS NOT NULL")
+@dp.expect("positive", "amount > 0")
+def silver_txn():
+    return (spark.readStream.table("bronze_txn")
+            .select("txn_id", "account_id", F.col("amount").cast("decimal(12,2)").alias("amount"),
+                    F.to_timestamp("txn_ts").alias("txn_ts")))
+
+@dp.materialized_view
+def gold_daily_account():
+    return (spark.read.table("silver_txn").groupBy("account_id", F.to_date("txn_ts").alias("d"))
+            .agg(F.sum("amount").alias("total")))
+%limits
+- Runs as a pipeline (not by running the notebook cell). Free Edition allows one active pipeline of each type.
+%keywords CREATE OR REFRESH, STREAMING TABLE, MATERIALIZED VIEW, EXPECT, ON VIOLATION, dp.table, dp.materialized_view, expect_or_drop
+%exercise sql | Complete the missing code | Fail the pipeline update if any row has a NULL account_id.
+CONSTRAINT has_account EXPECT (account_id IS NOT NULL) ____
+---
+CONSTRAINT has_account EXPECT (account_id IS NOT NULL) ON VIOLATION FAIL UPDATE
+%doc https://docs.databricks.com/aws/en/ldp/ | Lakeflow Spark Declarative Pipelines
+
+@@ auto-cdc-ex | AUTO CDC: SCD Type 1 and Type 2 | pipelines | auto-cdc | P1.7, P2.2
+%what Apply a CDC feed with out-of-order events. Sequence decides which change wins.
+%input customers_cdc (arrival order)
+customer_id | segment | op | seq
+C1 | retail | INSERT | 1
+C1 | premium | UPDATE | 3
+C1 | gold | UPDATE | 2
+C2 | retail | INSERT | 1
+C2 | null | DELETE | 4
+%code sql SQL (Type 2)
+CREATE OR REFRESH STREAMING TABLE dim_customer;
+CREATE FLOW dim_customer_flow AS AUTO CDC INTO dim_customer
+FROM STREAM(customers_cdc)
+KEYS (customer_id)
+APPLY AS DELETE WHEN op = 'DELETE'
+SEQUENCE BY seq
+COLUMNS * EXCEPT (op, seq)
+STORED AS SCD TYPE 2;
+%code python Python (Type 1)
+from pyspark import pipelines as dp
+dp.create_streaming_table("customer_current")
+dp.create_auto_cdc_flow(target="customer_current", source="customers_cdc", keys=["customer_id"],
+                        sequence_by="seq", apply_as_deletes="op = 'DELETE'",
+                        except_column_list=["op", "seq"], stored_as_scd_type=1)
+%output customer_current (Type 1): seq 3 wins over the late seq 2; C2 deleted
+customer_id | segment
+C1 | premium
+%output dim_customer (Type 2) for C1
+customer_id | segment | __START_AT | __END_AT
+C1 | retail | 1 | 2
+C1 | gold | 2 | 3
+C1 | premium | 3 | null
+%keywords AUTO CDC, KEYS, SEQUENCE BY, APPLY AS DELETE WHEN, STORED AS SCD TYPE, __START_AT, __END_AT
+%check In the example, the gold change (seq 2) arrives after premium (seq 3). What is C1's current segment in the Type 1 table? || gold ;; *premium ;; retail ;; Both rows are kept || SEQUENCE BY orders changes by seq, so the late lower sequence does not overwrite the newer value.
+%doc https://docs.databricks.com/aws/en/ldp/cdc | The AUTO CDC APIs
+
+@@ quality-quarantine | Quarantine bad rows | pipelines | expectations | A3.7, P3.4
+%what Keep bad rows for inspection instead of dropping them: one dataset with the rule, one with its inverse.
+%code sql SQL (pipeline)
+CREATE OR REFRESH STREAMING TABLE silver_txn_valid (
+  CONSTRAINT valid EXPECT (amount > 0 AND account_id IS NOT NULL) ON VIOLATION DROP ROW)
+AS SELECT * FROM STREAM bronze_txn;
+
+CREATE OR REFRESH STREAMING TABLE silver_txn_quarantine
+AS SELECT *, 'amount <= 0 or missing account' AS reason FROM STREAM bronze_txn
+WHERE NOT (amount > 0 AND account_id IS NOT NULL) OR amount IS NULL;
+%code python PySpark (plain job)
+from pyspark.sql import functions as F
+rule = (F.col("amount") > 0) & F.col("account_id").isNotNull()
+b = spark.table("main.bank.bronze_txn_parsed")
+b.where(rule).write.mode("append").saveAsTable("main.bank.silver_txn")
+b.where(~rule | F.col("amount").isNull()).withColumn("reason", F.lit("failed rule")).write.mode("append").saveAsTable("main.bank.quarantine_txn")
+%mistakes
+- `NOT (amount > 0)` is NULL, not true, when amount is NULL: add `OR amount IS NULL` so NULL rows are quarantined.
+%keywords quarantine, expectations, inverse rule, NULL logic
+%doc https://docs.databricks.com/aws/en/ldp/expectation-patterns | Expectation recommendations and advanced patterns
+
+@@ grants-ex | Unity Catalog permissions in SQL | governance | privileges | A7.2, P6.1
+%what Grant, revoke and inspect privileges; check what a group can do.
+%code sql SQL
+GRANT USE CATALOG ON CATALOG main TO `bank_analysts`;
+GRANT USE SCHEMA, SELECT ON SCHEMA main.bank_gold TO `bank_analysts`;
+GRANT MODIFY ON TABLE main.bank.silver_transactions TO `etl-sp`;
+REVOKE MODIFY ON TABLE main.bank.silver_transactions FROM `etl-sp`;
+SHOW GRANTS ON SCHEMA main.bank_gold;
+SHOW GRANTS `bank_analysts` ON CATALOG main;
+ALTER TABLE main.bank.customers OWNER TO `data_owners`;
+%code python The same via spark.sql
+for stmt in ["GRANT USE CATALOG ON CATALOG main TO `bank_analysts`",
+             "GRANT USE SCHEMA, SELECT ON SCHEMA main.bank_gold TO `bank_analysts`"]:
+    spark.sql(stmt)
+%mistakes
+- Back-ticks are required around principal names with hyphens or spaces.
+%keywords GRANT, REVOKE, SHOW GRANTS, OWNER TO, USE CATALOG, USE SCHEMA, SELECT, MODIFY
+%exercise sql | Find the incorrect statement | Analysts still cannot query main.bank_gold.daily_branch_revenue. What is missing?
+GRANT SELECT ON TABLE main.bank_gold.daily_branch_revenue TO `bank_analysts`;
+---
+GRANT USE CATALOG ON CATALOG main TO `bank_analysts`;
+GRANT USE SCHEMA ON SCHEMA main.bank_gold TO `bank_analysts`;
+GRANT SELECT ON TABLE main.bank_gold.daily_branch_revenue TO `bank_analysts`;
+%doc https://docs.databricks.com/aws/en/sql/language-manual/security-grant | GRANT
+
+@@ masks-ex | Row filters, column masks and ABAC policies | governance | row-filters-masks, abac | A7.3, A7.4, P6.2
+%what Table-level and policy-level protection side by side.
+%code sql SQL
+CREATE FUNCTION main.gov.mask_pan(pan STRING) RETURN
+  CASE WHEN is_account_group_member('fraud_team') THEN pan ELSE concat('**** **** **** ', right(pan, 4)) END;
+ALTER TABLE main.bank.cards ALTER COLUMN pan SET MASK main.gov.mask_pan;          -- one table
+ALTER TABLE main.bank.cards ALTER COLUMN pan DROP MASK;                           -- remove it
+
+ALTER TABLE main.bank.cards ALTER COLUMN pan SET TAGS ('pci' = 'pan');
+CREATE POLICY mask_pan_everywhere ON CATALOG main                                 -- every tagged column
+COLUMN MASK main.gov.mask_pan
+TO `account users` EXCEPT `fraud_team`
+FOR TABLES MATCH COLUMNS has_tag_value('pci', 'pan') AS p ON COLUMN p;
+%keywords SET MASK, DROP MASK, SET ROW FILTER, CREATE POLICY, MATCH COLUMNS, has_tag_value, is_account_group_member
+%check A column mask function receives the column value. What must it return? || BOOLEAN ;; *A value of the same type as the column ;; A table ;; NULL only || Masks return a replacement value of the column's type; row filters return BOOLEAN.
+%doc https://docs.databricks.com/aws/en/tables/row-and-column-filters | Row filters and column masks
+
+@@ system-tables-ex | System table queries for cost and monitoring | governance | system-tables | P4.1
+%what Queries for the Professional monitoring objective. Table and column names checked against the system tables reference (December 2026); enable the schemas and grant SELECT first.
+%code sql Most expensive jobs, last 30 days (list price)
+SELECT u.usage_metadata.job_id AS job_id,
+       SUM(u.usage_quantity * p.pricing.default) AS est_list_cost
+FROM system.billing.usage u
+JOIN system.billing.list_prices p
+  ON u.sku_name = p.sku_name AND u.usage_unit = p.usage_unit
+ AND u.usage_end_time >= p.price_start_time
+ AND (p.price_end_time IS NULL OR u.usage_end_time < p.price_end_time)
+WHERE u.usage_date >= current_date() - INTERVAL 30 DAYS AND u.usage_metadata.job_id IS NOT NULL
+GROUP BY ALL ORDER BY est_list_cost DESC LIMIT 10;
+%code sql Failed job runs in the last 24 hours
+SELECT job_id, run_id, result_state, period_start_time, period_end_time
+FROM system.lakeflow.job_run_timeline
+WHERE result_state IN ('FAILED', 'TIMED_OUT') AND period_end_time >= current_timestamp() - INTERVAL 24 HOURS;
+%code sql Who read a sensitive table
+SELECT event_time, user_identity.email, action_name
+FROM system.access.audit
+WHERE request_params.full_name_arg = 'main.bank.customers' AND event_date >= current_date() - 7;
+%mistakes
+- Treating list price as the invoice: discounts and commitments are not in list_prices.
+%keywords system.billing.usage, list_prices, system.lakeflow.job_run_timeline, system.access.audit, usage_metadata, result_state
+%doc https://docs.databricks.com/aws/en/admin/system-tables/ | System tables reference
+
+@@ job-params | Job parameters, widgets, task values and dbutils | pipelines | lakeflow-jobs, control-flow | A4.2, P1.5
+%what How notebooks receive parameters and pass values to later tasks.
+%code python Python (notebook task)
+dbutils.widgets.text("run_date", "2026-12-17")             # default for interactive runs
+run_date = dbutils.widgets.get("run_date")                 # job parameter overrides it
+n = spark.table("main.bank.bronze_transactions").where(f"load_date = '{run_date}'").count()
+dbutils.jobs.taskValues.set(key="row_count", value=n)
+dbutils.fs.ls("/Volumes/main/bank/landing/")               # list files
+dbutils.secrets.get(scope="core", key="password")          # read a secret (redacted in output)
+%code sql SQL task using a parameter
+SELECT COUNT(*) FROM main.bank.bronze_transactions WHERE load_date = :run_date;
+%keywords dbutils.widgets, dbutils.jobs.taskValues, dbutils.fs, dbutils.secrets, parameter markers, :name
+%check Inside a job, a notebook calls dbutils.widgets.get("run_date"). Where does the value come from? || Always the widget default ;; *The job or task parameter named run_date, if set ;; A task value ;; The cluster's Spark conf || Job and task parameters are passed to notebooks as widget values.
+%doc https://docs.databricks.com/aws/en/jobs/parameters | Parameterize jobs
+
+@@ bundle-yaml | Bundle YAML and CLI commands | testing | bundles, databricks-cli | A5.2, A5.3, A5.4, P8.3
+%what A complete minimal bundle with a job and a pipeline, and the commands to ship it.
+%code yaml databricks.yml
+bundle:
+  name: bank_etl
+variables:
+  catalog:
+    default: dev_bank
+resources:
+  pipelines:
+    bank_pipeline:
+      name: bank-pipeline
+      catalog: ${var.catalog}
+      schema: bank
+      serverless: true
+      libraries:
+        - file: {path: ./src/pipeline.sql}
+  jobs:
+    nightly:
+      name: bank-nightly
+      tasks:
+        - task_key: refresh
+          pipeline_task: {pipeline_id: ${resources.pipelines.bank_pipeline.id}}
+targets:
+  dev: {mode: development, default: true}
+  prod:
+    mode: production
+    variables: {catalog: prod_bank}
+%code bash CLI
+databricks bundle validate
+databricks bundle deploy -t dev
+databricks bundle run -t dev nightly
+databricks bundle deploy -t prod
+databricks bundle destroy -t dev
+%mistakes
+- Indentation errors: YAML is whitespace sensitive; `bundle validate` catches most.
+%keywords databricks.yml, resources, pipelines, jobs, targets, variables, ${resources.pipelines.x.id}, bundle validate, deploy, run, destroy
+%exercise yaml | Identify the configuration error | Validation fails with "unknown field: target". Fix it.
+target:
+  prod:
+    mode: production
+---
+targets:
+  prod:
+    mode: production
+%doc https://docs.databricks.com/aws/en/dev-tools/bundles/settings | Bundle configuration
+
+@@ testing-ex | Unit tests with assertDataFrameEqual and transform | testing | pyspark-testing | P1.11
+%what Test a transformation function with tiny DataFrames. pyspark.testing needs PySpark 3.5 or above and a working pandas install.
+%code python src/transforms.py
+from pyspark.sql import DataFrame, functions as F
+
+def flag_large(df: DataFrame, limit: float = 1000.0) -> DataFrame:
+    return df.withColumn("is_large", F.col("amount") >= limit)
+%code python tests/test_transforms.py
+import pytest
+from pyspark.sql import SparkSession
+from pyspark.testing import assertDataFrameEqual, assertSchemaEqual
+from src.transforms import flag_large
+
+@pytest.fixture(scope="session")
+def spark():
+    return SparkSession.builder.master("local[1]").getOrCreate()
+
+def test_flag_large(spark):
+    df = spark.createDataFrame([("T1", 1500.0), ("T2", 20.0)], "txn_id STRING, amount DOUBLE")
+    expected = spark.createDataFrame([("T1", 1500.0, True), ("T2", 20.0, False)],
+                                     "txn_id STRING, amount DOUBLE, is_large BOOLEAN")
+    out = df.transform(flag_large)
+    assertSchemaEqual(out.schema, expected.schema)
+    assertDataFrameEqual(out, expected)
+%mistakes
+- Testing a notebook end to end only: small pure functions are faster and easier to test.
+%keywords assertDataFrameEqual, assertSchemaEqual, pytest, fixture, DataFrame.transform
+%check What does assertDataFrameEqual check by default? || Only row counts ;; *Rows and schema (row order ignored unless checkRowOrder=True) ;; Only the schema ;; Column names only || It compares data and schema; row order is ignored by default.
+%doc https://spark.apache.org/docs/latest/api/python/reference/api/pyspark.testing.assertDataFrameEqual.html | assertDataFrameEqual

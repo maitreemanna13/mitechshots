@@ -1,0 +1,151 @@
+#page governance | Governance and security: managed and external tables, privileges, row filters, column masks and ABAC | 7 | Governance
+#intro Unity Catalog in practice for 15% of the Associate exam. Managed and external tables and volumes, storage credentials and external locations, the privilege model with inheritance, GRANT, REVOKE and SHOW GRANTS, the minimum privileges for common tasks, row filters, column masks, dynamic views and attribute-based access control. Examples protect the bank's customer and transaction data.
+#revise
+- Managed table: Unity Catalog owns the data files; DROP deletes them (recoverable with UNDROP for a limited time). External table: data at your path; DROP removes only metadata.
+- `ALTER TABLE ... SET MANAGED` converts an external Delta table to managed.
+- To read a table: USE CATALOG + USE SCHEMA + SELECT. To create a table: USE CATALOG + USE SCHEMA + CREATE TABLE.
+- Grants on a catalog or schema are inherited by everything inside, now and in future.
+- Unity Catalog has no DENY grant (the legacy DENY works only on hive_metastore); restrict with narrower grants, row filters, masks or ABAC policies.
+- Row filter: function returning BOOLEAN; column mask: function returning the column's type; both use `is_account_group_member`.
+- ABAC: tag-driven policies on a catalog or schema that apply filters and masks to every matching table.
+#link page:databricks/unity-catalog/ | Databricks track: Unity Catalog
+#link page:databricks/unity-catalog/access/ | Databricks track: access control
+
+@@ managed-external | Managed and external tables and volumes | 7.1 | unity-catalog, external-locations, volumes
+%what A managed table's files live in Unity Catalog's managed storage (set on the metastore, catalog or schema), and Unity Catalog manages their life cycle, optimisation and deletion. An external table's files live at a path you choose inside an external location; Unity Catalog governs access but dropping the table leaves the files. Volumes have the same managed and external split.
+%why The guide asks you to create, modify, delete and convert between them.
+%code sql Create, drop and convert
+CREATE TABLE main.bank.customers (customer_id STRING, full_name STRING, segment STRING);          -- managed
+
+CREATE TABLE main.bank.legacy_statements (stmt_id STRING, pdf_path STRING)
+LOCATION 's3://acme-bank-archive/statements/';                                                   -- external
+
+DROP TABLE main.bank.customers;          -- managed: data is deleted (UNDROP can restore it for a limited time)
+DROP TABLE main.bank.legacy_statements;  -- external: only the metadata goes; files stay in S3
+
+ALTER TABLE main.bank.archive_txn SET MANAGED;   -- external Delta table becomes managed, keeping name, grants and history
+
+CREATE VOLUME main.bank.landing;                                                  -- managed volume
+CREATE EXTERNAL VOLUME main.bank.partner_drop LOCATION 's3://acme-bank-partner/drop/';
+%table
+ | Managed table | External table
+Data location | Unity Catalog managed storage | Your path in an external location
+DROP TABLE | Deletes data (UNDROP for a limited time) | Removes metadata only
+Predictive optimization | Yes | No
+Privilege to create | CREATE TABLE | CREATE TABLE plus CREATE EXTERNAL TABLE on the external location
+Best for | Almost all new tables | Data other systems also write or must keep owning
+%mistakes
+- Dropping an external table and expecting storage costs to fall.
+- Creating external tables for everything "to be safe", losing predictive optimization.
+%keywords managed table, external table, LOCATION, DROP TABLE, UNDROP, SET MANAGED, managed volume, external volume, storage credential, external location
+%check A data engineer drops an external table. What happens to the data files? || They are deleted immediately ;; They are deleted after 7 days ;; *They remain in the external location ;; They move to managed storage || Dropping an external table removes only its metadata.
+%see compare:managed-external | Compare: managed vs external tables
+%doc https://docs.databricks.com/aws/en/tables/managed | Unity Catalog managed tables
+
+@@ grant-revoke | Privileges: GRANT, REVOKE and the hierarchy | 7.2 | privileges, unity-catalog, service-principals
+%what Privileges are granted on securables to principals: users, groups (account-level groups recommended) and service principals. A grant on a catalog or schema is inherited by its children, including objects created later. Ownership gives all privileges plus the right to grant. To reach an object, a principal also needs USE CATALOG and USE SCHEMA on its parents. Unity Catalog has no DENY grant; the `DENY` statement exists only for the legacy Hive metastore.
+%code sql Minimum privileges for three roles
+-- Analysts read every table in prod.cards
+GRANT USE CATALOG ON CATALOG prod TO `analysts`;
+GRANT USE SCHEMA, SELECT ON SCHEMA prod.cards TO `analysts`;
+
+-- The ETL service principal writes tables in prod.cards
+GRANT USE CATALOG ON CATALOG prod TO `etl-sp`;
+GRANT USE SCHEMA, CREATE TABLE, MODIFY, SELECT ON SCHEMA prod.cards TO `etl-sp`;
+
+-- Remove a mistaken grant and check
+REVOKE SELECT ON TABLE prod.cards.pan_vault FROM `analysts`;
+SHOW GRANTS ON SCHEMA prod.cards;
+SHOW GRANTS `analysts` ON TABLE prod.cards.transactions;
+%table
+Task | Minimum privileges
+Read a table | USE CATALOG (catalog), USE SCHEMA (schema), SELECT (table or schema)
+Insert, update or delete rows | The above plus MODIFY
+Create a table in a schema | USE CATALOG, USE SCHEMA, CREATE TABLE
+Create a schema | USE CATALOG, CREATE SCHEMA
+Read files in a volume | USE CATALOG, USE SCHEMA, READ VOLUME
+Call a function | USE CATALOG, USE SCHEMA, EXECUTE
+Grant on an object you do not own | MANAGE on the object (or ownership)
+%mistakes
+- Granting SELECT on a table and forgetting USE CATALOG and USE SCHEMA.
+- Revoking a table grant while the schema grant still gives access.
+- Granting to individual users instead of groups.
+%keywords GRANT, REVOKE, SHOW GRANTS, USE CATALOG, USE SCHEMA, SELECT, MODIFY, CREATE TABLE, EXECUTE, READ VOLUME, MANAGE, ownership, inheritance, service principal
+%tip For "minimum permissions" questions, walk down the hierarchy: catalog (USE CATALOG), schema (USE SCHEMA plus any CREATE), object (SELECT, MODIFY, EXECUTE).
+%check A user has SELECT on prod.cards.transactions but gets a permission error querying it. What is most likely missing? || MODIFY on the table ;; *USE CATALOG on prod or USE SCHEMA on prod.cards ;; CREATE TABLE on the schema ;; Ownership of the table || SELECT is not enough; the user must be able to use the parent catalog and schema.
+%exercise sql | Complete the missing code | Give group `risk` read access to every current and future table in prod.cards, and nothing else.
+GRANT ____ ON CATALOG prod TO `risk`;
+GRANT ____ ON SCHEMA prod.cards TO `risk`;
+---
+GRANT USE CATALOG ON CATALOG prod TO `risk`;
+GRANT USE SCHEMA, SELECT ON SCHEMA prod.cards TO `risk`;
+---
+SELECT granted on the schema is inherited by all its tables, including ones created later.
+%see svc:privileges | Privileges feature card
+%doc https://docs.databricks.com/aws/en/data-governance/unity-catalog/manage-privileges/ | Manage privileges in Unity Catalog
+
+@@ row-col-security | Row filters, column masks and dynamic views | 7.3 | row-filters-masks, udfs
+%what A row filter hides rows a user may not see; a column mask replaces a column's value (for example with NULL or a partial value) for users outside an allowed group. Both are SQL functions attached to the table, evaluated for every query. A dynamic view does the same inside a view definition using `is_account_group_member()` or `current_user()`; users get access to the view, not the base table.
+%input main.bank.customers (as stored)
+customer_id | country | ssn | full_name
+C1 | UK | 123-45-6789 | Asha Rao
+C2 | US | 987-65-4321 | Ben Ode
+%code sql Filter rows by region and mask SSNs
+CREATE FUNCTION main.gov.uk_only(country STRING)
+RETURN is_account_group_member('global_ops') OR country = 'UK';
+ALTER TABLE main.bank.customers SET ROW FILTER main.gov.uk_only ON (country);
+
+CREATE FUNCTION main.gov.mask_ssn(ssn STRING)
+RETURN CASE WHEN is_account_group_member('kyc_team') THEN ssn ELSE concat('***-**-', right(ssn, 4)) END;
+ALTER TABLE main.bank.customers ALTER COLUMN ssn SET MASK main.gov.mask_ssn;
+%output What a UK analyst (not in global_ops or kyc_team) sees
+customer_id | country | ssn | full_name
+C1 | UK | ***-**-6789 | Asha Rao
+%code sql The same idea as a dynamic view
+CREATE VIEW main.bank_secure.customers_v AS
+SELECT customer_id, country, full_name,
+       CASE WHEN is_account_group_member('kyc_team') THEN ssn ELSE '***-**-****' END AS ssn
+FROM main.bank.customers
+WHERE is_account_group_member('global_ops') OR country = 'UK';
+%table
+Approach | Protects | Users query
+Row filter | Rows of the table | The table itself
+Column mask | One column's values | The table itself
+Dynamic view | Rows and columns, in a view | The view (no access to the base table)
+%keywords row filter, column mask, dynamic view, is_account_group_member, current_user, row-level security, column-level security
+%check Analysts must query the customers table directly but see only the last four SSN digits unless they are in kyc_team. What should you use? || A row filter ;; *A column mask on the ssn column ;; REVOKE SELECT on the table ;; A temporary view || A column mask changes the value returned per user while keeping the same table.
+%see compare:filter-vs-mask | Compare: row filter vs column mask
+%doc https://docs.databricks.com/aws/en/tables/row-and-column-filters | Row filters and column masks
+
+@@ abac-basics | ABAC policies: central row filtering and column masking with tags | 7.4 | abac, tags
+%what Attribute-based access control applies filters and masks through policies instead of table by table. You tag columns or tables (for example `pii = ssn`), write the masking or filter function once, and create a policy on a catalog or schema that applies it to every table or column matching the tags, for chosen principals, with exceptions. New tables that receive the tag are covered automatically.
+%code sql Mask every SSN column in the bank catalog
+ALTER TABLE main.bank.customers ALTER COLUMN ssn SET TAGS ('pii' = 'ssn');
+
+CREATE POLICY mask_all_ssn
+ON CATALOG main
+COLUMN MASK main.gov.mask_ssn
+TO `account users` EXCEPT `kyc_team`
+FOR TABLES
+MATCH COLUMNS has_tag_value('pii', 'ssn') AS s
+ON COLUMN s;
+%table
+ | Table-level filter or mask | ABAC policy
+Defined on | One table | A catalog or schema
+Scales to new tables | No, apply again | Yes, by tag
+Driven by | Function on a named column | Governed tags plus a function
+Best for | A few special tables | Many tables with the same rule
+%keywords ABAC, CREATE POLICY, governed tags, has_tag_value, MATCH COLUMNS, EXCEPT, central policy
+%check A bank has 300 tables with customer email columns and adds new ones weekly. All must be masked for non-privileged users with least ongoing work. What fits? || A column mask on each table ;; A dynamic view per table ;; *Tag the email columns and create one ABAC column mask policy on the catalog ;; REVOKE SELECT from everyone || One tag-driven policy covers current and future tagged columns.
+%doc https://docs.databricks.com/aws/en/data-governance/unity-catalog/abac/ | Attribute-based access control
+
+@@ sharing-basics | Lineage, tags and sharing fundamentals | 7.2 | lineage, tags, opensharing
+%what Unity Catalog records table and column lineage automatically, so you can trace a gold report back to its sources and see who would be affected by a change. Tags and comments make data discoverable. OpenSharing (formerly Delta Sharing) shares live tables with other organisations without copying: a share holds tables, a recipient receives it, and `GRANT SELECT ON SHARE` connects them.
+%code sql Describe and share
+COMMENT ON TABLE main.bank_gold.daily_branch_revenue IS 'Revenue per branch per day, refreshed hourly';
+ALTER TABLE main.bank_gold.daily_branch_revenue SET TAGS ('domain' = 'finance');
+CREATE SHARE regulator_share;
+ALTER SHARE regulator_share ADD TABLE main.bank_gold.daily_branch_revenue;
+%keywords lineage, tags, comments, OpenSharing, Delta Sharing, share, recipient
+%check A partner bank must read a gold table live without receiving copies of the data. What should you use? || Export CSV nightly ;; *OpenSharing (Delta Sharing) with a share and a recipient ;; Lakehouse Federation ;; A Git folder || Sharing gives read access to live data without copying it.
+%doc https://docs.databricks.com/aws/en/opensharing/ | What is OpenSharing?

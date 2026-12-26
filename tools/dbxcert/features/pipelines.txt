@@ -1,0 +1,124 @@
+@@ lakeflow-pipelines | Lakeflow Spark Declarative Pipelines | Pipelines | A,P | A3.6, A3.7, P1.4, P1.6, P1.8, P3.4
+%purpose Declarative ETL: you define streaming tables, materialized views and views in SQL or Python, and the pipeline works out the order, runs them incrementally and manages checkpoints, retries and data quality.
+%what Lakeflow Spark Declarative Pipelines (formerly Delta Live Tables, DLT, then Lakeflow Declarative Pipelines) builds a dependency graph from your dataset definitions. A pipeline update refreshes the datasets; in triggered mode it stops when done, in continuous mode it keeps running. Expectations check rows, the event log records every update, and AUTO CDC applies change feeds. Python code uses `from pyspark import pipelines as dp` (older code uses `import dlt`).
+%why Associate: build gold objects and apply data quality. Professional: production streaming, CDC, choosing streaming tables or materialized views, and choosing pipelines or plain Structured Streaming.
+%how Each dataset is defined once. The pipeline reads dependencies from the queries (`FROM STREAM bronze_orders` or `spark.readStream.table`) and runs them in order. Development mode keeps compute running between updates for fast iteration; production mode restarts on failure. Pipelines run on serverless compute or a pipeline cluster and publish to a Unity Catalog catalog and schema.
+%code sql A two-step pipeline in SQL
+CREATE OR REFRESH STREAMING TABLE bronze_orders
+AS SELECT * FROM STREAM read_files('/Volumes/main/demo/landing/orders/', format => 'json');
+
+CREATE OR REFRESH MATERIALIZED VIEW daily_sales
+AS SELECT order_date, SUM(amount) AS revenue
+FROM bronze_orders GROUP BY order_date;
+%code python The same in Python
+from pyspark import pipelines as dp
+from pyspark.sql import functions as F
+
+@dp.table
+def bronze_orders():
+    return (spark.readStream.format("cloudFiles")
+            .option("cloudFiles.format", "json")
+            .load("/Volumes/main/demo/landing/orders/"))
+
+@dp.materialized_view
+def daily_sales():
+    return (spark.read.table("bronze_orders")
+            .groupBy("order_date").agg(F.sum("amount").alias("revenue")))
+%features
+- Streaming tables, materialized views, temporary views and sinks.
+- Expectations: warn, drop or fail on bad rows.
+- AUTO CDC for SCD Type 1 and 2; event log for monitoring and lineage.
+- Triggered or continuous mode; serverless or classic compute; development and production modes.
+%use Use it for multi-step batch or streaming ETL where managed dependencies, retries, data quality and CDC save you code.
+%avoid Avoid it when you need arbitrary stateful logic or sinks it does not support; use Structured Streaming with foreachBatch then.
+%limits
+- A dataset is defined in one pipeline only; Free Edition allows one active pipeline of each type.
+%keywords Spark Declarative Pipelines, SDP, Lakeflow Declarative Pipelines, Delta Live Tables, DLT, pyspark.pipelines, dp, streaming table, materialized view, expectations, event log, triggered, continuous
+%card databricks/lakeflow/
+%doc https://docs.databricks.com/aws/en/ldp/ | Lakeflow Spark Declarative Pipelines
+%related streaming-tables, materialized-views, expectations, auto-cdc, pipeline-event-log
+
+@@ streaming-tables | Streaming tables | Pipelines | A,P | A3.6, P1.6
+%purpose Delta tables that process each input row once, appending new data incrementally from a streaming source.
+%what A streaming table reads an append-only source (files through Auto Loader, Kafka, another streaming table, a Delta table read as a stream) and processes only new rows each update. It can also be the target of AUTO CDC. Streaming tables can be created in a pipeline or in Databricks SQL (refreshed on a schedule).
+%use Use it for ingestion and append-heavy transformations where each record is processed once with low latency.
+%avoid Avoid it when the input rows change or the logic must recompute across all data (aggregates over changing data): use a materialized view.
+%mistakes
+- Reading a source that updates or deletes rows as a stream without skipping changes: the stream fails on non-append commits.
+%keywords streaming table, CREATE OR REFRESH STREAMING TABLE, STREAM(), incremental, append-only
+%doc https://docs.databricks.com/aws/en/ldp/streaming-tables | Streaming tables
+%related materialized-views, lakeflow-pipelines
+
+@@ materialized-views | Materialized views | Pipelines | A,P | A3.6, P1.6, P9.2
+%purpose Precomputed query results that stay correct as sources change, refreshed incrementally when possible.
+%what A materialized view stores the result of a query. Each refresh brings it up to date with its sources; with serverless compute the engine refreshes incrementally when it can and recomputes fully when it must. Create them in pipelines or in Databricks SQL with a refresh schedule. Use them for gold aggregates, joins and dimensional models.
+%use Use them for aggregates and joins over data that changes, for BI and gold layers.
+%avoid Avoid them for raw ingestion of append-only data (a streaming table is cheaper) or when consumers must see every change as a stream.
+%keywords materialized view, CREATE OR REFRESH MATERIALIZED VIEW, incremental refresh, REFRESH MATERIALIZED VIEW, gold
+%doc https://docs.databricks.com/aws/en/ldp/materialized-views | Materialized views
+%related streaming-tables, metric-views
+
+@@ expectations | Pipeline expectations | Pipelines | A,P | A3.7, P3.4, P4.3
+%purpose Data quality rules on pipeline datasets: keep and count, drop, or fail on rows that break a condition.
+%what An expectation is a named boolean condition. Default (`EXPECT`): invalid rows are kept and counted in the event log. `ON VIOLATION DROP ROW`: invalid rows are dropped and counted. `ON VIOLATION FAIL UPDATE`: the update fails on the first invalid row. Python uses `@dp.expect`, `@dp.expect_or_drop`, `@dp.expect_or_fail` and the `expect_all` variants for several rules.
+%code sql Three actions
+CREATE OR REFRESH STREAMING TABLE silver_orders (
+  CONSTRAINT has_id EXPECT (order_id IS NOT NULL) ON VIOLATION DROP ROW,
+  CONSTRAINT positive EXPECT (amount > 0),
+  CONSTRAINT known_currency EXPECT (currency IN ('USD', 'EUR')) ON VIOLATION FAIL UPDATE
+) AS SELECT * FROM STREAM bronze_orders;
+%code python The same in Python
+@dp.table
+@dp.expect_or_drop("has_id", "order_id IS NOT NULL")
+@dp.expect("positive", "amount > 0")
+@dp.expect_or_fail("known_currency", "currency IN ('USD', 'EUR')")
+def silver_orders():
+    return spark.readStream.table("bronze_orders")
+%use Use drop for records you can safely discard, warn to measure quality without losing data, fail for rules that must never be broken. Quarantine by writing the inverse condition to a separate table.
+%keywords expectations, EXPECT, ON VIOLATION DROP ROW, FAIL UPDATE, expect_or_drop, expect_or_fail, quarantine, data quality
+%doc https://docs.databricks.com/aws/en/ldp/expectations | Manage data quality with pipeline expectations
+%related lakeflow-pipelines, pipeline-event-log
+
+@@ auto-cdc | AUTO CDC (formerly APPLY CHANGES) | Pipelines | P | P1.7, P2.2
+%purpose Apply a change data feed to a streaming table as SCD Type 1 (overwrite) or Type 2 (keep history), handling out-of-order events.
+%what AUTO CDC reads change records, matches them on `KEYS`, orders them with `SEQUENCE BY`, applies deletes when `APPLY AS DELETE WHEN` is true and writes SCD Type 1 or Type 2. Type 2 adds `__START_AT` and `__END_AT` columns. Python: `dp.create_auto_cdc_flow(...)` (it replaces `apply_changes`, same signature). `create_auto_cdc_from_snapshot_flow` handles sources that send full snapshots.
+%code sql SCD Type 2 in SQL
+CREATE OR REFRESH STREAMING TABLE dim_customer;
+
+CREATE FLOW customer_cdc AS AUTO CDC INTO dim_customer
+FROM STREAM(customers_cdc)
+KEYS (customer_id)
+APPLY AS DELETE WHEN op = 'DELETE'
+SEQUENCE BY event_ts
+COLUMNS * EXCEPT (op, event_ts)
+STORED AS SCD TYPE 2;
+%code python The same in Python
+dp.create_streaming_table("dim_customer")
+dp.create_auto_cdc_flow(
+    target="dim_customer",
+    source="customers_cdc",
+    keys=["customer_id"],
+    sequence_by="event_ts",
+    apply_as_deletes="op = 'DELETE'",
+    except_column_list=["op", "event_ts"],
+    stored_as_scd_type=2)
+%use Use it for CDC feeds into dimension or replica tables instead of hand-written MERGE logic.
+%mistakes
+- Omitting SEQUENCE BY: out-of-order changes then overwrite newer values.
+- Expecting truncates with SCD Type 2: only Type 1 supports `apply_as_truncates`.
+%keywords AUTO CDC, APPLY CHANGES, create_auto_cdc_flow, apply_changes, KEYS, SEQUENCE BY, STORED AS SCD TYPE 2, stored_as_scd_type, __START_AT, __END_AT
+%card databricks-advanced/cdc/scd/
+%doc https://docs.databricks.com/aws/en/ldp/cdc | The AUTO CDC APIs
+%related lakeflow-pipelines, change-data-feed, lakeflow-connect
+
+@@ pipeline-event-log | Pipeline event log | Monitoring | P | P4.3
+%purpose The record of every pipeline update: flow progress, data quality results, lineage, errors and cluster events, queryable as a table.
+%what Each pipeline writes an event log. Query it with the `event_log()` table-valued function or publish it to a Unity Catalog table in the pipeline settings. Event types include `flow_progress` (rows written, expectation results in `details:flow_progress.data_quality`), `update_progress`, `user_action` and lineage events.
+%code sql Expectation results for a pipeline
+SELECT timestamp, details:flow_progress.data_quality.expectations
+FROM event_log(TABLE(main.demo.silver_orders))
+WHERE event_type = 'flow_progress';
+%use Use it to build quality dashboards, alert on dropped rows and investigate failed updates.
+%keywords event log, event_log(), flow_progress, data_quality, expectations metrics
+%doc https://docs.databricks.com/aws/en/ldp/monitor-event-logs | Pipeline event log
+%related expectations, lakeflow-pipelines, alerts

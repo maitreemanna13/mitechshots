@@ -1,0 +1,560 @@
+@@ dep-p-001 | dep | 1.1 | bundles | Medium | single | project-structure
+%problem A bank has 40 notebooks that each copy the same 300 lines of cleaning functions. A bug fix must be applied 40 times and nothing is unit tested. The team deploys with bundles.
+%req
+- One copy of shared logic.
+- Unit tests in CI.
+%constraints
+- Keep using bundles; jobs run on serverless.
+%q What should the team do?
+%o
+Move the functions into one notebook and %run it from the others
+Store the functions as strings in a Delta table and eval them
+Keep the copies but add comments
+* Move the functions into a Python package under src/, build it as a wheel through the bundle's artifacts, attach it to tasks via the environment, and test it with pytest
+%why A package is importable by every task and by tests; the bundle builds and deploys it consistently.
+%wrong
+Using %run shares code but cannot be versioned or unit tested like a package.
+Code in tables is unsafe and untestable.
+Comments do not remove duplication.
+%arch src/ package → artifacts (whl) → environment dependencies → tasks; tests/ in CI.
+%tip Reuse + tests + bundles = package built as a wheel.
+%kw wheel, src layout, artifacts, pytest
+%ref project-structure
+%doc https://docs.databricks.com/aws/en/dev-tools/bundles/python-wheel | Build a Python wheel file using bundles
+
+@@ dep-p-002 | dep | 1.1 | bundles | Medium | single | config-driven
+%q Thirty source feeds differ only in path, format and target table. What is the most maintainable design?
+%o
+Thirty copies of one notebook
+Thirty jobs created by hand
+* One parameterised job or pipeline driven by a configuration file (or table) listing the feeds
+One notebook with thirty if statements
+%why Configuration-driven code keeps one implementation; adding a feed means adding configuration.
+%wrong
+Copies drift apart.
+Manual jobs are hard to maintain.
+Hard-coded branches grow with every feed.
+%ref project-structure
+
+@@ dep-p-003 | dep | 1.1 | bundles | Hard | single | error-handling
+%problem A wheel task catches all exceptions, logs them and returns normally. Last night a write failed but the job showed Succeeded, and downstream reports used stale data.
+%req
+- Failures must fail the task so retries and alerts work.
+- Errors must be logged with context.
+%constraints
+- Python wheel task.
+%q What should the code do?
+%o
+Keep catching exceptions and print them
+Return None on errors
+* Log the exception with context (log.exception) and re-raise or exit with a non-zero status
+Wrap the job in a retry loop that never exits
+%why A non-zero exit or raised exception marks the task failed, triggering retries and notifications.
+%wrong
+Swallowing errors hides failures.
+Returning None reports success.
+An endless loop never fails or finishes.
+%arch try → log.exception → raise / sys.exit(1).
+%tip "Succeeded but wrong" often means swallowed exceptions.
+%kw exception handling, exit code, logging
+%ref project-structure
+%doc https://docs.databricks.com/aws/en/jobs/python-wheel | Use a Python wheel file in Lakeflow Jobs
+
+@@ dep-p-004 | dep | 1.2 | serverless | Medium | single | serverless-deps
+%q A serverless job task fails with ModuleNotFoundError for an internal package stored as a wheel in a volume. What should be checked first?
+%o
+The cluster's Libraries tab
+* The job's environment specification: is the wheel path listed in dependencies and is the task linked by environment_key?
+An init script
+spark.jars.packages
+%why Serverless tasks install libraries from their environment.
+%wrong
+Serverless has no cluster libraries.
+Init scripts are not used on serverless.
+spark.jars.packages is for JVM packages on classic.
+%ref dependencies
+
+@@ dep-p-005 | dep | 1.2 | classic-compute | Hard | single | conflict
+%problem After pinning pandas==1.5.3 in a project's requirements, notebooks on a recent runtime fail with errors from libraries that ship with the runtime.
+%req
+- Restore stability.
+- Keep reproducible versions.
+%constraints
+- The runtime version must stay.
+%q What is the best fix?
+%o
+Pin even older versions of every library
+Install pyspark from PyPI to match
+* Remove or relax the pin so it is compatible with the runtime's preinstalled versions, and test the environment before deploying
+Uninstall pandas
+%why Pins that conflict with runtime libraries break them; align with the runtime's versions.
+%wrong
+Older pins worsen conflicts.
+Installing PySpark from PyPI breaks the runtime.
+Removing pandas breaks dependent code.
+%arch requirements aligned with runtime → test environment → deploy.
+%tip Never fight the runtime's core libraries.
+%kw version conflict, pin, runtime libraries
+%ref dependencies
+%doc https://docs.databricks.com/aws/en/libraries/ | Install libraries
+
+@@ dep-p-006 | dep | 1.2 | lakeflow-pipelines, serverless | Medium | single | pipeline-deps
+%q A serverless declarative pipeline needs the phonenumbers PyPI package. Where should it be declared?
+%o
+In an init script
+* In the pipeline's environment dependencies
+In the cluster's Libraries tab
+In a %pip cell executed manually once
+%why Serverless pipelines install packages from the pipeline environment setting.
+%wrong
+Init scripts are not available on serverless.
+Serverless has no cluster Libraries tab.
+A manual install is not part of the pipeline definition.
+%ref dependencies
+
+@@ dep-p-007 | dep | 1.2 | classic-compute | Medium | single | sdist
+%problem A team installs an internal source archive (.tar.gz) that compiles C extensions. Installs take 10 minutes and fail on some clusters.
+%req
+- Faster, reliable installs.
+%constraints
+- Same package version.
+%q What should they do?
+%o
+Install from the source archive with more retries
+* Build a wheel once in CI for the target platform and install the wheel
+Copy the source into every notebook
+Use a bigger driver
+%why Wheels are prebuilt, so installation is fast and consistent; source archives build at install time.
+%wrong
+Retries do not fix compilation problems.
+Copying source does not build extensions.
+Driver size does not solve build failures.
+%arch CI builds wheel → volume / artifact → install.
+%tip Prefer wheels over source archives.
+%kw wheel, sdist, build
+%ref dependencies
+%doc https://docs.databricks.com/aws/en/libraries/ | Install libraries
+
+@@ dep-p-008 | dep | 1.3 | udfs | Medium | single | udf-choice
+%q A column transformation can be written either as a Python UDF or with built-in functions. Which is preferred and why?
+%o
+Python UDF, because it is more flexible
+Pandas UDF, always
+* Built-in functions, because they run in the engine (Photon), can be optimised and avoid Python serialisation
+SQL UDF that calls a Python UDF
+%why Built-ins are optimised and vectorised; UDFs add overhead and block optimisations.
+%wrong
+Flexibility does not justify the overhead when built-ins exist.
+Pandas UDFs are second best.
+Wrapping does not remove Python costs.
+%ref udf-choice
+
+@@ dep-p-009 | dep | 1.3 | udfs | Medium | single | pandas-udf
+%problem A pricing team needs a statistical function from scipy applied to 2 billion rows. A row-at-a-time Python UDF takes 6 hours.
+%req
+- Use scipy.
+- Run much faster.
+%constraints
+- No built-in equivalent exists.
+%q What should the engineer write?
+%o
+* A pandas UDF (vectorised over Arrow batches) using scipy on pandas Series
+A SQL UDF
+A Python UDF with more workers only
+A UDF that collects data to the driver
+%why Pandas UDFs process batches with vectorised code, far faster than per-row Python calls.
+%wrong
+SQL UDFs cannot call scipy.
+More workers help linearly at best.
+Collecting to the driver fails at this size.
+%arch @pandas_udf("double") def f(s: pd.Series) -> pd.Series: scipy...
+%tip Python library over a column at scale = pandas UDF.
+%kw pandas UDF, Arrow, vectorised
+%ref udf-choice
+%doc https://docs.databricks.com/aws/en/udf/pandas | pandas user-defined functions
+
+@@ dep-p-010 | dep | 1.3 | udfs, privileges | Medium | single | uc-function
+%q A masking function must be usable from SQL by analysts in three workspaces and governed with privileges. What should it be?
+%o
+* A Unity Catalog function (CREATE FUNCTION in a schema) with EXECUTE granted
+A temporary Python UDF in a notebook
+A pandas UDF in a wheel
+A view
+%why UC functions are securable and available across attached workspaces.
+%wrong
+Temporary UDFs exist only in a session.
+Wheels need Python code paths, not SQL access.
+Views are not functions.
+%ref udf-choice
+
+@@ dep-p-011 | dep | 1.3 | udfs | Hard | single | sql-udf
+%problem An insurer computes a risk band with the same CASE expression in 60 queries. Analysts copy it and versions differ. The logic is pure SQL.
+%req
+- One governed definition.
+- No performance loss compared to inline SQL.
+%constraints
+- SQL users only.
+%q What fits best?
+%o
+* A SQL UDF in Unity Catalog (CREATE FUNCTION ... RETURN CASE ...)
+A Python UDF
+A pandas UDF
+A notebook with %run
+%why SQL UDFs are inlined by the optimizer, so they perform like the original expression and are governed.
+%wrong
+Python UDFs add overhead.
+Pandas UDFs need Python.
+The %run command is not available in SQL queries.
+%arch CREATE FUNCTION risk_band(x) RETURNS STRING RETURN CASE ...
+%tip Pure SQL logic to reuse = SQL UDF.
+%kw SQL UDF, inline, governance
+%ref udf-choice
+%doc https://docs.databricks.com/aws/en/udf/ | What are user-defined functions (UDFs)?
+
+@@ dep-p-012 | dep | 1.4 | lakeflow-pipelines, auto-loader | Medium | single | pipeline-prod
+%problem A pipeline's bronze streaming table reads card files with Auto Loader. Someone triggered a full refresh, and three years of history disappeared because the landing bucket keeps only 30 days.
+%req
+- Prevent this from happening again.
+%constraints
+- Other tables must still allow full refresh.
+%q What should be set?
+%o
+Disable Auto Loader
+* The table property pipelines.reset.allowed = false on the bronze table
+Development mode
+A longer VACUUM retention
+%why This property prevents full refresh from resetting that table.
+%wrong
+Auto Loader is not the cause.
+Development mode does not protect tables.
+VACUUM retention does not stop a reset.
+%arch @dp.table(table_properties={"pipelines.reset.allowed": "false"}).
+%tip Bronze over short-retention sources must be protected from full refresh.
+%kw full refresh, pipelines.reset.allowed
+%ref production-pipelines
+%doc https://docs.databricks.com/aws/en/ldp/properties | Pipeline properties reference
+
+@@ dep-p-013 | dep | 1.4 | lakeflow-pipelines | Medium | single | modes
+%q A production pipeline should restart automatically after failures. Which setting matters?
+%o
+Development mode on
+Photon off
+* Production mode (development mode off)
+Triggered mode only
+%why Production mode retries and restarts on failure; development mode does not.
+%wrong
+Development mode stops on failure for debugging.
+Photon is unrelated.
+Triggered vs continuous is about scheduling.
+%ref production-pipelines
+
+@@ dep-p-014 | dep | 1.4 | lakeflow-pipelines | Medium | single | continuous
+%problem A fraud pipeline must update silver within seconds of new events, all day. Another pipeline rebuilds monthly reports once a night.
+%req
+- Low latency for fraud.
+- Low cost for reports.
+%constraints
+- Both are declarative pipelines.
+%q Which pipeline modes fit?
+%o
+* Fraud continuous; reports triggered on a schedule
+Both continuous
+Both triggered
+Fraud triggered every hour; reports continuous
+%why Continuous mode keeps processing for low latency; triggered runs once and stops for cost.
+%wrong
+Continuous reports waste compute.
+Triggered fraud misses latency.
+The assignment is reversed.
+%arch Fraud pipeline (continuous) | Reports pipeline (triggered, job schedule).
+%tip Mode follows latency need.
+%kw continuous, triggered
+%ref production-pipelines
+%doc https://docs.databricks.com/aws/en/ldp/updates | Run a pipeline update
+
+@@ dep-p-015 | dep | 1.4 | lakeflow-pipelines | Medium | single | legacy-names
+%q Old code uses `import dlt` and `@dlt.table`. What is true today?
+%o
+It no longer runs
+* It still works; current documentation uses from pyspark import pipelines as dp and @dp.table
+It must be rewritten in SQL
+It only works in development mode
+%why The legacy module is supported; the new module name reflects the rename to Lakeflow Spark Declarative Pipelines.
+%wrong
+Legacy code still runs.
+No SQL rewrite is required.
+Mode is unrelated.
+%ref production-pipelines
+
+@@ dep-p-016 | dep | 1.4 | lakeflow-pipelines, auto-loader | Hard | single | metadata
+%problem Auditors require each bronze row to record its source file and ingestion time.
+%req
+- File path and load time on every row.
+%constraints
+- Unity Catalog standard access mode compute.
+%q Which expression should the pipeline add?
+%o
+* _metadata.file_path and current_timestamp()
+input_file_name() and now()
+spark.conf.get("path")
+A constant string for the folder
+%why _metadata.file_path is the supported way to get the source file; current_timestamp records the load time.
+%wrong
+input_file_name is deprecated and not supported in shared modes.
+Spark conf is not per file.
+A folder constant loses the file.
+%arch withColumn("_file", col("_metadata.file_path")).withColumn("_ingested_at", current_timestamp()).
+%tip Source file lineage on rows = _metadata.
+%kw _metadata, file_path, audit
+%ref production-pipelines
+%doc https://docs.databricks.com/aws/en/ingestion/file-metadata-column | File metadata column
+
+@@ dep-p-017 | dep | 1.6 | streaming-tables, materialized-views | Medium | single | st-vs-mv
+%problem Gold "customer lifetime value" sums all transactions per customer. Transactions in silver are sometimes corrected or deleted. Values must reflect corrections daily.
+%req
+- Reflect updates and deletes.
+- Daily freshness at low cost.
+%constraints
+- Declarative pipeline, serverless.
+%q Which dataset type should gold use?
+%o
+A streaming table aggregating silver
+* A materialized view, refreshed daily (incrementally where supported)
+A temporary view
+An append-only table
+%why A materialized view recomputes correctly when sources change; serverless can refresh it incrementally.
+%wrong
+A streaming table ignores corrections in an append-style stream.
+Temporary views are not stored.
+Append-only tables do not reflect corrections.
+%arch silver → MV clv (daily refresh).
+%tip Corrections must flow → materialized view.
+%kw materialized view, incremental refresh
+%ref st-or-mv
+%doc https://docs.databricks.com/aws/en/views/materialized | Materialized views
+
+@@ dep-p-018 | dep | 1.6 | streaming-tables | Medium | single | st-latency
+%q Which requirement points to a streaming table rather than a materialized view?
+%o
+Totals must reflect deleted source rows
+A dashboard aggregate refreshed nightly
+A join with a slowly changing dimension that must be recomputed
+* Each new Kafka event must be ingested once with low latency
+%why Streaming tables process each new input row once, with low latency.
+%wrong
+Deletes need an MV or CDC.
+Nightly aggregates suit MVs.
+Recomputing joins suits MVs.
+%ref st-or-mv
+
+@@ dep-p-019 | dep | 1.6 | streaming-tables | Hard | single | stream-static
+%problem A streaming table joins card events with a merchant dimension. When a merchant's category is corrected, older rows in the streaming table keep the old category, and analysts complain.
+%req
+- Historical rows must show the corrected category.
+%constraints
+- New events must still arrive quickly.
+%q What design fits?
+%o
+Increase the trigger frequency
+Use a bigger cluster
+Use foreachBatch to update old rows manually every minute
+* Keep the streaming table for raw events and build the enriched view as a materialized view that joins with the current dimension
+%why A stream-static join enriches at processing time only; an MV recomputes with the current dimension.
+%wrong
+Trigger frequency does not reprocess old rows.
+Cluster size does not change semantics.
+Hand-written updates add complexity and cost.
+%arch events (ST) + merchants → MV enriched.
+%tip Stream-static joins freeze the dimension value at processing time.
+%kw stream-static join, materialized view
+%ref st-or-mv
+%doc https://docs.databricks.com/aws/en/ldp/streaming-tables | Streaming tables
+
+@@ dep-p-020 | dep | 1.7 | auto-cdc | Medium | single | sequence
+%q In AUTO CDC, what is SEQUENCE BY used for?
+%o
+To sort the target table
+To partition the target
+* To order changes for the same key so the latest change wins regardless of arrival order
+To deduplicate keys across tables
+%why The sequence column decides the order of changes per key.
+%wrong
+Physical sort order is unrelated.
+It is not a partitioning setting.
+It does not work across tables.
+%ref auto-cdc-api
+
+@@ dep-p-021 | dep | 1.7 | auto-cdc | Medium | single | scd2
+%problem Compliance needs every historical version of each customer's address and segment, with validity periods, from a CDC feed with out-of-order events.
+%req
+- Full history with start and end.
+- Correct order despite late events.
+%constraints
+- Declarative pipeline.
+%q Which configuration fits?
+%o
+AUTO CDC with STORED AS SCD TYPE 1
+A streaming append of all CDC rows
+MERGE with UPDATE SET * each batch
+* AUTO CDC with KEYS, SEQUENCE BY the source sequence and STORED AS SCD TYPE 2
+%why Type 2 keeps versions with __START_AT and __END_AT; SEQUENCE BY orders late events.
+%wrong
+Type 1 overwrites history.
+Appending raw rows is not a dimension with validity.
+UPDATE SET * overwrites history.
+%arch CDC → AUTO CDC (SCD2, SEQUENCE BY lsn) → dim_customer.
+%tip History + CDC = AUTO CDC SCD Type 2.
+%kw SCD Type 2, AUTO CDC, SEQUENCE BY
+%ref auto-cdc-api
+%doc https://docs.databricks.com/aws/en/ldp/cdc | The AUTO CDC APIs
+
+@@ dep-p-022 | dep | 1.7 | auto-cdc | Medium | single | deletes
+%q How does AUTO CDC know that a change record is a delete?
+%o
+* APPLY AS DELETE WHEN <condition> (apply_as_deletes) identifies delete records
+Rows with NULL keys are deleted
+Every row older than 30 days is deleted
+A separate DELETE statement is required
+%why The delete condition marks which change records are deletes.
+%wrong
+NULL keys are not delete markers.
+Age-based deletion is not CDC.
+Deletes are applied by the flow.
+%ref auto-cdc-api
+
+@@ dep-p-023 | dep | 1.7 | auto-cdc | Hard | single | track-history
+%problem A Type 2 customer dimension creates a new version whenever last_login changes, which happens daily for every active customer. The table grows by millions of rows a day.
+%req
+- Keep history for segment and address only.
+- Keep the latest last_login value.
+%constraints
+- AUTO CDC.
+%q What should be configured?
+%o
+Switch to SCD Type 1 for all columns
+Remove last_login from the source
+Run VACUUM daily
+* TRACK HISTORY ON (track_history_column_list) with segment and address, so other columns update in place
+%why Track history limits versioning to listed columns; other columns update the current row.
+%wrong
+Type 1 loses the required history.
+Dropping last_login loses data.
+VACUUM does not reduce rows.
+%arch AUTO CDC ... STORED AS SCD TYPE 2 TRACK HISTORY ON segment, address.
+%tip Too many versions → TRACK HISTORY ON.
+%kw TRACK HISTORY ON, SCD2
+%ref auto-cdc-api
+%doc https://docs.databricks.com/aws/en/ldp/cdc | The AUTO CDC APIs
+
+@@ dep-p-024 | dep | 1.7 | auto-cdc | Medium | single | snapshot
+%q A source system provides only a full daily snapshot of the customer table, with no change log. Which API derives SCD changes?
+%o
+create_auto_cdc_flow
+read_kafka
+* create_auto_cdc_from_snapshot_flow
+COPY INTO
+%why The snapshot variant compares snapshots to derive inserts, updates and deletes.
+%wrong
+create_auto_cdc_flow needs change events.
+read_kafka reads Kafka.
+COPY INTO loads files.
+%ref auto-cdc-api
+
+@@ dep-p-025 | dep | 1.7 | auto-cdc | Hard | single | truncate
+%problem A CDC feed occasionally contains a TRUNCATE event for the policies table. The target is an SCD Type 2 dimension.
+%req
+- Handle truncates correctly.
+%constraints
+- AUTO CDC.
+%q What is true?
+%o
+* APPLY AS TRUNCATE WHEN is supported only for SCD Type 1; for Type 2 the truncate must be handled differently (for example as deletes or a controlled reload)
+APPLY AS TRUNCATE WHEN works with Type 2
+Truncates are ignored automatically in both types
+AUTO CDC fails on any truncate
+%why Truncate handling is a Type 1 feature.
+%wrong
+Type 2 does not support it.
+They are not silently ignored by design.
+It is supported for Type 1.
+%arch Type 1: APPLY AS TRUNCATE WHEN; Type 2: design a delete or reload path.
+%tip Truncate + Type 2 is a known trap.
+%kw truncate, SCD1, SCD2
+%ref auto-cdc-api
+%doc https://docs.databricks.com/aws/en/ldp/cdc | The AUTO CDC APIs
+
+@@ dep-p-026 | dep | 1.8 | structured-streaming, lakeflow-pipelines | Medium | single | sss-vs-sdp
+%q A team must write each micro-batch to an external REST API and upsert to Delta. Which approach fits?
+%o
+A materialized view
+AUTO CDC
+* Structured Streaming with foreachBatch in a job
+A metric view
+%why foreachBatch allows arbitrary sinks per batch.
+%wrong
+MVs do not write to external APIs.
+AUTO CDC targets streaming tables.
+Metric views define measures.
+%ref sss-or-sdp
+
+@@ dep-p-027 | dep | 1.8 | lakeflow-pipelines | Medium | single | sdp-choice
+%problem A bank's medallion flow has 25 tables with dependencies, quality rules and two CDC sources. The team is small and wants the least operational work.
+%req
+- Dependencies, retries and checkpoints handled for them.
+- Built-in data quality.
+%constraints
+- No external sinks.
+%q Which approach fits?
+%o
+25 Structured Streaming notebooks with custom checkpoints in one job
+* A Lakeflow Spark Declarative Pipeline with streaming tables, materialized views, expectations and AUTO CDC
+A single notebook that runs everything in a loop
+Cron jobs on a VM
+%why Declarative pipelines manage dependencies, checkpoints, retries and quality with little code.
+%wrong
+Hand-built streaming means owning every checkpoint and dependency.
+A loop has no recovery or lineage.
+External cron adds infrastructure.
+%arch Pipeline: bronze STs → silver (expectations, AUTO CDC) → gold MVs.
+%tip Many tables + least ops = declarative pipeline.
+%kw declarative pipeline, least operational overhead
+%ref sss-or-sdp
+%doc https://docs.databricks.com/aws/en/ldp/ | Lakeflow Spark Declarative Pipelines
+
+@@ dep-p-028 | dep | 1.8 | structured-streaming | Hard | single | custom-state
+%q Per card, a team must keep custom state (a running risk score with custom expiry) across events. Which option fits best?
+%o
+A materialized view
+COPY INTO
+* Structured Streaming with an arbitrary stateful operator such as transformWithState
+A SQL alert
+%why Arbitrary stateful operators keep custom per-key state with timers.
+%wrong
+MVs recompute queries.
+COPY INTO loads files.
+Alerts notify.
+%ref sss-or-sdp
+
+@@ dep-p-029 | dep | 1.12 | structured-streaming | Medium | single | watermark
+%problem A streaming aggregation counts authorisations per card in 5-minute windows. State grows every day until the job runs out of memory.
+%req
+- Bound state.
+- Accept events up to 10 minutes late.
+%constraints
+- Same aggregation.
+%q What should be added?
+%o
+A larger cluster only
+outputMode("complete")
+* withWatermark("event_time", "10 minutes") before the windowed aggregation
+A processing-time trigger of 1 second
+%why The watermark lets Spark drop state for windows older than the lateness threshold.
+%wrong
+Bigger clusters delay the failure.
+Complete mode keeps all state.
+Trigger frequency does not bound state.
+%arch readStream → withWatermark(10 min) → groupBy(window, card) → append.
+%tip Unbounded state = missing watermark.
+%kw watermark, state, window
+%ref stateful-streaming
+%doc https://docs.databricks.com/aws/en/structured-streaming/watermarks | Apply watermarks

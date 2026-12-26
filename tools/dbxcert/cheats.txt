@@ -1,0 +1,633 @@
+@@ databricks-in-30-minutes | Databricks in 30 minutes | dea, dep | dea:platform#lakehouse
+%text 1. The platform (3 min)
+Databricks is a lakehouse: data lives in open formats (Delta Lake, Iceberg) in cloud object storage such as S3, and one platform runs SQL, Python, streaming, BI and ML on it. The control plane (web app, jobs, Unity Catalog) is run by Databricks; compute runs in the serverless plane or in your cloud account (classic).
+%text 2. Delta Lake (4 min)
+A Delta table is Parquet files plus a transaction log (`_delta_log`). The log gives ACID transactions, time travel, schema enforcement and evolution, MERGE, and per-file statistics for data skipping. Maintenance: OPTIMIZE compacts and clusters, VACUUM deletes old files, liquid clustering organises data, predictive optimization does it all for managed tables.
+%text 3. Unity Catalog (4 min)
+One governance layer for every workspace: catalog.schema.object names, GRANTs that inherit down the hierarchy, row filters and column masks, ABAC policies on tags, lineage, audit logs and system tables. Managed tables and volumes are stored and maintained by Databricks; external ones point at paths in external locations.
+%text 4. Ingestion (4 min)
+Auto Loader (cloudFiles) incrementally loads new files with schema inference and evolution. COPY INTO is idempotent SQL for simpler loads. Lakeflow Connect ingests from databases and SaaS apps with managed connectors. Kafka and Kinesis are read with Structured Streaming. Federation queries external databases in place; OpenSharing shares live data.
+%text 5. Transformation (4 min)
+Medallion: bronze (raw), silver (clean, conformed), gold (business aggregates). Write in SQL or PySpark: joins, windows, MERGE for upserts, VARIANT for semi-structured data. Lakeflow Spark Declarative Pipelines (formerly DLT) declare streaming tables and materialized views with expectations for quality and AUTO CDC for change data.
+%text 6. Orchestration and CI/CD (4 min)
+Lakeflow Jobs run tasks (notebooks, SQL, pipelines, wheels) in a DAG with triggers (schedule, file arrival, table update, continuous), parameters, If/else, For each, retries and repair runs. Declarative Automation Bundles (formerly Asset Bundles) define jobs and pipelines as YAML, deployed per target with the Databricks CLI from CI.
+%text 7. Performance and cost (4 min)
+Read less (clustering, data skipping), process better (Photon, AQE, broadcast joins, avoid UDFs), pay less (serverless, job compute, right-sized warehouses). Diagnose with the query profile and the Spark UI; track cost with system.billing tables.
+%text 8. Exam approach (3 min)
+Read the requirement words (incremental, least maintenance, history, governed, cost). Eliminate options that break any constraint. Prefer the managed, declarative and governed answer unless the question demands control. Current names are used, but legacy names may appear.
+
+@@ associate-last-day | Associate last-day revision | dea | dea:platform#lakehouse
+%group Platform and Delta
+Compute || Serverless for most work; job compute for production classic; SQL warehouse for SQL and BI; all-purpose for interactive only.
+Delta || ACID log, time travel (VERSION/TIMESTAMP AS OF), RESTORE, DESCRIBE HISTORY/DETAIL, schema enforcement.
+Maintenance || OPTIMIZE (compact/cluster), VACUUM (delete old files, 7-day default), liquid clustering, predictive optimization.
+%group Ingestion
+Auto Loader || cloudFiles + checkpoint; schemaLocation; addNewColumns default; rescue keeps unexpected data in _rescued_data.
+COPY INTO || Idempotent SQL file load; skips loaded files; force = true reloads.
+Choose || Millions of files or evolving schema → Auto Loader; simple SQL batch → COPY INTO; databases/SaaS → Lakeflow Connect.
+%group Transformation
+MERGE || Upsert; dedupe the source; NOT MATCHED BY SOURCE for full sync.
+Windows || ROW_NUMBER for dedup, LAG/LEAD for change, SUM OVER for running totals.
+Pipelines || Streaming table = append-style incremental; materialized view = correct result of changing sources; expectations warn/drop/fail.
+%group Jobs, CI/CD, governance
+Jobs || Tasks + depends_on; Run if; retries for transient errors; repair run to rerun only failed tasks.
+Triggers || Schedule (time), file arrival (location), table update (tables), continuous.
+Bundles || databricks.yml: resources, variables, targets; validate, deploy -t, run.
+Unity Catalog || USE CATALOG + USE SCHEMA + SELECT; grants inherit; masks/filters per table; ABAC policies on tags.
+%list Read every question for
+- The constraint words: incrementally, automatically, least maintenance, history, restrict, audit.
+- Which layer is meant (bronze, silver, gold) and which language (SQL or Python).
+- Legacy names: DLT = Lakeflow Spark Declarative Pipelines; Repos = Git folders; Asset Bundles = Declarative Automation Bundles.
+%text Exam logistics
+45 scored multiple-choice questions in 90 minutes, about 2 minutes each, plus possibly unscored items. Databricks does not publish the passing score. Answer every question; flag and return.
+
+@@ professional-last-day | Professional last-day revision | dep | dep:code#production-pipelines
+%group Code and pipelines
+Projects || src package built as a wheel by the bundle; thin notebooks; config-driven; log and fail on errors.
+Dependencies || Serverless: environment dependencies; pipelines: pipeline environment; classic: libraries/%pip/init scripts.
+UDFs || Built-in > SQL UDF > pandas UDF > Python UDF; UC functions for governed reuse.
+AUTO CDC || KEYS, SEQUENCE BY, APPLY AS DELETE WHEN, SCD TYPE 1/2, TRACK HISTORY ON; truncate only Type 1.
+Streaming || Watermark bounds state; Delta sink append/complete; upserts via foreachBatch MERGE; txnAppId/txnVersion for idempotency.
+%group Ingestion and sharing
+Message buses || Kafka value is binary; startingOffsets only without a checkpoint.
+Lakeflow Connect || Gateway (classic) + ingestion pipeline (serverless); SQL Server CT/CDC, MySQL binlog, Postgres logical replication.
+Federation || CONNECTION + FOREIGN CATALOG; in place, read-only, UC-governed.
+OpenSharing || D2D by sharing identifier; D2O by token/OIDC; Clean Rooms for private joins.
+%group Monitoring and optimization
+System tables || billing.usage × list_prices; lakeflow.job_run_timeline (sliced); access.audit; compute.node_timeline.
+Event log || event_log(); flow_progress has expectation metrics.
+Layout || Liquid clustering (keys changeable), CLUSTER BY AUTO, partition only huge low-cardinality; stats on first 32 columns.
+Tuning || Query profile: pruning, joins, shuffle, spill, skew; Photon; disk cache automatic.
+%group Security, governance, deploy, modeling
+Security || Least privilege to groups, service principals run jobs, ABAC with governed tags, salted hashing, DELETE + VACUUM for erasure.
+Governance || Grants inherit; no DENY in UC; ownership to groups; lineage tables.
+Deploy || Bundles per target, run_as service principal, CI with OAuth M2M, rollback by redeploying a tag; repair runs with parameter overrides.
+Modeling || Grain first; star schema; IDENTITY surrogate keys; PK/FK informational; MVs for speed, metric views for governed measures.
+%text Exam logistics
+60 multiple-choice questions in 120 minutes, about 2 minutes each, and the exam may include unscored items. Databricks does not publish the passing score. Long scenario questions: read the last sentence first, then the constraints.
+
+@@ legacy-terms | Legacy vs current terminology | dea, dep | dea:platform#lakehouse
+%table Renamed features
+Legacy or older name | Current name | Note
+Delta Live Tables (DLT) | Lakeflow Spark Declarative Pipelines | `import dlt` still works; new code uses `from pyspark import pipelines as dp`
+APPLY CHANGES INTO / apply_changes | AUTO CDC INTO / create_auto_cdc_flow | Same behaviour
+apply_changes_from_snapshot | create_auto_cdc_from_snapshot_flow | Snapshot-based CDC
+LIVE.table references | Plain table names in the pipeline's catalog and schema | LIVE keyword is legacy
+Databricks Workflows / Jobs | Lakeflow Jobs | Same jobs service
+Repos | Git folders | Same Git integration
+Databricks Asset Bundles (DABs) | Declarative Automation Bundles | CLI commands and YAML unchanged
+Delta Sharing | OpenSharing | Renamed June 2026; SQL commands unchanged
+Delta cache | Disk cache | Same local SSD caching
+DBFS root and mounts | Unity Catalog volumes and external locations | Mounts are legacy
+Table ACLs (hive_metastore) | Unity Catalog privileges | DENY exists only in legacy table ACLs
+Lakehouse Monitoring | Data quality monitoring (profiling and anomaly detection) | Check current docs for naming
+Partner Connect ingestion, custom scripts | Lakeflow Connect | Managed connectors
+Single user / shared access mode | Dedicated / standard access mode | Cluster access modes renamed
+%text Why it matters
+Exam questions use current names, but answer options and older study material may use legacy ones. Treat them as the same feature unless the question contrasts them.
+
+@@ delta-commands | Delta Lake commands | dea, dep | svc:delta
+%table Command map
+Need | Command
+Create from a query | CREATE OR REPLACE TABLE t AS SELECT ...
+Upsert | MERGE INTO t USING s ON ... WHEN MATCHED ... WHEN NOT MATCHED ...
+History | DESCRIBE HISTORY t
+Layout and size | DESCRIBE DETAIL t
+Read an old version | SELECT * FROM t VERSION AS OF 12 / TIMESTAMP AS OF '...'
+Roll back | RESTORE TABLE t TO VERSION AS OF 12
+Compact / cluster | OPTIMIZE t [FULL]
+Delete old files | VACUUM t [RETAIN n HOURS]
+Change clustering | ALTER TABLE t CLUSTER BY (a, b) / CLUSTER BY AUTO / CLUSTER BY NONE
+Copy | CREATE TABLE c SHALLOW CLONE t / DEEP CLONE t
+Changes since version | SELECT * FROM table_changes('t', 12)
+Purge soft deletes | REORG TABLE t APPLY (PURGE)
+Convert Parquet | CONVERT TO DELTA parquet.`s3://path`
+Make external table managed | ALTER TABLE t SET MANAGED
+%text Defaults to remember
+VACUUM retention 7 days; log retention 30 days; statistics on the first 32 columns; checkpoint every 10 commits.
+
+@@ auto-loader-sheet | Auto Loader options | dea, dep | svc:auto-loader
+%table Options
+Option | Meaning
+cloudFiles.format | json, csv, parquet, avro, orc, text, binaryFile, xml
+cloudFiles.schemaLocation | Where the inferred schema is stored (required without a schema, outside pipelines)
+cloudFiles.schemaEvolutionMode | addNewColumns (default), rescue, failOnNewColumns, none
+cloudFiles.schemaHints | Force types for some columns
+cloudFiles.inferColumnTypes | Infer types for CSV/JSON instead of strings
+cloudFiles.includeExistingFiles | Load files already present on first start (default true)
+cloudFiles.useManagedFileEvents | Use file events of the external location instead of listing
+cloudFiles.maxFilesPerTrigger / maxBytesPerTrigger | Batch size limits
+rescuedDataColumn | Name of the rescued data column (_rescued_data)
+checkpointLocation (write side) | Progress and file tracking
+trigger(availableNow=True) | Process all available files, then stop
+%code python Template
+(spark.readStream.format("cloudFiles")
+   .option("cloudFiles.format", "json")
+   .option("cloudFiles.schemaLocation", "/Volumes/main/bank/meta/schemas/x")
+   .load("s3://acme-bank-landing/x/")
+ .writeStream.option("checkpointLocation", "/Volumes/main/bank/meta/checkpoints/x")
+   .trigger(availableNow=True).toTable("main.bank.bronze_x"))
+
+@@ pipelines-sheet | Lakeflow pipelines syntax | dea, dep | svc:lakeflow-pipelines
+%table SQL and Python side by side
+Need | SQL | Python (from pyspark import pipelines as dp)
+Streaming table | CREATE OR REFRESH STREAMING TABLE t AS SELECT ... FROM STREAM(src) | @dp.table returning readStream
+Materialized view | CREATE OR REFRESH MATERIALIZED VIEW mv AS SELECT ... | @dp.materialized_view
+Read files | STREAM read_files('path', format => 'json') | spark.readStream.format("cloudFiles")
+Warn | CONSTRAINT c EXPECT (cond) | @dp.expect("c", "cond")
+Drop | ... ON VIOLATION DROP ROW | @dp.expect_or_drop
+Fail | ... ON VIOLATION FAIL UPDATE | @dp.expect_or_fail
+Many rules | several CONSTRAINT clauses | @dp.expect_all / _or_drop / _or_fail
+CDC | CREATE FLOW f AS AUTO CDC INTO t FROM STREAM(s) KEYS (k) SEQUENCE BY seq | dp.create_auto_cdc_flow(target, source, keys, sequence_by)
+SCD type | STORED AS SCD TYPE 2 | stored_as_scd_type=2
+Temporary view | CREATE TEMPORARY VIEW v AS ... | @dp.temporary_view
+Protect from full refresh | TBLPROPERTIES ('pipelines.reset.allowed' = 'false') | table_properties={...}
+
+@@ streaming-sheet | Structured Streaming | dep | svc:structured-streaming
+%table Concepts
+Concept | Remember
+Trigger | Default micro-batch ASAP; processingTime="1 minute"; availableNow=True; continuous mode in pipelines
+Output mode | append (new final rows), update (changed rows), complete (whole result)
+Delta sink | append and complete; upserts via foreachBatch + MERGE
+Checkpoint | Offsets + state; one per query; durable storage
+Watermark | max event time − delay; bounds state; needed for append aggregations
+Stream-static join | Static Delta side re-read each micro-batch
+Stream-stream join | Watermarks on both sides + time bounds for outer joins
+Dedup | dropDuplicatesWithinWatermark(keys)
+Exactly-once | Replayable source + checkpoint + idempotent sink
+Idempotent foreachBatch | txnAppId + txnVersion options, or MERGE on keys
+Kafka | value binary; startingOffsets only for new queries
+
+@@ uc-privileges-sheet | Unity Catalog privileges | dea, dep | svc:privileges
+%table Privilege map
+To do this | You need
+See and query a table | USE CATALOG + USE SCHEMA + SELECT
+Change data | + MODIFY
+Create a table | USE CATALOG + USE SCHEMA + CREATE TABLE on the schema
+Read files in a volume | USE CATALOG + USE SCHEMA + READ VOLUME
+Write files to a volume | + WRITE VOLUME
+Call a function | + EXECUTE
+Create an external table at a path | CREATE EXTERNAL TABLE on the external location
+Create a foreign catalog | CREATE FOREIGN CATALOG / USE CONNECTION on the connection
+Manage grants on an object | Ownership or MANAGE
+%list Rules
+- Grants inherit downward to current and future objects.
+- Grant to groups; production identities are service principals.
+- No DENY in Unity Catalog; exclusions use EXCEPT in ABAC policies.
+- Workspace admin ≠ data access.
+
+@@ system-tables-sheet | System tables | dep | svc:system-tables
+%table Where to look
+Question | Table
+What did it cost? | system.billing.usage × system.billing.list_prices
+Which job ran, when, and did it fail? | system.lakeflow.job_run_timeline, job_task_run_timeline
+Job names | system.lakeflow.jobs (latest change_time per job)
+Cluster configs | system.compute.clusters
+Node CPU and memory | system.compute.node_timeline
+SQL statements | system.query.history
+Who accessed or changed what | system.access.audit
+Which table feeds which | system.access.table_lineage, column_lineage
+Predictive optimization runs | system.storage.predictive_optimization_operations_history
+%list Gotchas
+- Schemas must be enabled; readers need grants.
+- Not real time.
+- list_prices are list prices; classic VM costs are billed by the cloud provider.
+- job_run_timeline is split into time slices: aggregate per run_id.
+
+@@ jobs-sheet | Lakeflow Jobs | dea, dep | svc:lakeflow-jobs
+%table Settings
+Setting | Use
+depends_on | Build the DAG
+run_if | ALL_SUCCESS (default), AT_LEAST_ONE_SUCCESS, NONE_FAILED, ALL_DONE, AT_LEAST_ONE_FAILED, ALL_FAILED
+max_retries, min_retry_interval_millis | Transient failures
+timeout_seconds | Stop hung tasks
+health rules | RUN_DURATION_SECONDS, STREAMING_BACKLOG_* thresholds
+condition_task | If/else on values; dependents use outcome true/false
+for_each_task | Loop over inputs with concurrency
+Task values | dbutils.jobs.taskValues.set / {{tasks.x.values.key}}
+Job parameters | {{job.parameters.name}}; widgets in notebooks
+Triggers | Schedule (cron), file arrival, table update, continuous
+max_concurrent_runs | Allow overlapping runs or not
+Repair run | Rerun failed and skipped tasks; override parameters
+
+@@ bundles-cli-sheet | Bundles and CLI | dea, dep | svc:bundles
+%code bash Commands
+databricks auth login --host https://<workspace>
+databricks bundle init
+databricks bundle validate -t dev
+databricks bundle deploy -t dev
+databricks bundle run -t dev <job_or_pipeline_key>
+databricks bundle summary -t prod
+databricks bundle destroy -t dev
+databricks jobs list
+databricks jobs run-now <job_id>
+databricks jobs get-run <run_id>
+databricks jobs repair-run <run_id> --rerun-all-failed-tasks
+databricks pipelines start-update <pipeline_id>
+databricks fs cp ./file.csv dbfs:/Volumes/main/bank/landing/
+databricks secrets put-secret <scope> <key>
+%table YAML keys
+Key | Purpose
+bundle.name | Bundle identity
+include | More YAML files
+variables / ${var.x} | Values per environment
+resources.jobs / pipelines | What to deploy
+artifacts | Build wheels
+targets.<t>.mode | development or production
+targets.<t>.run_as | Identity for production runs
+${resources.pipelines.p.id} | Reference another resource
+
+@@ optimization-sheet | Performance and cost optimization | dep | svc:liquid-clustering
+%table Symptom to fix
+Symptom | Fix
+Full scans on filtered queries | Liquid clustering on filter columns; stats columns; filter on raw columns
+Many small files | Optimized writes, auto compaction, OPTIMIZE
+Storage keeps growing | VACUUM (and predictive optimization)
+Slow MERGE | Dedupe source, cluster on key, selective ON, deletion vectors
+Skewed stage | AQE skew join, salting
+Spill | More partitions, memory-optimised workers
+Missed broadcast | Hint or fresher statistics
+Python UDF slow | Built-ins or pandas UDF
+High DBUs | Serverless standard mode, job compute, availableNow, auto-termination
+Repeated reads slow | Disk cache (automatic), result cache on warehouses
+
+@@ must-know-100 | 100 must-know concepts | dea, dep | dea:platform#lakehouse
+%list Platform and Delta
+- Lakehouse: warehouse features on open files in object storage.
+- Control plane vs compute plane (serverless or classic in your account).
+- Workspace: UI, notebooks, jobs; attached to one Unity Catalog metastore.
+- Serverless compute: managed, fast start, no cluster settings.
+- Classic compute: clusters you configure (job or all-purpose).
+- SQL warehouse: compute for SQL and BI (serverless, pro, classic).
+- Photon: vectorised engine for SQL and DataFrame operators.
+- Access modes: standard (shared) and dedicated (single user).
+- Delta Lake: Parquet + transaction log.
+- ACID transactions with optimistic concurrency.
+- Time travel: VERSION AS OF / TIMESTAMP AS OF.
+- RESTORE: makes an old version current as a new commit.
+- Schema enforcement: writes with wrong schemas fail.
+- Schema evolution: mergeSchema adds columns.
+- DESCRIBE HISTORY: commits with operation metrics.
+- DESCRIBE DETAIL: files, size, location, clustering.
+- OPTIMIZE: compacts small files and clusters data.
+- VACUUM: removes unreferenced files older than retention (7 days default).
+- Deletion vectors: mark deleted rows instead of rewriting files.
+- Liquid clustering: flexible, incremental data layout by keys.
+- CLUSTER BY AUTO: keys chosen automatically (managed tables).
+- Predictive optimization: automatic OPTIMIZE, VACUUM, statistics.
+- Data skipping: min/max statistics prune files.
+- Change data feed: row-level changes of a Delta table.
+- Shallow vs deep clone: metadata copy vs full data copy.
+%list Unity Catalog and governance
+- Three-level namespace: catalog.schema.object.
+- Managed vs external tables (and volumes).
+- Storage credential + external location govern paths.
+- Volumes: governed file storage, /Volumes/catalog/schema/volume.
+- Privileges inherit down the hierarchy.
+- USE CATALOG and USE SCHEMA are required gates.
+- Ownership: owner can grant and drop.
+- Row filters and column masks: SQL UDFs on tables.
+- ABAC: policies on governed tags at catalog or schema scope.
+- Tags and comments improve discovery.
+- Lineage: automatic table and column lineage.
+- Audit logs in system.access.audit.
+- System tables: billing, compute, lakeflow, access, query.
+- Service principals: identities for automation.
+- Secrets: dbutils.secrets / secret(); values redacted.
+- OpenSharing (formerly Delta Sharing): live read-only sharing.
+- Clean Rooms: private multi-party computation.
+- Lakehouse Federation: query external databases in place.
+- Metric views: governed measures queried with MEASURE().
+- Data classification: detect sensitive columns.
+%list Ingestion and transformation
+- Auto Loader: incremental file ingestion with checkpoints.
+- schemaLocation stores Auto Loader's inferred schema.
+- addNewColumns, rescue, failOnNewColumns, none.
+- Rescued data column keeps unexpected values.
+- File discovery: directory listing vs file events.
+- COPY INTO: idempotent SQL loads.
+- read_files: SQL table-valued function for files.
+- Lakeflow Connect: managed connectors for databases and SaaS.
+- Kafka source: binary key and value.
+- Medallion: bronze, silver, gold.
+- MERGE: upserts, deletes, inserts in one statement.
+- Window functions: ranking, LAG/LEAD, running totals.
+- Deduplication: DISTINCT, dropDuplicates, ROW_NUMBER.
+- Higher-order functions: transform, filter, aggregate.
+- VARIANT: efficient semi-structured type.
+- from_json and explode for nested JSON.
+- UDF types: SQL, Python, pandas, UC functions.
+- AI functions: ai_query, ai_classify, ai_extract.
+- SCD Type 1 overwrites; Type 2 keeps history.
+- Broadcast join for small tables.
+%list Pipelines, streaming and jobs
+- Lakeflow Spark Declarative Pipelines (formerly DLT).
+- Streaming table: incremental, append-style sources.
+- Materialized view: precomputed, refreshes as sources change.
+- Expectations: warn, drop, fail.
+- AUTO CDC: KEYS + SEQUENCE BY.
+- Full refresh: reprocesses all source data.
+- Pipeline event log: health and quality metrics.
+- Triggered vs continuous pipelines.
+- Structured Streaming micro-batches.
+- Checkpoints: offsets and state.
+- Watermarks bound state for late data.
+- Output modes: append, update, complete.
+- foreachBatch: arbitrary sinks and MERGE per batch.
+- availableNow trigger: process backlog then stop.
+- Lakeflow Jobs: tasks in a DAG.
+- Triggers: schedule, file arrival, table update, continuous.
+- Job parameters and task values.
+- If/else (condition task) and For each.
+- Retries vs repair runs.
+- Job notifications and health rules.
+%list CI/CD, monitoring and optimization
+- Git folders: branches, commits, pull requests via provider.
+- Declarative Automation Bundles: databricks.yml.
+- Targets and variables per environment.
+- Databricks CLI: validate, deploy, run.
+- Databricks SDK and REST API 2.2.
+- Unit tests with assertDataFrameEqual.
+- Query profile: operators, pruning, time.
+- Spark UI: jobs, stages, tasks, spill, skew.
+- AQE: coalesce partitions, skew joins, switch join strategy.
+- Disk cache: local SSD copies of remote data.
+- Optimized writes and auto compaction prevent small files.
+- Serverless performance modes: performance optimized vs standard.
+- Compute policies limit and tag cluster configurations.
+- Event time vs processing time.
+- Primary and foreign keys are informational (RELY lets the optimizer use them).
+
+@@ commands-100 | 100 commands to know | dea, dep | code:uc-objects
+%table SQL: objects and governance
+Command | Does
+CREATE CATALOG c | New catalog
+CREATE SCHEMA c.s | New schema
+USE CATALOG c; USE SCHEMA s | Set the current namespace
+SHOW TABLES IN c.s | List tables
+CREATE TABLE t (...) | Managed table
+CREATE TABLE t ... LOCATION 's3://...' | External table
+CREATE VOLUME v | Managed volume
+CREATE EXTERNAL VOLUME v LOCATION '...' | External volume
+CREATE VIEW v AS SELECT ... | View
+CREATE FUNCTION f(x) RETURNS ... RETURN ... | SQL UDF in Unity Catalog
+GRANT SELECT ON TABLE t TO `g` | Give a privilege
+REVOKE SELECT ON TABLE t FROM `g` | Remove a privilege
+SHOW GRANTS ON SCHEMA s | List grants
+ALTER TABLE t OWNER TO `g` | Transfer ownership
+ALTER TABLE t SET ROW FILTER f ON (col) | Row filter
+ALTER TABLE t ALTER COLUMN c SET MASK f | Column mask
+CREATE POLICY p ON CATALOG c COLUMN MASK f ... | ABAC policy
+ALTER TABLE t SET TAGS ('k' = 'v') | Tag a table
+COMMENT ON TABLE t IS '...' | Describe a table
+CREATE CONNECTION x TYPE postgresql OPTIONS (...) | Federation connection
+CREATE FOREIGN CATALOG fc USING CONNECTION x | Foreign catalog
+CREATE SHARE sh | New share
+ALTER SHARE sh ADD TABLE t | Add to share
+CREATE RECIPIENT r USING ID '...' | Databricks-to-Databricks recipient
+GRANT SELECT ON SHARE sh TO RECIPIENT r | Share access
+CREATE CATALOG x USING SHARE p.sh | Mount a received share
+%table SQL: Delta and data
+Command | Does
+SELECT * FROM read_files('path', format => 'json') | Query files
+COPY INTO t FROM 'path' FILEFORMAT = CSV | Idempotent load
+CREATE OR REPLACE TABLE t AS SELECT ... | CTAS
+INSERT INTO t SELECT ... | Append
+INSERT OVERWRITE t SELECT ... | Replace contents
+UPDATE t SET ... WHERE ... | Update rows
+DELETE FROM t WHERE ... | Delete rows
+MERGE INTO t USING s ON ... | Upsert
+DESCRIBE HISTORY t | Versions
+DESCRIBE DETAIL t | Files and layout
+DESCRIBE EXTENDED t | Columns and properties
+SELECT * FROM t VERSION AS OF n | Time travel
+RESTORE TABLE t TO VERSION AS OF n | Roll back
+OPTIMIZE t | Compact and cluster
+VACUUM t | Delete old files
+ALTER TABLE t CLUSTER BY (a, b) | Liquid clustering keys
+ALTER TABLE t SET TBLPROPERTIES (...) | Table properties
+SHOW TBLPROPERTIES t | Read properties
+SELECT * FROM table_changes('t', n) | Change data feed
+CREATE TABLE c DEEP CLONE t | Full copy
+CREATE TABLE c SHALLOW CLONE t | Metadata copy
+REORG TABLE t APPLY (PURGE) | Rewrite soft-deleted rows
+ALTER TABLE t ADD COLUMN c STRING | Add a column
+ANALYZE TABLE t COMPUTE STATISTICS FOR ALL COLUMNS | Statistics
+SELECT ... QUALIFY ROW_NUMBER() OVER (...) = 1 | Dedupe in SQL
+SELECT parse_json(s):a.b::string | Query VARIANT
+SELECT ai_query('endpoint', prompt) | Model inference
+CREATE VIEW m WITH METRICS LANGUAGE YAML AS $$...$$ | Metric view
+SELECT * FROM event_log('pipeline_id') | Pipeline event log
+%table Pipelines
+Command | Does
+CREATE OR REFRESH STREAMING TABLE st AS SELECT ... FROM STREAM(src) | Streaming table
+CREATE OR REFRESH MATERIALIZED VIEW mv AS SELECT ... | Materialized view
+CONSTRAINT c EXPECT (cond) ON VIOLATION DROP ROW | Expectation
+CREATE FLOW f AS AUTO CDC INTO t FROM STREAM(s) KEYS (k) SEQUENCE BY seq | Apply CDC
+@dp.table | Python dataset
+dp.create_auto_cdc_flow(...) | Python CDC
+REFRESH MATERIALIZED VIEW mv | Refresh outside a pipeline
+%table PySpark
+Command | Does
+spark.read.table("t") | Read a table
+spark.readStream.format("cloudFiles") | Auto Loader
+df.write.mode("append").saveAsTable("t") | Write a table
+df.writeStream.toTable("t") | Streaming write
+.option("checkpointLocation", p) | Checkpoint
+.trigger(availableNow=True) | Process backlog and stop
+df.withWatermark("ts", "10 minutes") | Watermark
+df.dropDuplicates(["k"]) | Dedupe on keys
+df.join(broadcast(d), "k") | Broadcast join
+F.from_json(c, schema) | Parse JSON
+F.explode(c) | Array to rows
+Window.partitionBy(k).orderBy(o) | Window spec
+F.row_number().over(w) | Rank rows
+df.transform(fn) | Chain functions
+DeltaTable.forName(spark, "t").merge(...) | MERGE in Python
+df.foreachBatch(fn) on writeStream | Per-batch logic
+assertDataFrameEqual(a, b) | Test equality
+%table dbutils and notebooks
+Command | Does
+dbutils.widgets.text("p", "default") | Define a widget
+dbutils.widgets.get("p") | Read a parameter
+dbutils.jobs.taskValues.set(key, value) | Pass a value to later tasks
+dbutils.secrets.get(scope, key) | Read a secret
+dbutils.fs.ls(path) | List files
+dbutils.library.restartPython() | Restart after %pip
+\%pip install pkg | Notebook-scoped library
+%table CLI
+Command | Does
+databricks auth login | Authenticate
+databricks bundle validate | Check bundle
+databricks bundle deploy -t prod | Deploy bundle
+databricks bundle run -t prod job | Run resource
+databricks bundle destroy -t dev | Remove deployed resources
+databricks jobs run-now id | Start a job
+databricks jobs get-run run_id | Inspect a run
+databricks jobs repair-run run_id | Repair a run
+databricks jobs list-runs --job-id id | Recent runs of a job
+databricks pipelines start-update id | Run a pipeline
+databricks secrets create-scope s | Secret scope
+databricks secrets put-secret s k | Store a secret
+databricks fs cp src dst | Copy files
+
+@@ confused-50 | 50 commonly confused features | dea, dep | compare:copyinto-autoloader
+%table Pairs
+Pair | The difference in one line
+Auto Loader vs COPY INTO | Streaming file tracking at any scale vs idempotent SQL batch loads
+Auto Loader vs Lakeflow Connect | Files in storage vs databases and SaaS apps
+Directory listing vs file events | List the path each run vs read storage notifications
+addNewColumns vs rescue | Add new columns (restart once) vs keep schema and rescue data
+_rescued_data vs badRecordsPath | Column with unexpected values vs separate files of unparseable records
+mergeSchema vs overwriteSchema | Add columns vs replace schema (with overwrite)
+Streaming table vs materialized view | Each new row once vs correct result of changing sources
+View vs materialized view | Computed at query time vs stored and refreshed
+Triggered vs continuous pipeline | Runs then stops vs keeps running
+Development vs production pipeline mode | Reuse compute, no retries vs restart on failure
+AUTO CDC vs MERGE | Declarative ordering and SCD vs hand-written upsert
+AUTO CDC vs AUTO CDC from snapshot | Change events vs full snapshots compared
+SCD Type 1 vs Type 2 | Overwrite vs keep history
+CDF vs CDC | Changes of a Delta table vs changes captured from a source database
+Time travel vs SCD Type 2 | Recent versions for recovery vs business history
+RESTORE vs time travel query | Make old version current vs read it
+OPTIMIZE vs VACUUM | Compact files vs delete old files
+Liquid clustering vs partitioning | Flexible keys vs fixed directory split
+Liquid clustering vs Z-ORDER | Incremental, changeable vs full rewrite within partitions
+Shallow vs deep clone | Points to source files vs copies data
+Managed vs external table | Databricks manages storage vs your path
+Volume vs table | Files vs rows
+Storage credential vs external location | Cloud identity vs path + credential
+Catalog vs schema | Top-level container vs container of tables
+Row filter vs column mask | Which rows vs what a column shows
+Column mask vs ABAC policy | One table vs every tagged column in scope
+Dynamic view vs row filter | Separate object vs protection on the table itself
+Workspace permissions vs UC privileges | Jobs, clusters, notebooks vs data objects
+Group vs service principal | People vs automation identity
+Secret scope vs environment variable | Redacted, governed secret vs plain value
+Federation vs OpenSharing | Query someone else's database vs publish your data
+OpenSharing vs Clean Rooms | Recipient reads rows vs only approved outputs leave
+D2D vs D2O sharing | Recipient metastore identifier vs token/OIDC
+Serverless vs classic compute | Managed and fast vs configurable in your account
+Job compute vs all-purpose | Per-run and cheaper vs interactive and shared
+Performance optimized vs standard mode | Fast start vs cheaper, slower start
+SQL warehouse vs cluster | SQL/BI endpoint vs general Spark compute
+Photon vs AQE | Faster execution engine vs runtime plan adjustment
+Disk cache vs Spark cache | Automatic file cache vs manual DataFrame cache
+Retries vs repair run | Automatic during a run vs manual rerun of failed tasks
+Schedule vs table update trigger | Time-based vs when source tables change
+File arrival vs Auto Loader | Starts a job vs processes the files
+Task values vs job parameters | Set by tasks at runtime vs given at run start
+If/else vs Run if | Branch on a value vs run based on upstream outcomes
+Git folders vs bundles | Developer Git workflow vs deploying resources
+CLI vs SDK vs REST API | Scripts vs Python objects vs any language over HTTP
+Watermark vs checkpoint | Late-data threshold vs progress and state storage
+Event time vs processing time | When it happened vs when Spark saw it
+foreach vs foreachBatch | Per row vs per micro-batch DataFrame
+Unit vs integration test | One function locally vs deployed system end to end
+
+@@ traps-50 | 50 exam traps | dea, dep | decoder:incremental-files
+%list Traps
+- Batch-reading the whole folder each day when the requirement says incrementally.
+- Using COPY INTO with force = true and expecting no duplicates.
+- Expecting schemaEvolutionMode = none to add new columns.
+- Forgetting the write-side mergeSchema for an evolving stream.
+- Assuming startingOffsets changes a restarted stream with a checkpoint.
+- Parsing Kafka value without casting it to STRING.
+- Expecting a streaming table to reflect updates in its source.
+- Using a view where a precomputed result is required.
+- Full refresh of a streaming table whose source data has expired.
+- Sequencing CDC by ingestion time.
+- Expecting AUTO CDC truncates with SCD Type 2.
+- Using time travel as business history.
+- Running VACUUM with a short retention and still expecting time travel.
+- Expecting OPTIMIZE to reduce storage.
+- Expecting DELETE to physically remove data.
+- Combining Z-ORDER or partitioning with liquid clustering.
+- Partitioning by a high-cardinality column.
+- Filtering on a column without statistics and expecting skipping.
+- Granting SELECT without USE CATALOG and USE SCHEMA.
+- Revoking at the table when the grant was on the schema.
+- Looking for a DENY privilege in Unity Catalog.
+- Assuming workspace admins can read every table.
+- Removing SELECT to hide one column instead of masking.
+- Applying masks one table at a time when ABAC with tags is required.
+- Using Lakehouse Federation to give partners access to your data.
+- Using OpenSharing when raw rows must stay private (Clean Rooms).
+- Unsalted hashes treated as anonymization.
+- Treating pseudonymized data as no longer personal data.
+- Rerunning the whole job instead of a repair run.
+- Adding retries for a deterministic code bug.
+- Using all-purpose clusters for scheduled production jobs.
+- Expecting init scripts and cluster libraries on serverless.
+- Installing PySpark from PyPI on Databricks.
+- Python UDFs where built-in functions exist.
+- Expecting the Delta sink to support update output mode directly.
+- Append-mode aggregation without a watermark.
+- Stream-stream outer joins without watermarks and time bounds.
+- Treating foreachBatch as exactly-once without idempotent writes.
+- Reusing one checkpoint for two queries.
+- Averaging durations over job_run_timeline slices.
+- Treating list_prices cost as the full invoice for classic compute.
+- Expecting system tables to be real time.
+- Looking for expectation metrics in the Spark UI instead of the event log.
+- Treating Git folders as a deployment tool for jobs.
+- Running production jobs as a person instead of a service principal.
+- Hard-coding catalogs instead of bundle variables.
+- Expecting PRIMARY KEY constraints to reject duplicates.
+- Averaging a pre-computed average instead of using a measure.
+- More workers as the fix for skew.
+- Trusting a configuration to guarantee a run time without measuring.
+
+@@ troubleshooting-50 | 50 troubleshooting scenarios | dea, dep | dep:debug-deploy#diagnostics
+%table Symptom → likely cause → fix
+Symptom | Likely cause | Fix
+Auto Loader fails with an unknown field error | New column with addNewColumns | Restart (retries); stream continues with new schema
+Auto Loader reloads every file | Checkpoint deleted or path changed | Restore checkpoint or dedupe downstream
+Auto Loader misses files | includeExistingFiles=false at first start, or path filter | Backfill once; check pathGlobFilter
+Values missing after ingestion | Type mismatch went to _rescued_data | Inspect rescued column; add schemaHints
+COPY INTO loads nothing | Files already loaded | Expected; use force only for deliberate reloads
+Duplicates in silver | Source replays, no dedup | ROW_NUMBER or MERGE insert-only on keys
+MERGE fails with multiple matches | Duplicate source keys | Deduplicate source
+MERGE very slow | Full target rewrite | Cluster on key, selective condition, deletion vectors
+Query scans whole table | No skipping on filter column | Liquid clustering, stats columns
+Table has millions of small files | Streaming appends, no compaction | Auto compaction, OPTIMIZE
+Storage keeps growing | No VACUUM | VACUUM or predictive optimization
+Time travel to last month fails | Files vacuumed | Increase retention if needed in future
+Stream fails after source UPDATE | Non-append change in Delta source | skipChangeCommits or read CDF
+Stream state grows without limit | No watermark | Add watermark and time bounds
+Late events missing | Watermark too short | Increase delay
+Streaming job fails after code change | Incompatible state with checkpoint | New checkpoint and planned backfill
+Duplicate output after restart | Non-idempotent foreachBatch | txnAppId/txnVersion or MERGE
+Kafka JSON parse returns nulls | Value not cast to string or wrong schema | CAST(value AS STRING); fix schema
+Pipeline update fails on expectation | FAIL UPDATE rule violated | Fix data or switch to drop + quarantine
+Pipeline lost history after reset | Full refresh on expired source | pipelines.reset.allowed=false
+CDC target has wrong final values | Sequenced by arrival time | SEQUENCE BY source order
+SCD2 creates too many versions | Every column tracked | TRACK HISTORY ON key columns
+Job task permission denied | Run-as identity lacks grant | Grant to the service principal
+User cannot see table in Catalog Explorer | Missing USE CATALOG/USE SCHEMA | Grant the gates
+Analyst still sees PAN after revoke | Grant inherited from schema | Revoke at schema; use masks
+Masked value shown to fraud team | Group membership check wrong | Fix is_account_group_member / EXCEPT
+Cluster fails to start | Cloud quota, init script, network | Compute event log; fix cause
+ModuleNotFoundError in task | Library not attached to environment | Add to environment dependencies
+Library version conflict | Pin clashes with runtime | Align versions; remove pin
+Driver OutOfMemoryError | collect() or large toPandas | Keep work distributed; write tables
+Executor OOM / spill | Large partitions, skew | More partitions, memory-optimised workers
+One task much slower than others | Data skew | AQE skew join, salting
+Sort-merge join with tiny table | Missing statistics | Broadcast hint, ANALYZE
+Python UDF slows job | Row-at-a-time Python | Built-ins or pandas UDF
+Job slower than last month | Data growth or skew | Compare run history; profile stages
+Job runs overlap | max_concurrent_runs > 1 with slow runs | Limit concurrency; adjust schedule
+Job started before data arrived | Time-based trigger | Table update or file arrival trigger
+For each overloads source | High concurrency | Lower concurrency
+Condition task always false | Wrong task value reference | {{tasks.<key>.values.<name>}}
+Bundle validate fails | YAML structure error | Fix keys (targets, depends_on objects)
+Variable reference error on deploy | Typo or undeclared variable | Declare or correct ${var.x}
+Prod job runs as a person | No run_as in prod target | Set run_as service principal
+CI cannot authenticate | Personal token or missing secrets | OAuth M2M with service principal
+Wrong catalog in prod | Variable not overridden | Target variables
+Cost spike on a job | Bigger cluster or more data | billing.usage week over week; check config
+SQL warehouse queries queue | Too few clusters for concurrency | Scale warehouse; serverless
+Federated query slow | Source database load; no pushdown | Filter early; ingest instead
+Partner cannot see shared table | Not added to share or not granted | ALTER SHARE ADD; GRANT to recipient
+Lineage missing for a table | Path-based access outside UC | Use table names; external lineage
+Erasure request incomplete | Copies downstream and in clones | Use lineage; delete, purge, vacuum everywhere

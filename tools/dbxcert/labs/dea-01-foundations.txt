@@ -1,0 +1,411 @@
+@@ uc-catalog-schema | Create a schema and explore the Unity Catalog hierarchy | dea | 20 | free | 1.1, 7.1
+%objective Create the lab schema used by every other lab, then explore the three-level namespace (catalog.schema.object) in SQL and Catalog Explorer.
+%level Beginner
+%flow
+You -> SQL editor or notebook: CREATE SCHEMA -> workspace.bank_lab: empty schema -> Catalog Explorer: browse
+%prereq
+- A Databricks Free Edition account (sign up with your own email; this site never asks for credentials).
+- A notebook or the SQL editor attached to serverless compute or the Free Edition SQL warehouse.
+%data
+- None yet. Later labs create `customers`, `accounts` and `transactions` in this schema.
+%cost
+- No charge on Free Edition. On a paid workspace, a 2X-Small warehouse for a few minutes.
+%steps
+- Check which catalogs you can see with `SHOW CATALOGS`. Free Edition gives you a catalog called `workspace`.
+- Create the schema `workspace.bank_lab` with a comment.
+- Set it as the current schema so later statements can use short names.
+- Open Catalog Explorer, find the schema and read its details and permissions tabs.
+- On a paid workspace where you have CREATE CATALOG, you can instead create a catalog `bank_dev` and use `bank_dev.bank_lab`.
+%cli sql Create and use the lab schema
+SHOW CATALOGS;
+CREATE SCHEMA IF NOT EXISTS workspace.bank_lab
+  COMMENT 'Practice schema for the Databricks Data Engineer labs (synthetic data only)';
+USE CATALOG workspace;
+USE SCHEMA bank_lab;
+SELECT current_catalog(), current_schema();
+DESCRIBE SCHEMA EXTENDED workspace.bank_lab;
+%expect
+- `current_catalog()` returns `workspace` and `current_schema()` returns `bank_lab`.
+- DESCRIBE SCHEMA shows the comment and the owner (you).
+%validate
+- `SHOW SCHEMAS IN workspace LIKE 'bank_lab'` returns one row.
+%trouble
+Symptom | Cause | Fix
+PERMISSION_DENIED on CREATE SCHEMA | No CREATE SCHEMA on the catalog | Use a catalog you own, or ask the catalog owner to grant CREATE SCHEMA
+Schema not found later | Session reset the current schema | Run USE CATALOG and USE SCHEMA again, or use full names
+%cleanup
+- Keep the schema for the next labs. At the very end: `DROP SCHEMA workspace.bank_lab CASCADE;`
+%check What are the three levels of a Unity Catalog table name? || workspace.folder.table ;; *catalog.schema.table ;; metastore.database.file ;; account.catalog.table || Tables are addressed as catalog.schema.table; the metastore sits above catalogs.
+
+@@ managed-external-tables | Managed and external tables | dea | 30 | admin | 1.1, 7.1
+%objective Create a managed table and an external table, compare where their files live and what DROP TABLE does to each.
+%level Beginner
+%flow
+CREATE TABLE -> Managed table: UC-managed storage
+CREATE TABLE LOCATION -> External location: your S3 path -> External table
+%prereq
+- A paid workspace with an external location on an S3 path and CREATE EXTERNAL TABLE on it (an admin sets up the storage credential and location).
+- Free Edition: you can do the managed half; external tables need an external location, which Free Edition does not let you configure.
+%data
+- Ten generated customers (id, name, segment).
+%cost
+- A few minutes of a small warehouse plus a few KB in S3.
+%perms sql Privileges an admin grants
+GRANT CREATE EXTERNAL TABLE, READ FILES, WRITE FILES ON EXTERNAL LOCATION lab_bucket TO `data-engineers`;
+GRANT USE CATALOG, CREATE TABLE ON SCHEMA workspace.bank_lab TO `data-engineers`;
+%steps
+- Create a managed table with CREATE TABLE ... AS SELECT from generated rows.
+- Create an external table with the same data and LOCATION on your external location.
+- Compare `DESCRIBE DETAIL` for both: look at `location` and the table type.
+- Drop both tables, then list the external path.
+%cli sql Managed versus external
+CREATE OR REPLACE TABLE bank_lab.customers_managed AS
+SELECT id AS customer_id, concat('Customer ', id) AS name,
+       CASE WHEN id % 3 = 0 THEN 'premium' ELSE 'retail' END AS segment
+FROM range(1, 11);
+
+CREATE TABLE bank_lab.customers_external
+LOCATION 's3://your-lab-bucket/bank_lab/customers_external'
+AS SELECT * FROM bank_lab.customers_managed;
+
+DESCRIBE DETAIL bank_lab.customers_managed;
+DESCRIBE DETAIL bank_lab.customers_external;
+%expect
+- The managed table's location is under Unity Catalog managed storage; the external one is your S3 path.
+- After DROP, the managed table's data is removed by Unity Catalog (after its retention window), while the external files stay in S3.
+%validate
+- `LIST 's3://your-lab-bucket/bank_lab/customers_external'` still shows `_delta_log` after the drop.
+%trouble
+Symptom | Cause | Fix
+No external location covers the path | Path outside any external location | Use a path under a location you can write to
+PERMISSION_DENIED on LOCATION | Missing CREATE EXTERNAL TABLE | Ask the location owner for the privilege
+%cleanup
+- `DROP TABLE IF EXISTS bank_lab.customers_managed; DROP TABLE IF EXISTS bank_lab.customers_external;`
+- Delete the S3 prefix yourself in the AWS console if you no longer need it.
+%check After DROP TABLE on an external table, what happens to its data files? || They are deleted immediately ;; *They remain in the external location ;; They move to managed storage ;; They are vacuumed after 7 days || Dropping an external table removes only the metadata.
+
+@@ volume-upload | Create a volume and upload files | dea | 20 | free | 2.1
+%objective Create a managed volume, upload a small CSV and query it in place with read_files.
+%level Beginner
+%flow
+Your computer: CSV -> Volume: /Volumes/workspace/bank_lab/landing -> read_files: query
+%prereq
+- The `workspace.bank_lab` schema from the first lab.
+%data
+- Create `branches.csv` on your computer with this content:
+- `branch_id,city,opened` / `1,Pune,2019-04-01` / `2,Leeds,2021-09-15` / `3,Austin,2023-01-10`
+%cost
+- No charge on Free Edition.
+%steps
+- Create a managed volume `landing`.
+- In Catalog Explorer open the volume and choose Upload to this volume; upload `branches.csv` into a folder `branches/`.
+- Query the file with read_files and check the inferred types.
+- List the folder with LIST.
+%cli sql Volume and read_files
+CREATE VOLUME IF NOT EXISTS workspace.bank_lab.landing COMMENT 'Lab landing zone';
+LIST '/Volumes/workspace/bank_lab/landing/branches/';
+SELECT * FROM read_files('/Volumes/workspace/bank_lab/landing/branches/', format => 'csv', header => true);
+%expect
+- Three rows; `opened` is inferred as a date.
+%validate
+- `DESCRIBE VOLUME workspace.bank_lab.landing` shows volume_type MANAGED.
+%trouble
+Symptom | Cause | Fix
+Header row appears as data | header option missing | Add header => true
+Path not found | Wrong catalog or schema in path | Paths are /Volumes/catalog/schema/volume/...
+%cleanup
+- Keep the volume: later labs write generated files into it.
+%check Which path format addresses a file in a Unity Catalog volume? || dbfs:/FileStore/... ;; */Volumes/<catalog>/<schema>/<volume>/<path> ;; s3://volume/... ;; /Workspace/Users/... || Volumes use the /Volumes/catalog/schema/volume path.
+
+@@ load-csv | Load CSV files into a Delta table | dea | 25 | free | 2.1, 3.1
+%objective Generate CSV transaction files into the volume and load them into a typed Delta table with CREATE TABLE AS SELECT.
+%level Beginner
+%flow
+Python: generate CSV -> Volume: landing/tx_csv -> read_files: schema -> Delta table: transactions_raw
+%prereq
+- The `landing` volume from the previous lab.
+%data
+- 1,000 synthetic transactions: tx_id, account_id (1–50), amount, currency, ts. Generated by the notebook; no real data.
+%cost
+- No charge on Free Edition.
+%steps
+- Run the Python cell to write three CSV files into the volume.
+- Load them with read_files and an explicit schema hint for amount.
+- Check row count and types.
+%cli python Generate sample CSV files
+import random, datetime
+random.seed(7)
+base = "/Volumes/workspace/bank_lab/landing/tx_csv"
+dbutils.fs.mkdirs(base)
+for part in range(3):
+    rows = ["tx_id,account_id,amount,currency,ts"]
+    for i in range(part * 333, part * 333 + 333):
+        ts = datetime.datetime(2026, 12, 1) + datetime.timedelta(minutes=17 * i)
+        rows.append(f"{i},{random.randint(1, 50)},{round(random.uniform(-500, 2500), 2)},{random.choice(['INR', 'GBP', 'USD'])},{ts:%Y-%m-%d %H:%M:%S}")
+    dbutils.fs.put(f"{base}/part-{part}.csv", "\n".join(rows), True)
+%cli sql Load into Delta
+CREATE OR REPLACE TABLE bank_lab.transactions_raw AS
+SELECT tx_id, account_id, CAST(amount AS DECIMAL(12,2)) AS amount, currency, CAST(ts AS TIMESTAMP) AS ts
+FROM read_files('/Volumes/workspace/bank_lab/landing/tx_csv/', format => 'csv', header => true);
+SELECT count(*), min(ts), max(ts) FROM bank_lab.transactions_raw;
+%expect
+- 999 rows (3 files × 333), timestamps from 2026-12-01.
+%validate
+- `DESCRIBE TABLE bank_lab.transactions_raw` shows amount DECIMAL(12,2) and ts TIMESTAMP.
+%trouble
+Symptom | Cause | Fix
+All columns are strings | Inference off or casts missing | Cast in the SELECT, or use schemaHints
+Duplicate header rows | header not set | header => true
+%cleanup
+- Keep the table for the next labs.
+%check Why cast amount to DECIMAL rather than DOUBLE for money? || DOUBLE is not supported ;; *DECIMAL keeps exact cents, DOUBLE can introduce rounding errors ;; DECIMAL is faster always ;; CSV requires DECIMAL || Money needs exact arithmetic.
+
+@@ nested-json | Load nested JSON and flatten it | dea | 30 | free | 2.7, 3.3
+%objective Load nested customer JSON, then flatten structs and explode an array of accounts into rows.
+%level Intermediate
+%flow
+Python: write JSON -> Volume: landing/customers_json -> read_files -> Bronze: customers_json -> SELECT with dot paths and explode -> Silver: customer_accounts
+%prereq
+- The `landing` volume.
+%data
+- Five customers with a nested `address` struct and an `accounts` array of {account_id, type}.
+%cost
+- No charge on Free Edition.
+%steps
+- Write the JSON lines file with the Python cell.
+- Load it with read_files (format json) into a bronze table.
+- Select address fields with dot notation and explode the accounts array.
+- Use explode_outer to keep the customer with no accounts.
+%cli python Write nested JSON
+import json
+docs = [
+  {"customer_id": 1, "name": "Asha", "address": {"city": "Pune", "country": "IN"}, "accounts": [{"account_id": 11, "type": "savings"}, {"account_id": 12, "type": "card"}]},
+  {"customer_id": 2, "name": "Ben", "address": {"city": "Leeds", "country": "GB"}, "accounts": [{"account_id": 21, "type": "current"}]},
+  {"customer_id": 3, "name": "Chen", "address": {"city": "Austin", "country": "US"}, "accounts": []},
+  {"customer_id": 4, "name": "Dara", "address": {"city": "Pune", "country": "IN"}, "accounts": [{"account_id": 41, "type": "loan"}]},
+  {"customer_id": 5, "name": "Eli", "address": {"city": "Leeds", "country": "GB"}, "accounts": [{"account_id": 51, "type": "savings"}]}]
+dbutils.fs.put("/Volumes/workspace/bank_lab/landing/customers_json/c.json", "\n".join(json.dumps(d) for d in docs), True)
+%cli sql Bronze and flattened silver
+CREATE OR REPLACE TABLE bank_lab.customers_json AS
+SELECT * FROM read_files('/Volumes/workspace/bank_lab/landing/customers_json/', format => 'json');
+
+CREATE OR REPLACE TABLE bank_lab.customer_accounts AS
+SELECT customer_id, name, address.city AS city, address.country AS country, a.account_id, a.type AS account_type
+FROM bank_lab.customers_json
+LATERAL VIEW OUTER explode(accounts) t AS a;
+SELECT * FROM bank_lab.customer_accounts ORDER BY customer_id;
+%expect
+- Six rows: Asha has two, Chen has one row with NULL account columns, the others one each.
+%validate
+- `SELECT count(*) FROM bank_lab.customer_accounts WHERE account_id IS NULL` returns 1 (Chen).
+%trouble
+Symptom | Cause | Fix
+Chen missing | Plain explode drops empty arrays | Use OUTER / explode_outer
+accounts read as string | File was multi-line JSON | Write one document per line or set multiLine
+%cleanup
+- `DROP TABLE bank_lab.customers_json;` (keep customer_accounts if you like).
+%check Which keeps rows whose array is empty when exploding? || explode ;; *explode_outer (LATERAL VIEW OUTER) ;; flatten ;; posexplode || The outer variant emits a row with NULLs.
+
+@@ copy-into | Incremental loads with COPY INTO | dea | 25 | free | 2.2
+%objective Load files idempotently with COPY INTO: re-running it skips files already loaded, and new files are picked up.
+%level Beginner
+%flow
+Volume: landing/tx_csv -> COPY INTO: tracks loaded files -> Delta: transactions_copy
+%prereq
+- The CSV files from the "Load CSV files" lab.
+%data
+- The three generated CSV files, then a fourth one you add.
+%cost
+- No charge on Free Edition.
+%steps
+- Create an empty target table with the schema.
+- Run COPY INTO and note the number of rows loaded.
+- Run the same COPY INTO again: nothing is loaded.
+- Add a new file with the Python cell and run COPY INTO a third time.
+%cli sql COPY INTO
+CREATE TABLE IF NOT EXISTS bank_lab.transactions_copy (tx_id INT, account_id INT, amount DECIMAL(12,2), currency STRING, ts TIMESTAMP);
+COPY INTO bank_lab.transactions_copy
+FROM (SELECT CAST(tx_id AS INT), CAST(account_id AS INT), CAST(amount AS DECIMAL(12,2)), currency, CAST(ts AS TIMESTAMP)
+      FROM '/Volumes/workspace/bank_lab/landing/tx_csv/')
+FILEFORMAT = CSV
+FORMAT_OPTIONS ('header' = 'true');
+%cli python Add one more file
+dbutils.fs.put("/Volumes/workspace/bank_lab/landing/tx_csv/part-3.csv",
+               "tx_id,account_id,amount,currency,ts\n5000,7,120.50,INR,2026-12-12 10:00:00\n5001,8,-40.00,GBP,2026-12-12 10:05:00", True)
+%expect
+- First run: num_inserted_rows 999. Second run: 0. Third run: 2.
+%validate
+- `SELECT count(*) FROM bank_lab.transactions_copy` returns 1001.
+%trouble
+Symptom | Cause | Fix
+Second run loads everything again | Table recreated between runs | Keep the table; COPY INTO tracks files per table
+Cast errors | Bad values | Use try_cast or fix the file
+%cleanup
+- `DROP TABLE bank_lab.transactions_copy;`
+%check Why does the second COPY INTO load nothing? || It failed silently ;; *COPY INTO remembers which files it already loaded into that table ;; The files were deleted ;; Caching || COPY INTO is idempotent per file.
+
+@@ auto-loader-ingest | Auto Loader into a bronze table | dea | 30 | free | 2.3, 2.1
+%objective Ingest new files incrementally with Auto Loader and an availableNow trigger, then run again to see only new files processed.
+%level Intermediate
+%flow
+Volume: landing/tx_json -> Auto Loader: cloudFiles + checkpoint -> Bronze: tx_bronze
+%prereq
+- The `landing` volume. Free Edition runs Structured Streaming on serverless, so use the availableNow trigger.
+%data
+- Generated JSON transaction files, two batches.
+%cost
+- No charge on Free Edition.
+%steps
+- Write batch 1 files with the generator cell.
+- Start the Auto Loader stream with availableNow; it stops when done.
+- Write batch 2 and run the same stream again.
+- Compare counts after each run.
+%cli python Generate a batch of JSON files
+import json, random
+def write_batch(n):
+    rows = [{"tx_id": n * 1000 + i, "account_id": random.randint(1, 50), "amount": round(random.uniform(1, 900), 2), "channel": random.choice(["card", "upi", "branch"])} for i in range(200)]
+    dbutils.fs.put(f"/Volumes/workspace/bank_lab/landing/tx_json/batch-{n}.json", "\n".join(json.dumps(r) for r in rows), True)
+write_batch(1)
+%cli python Run Auto Loader
+from pyspark.sql.functions import col
+base = "/Volumes/workspace/bank_lab/landing"
+(spark.readStream.format("cloudFiles")
+   .option("cloudFiles.format", "json")
+   .option("cloudFiles.schemaLocation", f"{base}/_chk/tx_bronze/schema")
+   .load(f"{base}/tx_json/")
+   .withColumn("_file", col("_metadata.file_path"))
+   .writeStream
+   .option("checkpointLocation", f"{base}/_chk/tx_bronze")
+   .trigger(availableNow=True)
+   .toTable("workspace.bank_lab.tx_bronze")
+   .awaitTermination())
+print(spark.table("workspace.bank_lab.tx_bronze").count())
+%expect
+- After run 1: 200 rows. After writing batch 2 (call `write_batch(2)`) and running again: 400 rows.
+%validate
+- `SELECT _file, count(*) FROM bank_lab.tx_bronze GROUP BY _file` shows one row per file.
+%trouble
+Symptom | Cause | Fix
+NameError: col | Import missing | `from pyspark.sql.functions import col`
+Trigger type not supported | processingTime on serverless | Use availableNow=True
+Old files reprocessed | Checkpoint path changed | Keep the same checkpointLocation
+%cleanup
+- `DROP TABLE bank_lab.tx_bronze;` and remove `/Volumes/workspace/bank_lab/landing/_chk/tx_bronze` with `dbutils.fs.rm(..., True)`.
+%check What lets Auto Loader skip files it already ingested? || The file names ;; *The checkpoint location ;; The table history ;; The schema location only || Progress is tracked in the checkpoint.
+
+@@ schema-evolution | Auto Loader schema evolution and rescued data | dea | 30 | free | 2.3
+%objective See how Auto Loader handles a new column (addNewColumns) and a type mismatch (rescued data).
+%level Intermediate
+%flow
+Volume: files with new column -> Auto Loader: schema location -> stream stops once -> restart: new column added
+%prereq
+- The Auto Loader lab completed (same checkpoint and table).
+%data
+- A batch where each record has an extra field `merchant`, and one record with amount = "N/A".
+%cost
+- No charge on Free Edition.
+%steps
+- Write the new batch with the cell below.
+- Run the Auto Loader cell from the previous lab. The first run fails with an UnknownFieldException: this is the expected stop to record the new schema.
+- Run it again: it succeeds and the table has a `merchant` column.
+- Query `_rescued_data` for the bad amount.
+%cli python Batch with a new column and a bad value
+import json
+rows = [{"tx_id": 9000 + i, "account_id": 3, "amount": 50.0 + i, "channel": "card", "merchant": "Grocer"} for i in range(5)]
+rows.append({"tx_id": 9100, "account_id": 4, "amount": "N/A", "channel": "card", "merchant": "Cafe"})
+dbutils.fs.put("/Volumes/workspace/bank_lab/landing/tx_json/batch-new-col.json", "\n".join(json.dumps(r) for r in rows), True)
+%cli sql Inspect the result
+DESCRIBE TABLE bank_lab.tx_bronze;
+SELECT tx_id, amount, _rescued_data FROM bank_lab.tx_bronze WHERE _rescued_data IS NOT NULL;
+%expect
+- The first run stops with a schema change error; the second adds `merchant`.
+- tx_id 9100 has NULL amount and the original value in `_rescued_data`.
+%validate
+- `SELECT count(*) FROM bank_lab.tx_bronze WHERE merchant IS NOT NULL` returns 6.
+%trouble
+Symptom | Cause | Fix
+Stream keeps failing | Schema location not writable or changed | Keep the same schemaLocation
+No _rescued_data column | Schema inferred as string for amount | Inference saw "N/A" first; check with schemaHints "amount DOUBLE"
+%cleanup
+- Keep or drop `bank_lab.tx_bronze` as in the previous lab.
+%check With the default schemaEvolutionMode, what happens when a new column appears? || It is ignored ;; *The stream stops once, records the new schema, and works after a restart ;; The table is recreated ;; The file is skipped || addNewColumns fails the stream once, then evolves.
+
+@@ bronze-silver | Bronze to silver: clean and standardise | dea | 30 | free | 3.1, 3.4
+%objective Turn raw transactions into a clean silver table: trim strings, standardise currency codes, drop invalid rows and remove duplicates.
+%level Beginner
+%flow
+Bronze: transactions_raw -> PySpark: clean, dedupe -> Silver: transactions_silver
+%prereq
+- `bank_lab.transactions_raw` from the CSV lab.
+%data
+- The 999 raw rows plus a few injected duplicates and bad rows (cell below).
+%cost
+- No charge on Free Edition.
+%steps
+- Inject duplicates and invalid rows into a copy of bronze.
+- Write a PySpark cleaning function that standardises currency, drops NULL account_id and deduplicates on tx_id.
+- Save as `transactions_silver` and compare counts.
+%cli sql Add duplicates and bad rows to bronze
+CREATE OR REPLACE TABLE bank_lab.tx_bronze_dirty AS
+SELECT * FROM bank_lab.transactions_raw
+UNION ALL SELECT * FROM bank_lab.transactions_raw WHERE tx_id < 10
+UNION ALL SELECT 7001, NULL, 10.00, ' inr', TIMESTAMP'2026-12-05 10:00:00'
+UNION ALL SELECT 7002, 5, 20.00, 'usd ', TIMESTAMP'2026-12-05 11:00:00';
+%cli python Clean and write silver
+from pyspark.sql import functions as F
+def clean(df):
+    return (df.withColumn("currency", F.upper(F.trim("currency")))
+              .filter(F.col("account_id").isNotNull())
+              .dropDuplicates(["tx_id"]))
+silver = spark.table("workspace.bank_lab.tx_bronze_dirty").transform(clean)
+silver.write.mode("overwrite").saveAsTable("workspace.bank_lab.transactions_silver")
+display(spark.sql("SELECT currency, count(*) FROM workspace.bank_lab.transactions_silver GROUP BY currency"))
+%expect
+- Bronze dirty: 1,010 rows. Silver: 1,000 rows (999 originals + tx 7002), currencies only INR, GBP, USD.
+%validate
+- `SELECT count(*) - count(DISTINCT tx_id) FROM bank_lab.transactions_silver` returns 0.
+%trouble
+Symptom | Cause | Fix
+Currency ' INR' still has spaces | trim after upper on wrong column | Apply trim then upper on currency
+More rows than expected | dedupe on all columns | Deduplicate on the business key tx_id
+%cleanup
+- `DROP TABLE bank_lab.tx_bronze_dirty;` Keep transactions_silver.
+%check Why deduplicate on tx_id rather than on all columns? || It is faster only ;; *Duplicates of the same transaction may differ in technical columns, so the business key defines uniqueness ;; All-column dedupe is not allowed ;; tx_id is the partition column || Use the key that defines a business record.
+
+@@ silver-gold | Silver to gold: aggregates and a materialized view | dea | 25 | free | 3.6, 3.4
+%objective Build a gold daily-spend-per-account table and the same logic as a materialized view, and compare them.
+%level Beginner
+%flow
+Silver: transactions_silver -> GROUP BY day, account -> Gold: daily_spend (table) + daily_spend_mv (materialized view)
+%prereq
+- `bank_lab.transactions_silver`. Materialized views run on serverless (or a SQL warehouse) in Free Edition.
+%data
+- The silver transactions.
+%cost
+- No charge on Free Edition.
+%steps
+- Create a gold table with CREATE OR REPLACE TABLE AS SELECT.
+- Create a materialized view with the same query.
+- Insert one new silver row, then refresh the MV and re-query both.
+%cli sql Gold table and materialized view
+CREATE OR REPLACE TABLE bank_lab.daily_spend AS
+SELECT account_id, date(ts) AS day, sum(amount) AS total, count(*) AS tx_count, approx_count_distinct(currency) AS currencies
+FROM bank_lab.transactions_silver GROUP BY ALL;
+
+CREATE OR REPLACE MATERIALIZED VIEW bank_lab.daily_spend_mv AS
+SELECT account_id, date(ts) AS day, sum(amount) AS total, count(*) AS tx_count
+FROM bank_lab.transactions_silver GROUP BY ALL;
+
+INSERT INTO bank_lab.transactions_silver VALUES (8000, 1, 999.99, 'INR', TIMESTAMP'2026-12-01 09:00:00');
+REFRESH MATERIALIZED VIEW bank_lab.daily_spend_mv;
+%expect
+- After the refresh, the MV includes the new row for account 1 on 2026-12-01; the CTAS table does not until rebuilt.
+%validate
+- Compare `total` for account 1 on 2026-12-01 in both objects: they differ by 999.99.
+%trouble
+Symptom | Cause | Fix
+MV creation fails | Classic compute without support | Run on serverless or a SQL warehouse
+Totals equal | Refresh not run | REFRESH MATERIALIZED VIEW
+%cleanup
+- `DROP MATERIALIZED VIEW bank_lab.daily_spend_mv; DROP TABLE bank_lab.daily_spend;`
+%check What keeps a materialized view current? || Nothing; it is static ;; *Refreshes (manual, scheduled, or by a pipeline) ;; Every query recomputes it ;; VACUUM || MVs store results and are refreshed.

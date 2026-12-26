@@ -1,0 +1,716 @@
+@@ dep-p-144 | dep | 5.1 | predictive-optimization, unity-catalog | Medium | single | po-ops
+%problem A platform team runs 300 scheduled OPTIMIZE and VACUUM jobs for bank tables. Jobs often run on tables that did not change, and some busy tables are missed.
+%req
+- Less maintenance work.
+- Maintenance where it helps.
+%constraints
+- Tables are UC managed.
+%q What should they do?
+%o
+Run OPTIMIZE hourly on every table
+Convert all tables to external
+* Enable predictive optimization so Databricks schedules OPTIMIZE, VACUUM and statistics collection based on usage, and retire the manual jobs
+Turn off VACUUM to save compute
+%why Predictive optimization decides when maintenance is worth running on managed tables.
+%wrong
+Hourly runs waste compute.
+External tables are not eligible.
+No VACUUM grows storage.
+%arch Managed tables + predictive optimization (catalog or schema level).
+%tip Manual maintenance on managed tables = predictive optimization.
+%kw predictive optimization, managed tables
+%ref managed-po
+%doc https://docs.databricks.com/aws/en/optimizations/predictive-optimization | Predictive optimization for Unity Catalog managed tables
+
+@@ dep-p-145 | dep | 5.1 | predictive-optimization | Medium | single | po-scope
+%q Predictive optimization applies to which tables?
+%o
+All external tables
+* Unity Catalog managed tables
+Hive metastore tables only
+Views
+%why It runs on UC managed tables.
+%wrong
+External tables are not eligible.
+Hive metastore tables are not eligible.
+Views store no data.
+%ref managed-po
+
+@@ dep-p-146 | dep | 5.1 | unity-catalog, delta | Hard | single | convert-managed
+%problem A bank has 2,000 external Delta tables in UC. It wants predictive optimization and less storage management, without rewriting pipelines or breaking readers.
+%req
+- Move to managed with minimal downtime.
+%constraints
+- Recent runtime available.
+%q What should they use?
+%o
+* ALTER TABLE ... SET MANAGED on each external table (on a supported runtime), then enable predictive optimization
+CREATE TABLE AS SELECT into new tables and change every reader
+Copy files manually to the metastore root
+Keep external and add cron OPTIMIZE
+%why SET MANAGED converts an external table to managed in place, keeping its name and history.
+%wrong
+CTAS needs reader changes.
+Manual copies break metadata.
+Cron jobs keep the manual burden.
+%arch ALTER TABLE cat.sch.t SET MANAGED → PO on.
+%tip External → managed in place = SET MANAGED.
+%kw SET MANAGED, managed tables
+%ref managed-po
+%doc https://docs.databricks.com/aws/en/tables/convert-external-managed | Convert an external table to a managed Unity Catalog table
+
+@@ dep-p-147 | dep | 5.1 | liquid-clustering | Medium | single | lc-overhead
+%q How does liquid clustering reduce operational overhead compared with partitioning?
+%o
+* Keys can change without rewriting the table, and clustering is incremental, so no partition design or full rewrites are needed
+It removes the need for a schema
+It disables OPTIMIZE
+It stores data in CSV
+%why Liquid clustering is flexible and incremental.
+%wrong
+Schemas remain.
+OPTIMIZE still runs (incrementally).
+Format stays Delta.
+%ref managed-po
+
+@@ dep-p-148 | dep | 5.2 | deletion-vectors | Medium | single | dv
+%problem GDPR deletes of a few rows each day rewrite large files and make a 40-minute daily DELETE job.
+%req
+- Faster deletes.
+%constraints
+- Delta table, recent runtime.
+%q What should be enabled?
+%o
+* Deletion vectors, so deletes mark rows instead of rewriting files
+Partition by customer_id
+ZORDER by customer_id
+Disable the transaction log
+%why Deletion vectors avoid rewriting whole files for small changes.
+%wrong
+Partitioning by a high-cardinality key creates tiny files.
+ZORDER does not avoid rewrites.
+The log cannot be disabled.
+%arch delta.enableDeletionVectors = true; periodic REORG ... APPLY (PURGE) for physical removal.
+%tip Small updates and deletes = deletion vectors.
+%kw deletion vectors
+%ref choose-layout
+%doc https://docs.databricks.com/aws/en/delta/deletion-vectors | What are deletion vectors?
+
+@@ dep-p-149 | dep | 5.2 | deletion-vectors, gdpr-erasure | Hard | single | dv-purge
+%q With deletion vectors on, a GDPR delete marks rows deleted. What is needed so the data is physically removed from storage?
+%o
+* Rewrite affected files (REORG TABLE ... APPLY (PURGE) or OPTIMIZE) and then VACUUM after the retention period
+Nothing; it is already removed
+DESCRIBE HISTORY
+Restart the cluster
+%why Marked rows remain in old files until files are rewritten and old files vacuumed.
+%wrong
+The rows remain in files.
+DESCRIBE HISTORY only reads.
+Restarts do nothing to data.
+%ref choose-layout
+
+@@ dep-p-150 | dep | 5.2 | liquid-clustering, predictive-optimization | Medium | single | cluster-auto
+%problem Query patterns on a 10 TB transaction table change often. The team cannot keep choosing clustering keys.
+%req
+- Keys chosen from actual queries.
+%constraints
+- UC managed table with predictive optimization.
+%q What should be set?
+%o
+* CLUSTER BY AUTO
+PARTITIONED BY (txn_date)
+ZORDER BY every column
+No layout
+%why CLUSTER BY AUTO lets predictive optimization pick keys from query history.
+%wrong
+Fixed partitions do not adapt.
+ZORDER on many columns is weak.
+No layout loses skipping.
+%arch ALTER TABLE tx CLUSTER BY AUTO (managed + PO).
+%tip Changing patterns, managed table = CLUSTER BY AUTO.
+%kw CLUSTER BY AUTO
+%ref choose-layout
+%doc https://docs.databricks.com/aws/en/delta/clustering | Use liquid clustering for tables
+
+@@ dep-p-151 | dep | 5.2 | liquid-clustering | Medium | single | lc-keys
+%q Analysts filter a transaction table mostly by customer_id and txn_date. Which layout?
+%o
+PARTITIONED BY (customer_id)
+ZORDER BY (amount)
+Bucketing
+* CLUSTER BY (customer_id, txn_date)
+%why Liquid clustering on the filter columns improves data skipping.
+%wrong
+High-cardinality partitions create tiny files.
+Amount is not filtered.
+Bucketing is not the recommended Delta layout.
+%ref choose-layout
+
+@@ dep-p-152 | dep | 5.2 | liquid-clustering | Hard | single | change-keys
+%problem A table clustered by branch_id is now queried mostly by merchant_id. Rewriting 20 TB is not acceptable this month.
+%req
+- Switch keys with low disruption.
+%constraints
+- Liquid clustering.
+%q What should be done?
+%o
+Drop and recreate the table
+Add partitioning by merchant_id
+* ALTER TABLE ... CLUSTER BY (merchant_id); new writes and later OPTIMIZE runs cluster incrementally by the new key
+Run ZORDER on the clustered table
+%why Liquid clustering keys can change without a rewrite.
+%wrong
+Recreating is a full rewrite.
+Partitioning cannot be combined.
+ZORDER is not used with liquid clustering.
+%arch ALTER TABLE tx CLUSTER BY (merchant_id); OPTIMIZE (incremental), OPTIMIZE FULL if needed later.
+%tip Changing keys = ALTER CLUSTER BY, no rewrite.
+%kw liquid clustering, change keys
+%ref choose-layout
+%doc https://docs.databricks.com/aws/en/delta/clustering | Use liquid clustering for tables
+
+@@ dep-p-153 | dep | 5.3 | disk-cache | Medium | single | disk-cache
+%problem Analysts run the same dashboard queries on a 500 GB table many times an hour. Each run reads from S3 again on classic compute.
+%req
+- Faster repeated reads.
+%constraints
+- No code change for analysts.
+%q What helps?
+%o
+* The disk cache on workers with local SSDs (enabled by default on supported instance types and SQL warehouses), which keeps copies of remote Parquet data locally
+df.cache() in every notebook
+Larger S3 bucket
+Converting to CSV
+%why The disk cache automatically stores read data on local storage for repeated reads.
+%wrong
+Manual cache needs code and memory.
+Bucket size is irrelevant.
+CSV is slower.
+%arch Compute with SSD → disk cache → repeated reads served locally.
+%tip Repeated reads of the same files = disk cache.
+%kw disk cache, SSD
+%ref caching
+%doc https://docs.databricks.com/aws/en/optimizations/disk-cache | Optimize performance with caching on Databricks
+
+@@ dep-p-154 | dep | 5.3 | disk-cache | Medium | single | cache-vs-spark-cache
+%q How does the Databricks disk cache differ from Spark's df.cache()?
+%o
+* The disk cache is automatic, stores file data on local disk and stays consistent with Delta changes; df.cache() stores a chosen DataFrame in memory and needs explicit calls
+They are the same
+The disk cache stores results of any query in S3
+df.cache() is automatic
+%why The two caches work at different levels.
+%wrong
+They are different.
+It stores data locally, not in S3.
+df.cache() is explicit.
+%ref caching
+
+@@ dep-p-155 | dep | 5.3 | disk-cache | Hard | single | cache-stale
+%problem An engineer used df.cache() on a Delta table in a long-running notebook. After an upstream job updated the table, queries in the notebook returned old values.
+%req
+- See current data.
+%constraints
+- Interactive notebook.
+%q What explains this?
+%o
+The disk cache is stale
+Delta does not support updates
+* The DataFrame cached with df.cache() holds the data from when it was materialised; unpersist and re-read (the disk cache detects file changes)
+The table was vacuumed
+%why Spark cache is a snapshot; the disk cache validates against file changes.
+%wrong
+The disk cache stays consistent.
+Delta supports updates.
+VACUUM is unrelated.
+%arch df.unpersist(); spark.table(...) again.
+%tip Stale results after cache() = Spark cache snapshot.
+%kw cache, unpersist
+%ref caching
+%doc https://docs.databricks.com/aws/en/optimizations/disk-cache | Optimize performance with caching on Databricks
+
+@@ dep-p-156 | dep | 5.4 | change-data-feed | Medium | single | cdf-enable
+%problem A gold table rebuilds from all 4 billion silver rows every night, although only 0.5% change.
+%req
+- Process only changed rows.
+%constraints
+- Silver is a Delta table updated by MERGE.
+%q What should be enabled?
+%o
+* Change data feed on silver (delta.enableChangeDataFeed = true), and read changes since the last processed version
+Liquid clustering
+Deletion vectors only
+Disk cache
+%why CDF exposes the changed rows with change types.
+%wrong
+Clustering helps reads, not change tracking.
+Deletion vectors speed deletes.
+Caching helps repeated reads.
+%arch silver (CDF) → readChangeFeed startingVersion → gold MERGE.
+%tip Only changed rows downstream = CDF.
+%kw change data feed
+%ref cdf-downstream
+%doc https://docs.databricks.com/aws/en/delta/delta-change-data-feed | Use Delta Lake change data feed
+
+@@ dep-p-157 | dep | 5.4 | change-data-feed | Medium | single | change-type
+%q For an updated row, which _change_type values does CDF return?
+%o
+update only
+insert and delete
+* update_preimage and update_postimage
+modified
+%why CDF records the before and after images of an update.
+%wrong
+There is no single update value.
+Updates are not shown as insert and delete.
+modified is not a value.
+%ref cdf-downstream
+
+@@ dep-p-158 | dep | 5.4 | change-data-feed | Hard | single | cdf-retro
+%problem CDF was enabled on a table at version 120. A consumer tries to read changes from version 100 and gets an error.
+%req
+- Explain and fix.
+%constraints
+- Delta table.
+%q What is true?
+%o
+CDF records changes retroactively
+The consumer needs MODIFY
+Increase the shuffle partitions
+* CDF only records changes made after it was enabled; start from version 120 or later and backfill earlier data another way
+%why Change data is written only for commits after enabling.
+%wrong
+It is not retroactive.
+Read access is enough.
+Shuffle partitions are unrelated.
+%arch Backfill from a snapshot, then CDF from version 120.
+%tip CDF starts when enabled.
+%kw CDF, startingVersion
+%ref cdf-downstream
+%doc https://docs.databricks.com/aws/en/delta/delta-change-data-feed | Use Delta Lake change data feed
+
+@@ dep-p-159 | dep | 5.4 | change-data-feed | Medium | single | table-changes
+%q Which SQL reads the changes of table silver.accounts from version 50?
+%o
+SELECT * FROM silver.accounts VERSION AS OF 50
+DESCRIBE HISTORY silver.accounts
+SELECT * FROM silver.accounts@50
+* SELECT * FROM table_changes('silver.accounts', 50)
+%why table_changes returns the change feed from a version.
+%wrong
+VERSION AS OF reads a snapshot.
+DESCRIBE HISTORY lists commits.
+That syntax is a snapshot read.
+%ref cdf-downstream
+
+@@ dep-p-160 | dep | 5.5 | query-profile | Medium | single | skipping
+%problem A query filtering one day of transactions reads 98% of the table's files. The table is not clustered or partitioned.
+%req
+- Find and fix the cause.
+%constraints
+- Query profile available.
+%q What should the engineer conclude?
+%o
+* Data skipping is ineffective (files pruned is near zero); cluster the table by the filter column so file statistics can skip files
+The warehouse is too small
+The query has a syntax error
+Photon is off
+%why The profile's file pruning numbers show whether skipping worked; clustering makes min/max statistics selective.
+%wrong
+Size does not explain reading all files.
+A syntax error would fail.
+Photon does not prune files.
+%arch Profile: files read vs pruned → CLUSTER BY (txn_date).
+%tip Many files read for a narrow filter = poor skipping.
+%kw query profile, data skipping, pruning
+%ref query-tuning
+%doc https://docs.databricks.com/aws/en/sql/user/queries/query-profile | Query profile
+
+@@ dep-p-161 | dep | 5.5 | query-profile | Medium | single | spill
+%q The query profile shows large spill to disk in an aggregation. What does that indicate?
+%o
+Data skipping works well
+The query used the disk cache
+The table needs comments
+* The operator ran out of memory and wrote intermediate data to disk, often due to large shuffles or skew
+%why Spill means memory was insufficient for the operator.
+%wrong
+Spill is unrelated to skipping.
+Disk cache reads are not spill.
+Comments are unrelated.
+%ref query-tuning
+
+@@ dep-p-162 | dep | 5.5 | query-profile | Hard | single | join-strategy
+%problem A join between a 2 TB fact and a 50 MB dimension shows a sort-merge join with a big shuffle of the fact table.
+%req
+- Remove the large shuffle.
+%constraints
+- SQL warehouse.
+%q What should be done?
+%o
+* Make the optimizer choose a broadcast hash join (for example a BROADCAST hint or fresh statistics so the size is known)
+Increase shuffle partitions
+Add ORDER BY
+Disable AQE
+%why Broadcasting the small side avoids shuffling the fact table.
+%wrong
+More partitions still shuffle.
+ORDER BY adds a sort.
+AQE helps switch joins at runtime.
+%arch ANALYZE TABLE dim COMPUTE STATISTICS; or /*+ BROADCAST(dim) */.
+%tip Small dimension + shuffle = broadcast it.
+%kw broadcast hash join, sort merge join
+%ref query-tuning
+%doc https://docs.databricks.com/aws/en/sql/user/queries/query-profile | Query profile
+
+@@ dep-p-163 | dep | 5.5 | query-profile | Medium | single | stats
+%q Why can ANALYZE TABLE ... COMPUTE STATISTICS improve query plans?
+%o
+It compacts files
+* The optimizer uses table and column statistics to choose join types and order
+It enables CDF
+It caches the table
+%why Statistics guide cost-based optimisation.
+%wrong
+Compaction is OPTIMIZE.
+CDF is a table property.
+Caching is separate.
+%ref query-tuning
+
+@@ dep-p-164 | dep | 5.5 | spark-ui, query-profile | Medium | single | find-bottleneck
+%problem A SQL query on a warehouse takes 12 minutes. The engineer must find the slowest operator.
+%req
+- Operator-level times and rows.
+%constraints
+- SQL warehouse.
+%q Which tool?
+%o
+The cluster event log
+system.billing.usage
+The bundle summary
+* The query profile from query history
+%why The query profile shows each operator with time, rows and memory.
+%wrong
+Cluster events show compute lifecycle.
+Billing has usage only.
+Bundles describe deployments.
+%arch Query history → query profile → top operators by time.
+%tip Slow SQL statement = query profile.
+%kw query profile, operators
+%ref query-tuning
+%doc https://docs.databricks.com/aws/en/sql/user/queries/query-profile | Query profile
+
+@@ dep-p-165 | dep | 5.6 | liquid-clustering, partitioning-zorder | Medium | single | lc-vs-partition
+%problem A new 300 GB customer table will be filtered by customer_id (10 million values) and signup_date.
+%req
+- Good skipping.
+- Low maintenance.
+%constraints
+- New table.
+%q Which layout fits?
+%o
+PARTITIONED BY (customer_id)
+* CLUSTER BY (customer_id, signup_date)
+PARTITIONED BY (signup_date) ZORDER BY (customer_id)
+No layout ever
+%why Liquid clustering is recommended for new tables and handles high-cardinality keys.
+%wrong
+Partitioning by customer creates millions of tiny partitions.
+Partitioning a 300 GB table by date makes small partitions; ZORDER needs rewrites.
+No layout loses skipping.
+%arch CREATE TABLE ... CLUSTER BY (customer_id, signup_date).
+%tip New table = liquid clustering.
+%kw liquid clustering, partitioning
+%ref choose-layout
+%doc https://docs.databricks.com/aws/en/delta/clustering | Use liquid clustering for tables
+
+@@ dep-p-166 | dep | 5.6 | partitioning-zorder | Medium | single | when-partition
+%q When can partitioning still be reasonable?
+%o
+For small tables under 1 GB
+For high-cardinality keys
+* For very large tables with a low-cardinality column (such as date) where each partition holds at least about 1 GB, especially for retention management
+Always with liquid clustering
+%why Partitions should be large; low-cardinality columns suit them.
+%wrong
+Small tables should not be partitioned.
+High cardinality creates tiny files.
+Partitioning cannot be combined with liquid clustering.
+%ref choose-layout
+
+@@ dep-p-167 | dep | 5.6 | partitioning-zorder, liquid-clustering | Hard | single | zorder-cost
+%problem A 20 TB partitioned table is ZORDERed nightly by customer_id. The ZORDER job runs for 5 hours and rewrites most files each time.
+%req
+- Lower maintenance cost.
+- Keep skipping on customer_id.
+%constraints
+- Can migrate over time.
+%q What is the best direction?
+%o
+Run ZORDER twice a day
+Drop ZORDER and accept full scans
+* Move to liquid clustering on customer_id (and date), which clusters incrementally instead of rewriting already-clustered data
+Add more partition columns
+%why ZORDER is not incremental; liquid clustering only processes new or unclustered data.
+%wrong
+More runs cost more.
+Full scans are slower.
+More partitions make files smaller.
+%arch Migrate: new table CLUSTER BY (customer_id, txn_date) → backfill → switch readers.
+%tip Costly nightly ZORDER = consider liquid clustering.
+%kw ZORDER, liquid clustering, incremental
+%ref choose-layout
+%doc https://docs.databricks.com/aws/en/delta/clustering | Use liquid clustering for tables
+
+@@ dep-p-168 | dep | 5.6 | liquid-clustering, partitioning-zorder | Medium | single | combine
+%q Can a table use both partitioning and liquid clustering?
+%o
+* No; liquid clustering replaces partitioning and ZORDER on that table
+Yes, always
+Only with ZORDER
+Only for external tables
+%why Liquid clustering is not compatible with partitioning or ZORDER.
+%wrong
+They cannot be combined.
+ZORDER is also incompatible.
+Table type does not change this.
+%ref choose-layout
+
+@@ dep-p-169 | dep | 5.2 | optimize-vacuum | Medium | single | small-files
+%problem A streaming bronze table writes a file every 10 seconds. After a month it has 2 million small files, and reads are slow.
+%req
+- Fewer, larger files.
+%constraints
+- Table is external (not eligible for predictive optimization).
+%q What should be done?
+%o
+VACUUM with 0 hours
+Partition by event second
+* Run OPTIMIZE regularly (and enable auto compaction / optimized writes), or increase the trigger interval if latency allows
+Convert to CSV
+%why OPTIMIZE compacts small files; write-side settings reduce them.
+%wrong
+VACUUM removes old files only, and 0 hours is unsafe.
+Fine partitions make more files.
+CSV is slower.
+%arch Scheduled OPTIMIZE + delta.autoOptimize.autoCompact; trigger 1 minute.
+%tip Small files = compaction.
+%kw small files, OPTIMIZE, auto compaction
+%ref small-files
+%doc https://docs.databricks.com/aws/en/delta/optimize | Optimize data file layout
+
+@@ dep-p-170 | dep | 5.2 | optimize-vacuum | Medium | single | vacuum-retention
+%q Why should VACUUM retention not be set far below 7 days?
+%o
+It increases storage
+It disables OPTIMIZE
+* Readers or time travel may need older files; removing them can break long-running queries and recovery
+It deletes the transaction log
+%why Short retention removes files that concurrent readers or time travel need.
+%wrong
+Shorter retention lowers storage.
+OPTIMIZE is unaffected.
+The log is not deleted by VACUUM.
+%ref small-files
+
+@@ dep-p-171 | dep | 5.1 | delta | Medium | single | merge-prune
+%problem A daily MERGE of 2 million rows into a 30 TB transaction table scans the whole table. Updates only touch the last 3 days.
+%req
+- Faster MERGE.
+%constraints
+- Table clustered by txn_date.
+%q What should be changed?
+%o
+Run MERGE twice
+Remove the clustering
+* Add a predicate on txn_date (for example t.txn_date >= current_date() - 3) to the ON condition so files can be pruned
+Use INSERT OVERWRITE on the whole table
+%why Predicates on clustering columns in the match condition allow file pruning.
+%wrong
+Running twice doubles work.
+Removing clustering removes pruning.
+Overwriting 30 TB is slower.
+%arch MERGE INTO tx t USING src s ON t.id = s.id AND t.txn_date >= current_date() - 3.
+%tip Slow MERGE = add pruning predicates.
+%kw MERGE, pruning
+%ref merge-tuning
+%doc https://docs.databricks.com/aws/en/delta/merge | Upsert into a Delta Lake table using merge
+
+@@ dep-p-172 | dep | 5.1 | delta | Medium | single | skipping-stats
+%q Delta collects min/max statistics on which columns by default?
+%o
+All columns
+Only partition columns
+None
+* The first 32 columns of the table (configurable with delta.dataSkippingNumIndexedCols or delta.dataSkippingStatsColumns)
+%why Statistics are collected on the first 32 columns by default.
+%wrong
+Not all columns.
+Not only partition columns.
+Statistics are collected.
+%ref delta-internals
+
+@@ dep-p-173 | dep | 5.5 | query-profile | Hard | single | skip-col-position
+%problem A filter on column 45 (merchant_country) of a wide table never skips files, even after clustering-friendly loads.
+%req
+- Skipping on that column.
+%constraints
+- 60-column table.
+%q What is the likely cause and fix?
+%o
+The column is a string; cast it
+Photon is off
+The warehouse is too small
+* No statistics are collected beyond the first 32 columns; add it to delta.dataSkippingStatsColumns (or cluster by it) and recompute statistics
+%why Without statistics, files cannot be skipped on that column.
+%wrong
+Strings can be skipped with statistics.
+Photon does not create statistics.
+Size is unrelated.
+%arch ALTER TABLE SET TBLPROPERTIES ('delta.dataSkippingStatsColumns' = '...'); ANALYZE TABLE ... COMPUTE DELTA STATISTICS.
+%tip No skipping on a late column = missing stats.
+%kw data skipping, statistics
+%ref delta-internals
+%doc https://docs.databricks.com/aws/en/delta/data-skipping | Data skipping for Delta Lake
+
+@@ dep-p-174 | dep | 5.1 | serverless, sql-warehouse | Medium | single | compute-cost
+%problem A BI team keeps a classic SQL warehouse running all day, though queries arrive only in bursts during office hours.
+%req
+- Lower cost.
+- Fast start for the first query.
+%constraints
+- SQL warehouses.
+%q Which change fits?
+%o
+* A serverless SQL warehouse with a short auto-stop
+A bigger classic warehouse
+An all-purpose cluster
+A job cluster
+%why Serverless warehouses start quickly, so short auto-stop saves idle time.
+%wrong
+Bigger costs more.
+All-purpose clusters are not for BI warehouses.
+Job clusters are not for interactive BI.
+%arch Serverless SQL warehouse, auto-stop 10 minutes.
+%tip Bursty BI = serverless warehouse + auto-stop.
+%kw serverless warehouse, auto-stop
+%ref compute-cost
+%doc https://docs.databricks.com/aws/en/compute/sql-warehouse/ | Connect to a SQL warehouse
+
+@@ dep-p-175 | dep | 5.1 | classic-compute | Medium | single | job-vs-allpurpose
+%q A scheduled nightly notebook runs on an always-on all-purpose cluster. What is the usual cost fix?
+%o
+* Run it on job compute (or serverless jobs), which starts for the run and stops after
+Keep the cluster running for faster starts
+Use a larger all-purpose cluster
+Run it on a SQL warehouse
+%why Job compute is billed at a lower rate and only exists during the run.
+%wrong
+Idle clusters cost money.
+Bigger costs more.
+Warehouses run SQL, not notebooks in general.
+%ref compute-cost
+
+@@ dep-p-176 | dep | 5.2 | deletion-vectors, delta | Hard | single | merge-dv
+%problem A MERGE that updates 0.01% of rows in a 5 TB table rewrites hundreds of large files every hour.
+%req
+- Lower write amplification.
+%constraints
+- Recent runtime.
+%q What should be enabled?
+%o
+* Deletion vectors, so updated rows are marked and only new versions written
+ZORDER after every MERGE
+VACUUM after each MERGE
+Smaller cluster
+%why Deletion vectors avoid rewriting whole files for small updates.
+%wrong
+ZORDER rewrites more.
+VACUUM does not reduce rewrites.
+Cluster size does not change writes.
+%arch delta.enableDeletionVectors = true; PO or OPTIMIZE applies them later.
+%tip Small updates on large files = deletion vectors.
+%kw deletion vectors, MERGE
+%ref merge-tuning
+%doc https://docs.databricks.com/aws/en/delta/deletion-vectors | What are deletion vectors?
+
+@@ dep-p-177 | dep | 5.5 | spark-ui | Medium | single | shuffle
+%q In the Spark UI, a stage shows 900 GB of shuffle write for a groupBy. What reduces it most directly?
+%o
+More executors only
+Caching the result
+* Filtering and selecting needed columns before the aggregation (and pre-aggregating where possible)
+Writing to CSV
+%why Reducing data before a shuffle cuts shuffle volume.
+%wrong
+More executors spread, not reduce.
+Caching does not reduce the shuffle.
+Output format does not change shuffle.
+%ref query-tuning
+
+@@ dep-p-178 | dep | 5.2 | liquid-clustering | Medium | single | optimize-full
+%q After changing clustering keys, the team wants all existing data reclustered by the new keys. Which command?
+%o
+* OPTIMIZE table FULL
+OPTIMIZE (incremental)
+VACUUM table
+ZORDER BY
+%why OPTIMIZE FULL reclusters all records, including those already clustered.
+%wrong
+Incremental OPTIMIZE skips already clustered data.
+VACUUM removes files.
+ZORDER is not for liquid tables.
+%ref choose-layout
+
+@@ dep-p-179 | dep | 5.3 | disk-cache, sql-warehouse | Medium | single | result-cache
+%q Two analysts run the identical query on a SQL warehouse within minutes and the table did not change. Why is the second run nearly instant?
+%o
+* The query result cache returned the stored result
+The disk cache read all files again
+Photon skipped the query
+Deletion vectors
+%why SQL warehouses cache query results for identical queries when data is unchanged.
+%wrong
+A full re-read is not instant.
+Photon executes queries.
+Deletion vectors are unrelated.
+%ref caching
+
+@@ dep-p-180 | dep | 5.4 | change-data-feed, structured-streaming | Hard | single | cdf-stream
+%problem A downstream team streams changes from silver.accounts with readChangeFeed. After a 3-week outage, the stream fails because the change files are gone.
+%req
+- Restart safely.
+- Prevent recurrence.
+%constraints
+- VACUUM retention is 7 days.
+%q What should they do?
+%o
+* Rebuild the downstream from a current snapshot, restart the change stream from a new version, and set retention to cover the longest expected outage
+Restart from the old checkpoint
+Disable VACUUM forever
+Read the transaction log manually
+%why Change files are removed by VACUUM after retention; the stream must restart from available data.
+%wrong
+The needed files are gone.
+Never vacuuming grows storage indefinitely.
+The log alone does not hold the change data.
+%arch Snapshot rebuild → new stream from version N → retention ≥ max outage.
+%tip CDF consumers must keep up with retention.
+%kw CDF, VACUUM, retention
+%ref cdf-downstream
+%doc https://docs.databricks.com/aws/en/delta/delta-change-data-feed | Use Delta Lake change data feed
+
+@@ dep-p-181 | dep | 5.5 | photon, query-profile | Medium | single | photon
+%q The query profile shows a Python UDF operator with low Photon coverage. What is the usual fix?
+%o
+Disable Photon
+* Replace the UDF with built-in functions so the whole plan can run in Photon
+Increase warehouse size
+Add a comment
+%why UDFs run outside Photon; built-ins keep execution vectorised.
+%wrong
+Disabling Photon slows everything.
+Size does not change coverage.
+Comments change nothing.
+%ref query-tuning

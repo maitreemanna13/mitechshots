@@ -15,6 +15,8 @@ export const PAGES = [
   ['spark lesson', 'spark/performance/skew-aqe/'], ['legacy chapter', 'spark/in-depth/sizing-cores/'], ['databricks lesson', 'databricks/lakeflow/'],
   ['question bank', 'python/practice/fundamentals/'], ['practice home', 'practice/python/'], ['exercise', 'practice/python/exercises/'],
   ['quiz centre', 'quizzes/databricks/'], ['exam page', 'certifications/aws-solutions-architect-associate/'], ['aws service', 'certifications/aws-architect/services/s3/'],
+  ['dbx course', 'certifications/databricks-data-engineer-professional/'], ['dbx tools', 'certifications/databricks-data-engineer/tools/'],
+  ['dbx lab', 'certifications/databricks-data-engineer-professional/labs/watermark-lab/'], ['dbx plan', 'certifications/databricks-data-engineer-associate/study-plan/'],
   ['roadmap', 'roadmaps/databricks-data-engineer/'], ['interview hub', 'interview-prep.html'], ['my learning', 'my-learning.html'], ['404', '404.html'],
 ];
 const WIDTHS = [320, 375, 390, 768, 1024, 1366, 1440, 1920];

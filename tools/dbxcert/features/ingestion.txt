@@ -1,0 +1,119 @@
+@@ auto-loader | Auto Loader | Ingestion | A,P | A2.3, A2.6, P1.4, P2.1
+%purpose Incremental, exactly-once ingestion of new files from cloud storage or volumes, with schema inference and evolution.
+%what Auto Loader is the `cloudFiles` Structured Streaming source. It discovers new files, records each processed file in the stream's checkpoint, infers the schema (stored at `cloudFiles.schemaLocation`) and evolves it when new columns appear. Run it continuously or as a scheduled incremental batch with `trigger(availableNow=True)`. In pipelines, `read_files` in a streaming table uses Auto Loader.
+%why It is the default answer for "incrementally ingest files that keep arriving" and appears in both exams.
+%how File discovery uses directory listing, or file notifications. File events (recommended) use one queue per external location managed by Databricks, set with `cloudFiles.useManagedFileEvents`; classic file notification mode (`cloudFiles.useNotifications`) creates a queue per stream. Schema evolution modes: `addNewColumns` (default: the stream stops once, then restarts with the new column), `rescue` (unexpected data goes to `_rescued_data`), `failOnNewColumns` and `none`. `cloudFiles.schemaHints` fixes the types of chosen columns.
+%code python Ingest JSON into a bronze table
+(spark.readStream.format("cloudFiles")
+    .option("cloudFiles.format", "json")
+    .option("cloudFiles.schemaLocation", "/Volumes/main/demo/checkpoints/orders_schema")
+    .load("/Volumes/main/demo/landing/orders/")
+    .writeStream
+    .option("checkpointLocation", "/Volumes/main/demo/checkpoints/orders")
+    .trigger(availableNow=True)
+    .toTable("main.demo.bronze_orders"))
+%code sql The same in a pipeline
+CREATE OR REFRESH STREAMING TABLE bronze_orders
+AS SELECT * FROM STREAM read_files('/Volumes/main/demo/landing/orders/', format => 'json');
+%features
+- Exactly-once file processing through the checkpoint; scales to millions of files.
+- Schema inference, hints, evolution and a rescued data column.
+- Directory listing or file events; backfill options.
+%use Use it for files that keep arriving, when you want incremental processing with little code.
+%avoid Avoid it for a one-off load of a few files (a CTAS with `read_files` is simpler) and when files are rewritten in place (Auto Loader processes a path once unless `cloudFiles.allowOverwrites` is set).
+%mistakes
+- Sharing one checkpoint between two streams.
+- Deleting the checkpoint "to fix" a stream, which reprocesses every file.
+%limits
+- One checkpoint per stream; changing the source path needs a new checkpoint.
+%keywords Auto Loader, cloudFiles, schemaLocation, schema evolution, addNewColumns, rescue, _rescued_data, file notification, file events, availableNow, read_files
+%card databricks/ingestion/auto-loader/
+%doc https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/ | What is Auto Loader?
+%related copy-into, read-files, structured-streaming, volumes
+
+@@ copy-into | COPY INTO | Ingestion | A | A2.2, A2.6
+%purpose A SQL command that loads files from cloud storage or a volume into a table, idempotently: files already loaded are skipped on rerun.
+%what `COPY INTO` keeps track of the files it has loaded into the target table, so running it again loads only new files. It supports CSV, JSON, Avro, ORC, Parquet, text and binary files, format options, a SELECT to transform columns on the way in, and `mergeSchema` to add new columns. `'force' = 'true'` reloads every file.
+%code sql Load new CSV files
+COPY INTO main.demo.bronze_sales
+FROM '/Volumes/main/demo/landing/sales/'
+FILEFORMAT = CSV
+FORMAT_OPTIONS ('header' = 'true', 'inferSchema' = 'true')
+COPY_OPTIONS ('mergeSchema' = 'true');
+%use Use it for scheduled SQL loads of thousands of files from one location, for example in a SQL task.
+%avoid Avoid it for millions of files or continuous arrival: Auto Loader scales better.
+%keywords COPY INTO, idempotent, FILEFORMAT, FORMAT_OPTIONS, COPY_OPTIONS, mergeSchema, force
+%doc https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/copy-into/ | Get started using COPY INTO
+%related auto-loader, read-files
+
+@@ read-files | read_files table-valued function | Ingestion | A,P | A2.1, A2.7
+%purpose A SQL function that reads files (CSV, JSON, XML, Parquet, Avro, ORC, text, binary) from a path with format options, in batch or as a stream.
+%what `read_files('/path', format => 'json')` returns the files as a table, inferring the schema. In `CREATE TABLE ... AS SELECT` it loads once; with `STREAM read_files(...)` in a streaming table it reads incrementally with Auto Loader. Options include `header`, `schemaHints`, `multiLine` and `rescuedDataColumn`.
+%code sql One-off load and incremental load
+CREATE TABLE main.demo.raw_events AS
+SELECT * FROM read_files('/Volumes/main/demo/landing/events/', format => 'json', multiLine => true);
+%keywords read_files, table-valued function, schemaHints, STREAM read_files
+%doc https://docs.databricks.com/aws/en/sql/language-manual/functions/read_files | read_files table-valued function
+%related auto-loader, copy-into
+
+@@ lakeflow-connect | Lakeflow Connect | Ingestion | A,P | A2.1, A2.4, A2.6, P2.3
+%purpose Managed connectors that ingest from SaaS applications and databases into Unity Catalog tables, plus standard connectors for files, uploads and message buses.
+%what Lakeflow Connect has managed connectors (for example Salesforce, Workday, ServiceNow, Google Analytics, SQL Server, MySQL and PostgreSQL) that Databricks builds and maintains, creating an ingestion pipeline that writes streaming tables. Database connectors read the change log (CDC) through an ingestion gateway that runs on classic compute, then the ingestion pipeline runs on serverless compute. Standard connectors cover cloud storage (Auto Loader), local file upload and streaming sources such as Kafka.
+%how A connection object in Unity Catalog stores the source credentials. The pipeline applies changes incrementally and can keep SCD Type 1 or Type 2 history. Schedules come from a job or the pipeline settings.
+%use Use a managed connector when one exists for the source: no custom code to maintain, governed credentials, incremental CDC.
+%avoid Avoid writing JDBC polling code for a source a managed connector supports.
+%limits
+- Database CDC connectors need an ingestion gateway on classic compute and source-side CDC or change tracking enabled; Free Edition does not support them.
+%keywords Lakeflow Connect, managed connector, ingestion gateway, ingestion pipeline, CDC, SaaS connector, connection
+%doc https://docs.databricks.com/aws/en/ingestion/lakeflow-connect/ | Lakeflow Connect
+%related auto-loader, lakeflow-pipelines, lakehouse-federation
+
+@@ jdbc-rest | JDBC, ODBC and REST sources in notebooks | Ingestion | A | A2.5, A2.6
+%purpose Reading from databases and APIs with your own code in a notebook, landing the result in a table or volume, scheduled by Lakeflow Jobs.
+%what Spark's JDBC reader (`spark.read.format("jdbc")` or `.jdbc()`) pulls a table or query, optionally in parallel with `partitionColumn`, `lowerBound`, `upperBound` and `numPartitions`. REST APIs are called with Python (`requests`) and the JSON responses are written to a volume or parsed into a DataFrame. Credentials come from a secret scope or a Unity Catalog connection, never from code.
+%code python JDBC read with a secret
+url = "jdbc:postgresql://db.example.com:5432/shop"
+orders = (spark.read.format("jdbc")
+    .option("url", url)
+    .option("dbtable", "public.orders")
+    .option("user", dbutils.secrets.get("shop", "db_user"))
+    .option("password", dbutils.secrets.get("shop", "db_password"))
+    .load())
+orders.write.mode("overwrite").saveAsTable("main.demo.bronze_orders")
+%use Use it for sources with no managed connector, small reference tables, or APIs.
+%avoid Avoid it when Lakeflow Connect has a managed connector, or when you only need to query the source in place (Lakehouse Federation).
+%keywords JDBC, ODBC, REST API, secrets, partitionColumn, numPartitions
+%doc https://docs.databricks.com/aws/en/connect/external-systems/jdbc | Query databases using JDBC
+%related lakeflow-connect, secrets, lakeflow-jobs
+
+@@ structured-streaming | Spark Structured Streaming | Ingestion | A,P | P1.8, P1.12, P2.1
+%purpose The Spark streaming engine: incremental queries over Kafka, Kinesis, Pub/Sub, Delta tables and files, with checkpoints for exactly-once recovery.
+%what A streaming query reads new data each micro-batch, keeps state for aggregations and joins, and writes to a sink (Delta tables, Kafka, `foreachBatch`). The checkpoint stores offsets and state so a restarted query resumes where it stopped. Triggers: default micro-batches, `processingTime`, `availableNow` (process everything available, then stop) and real-time mode for very low latency.
+%how Watermarks (`withWatermark("event_time", "10 minutes")`) bound how late data may be, so state can be dropped. Output modes: append (final rows only), update (changed rows) and complete (the whole result). `foreachBatch` runs any batch code, such as MERGE, on each micro-batch.
+%code python Kafka to Delta
+events = (spark.readStream.format("kafka")
+    .option("kafka.bootstrap.servers", "broker:9092")
+    .option("subscribe", "clicks")
+    .load()
+    .selectExpr("CAST(value AS STRING) AS json", "timestamp"))
+(events.writeStream
+    .option("checkpointLocation", "/Volumes/main/demo/checkpoints/clicks")
+    .toTable("main.demo.bronze_clicks"))
+%use Use it directly when you need full control (custom foreachBatch logic, arbitrary stateful processing) or outside pipelines.
+%avoid Prefer Spark Declarative Pipelines when you want dependencies, retries, expectations and checkpoints managed for you.
+%mistakes
+- Changing a query's stateful operators and reusing the old checkpoint.
+- Using complete output mode on an unbounded aggregation.
+%keywords Structured Streaming, readStream, writeStream, checkpointLocation, trigger, availableNow, watermark, output mode, foreachBatch, Kafka
+%card spark/streaming/
+%doc https://docs.databricks.com/aws/en/structured-streaming/ | Structured Streaming concepts
+%related auto-loader, lakeflow-pipelines
+
+@@ file-upload | File upload and the Add data UI | Ingestion | A | A2.1
+%purpose Upload small local files (CSV, JSON, Parquet and more) into a new or existing table or a volume through the workspace UI.
+%what The create or modify table UI previews the file, lets you set the table name, schema and types, and writes a Delta table in Unity Catalog. Files can also be uploaded to a volume for later processing.
+%use Use it for small, one-off reference files.
+%avoid Avoid it for recurring or large loads: automate them with Auto Loader, COPY INTO or a connector.
+%keywords upload, Add data, create table UI, local file
+%doc https://docs.databricks.com/aws/en/ingestion/file-upload/ | Upload files to Databricks
+%related volumes, copy-into

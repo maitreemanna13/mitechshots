@@ -1,0 +1,103 @@
+#page modeling | Data modeling: table layouts, dimensional models and metric views | 9 | Data modeling
+#intro Designing tables that stay fast and cheap as they grow, and models that business users can query safely: Delta and Iceberg layouts matched to the data grain and access pattern, star schemas with fact and dimension tables, surrogate and business keys, materialized views for pre-computed aggregates, and Unity Catalog metric views for governed, reusable metric definitions.
+#revise
+- Grain first: one row of a fact table = one business event (a card transaction), stated explicitly.
+- Layout follows access: cluster on the columns queries filter and join on; partition only for very large, low-cardinality, retention-style access; compact to balanced file sizes.
+- Star schema: facts with measures and foreign keys; dimensions with descriptive attributes; SCD2 dimensions keep history.
+- Surrogate keys (IDENTITY columns) are stable, compact join keys; business keys (customer_id from the source) identify the real-world entity.
+- Primary and foreign key constraints in Unity Catalog are informational (not enforced); with RELY the optimizer may use them.
+- Materialized views pre-compute aggregates; metric views define measures and dimensions once in YAML and are queried with MEASURE().
+#link page:databricks-advanced/architecture/examples/ | Databricks Advanced: architecture examples
+#link page:databricks-advanced/cdc/scd/ | Databricks Advanced: SCD
+
+@@ layout-design | Scalable Delta and Iceberg layouts | 9.1 | liquid-clustering, partitioning-zorder, iceberg
+%what Start from the grain and the queries. Write patterns (append-only, upsert-heavy, streaming) and read patterns (point lookups, date ranges, full scans for ML) decide the layout. Liquid clustering on the most selective filter and join columns serves most tables; partitioning maps to the data grain only when the table is very large and every query and retention job works by that column (typically a date). Compaction keeps files balanced (Databricks targets sizes automatically, larger for larger tables). The same principles apply to managed Iceberg tables, which support partitioning and, in Unity Catalog, liquid clustering for managed tables.
+%table
+Table | Grain | Volume and pattern | Layout
+fact_card_txn | One authorised card transaction | 50 TB, append + late corrections, queried by card and date | Liquid clustering (card_id, txn_date)
+fact_daily_balance | One account per day | 8 TB, daily append, queried by date range | Liquid clustering (balance_date, account_id) or CLUSTER BY AUTO
+dim_customer (SCD2) | One version of a customer | 50 GB, MERGE daily | Cluster on customer_id; small, so layout matters little
+bronze_raw_events | One received message | 200 TB, append-only, retention delete by day | Partition by ingest_date (each partition well over 1 GB) or liquid on ingest_date
+%traps
+- Partition granularity finer than the data volume supports (hourly partitions of 5 MB) creates small files.
+%keywords grain, access pattern, liquid clustering, partition design, file size, compaction, Iceberg layout
+%check A 3 GB reference table is queried by product_id. What layout effort is justified? || Partition by product_id ;; Hourly partitions ;; *Little or none (optionally liquid clustering or CLUSTER BY AUTO) ;; Z-ORDER by every column || Small tables gain little from layout; partitioning would create tiny files.
+%see dep:optimization#choose-layout | Choosing a layout
+%doc https://docs.databricks.com/aws/en/tables/partitions | When to partition tables on Databricks
+
+@@ dimensional | Star schema: facts, dimensions, surrogate and business keys | 9.2 | delta, materialized-views
+%what A star schema puts measures (amount, quantity) in fact tables at a declared grain, with foreign keys to dimension tables that hold descriptive attributes (customer segment, branch region, calendar). Surrogate keys, generated with IDENTITY columns, give each dimension row (and each SCD2 version) a stable integer key; the business key from the source system identifies the real-world entity and is kept as an attribute. Primary and foreign key constraints document relationships for tools and, with RELY, let the optimizer remove unnecessary joins; they are not enforced.
+%code sql Dimension with surrogate key, fact with foreign key
+CREATE TABLE main.bank_gold.dim_customer (
+  customer_sk BIGINT GENERATED ALWAYS AS IDENTITY,
+  customer_id STRING NOT NULL,                          -- business key
+  segment STRING, region STRING,
+  valid_from TIMESTAMP, valid_to TIMESTAMP, is_current BOOLEAN,
+  CONSTRAINT dim_customer_pk PRIMARY KEY (customer_sk) RELY);
+
+CREATE TABLE main.bank_gold.fact_card_txn (
+  txn_id STRING NOT NULL,
+  customer_sk BIGINT,
+  branch_sk BIGINT,
+  date_key INT,
+  amount DECIMAL(12,2),
+  CONSTRAINT fact_card_txn_pk PRIMARY KEY (txn_id),
+  CONSTRAINT fk_customer FOREIGN KEY (customer_sk) REFERENCES main.bank_gold.dim_customer)
+CLUSTER BY (date_key, customer_sk);
+%table
+Term | Meaning | Example
+Grain | What one fact row represents | One card transaction
+Measure | Numeric value to aggregate | amount
+Dimension | Context for analysis | Customer, branch, date
+Business key | Source identifier | customer_id = C1042
+Surrogate key | Warehouse-generated key | customer_sk = 88123
+Conformed dimension | Shared across facts | dim_date used by all facts
+%traps
+- IDENTITY values are unique but not guaranteed consecutive; never depend on gap-free numbering.
+- Constraints other than NOT NULL and CHECK are informational: a duplicate primary key value is not rejected.
+%keywords star schema, fact, dimension, grain, surrogate key, business key, IDENTITY, PRIMARY KEY, FOREIGN KEY, RELY, conformed dimension
+%check What happens when a row with an existing primary key value is inserted into a Unity Catalog table with a PRIMARY KEY constraint? || The insert fails ;; *The insert succeeds; the constraint is informational ;; The old row is replaced ;; The table is locked || PK and FK constraints are not enforced; NOT NULL and CHECK are.
+%see compare:scd1-scd2 | SCD Type 1 vs Type 2
+%doc https://docs.databricks.com/aws/en/tables/constraints | Constraints on Databricks
+
+@@ metric-views | Materialized views and metric views for governed metrics | 9.2 | metric-views, materialized-views
+%what Materialized views store pre-computed aggregates (daily revenue per branch) and refresh as sources change. Metric views define business metrics once in Unity Catalog: a source table or query, dimensions and measures in YAML. Every tool then queries the same definition with MEASURE(), and the engine computes the measure correctly at whatever grouping the query asks for (including ratios that must not be averaged twice). Use both: materialized views for speed, metric views for consistent definitions.
+%code sql A metric view (YAML specification version 0.1)
+CREATE VIEW main.bank_gold.card_metrics
+WITH METRICS
+LANGUAGE YAML
+AS $$
+version: 0.1
+source: main.bank_gold.fact_card_txn
+dimensions:
+  - name: Transaction month
+    expr: date_trunc('MONTH', to_date(cast(date_key AS STRING), 'yyyyMMdd'))
+  - name: Customer key
+    expr: customer_sk
+measures:
+  - name: Total amount
+    expr: SUM(amount)
+  - name: Transactions
+    expr: COUNT(1)
+  - name: Average ticket
+    expr: SUM(amount) / COUNT(1)
+$$;
+
+SELECT `Transaction month`, MEASURE(`Total amount`), MEASURE(`Average ticket`)
+FROM main.bank_gold.card_metrics
+GROUP BY ALL ORDER BY 1;
+%table
+Need | Use
+Fast dashboard over a heavy aggregation | Materialized view
+One agreed definition of "average ticket" used by every tool | Metric view
+Ratio that must be computed at the query's grouping | Metric view measure
+Ad hoc exploration of detailed rows | Fact table
+%limits
+- Newer metric view specification versions rename and add fields; check the current YAML reference before copying older examples.
+%traps
+- Averaging a pre-computed average across groups gives the wrong answer; a metric view measure recomputes the ratio at the requested grain.
+%keywords metric views, WITH METRICS, LANGUAGE YAML, MEASURE(), dimensions, measures, materialized view, semantic layer
+%check Finance, BI and data science each compute "average ticket" differently. What gives one governed definition? || A materialized view per team ;; *A Unity Catalog metric view with an Average ticket measure ;; A Python UDF ;; A comment on the table || Metric views define measures once and are queried consistently with MEASURE().
+%see svc:metric-views | Metric views
+%see compare:view-mv | View vs materialized view
+%doc https://docs.databricks.com/aws/en/metric-views/ | Unity Catalog metric views

@@ -1,0 +1,113 @@
+#page governance | Data governance: metadata, inheritance, ownership and lineage | 7 | Governance
+#intro The smallest Professional domain, but it shows up inside security and debugging questions too. It covers tags and comments that make data discoverable, how privileges inherit down the Unity Catalog hierarchy, ownership and stewardship, and lineage for tracing a report back to its sources. Practical exercises close the lesson, followed by an optional enterprise case study that is outside the exam scope.
+#revise
+- Hierarchy: metastore → catalog → schema → table, view, volume, function, model. Grants on a container are inherited by all current and future children.
+- To reach a table a user needs USE CATALOG and USE SCHEMA on its parents plus SELECT (or inherited SELECT).
+- Owners have all privileges on the object and can grant them; transfer with ALTER ... OWNER TO; prefer group owners.
+- Tags (key/value) classify; governed tags restrict who can apply which values; comments describe. Both appear in Catalog Explorer search.
+- Lineage is captured automatically for queries run on Unity Catalog compute, down to columns; external lineage can add systems outside Databricks.
+- Lineage system tables: system.access.table_lineage and system.access.column_lineage.
+#link page:databricks-advanced/governance/lineage/ | Databricks Advanced: lineage
+#link page:databricks/unity-catalog/ | Databricks track: Unity Catalog
+
+@@ tags-comments | Tags and comments for discoverability | 7.1 | tags, data-classification
+%what Comments explain what an object holds; tags add searchable key/value metadata (domain, sensitivity, owner team, quality tier). Governed tags are account-level tag definitions with allowed values and permissions on who can assign them, so tags used by ABAC policies cannot be set or removed by just anyone. AI-generated comments can draft descriptions for review.
+%code sql
+COMMENT ON TABLE main.bank_gold.daily_branch_revenue IS 'Revenue per branch per day, from settled card and account transactions';
+ALTER TABLE main.bank_gold.daily_branch_revenue ALTER COLUMN revenue COMMENT 'GBP, settled amounts only';
+ALTER TABLE main.bank_gold.daily_branch_revenue SET TAGS ('domain' = 'finance', 'tier' = 'gold');
+SELECT * FROM main.information_schema.table_tags WHERE tag_name = 'domain';
+%traps
+- Comments and tags are metadata only: a tag does nothing for security unless a policy uses it.
+%keywords COMMENT ON, SET TAGS, governed tags, information_schema.table_tags, column_tags, discoverability
+%check How can analysts find all finance gold tables in Catalog Explorer search? || Name every table with a finance_ prefix ;; *Tag them (for example domain = finance) and add comments ;; Grant SELECT to analysts ;; Put them in a volume || Tags and comments are indexed by search and visible in Catalog Explorer.
+%see svc:tags | Tags
+%doc https://docs.databricks.com/aws/en/database-objects/tags | Apply tags to Unity Catalog securable objects
+
+@@ inheritance | Permission inheritance and effective permissions | 7.2 | privileges, unity-catalog
+%what Privileges granted on a catalog or schema flow down to every object inside, including objects created later. A user's effective permission on a table is the union of grants on the table, its schema and its catalog, to the user and to every group they belong to, plus ownership. There is no deny in Unity Catalog grants, so removing access means revoking the grant where it was made (often higher up the tree).
+%flow
+GRANT SELECT ON SCHEMA prod_bank.gold TO analysts -> Every table and view in gold, now and later -> User in analysts can SELECT if they also have USE CATALOG prod_bank and USE SCHEMA gold
+%code sql Investigate
+SHOW GRANTS ON TABLE prod_bank.gold.daily_branch_revenue;          -- direct grants only
+SHOW GRANTS ON SCHEMA prod_bank.gold;                              -- inherited from here
+SHOW GRANTS ON CATALOG prod_bank;
+SHOW GRANTS `asha@acme-bank.example` ON SCHEMA prod_bank.gold;     -- what one principal has
+%traps
+- REVOKE SELECT on a table does nothing if SELECT was granted on its schema: revoke at the schema or restructure.
+- USE SCHEMA without USE CATALOG still blocks access.
+%keywords inheritance, effective permissions, SHOW GRANTS, USE CATALOG, USE SCHEMA, revoke at the right level
+%check Analysts were granted SELECT on schema gold. An admin runs REVOKE SELECT ON TABLE gold.salaries FROM analysts. Can analysts still read gold.salaries? || No ;; *Yes, the schema-level grant still applies ;; Only if they own it ;; Only through a view || Revoking a grant that was never made on the table has no effect on the inherited schema grant.
+%see dea:governance#grant-revoke | Associate: GRANT, REVOKE and the hierarchy
+%see compare:catalog-schema-metastore | Metastore, catalog and schema
+%doc https://docs.databricks.com/aws/en/data-governance/unity-catalog/manage-privileges/ | Manage privileges in Unity Catalog
+
+@@ ownership | Ownership, stewardship and ownership transfer | 7.2 | privileges
+%what Every securable has one owner (a user, group or service principal). The owner can grant privileges and drop or alter the object. When people leave or teams change, transfer ownership so objects do not depend on a departed person. Data owners are accountable for a domain; data stewards maintain metadata, tags and quality; platform admins manage the metastore and policies.
+%code sql
+ALTER TABLE prod_bank.gold.daily_branch_revenue OWNER TO `finance_data_owners`;
+ALTER SCHEMA prod_bank.gold OWNER TO `finance_data_owners`;
+%table
+Role | Typical responsibilities
+Metastore / account admin | Metastore, storage credentials, governed tag definitions, top-level grants
+Data owner (group) | Grants on the domain's catalog or schema, approves access
+Data steward | Comments, tags, classification, quality rules
+Engineer / service principal | Builds and runs pipelines with MODIFY on its schemas
+%keywords OWNER TO, ownership transfer, data owner, data steward, group ownership
+%check An engineer who owned 40 production tables leaves. What should be done? || Nothing; ownership expires ;; *Transfer ownership of the tables (ideally to a group) with ALTER ... OWNER TO ;; Drop and recreate the tables ;; Grant ALL PRIVILEGES to everyone || Group ownership avoids single-person dependency.
+%doc https://docs.databricks.com/aws/en/data-governance/unity-catalog/manage-privileges/ownership | Manage Unity Catalog object ownership
+
+@@ lineage | Table, column and external lineage | 7.1, 8.1 | lineage, system-tables
+%what Unity Catalog records lineage for reads and writes made by notebooks, jobs, pipelines, dashboards and SQL on Unity Catalog compute: which tables feed which, down to columns. It appears in Catalog Explorer and in the lineage system tables. External lineage lets you add sources and targets outside Databricks so the graph covers the full flow. Lineage helps impact analysis, debugging and finding every copy of personal data.
+%code sql Trace a gold table back to its sources (one hop at a time)
+SELECT DISTINCT source_table_full_name, entity_type, entity_id
+FROM system.access.table_lineage
+WHERE target_table_full_name = 'prod_bank.gold.daily_branch_revenue'
+  AND event_date >= current_date() - INTERVAL 30 DAYS;
+%limits
+- Lineage is captured for operations that go through Unity Catalog; paths accessed directly by URI or operations outside Databricks are not captured unless added as external lineage.
+- Lineage reflects what ran; code that has not run recently may not appear in the window you query.
+%keywords lineage, column lineage, table_lineage, column_lineage, external lineage, impact analysis
+%check A report's numbers are wrong and the team must find every upstream table feeding it. What is the fastest reliable source? || Ask each engineer ;; *Unity Catalog lineage (Catalog Explorer or system.access.table_lineage) ;; DESCRIBE HISTORY of the report table ;; The audit log only || Lineage shows the upstream tables and the jobs or notebooks that wrote them.
+%see svc:lineage | Lineage
+%doc https://docs.databricks.com/aws/en/data-governance/unity-catalog/data-lineage | View data lineage using Unity Catalog
+
+@@ governance-exercises | Practical exercises | 7.1, 7.2 | privileges, lineage, tags
+%what Five exercises in the style of real support tickets. Try each before opening the answer.
+%exercise text | Identify effective permissions | `asha` is in group `analysts`. Grants: SELECT ON SCHEMA prod_bank.gold TO analysts; USE SCHEMA ON SCHEMA prod_bank.gold TO analysts; no grants on catalog prod_bank. Can Asha read prod_bank.gold.daily_branch_revenue?
+# your answer
+---
+No. She has SELECT (inherited from the schema) and USE SCHEMA, but nobody granted USE CATALOG on prod_bank. Fix: GRANT USE CATALOG ON CATALOG prod_bank TO `analysts`.
+%exercise text | Diagnose missing access | A job running as service principal `etl-sp` fails with "PERMISSION_DENIED: User does not have MODIFY on Table 'prod_bank.silver.accounts'". The engineer who created the job can write to the table. What is wrong and what is the fix?
+# your answer
+---
+The job runs as the service principal, not as the engineer. Grant the service principal what it needs: GRANT MODIFY, SELECT ON TABLE prod_bank.silver.accounts TO `etl-sp` (plus USE CATALOG and USE SCHEMA if missing).
+%exercise sql | Trace a downstream report | Write a query listing the tables that directly feed prod_bank.gold.daily_branch_revenue in the last 30 days.
+-- your query
+---
+SELECT DISTINCT source_table_full_name
+FROM system.access.table_lineage
+WHERE target_table_full_name = 'prod_bank.gold.daily_branch_revenue'
+  AND event_date >= current_date() - INTERVAL 30 DAYS;
+%exercise sql | Classify sensitive data | Tag the email and phone columns of prod_bank.silver.customers as PII so an ABAC policy can mask them.
+-- your statements
+---
+ALTER TABLE prod_bank.silver.customers ALTER COLUMN email SET TAGS ('pii' = 'email');
+ALTER TABLE prod_bank.silver.customers ALTER COLUMN phone SET TAGS ('pii' = 'phone');
+%exercise text | Design permissions for multiple teams | Finance analysts read gold finance tables; risk analysts read gold risk tables; engineers write silver and gold through a service principal; nobody edits production by hand. Sketch the grants.
+# your design
+---
+Catalog prod_bank with schemas silver, gold_finance, gold_risk. USE CATALOG to all three groups. etl-sp: USE SCHEMA, SELECT, MODIFY, CREATE TABLE on silver, gold_finance, gold_risk. finance_analysts: USE SCHEMA, SELECT on gold_finance. risk_analysts: USE SCHEMA, SELECT on gold_risk. Engineers: SELECT on prod (for debugging) and full rights in dev_bank only. Schema owners: a data-owner group per domain.
+%see dep:security#least-privilege | Least privilege
+
+@@ enterprise-case | Optional enterprise case study: Unity Catalog with enterprise metadata and BCBS 239 | 7.1 | lineage, tags
+%what Supplementary content outside the official exam scope. Large banks often combine Unity Catalog with an enterprise catalog (such as DataHub or Collibra) and OpenLineage events from non-Databricks tools, to give one business glossary and end-to-end lineage across systems, and to evidence BCBS 239 principles (accuracy, completeness, timeliness and adaptability of risk data aggregation and reporting). Unity Catalog stays the enforcement point for access; the enterprise catalog holds business terms, data ownership and the cross-platform view.
+%table
+Layer | Tool | Role
+Enforcement and technical metadata | Unity Catalog | Permissions, tags, lineage inside Databricks
+Business glossary, ownership workflows | Enterprise catalog (DataHub, Collibra and others) | Terms, stewards, approvals
+Cross-system lineage | OpenLineage events, external lineage in Unity Catalog | Flows outside Databricks
+Regulatory evidence | Lineage, quality metrics, reconciliation reports | BCBS 239 traceability
+%see page:databricks-advanced/governance/bcbs239/ | Databricks Advanced: BCBS 239
+%see page:databricks-advanced/case-studies/enterprise-lineage/ | Case study: enterprise lineage
+%doc https://docs.databricks.com/aws/en/data-governance/unity-catalog/external-lineage | External lineage

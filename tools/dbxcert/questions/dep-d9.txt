@@ -1,0 +1,226 @@
+@@ dep-p-239 | dep | 9.1 | partitioning-zorder, liquid-clustering | Medium | single | grain
+%problem An 80 TB card transaction fact table receives 3 billion rows a day. Old days are deleted after 7 years. Queries filter by date and by card_id.
+%req
+- Efficient retention deletes.
+- Good skipping on card_id.
+%constraints
+- Existing pipelines write daily.
+%q Which layout design fits?
+%o
+Partition by card_id
+Partition by txn_timestamp to the second
+* Either liquid clustering on (txn_date, card_id), or for this very large table, date partitions (each well over 1 GB) with clustering/ZORDER on card_id inside
+No layout
+%why Layout should follow data grain and access patterns; partitions must be large, and high-cardinality keys belong in clustering.
+%wrong
+card_id partitions create billions of tiny files.
+Second-level partitions are tiny.
+No layout scans everything.
+%arch fact_tx: CLUSTER BY (txn_date, card_id) (or PARTITIONED BY txn_date + ZORDER card_id for legacy).
+%tip Partitions only for big, low-cardinality grain.
+%kw layout, grain, partitioning
+%ref layout-design
+%doc https://docs.databricks.com/aws/en/tables/partitions | When to partition tables on Databricks
+
+@@ dep-p-240 | dep | 9.1 | optimize-vacuum | Medium | single | file-size
+%q Why are balanced file sizes (for example a few hundred MB) important?
+%o
+They make tables smaller in rows
+They are required by SQL
+They disable time travel
+* Very small files add metadata and open overhead; very large ones reduce parallelism and skipping, so compaction keeps sizes efficient
+%why File size affects read overhead and parallelism.
+%wrong
+File size does not change row counts.
+SQL does not require it.
+Time travel is unaffected.
+%ref layout-design
+
+@@ dep-p-241 | dep | 9.1 | iceberg, liquid-clustering | Hard | single | iceberg-layout
+%problem A team needs a table that both Databricks and an external Iceberg engine query heavily by customer_id.
+%req
+- Open format readable as Iceberg.
+- Clustering for customer_id filters.
+%constraints
+- Unity Catalog managed.
+%q Which design fits?
+%o
+* A UC managed table readable as Iceberg (managed Iceberg or Delta with Iceberg reads enabled), clustered by customer_id
+A CSV table partitioned by customer_id
+A view over JSON files
+A federated table
+%why Managed tables with Iceberg compatibility serve both engines, and clustering improves skipping.
+%wrong
+CSV loses types and skipping.
+Views over JSON are slow.
+Federation is for external sources.
+%arch UC managed table (Iceberg-readable) CLUSTER BY (customer_id).
+%tip Two engines + one copy = Iceberg-readable managed table.
+%kw Iceberg, UniForm, clustering
+%ref layout-design
+%doc https://docs.databricks.com/aws/en/iceberg/ | What is Apache Iceberg in Databricks?
+
+@@ dep-p-242 | dep | 9.2 | materialized-views | Medium | single | star
+%problem Analysts join a 5-billion-row transaction fact with customer, merchant and date dimensions for daily spend by segment. Each dashboard query takes minutes.
+%req
+- Fast daily spend by segment.
+- Kept up to date by the platform.
+%constraints
+- Star schema in gold.
+%q What should be added?
+%o
+A view that joins all tables
+* A materialized view that pre-aggregates spend by date and segment, refreshed after loads
+A copy of the fact table
+A Python UDF
+%why MVs store pre-computed results and refresh incrementally where possible.
+%wrong
+A view recomputes every time.
+A copy is not aggregated.
+UDFs do not pre-compute.
+%arch fact_tx + dims → MV daily_spend_by_segment (scheduled or triggered refresh).
+%tip Repeated heavy aggregates = materialized view.
+%kw materialized view, star schema
+%ref dimensional
+%doc https://docs.databricks.com/aws/en/views/materialized | Materialized views
+
+@@ dep-p-243 | dep | 9.2 | delta | Medium | single | surrogate
+%q How can a dimension table generate surrogate keys automatically?
+%o
+* An identity column: customer_sk BIGINT GENERATED ALWAYS AS IDENTITY
+monotonically_increasing_id() as a stable key
+uuid() in a view
+row_number() in each query
+%why Identity columns assign unique values on insert.
+%wrong
+monotonically_increasing_id is not stable across runs.
+A view recomputes values.
+row_number changes per query.
+%ref dimensional
+
+@@ dep-p-244 | dep | 9.2 | delta | Medium | single | constraints
+%q What do PRIMARY KEY and FOREIGN KEY constraints do on Unity Catalog tables?
+%o
+* They are informational (not enforced); they document relationships and, with RELY, can help the optimizer
+They reject duplicate keys on insert
+They create indexes
+They partition the table
+%why UC primary and foreign keys are not enforced.
+%wrong
+They do not reject duplicates.
+No indexes are created.
+They do not partition.
+%ref dimensional
+
+@@ dep-p-245 | dep | 9.2 | metric-views | Medium | single | metric-view
+%problem Finance, risk and marketing each compute "net revenue" differently in their own dashboards. Leadership sees three different numbers.
+%req
+- One governed definition.
+- Usable by dashboards and SQL with any grouping.
+%constraints
+- Unity Catalog.
+%q What should be built?
+%o
+Three materialized views, one per team
+* A Unity Catalog metric view defining net revenue as a measure with dimensions, queried with MEASURE(net_revenue)
+A wiki page with the formula
+A shared Excel file
+%why Metric views define measures once and compute them correctly for any grouping.
+%wrong
+Three MVs keep three definitions.
+Wikis do not enforce.
+Excel is outside governance.
+%arch CREATE VIEW finance.metrics WITH METRICS LANGUAGE YAML AS $$ source, dimensions, measures $$.
+%tip One KPI definition = metric view.
+%kw metric view, MEASURE
+%ref metric-views
+%doc https://docs.databricks.com/aws/en/metric-views/ | Unity Catalog metric views
+
+@@ dep-p-246 | dep | 9.2 | metric-views | Medium | single | measure-query
+%q How is a measure from a metric view queried?
+%o
+SELECT net_revenue FROM mv
+SELECT SUM(net_revenue) FROM mv
+CALL mv.net_revenue()
+* SELECT region, MEASURE(net_revenue) FROM mv GROUP BY region
+%why Measures are evaluated with MEASURE() and a grouping.
+%wrong
+A bare reference is not allowed.
+Summing a measure may be wrong for ratios.
+There is no CALL syntax.
+%ref metric-views
+
+@@ dep-p-247 | dep | 9.2 | metric-views, materialized-views | Hard | single | mv-vs-metric
+%problem A dashboard needs approval rate (approved / total) sliced by region, product or month, chosen by the user. A materialized view grouped by region gives wrong totals when users regroup by month.
+%req
+- Correct ratios for any slicing.
+%constraints
+- Governed definition.
+%q What fits?
+%o
+Average the region-level rates
+Three MVs for each grouping
+* A metric view with approval_rate defined as SUM(approved) / COUNT(*) as a measure, evaluated at query time for any dimensions
+A UDF
+%why Ratios must be computed from base sums at the requested grain, which metric views do.
+%wrong
+Averages of rates are wrong.
+MVs per grouping multiply objects.
+UDFs do not aggregate correctly.
+%arch metric view: measures approval_rate: SUM(approved)/COUNT(1); dims region, product, month.
+%tip Non-additive KPIs with flexible slicing = metric view.
+%kw metric view, ratio, non-additive
+%ref metric-views
+%doc https://docs.databricks.com/aws/en/metric-views/ | Unity Catalog metric views
+
+@@ dep-p-248 | dep | 9.2 | auto-cdc | Medium | single | scd2-dim
+%q In a star schema, which dimension design keeps the customer segment valid at the time of each transaction?
+%o
+SCD Type 1 customer dimension
+No dimension
+A view of the latest customer
+* SCD Type 2 customer dimension, joined on the key and the transaction time within the validity range
+%why Type 2 keeps history with validity periods.
+%wrong
+Type 1 shows only current values.
+No dimension loses context.
+Latest values are not historical.
+%ref dimensional
+
+@@ dep-p-249 | dep | 9.1 | liquid-clustering | Medium | single | dim-layout
+%q A 5 MB currency dimension table: what layout does it need?
+%o
+Partitioning by currency
+ZORDER on every column
+Liquid clustering on four keys
+* None in particular; it is small enough to broadcast and read fully
+%why Small tables gain little from layout features.
+%wrong
+Partitioning creates tiny files.
+ZORDER is wasted.
+Clustering adds maintenance for no gain.
+%ref layout-design
+
+@@ dep-p-250 | dep | 9.2 | materialized-views, dashboards | Hard | single | gold-design
+%problem A bank's gold layer has 40 near-duplicate aggregate tables built by different teams, each refreshed by its own job. Numbers disagree and costs are high.
+%req
+- Fewer objects, consistent numbers.
+- Lower refresh cost.
+%constraints
+- Unity Catalog, declarative pipelines.
+%q What redesign fits?
+%o
+Add more jobs to compare tables
+Keep the tables and add comments
+Move all aggregates into dashboards' own queries
+* A conformed star schema (shared fact and dimensions), materialized views for the heavy common aggregates, and metric views for governed KPI definitions
+%why Shared models and governed definitions remove duplication; MVs handle expensive pre-computation.
+%wrong
+Comparison jobs add cost.
+Comments do not fix logic.
+Dashboard queries duplicate logic again.
+%arch fact + conformed dims → MVs (heavy aggregates) → metric views (KPIs) → dashboards.
+%tip Duplicate aggregates = conformed model + metric views.
+%kw conformed dimensions, metric views, materialized views
+%ref dimensional
+%doc https://docs.databricks.com/aws/en/metric-views/ | Unity Catalog metric views

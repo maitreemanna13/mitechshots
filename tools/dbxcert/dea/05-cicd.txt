@@ -1,0 +1,159 @@
+#page cicd | Implementing CI/CD: Git folders, Declarative Automation Bundles and the Databricks CLI | 5 | CI/CD
+#intro How code moves from a developer's branch to production. Git folders (formerly Repos) for branches, commits, pushes and pull requests; Declarative Automation Bundles (formerly Databricks Asset Bundles) to describe jobs and pipelines as code with variables and targets; and the Databricks CLI to validate and deploy bundles from CI, such as GitHub Actions.
+#revise
+- Git folders: clone, branch, commit, push, pull in the workspace UI; pull requests and merges happen in the Git provider.
+- Bundle = `databricks.yml` + code: bundle name, variables, resources (jobs, pipelines ...), targets (dev, test, prod).
+- `${var.name}` reads a variable; targets override variables and settings; `BUNDLE_VAR_name` environment variables set them in CI.
+- `databricks bundle validate`, `deploy -t prod`, `run -t prod <resource>`, `destroy`.
+- Development mode: resources prefixed with the user's name, schedules paused. Production mode: checks for a clean, consistent deployment.
+- CI authenticates as a service principal (OAuth), never with a person's token.
+#link page:databricks/workflows/bundles/ | Databricks track: bundles
+#link page:databricks-advanced/cicd/ | Databricks Advanced: CI/CD
+
+@@ git-folders | Git folders: branches, commits, pushes and pull requests | 5.1 | git-folders
+%what A Git folder connects a workspace folder to a remote repository. In its Git dialog you create or switch branches, see changed files and diffs, commit and push, and pull the latest changes. Pull requests, reviews and merges happen in GitHub, GitLab, Azure DevOps or Bitbucket.
+%why The guide asks you to manage the code workflow in the UI: branch, commit, push and create pull requests.
+%flow
+Pull main -> Create branch: feature/fx-rates -> Edit notebooks and files -> Commit and push -> Pull request in Git provider -> Review and merge into main -> CI deploys the bundle
+%table
+Action | Where | Note
+Create a branch | Git dialog in the workspace | Start from an up-to-date main
+Commit and push | Git dialog | Selects changed files; writes a message
+Pull | Git dialog | Brings remote changes; may show conflicts to resolve
+Pull request and merge | Git provider | Review, CI checks, then merge
+Resolve merge conflict | Git dialog or provider | Edit the conflicting file, then commit
+%mistakes
+- Several people editing on the same branch in their own Git folders without pulling, causing conflicts.
+- Running production jobs from a developer's personal Git folder.
+%keywords Git folders, Repos, branch, commit, push, pull, pull request, merge conflict, Git provider
+%check Where is a pull request created and merged when using Databricks Git folders? || In the notebook toolbar ;; *In the Git provider (for example GitHub) ;; In the Jobs UI ;; In Catalog Explorer || Git folders handle branch, commit, push and pull; PRs and merges are done in the provider.
+%doc https://docs.databricks.com/aws/en/repos/git-operations-with-repos | Run Git operations on Databricks Git folders
+
+@@ bundle-structure | Bundle structure: resources, variables and targets | 5.2 | bundles
+%what A bundle is a project folder whose `databricks.yml` declares what to deploy. `bundle` names it; `include` pulls in more YAML files (often `resources/*.yml`); `variables` declares values with defaults; `resources` defines jobs, pipelines and other objects; `targets` lists environments with their workspace, mode and overrides.
+%why Questions show a YAML fragment and ask which value prod uses, or how to give dev and prod different catalogs.
+%code text Sample project
+bank_etl/
+  databricks.yml
+  resources/
+    nightly_job.yml
+    bank_pipeline.yml
+  src/
+    ingest.py
+    silver.py
+  sql/
+    gold_branch_revenue.sql
+  tests/
+    test_silver.py
+  .github/workflows/deploy.yml
+%code yaml databricks.yml with dev and prod targets
+bundle:
+  name: bank_etl
+include:
+  - resources/*.yml
+variables:
+  catalog:
+    description: Catalog to write to
+    default: dev_bank
+  warehouse_id:
+    description: SQL warehouse for SQL tasks
+targets:
+  dev:
+    mode: development
+    default: true
+    workspace:
+      host: https://dev-workspace.cloud.databricks.com
+    variables:
+      warehouse_id: 1234567890abcdef
+  prod:
+    mode: production
+    workspace:
+      host: https://prod-workspace.cloud.databricks.com
+    run_as:
+      service_principal_name: 6f1c2d3e-0000-4b5a-9c8d-112233445566
+    variables:
+      catalog: prod_bank
+      warehouse_id: fedcba0987654321
+%code yaml resources/nightly_job.yml
+resources:
+  jobs:
+    nightly_bank:
+      name: nightly-bank-etl
+      parameters:
+        - name: catalog
+          default: ${var.catalog}
+      tasks:
+        - task_key: ingest
+          notebook_task:
+            notebook_path: ../src/ingest.py
+      schedule:
+        quartz_cron_expression: "0 30 1 * * ?"
+        timezone_id: Europe/London
+%table
+Target setting | dev | prod
+mode | development: names prefixed, schedules paused | production: validated, no personal prefixes
+catalog variable | dev_bank (default) | prod_bank (override)
+run_as | The deploying user | A service principal
+%mistakes
+- Hard-coding `prod_bank` in notebooks instead of passing `${var.catalog}`.
+- Expecting a dev deployment's schedule to run: development mode pauses schedules.
+%keywords databricks.yml, bundle, include, variables, ${var.name}, resources, targets, mode development, mode production, run_as, overrides
+%check In the databricks.yml above, which catalog does the nightly job use when deployed with -t prod? || dev_bank ;; *prod_bank ;; The workspace default catalog ;; It fails because catalog has a default || The prod target overrides the variable's default.
+%exercise yaml | Identify the configuration error | This prod target should write to prod_bank but deployments still use dev_bank. Why?
+targets:
+  prod:
+    mode: production
+    catalog: prod_bank
+---
+targets:
+  prod:
+    mode: production
+    variables:
+      catalog: prod_bank
+---
+Variable values for a target go under that target's variables key; an unknown top-level key does not set the variable.
+%see compare:git-vs-bundles | Compare: Git folders vs bundles
+%doc https://docs.databricks.com/aws/en/dev-tools/bundles/variables | Substitutions and variables in bundles
+
+@@ bundle-deploy | Deploying and promoting with bundles | 5.3 | bundles, lakeflow-jobs, lakeflow-pipelines
+%what Deploying a bundle uploads its files and creates or updates its resources in the target workspace; resources removed from the YAML are removed from the workspace on the next deploy. The same bundle promotes through dev, test and prod by changing only `-t`. `bundle run` starts a job or pipeline update; `bundle destroy` removes everything the bundle deployed to that target.
+%flow
+Developer: bundle deploy -t dev -> Pull request -> CI: validate and tests -> Merge -> CD: bundle deploy -t prod as service principal -> bundle run smoke test
+%keywords bundle deploy, bundle run, bundle destroy, promote, target, state, idempotent deploy
+%traps
+- `bundle deploy` does not run anything; `bundle run` does.
+%check After deleting a job's definition from the bundle YAML and running bundle deploy, what happens to the job in that target? || It stays and must be deleted by hand ;; *It is removed, because deploy makes the workspace match the bundle ;; It is paused ;; Deploy fails || Bundles track what they deployed and reconcile the workspace with the configuration.
+%doc https://docs.databricks.com/aws/en/dev-tools/bundles/work-tasks | Develop bundles
+
+@@ cli-in-ci | The Databricks CLI in automated CI/CD | 5.4 | databricks-cli, bundles, service-principals
+%what CI systems run the Databricks CLI to validate, deploy and run bundles. Authentication uses environment variables, typically `DATABRICKS_HOST` with a service principal's OAuth `DATABRICKS_CLIENT_ID` and `DATABRICKS_CLIENT_SECRET` stored as CI secrets (or workload identity federation, which needs no secret). Bundle variables can be set with `--var="catalog=prod_bank"` or `BUNDLE_VAR_catalog`.
+%code yaml GitHub Actions: deploy on merge to main
+name: deploy-bank-etl
+on:
+  push:
+    branches: [main]
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: databricks/setup-cli@main
+      - run: databricks bundle validate -t prod
+      - run: databricks bundle deploy -t prod
+    env:
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}
+      DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+%code bash Useful commands
+databricks bundle init                      # start from a template
+databricks bundle validate -t dev
+databricks bundle deploy -t dev --var="catalog=dev_alex"
+databricks bundle run -t dev nightly_bank
+databricks bundle summary -t prod           # what is deployed where
+%mistakes
+- Storing a personal access token in the repository.
+- Deploying prod from a developer machine instead of CI.
+%keywords Databricks CLI, setup-cli, GitHub Actions, DATABRICKS_HOST, DATABRICKS_CLIENT_ID, DATABRICKS_CLIENT_SECRET, OAuth M2M, BUNDLE_VAR_, --var
+%check A CI pipeline must pass a different warehouse ID to the bundle per environment without editing YAML. Which option works? || Edit databricks.yml in CI with sed ;; *Set BUNDLE_VAR_warehouse_id (or --var) in the CI job ;; Use a notebook widget ;; Use a cluster policy || Bundle variables can be supplied through BUNDLE_VAR_ environment variables or --var.
+%see code:bundle-yaml | SQL & PySpark: bundle YAML and CLI
+%doc https://docs.databricks.com/aws/en/dev-tools/bundles/ci-cd | CI/CD with Declarative Automation Bundles

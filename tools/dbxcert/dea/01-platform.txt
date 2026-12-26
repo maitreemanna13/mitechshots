@@ -1,0 +1,142 @@
+#page platform | The Databricks Data Intelligence Platform: lakehouse, Delta Lake, Unity Catalog and compute | 1 | Platform and compute
+#intro What the platform is made of and which compute to pick. The lakehouse idea, the control plane and compute plane, Delta Lake tables, Unity Catalog's three-level namespace, and the compute types (serverless, classic job and all-purpose clusters, SQL warehouses) with how each is billed.
+#revise
+- Lakehouse = open files in cloud storage + Delta Lake transaction log + Unity Catalog governance + one engine for SQL, Python, streaming and BI.
+- Control plane (Databricks account: web app, jobs scheduler, Unity Catalog service) versus compute plane (where clusters and serverless compute read your data).
+- Unity Catalog names are catalog.schema.object; privileges are inherited downwards; one metastore per region serves many workspaces.
+- Scheduled production work: jobs compute or serverless jobs, never an all-purpose cluster left running.
+- BI and SQL dashboards: a SQL warehouse (serverless where available).
+- Serverless: no cluster configuration, starts in seconds, billed per DBU used; classic: you pick instance types and pay for cloud VMs plus DBUs.
+#link page:Spark%20Databricks%20Reference.html | Spark & Databricks guide
+#link page:Delta%20Lake%20Reference.html | Delta Lake guide
+
+@@ lakehouse | The lakehouse architecture | 1.1 | delta, unity-catalog
+%what A lakehouse keeps all data as open files (Parquet with a Delta Lake transaction log) in cheap cloud object storage, and adds what a warehouse gives you: ACID transactions, schemas, governance, indexes and fast SQL. One copy of the data serves data engineering, BI, streaming and machine learning.
+%why The exam opens with "what is the role of each platform component". Expect a question on why a lakehouse avoids copying data between a lake and a separate warehouse.
+%how Data lands in the bronze layer as it arrives, is cleaned into silver, and is aggregated into gold for reporting (the medallion architecture). Every layer is a Delta table registered in Unity Catalog, so the same permissions, lineage and audit apply everywhere.
+%flow
+Sources: files, databases, SaaS, events -> Bronze: raw Delta tables -> Silver: cleaned, conformed -> Gold: aggregates for BI and ML -> Consumers: dashboards, Genie, models
+%table
+Layer | Holds | Typical operations
+Bronze | Raw records as received, plus ingest metadata | Auto Loader, COPY INTO, Lakeflow Connect
+Silver | Cleaned, typed, deduplicated, joined records | Casting, NULL handling, MERGE, expectations
+Gold | Business-level aggregates and dimensional tables | Materialized views, metric views, BI serving
+%use Use the medallion layers as a convention, not a law: small projects may skip a layer, and the exam accepts that the layers are logical.
+%keywords lakehouse, medallion, bronze, silver, gold, open format, one copy of data
+%tip When an option says "copy the data into a separate warehouse for BI", the lakehouse answer is usually "query the gold Delta tables with a SQL warehouse".
+%traps
+- Medallion layers are not separate storage systems: they are tables, often in separate schemas or catalogs.
+%check In a medallion architecture, where should deduplication and type casting usually happen? || Bronze ;; *Silver ;; Gold ;; In the source system only || Bronze keeps raw data for replay; silver is where records are cleaned, typed and deduplicated.
+%doc https://docs.databricks.com/aws/en/lakehouse/medallion | Medallion lakehouse architecture
+
+@@ control-compute-plane | Control plane, compute plane and workspaces | 1.1 | serverless, classic-compute
+%what The control plane is the part Databricks runs for you: the web application, notebooks storage, the jobs scheduler, the Unity Catalog service and the APIs. The compute plane is where your data is processed. With classic compute it runs in your cloud account; with serverless compute it runs in Databricks' account, in the same region, isolated per workspace.
+%why Questions ask where data is processed, why serverless starts faster, and what an account admin versus a workspace admin manages.
+%how A Databricks account holds one or more workspaces, the identities (users, groups, service principals) and the Unity Catalog metastores, one per region. Each workspace is attached to a metastore, so the same catalogs can be shared by several workspaces.
+%table
+Concept | What it is | Managed by
+Account | Top level: identities, workspaces, metastores, billing | Account admins
+Workspace | Where people run notebooks, jobs, pipelines, dashboards | Workspace admins
+Metastore | Unity Catalog's top container for one region | Metastore admins
+Classic compute plane | VMs in your cloud account | You (instance types, networking)
+Serverless compute plane | Compute in Databricks' account, same region | Databricks
+%keywords control plane, compute plane, account console, workspace, metastore
+%traps
+- Your table data stays in your cloud storage in both models; serverless changes where the compute runs, not who owns the storage.
+%check Which component runs in your own cloud account when you use classic clusters? || The jobs scheduler ;; The Unity Catalog service ;; *The cluster virtual machines ;; The notebook editor || Classic clusters are VMs in your cloud subscription; the scheduler, Unity Catalog and the web app are in the control plane.
+%doc https://docs.databricks.com/aws/en/getting-started/overview | Databricks architecture overview
+
+@@ delta-basics | Delta Lake: transaction log, ACID and time travel | 1.1 | delta
+%what Delta Lake is the default table format on Databricks. Data is stored as Parquet files; a transaction log folder (`_delta_log`) records every commit as a numbered JSON file, with periodic Parquet checkpoints. Readers build a consistent snapshot from the log, so every write is atomic and isolated.
+%why Delta features explain many exam answers: why a failed job leaves no half-written table, how time travel recovers data, and why `VACUUM` affects time travel.
+%how Each commit lists the files added and removed. `DESCRIBE HISTORY` shows the commits. A query can read an older version with `VERSION AS OF` or `TIMESTAMP AS OF`, as long as the files of that version still exist. `VACUUM` deletes files no longer referenced by versions inside the retention period (7 days by default), which ends time travel beyond it. `RESTORE` rolls a table back to an earlier version as a new commit.
+%code sql Time travel and history
+DESCRIBE HISTORY main.sales.orders;
+SELECT * FROM main.sales.orders VERSION AS OF 12;
+SELECT * FROM main.sales.orders TIMESTAMP AS OF '2026-12-01';
+RESTORE TABLE main.sales.orders TO VERSION AS OF 12;
+%code python The same reads in PySpark
+df_v12 = spark.read.option("versionAsOf", 12).table("main.sales.orders")
+spark.sql("DESCRIBE HISTORY main.sales.orders").select("version", "operation").show()
+%features
+- ACID transactions on cloud object storage, with optimistic concurrency.
+- Schema enforcement (writes with unexpected columns fail) and opt-in schema evolution (`mergeSchema`).
+- `MERGE INTO` for upserts, `UPDATE` and `DELETE`.
+- Change data feed, deletion vectors, liquid clustering.
+%mistakes
+- Running `VACUUM ... RETAIN 0 HOURS` and then expecting time travel to work.
+- Editing files in the table folder directly instead of through Delta commands.
+%keywords _delta_log, ACID, time travel, VERSION AS OF, RESTORE, VACUUM, DESCRIBE HISTORY
+%tip "Recover the table as it was before yesterday's bad load" points to `RESTORE` (or time travel to read it), not to re-ingesting everything.
+%check A table was vacuumed with the default retention. Which statement is true? || Time travel to any version still works ;; *Versions older than the retention period may no longer be readable ;; The transaction log is deleted ;; The table is converted to Parquet || VACUUM removes data files that only old versions use, so time travel to those versions fails.
+%see page:databricks-advanced/delta-internals/ | Databricks Advanced: Delta internals
+%doc https://docs.databricks.com/aws/en/delta/history | Work with Delta Lake table history
+
+@@ uc-overview | Unity Catalog: namespace, securables and lineage | 1.1 | unity-catalog
+%what Unity Catalog is the governance layer for data and AI on Databricks. It names every object with three levels, `catalog.schema.object`, stores permissions in one place for every workspace attached to the metastore, and records audit logs and column-level lineage automatically.
+%why Domain 1 asks what Unity Catalog does; domain 7 asks how to use it. Know the hierarchy before the privileges.
+%how The hierarchy: metastore, then catalogs, then schemas, then tables, views, materialized views, volumes, functions and models. Storage is governed through storage credentials and external locations. Volumes hold non-tabular files (CSV drops, images, wheels) under `/Volumes/catalog/schema/volume/`.
+%flow
+Metastore -> Catalog: e.g. prod -> Schema: e.g. sales -> Objects: tables, views, volumes, functions, models
+%table
+Securable | Holds | Example name
+Catalog | Schemas; often one per environment or business unit | `prod`
+Schema | Tables, views, volumes, functions | `prod.sales`
+Table or view | Rows and columns | `prod.sales.orders`
+Volume | Files | `/Volumes/prod/sales/landing/`
+External location | A cloud storage path plus a credential | `s3://acme-landing/`
+%features
+- Centralised access control with SQL `GRANT` and `REVOKE`, inherited downwards.
+- Automatic lineage for tables and columns across notebooks, jobs, pipelines and dashboards.
+- System tables for audit, billing and lineage.
+- Tags and comments for discovery; row filters, column masks and ABAC policies.
+%keywords three-level namespace, metastore, catalog, schema, volume, external location, lineage
+%traps
+- The legacy `hive_metastore` catalog is per workspace and lacks lineage and fine-grained control; new work belongs in Unity Catalog.
+%check A file of CSV uploads must be governed by Unity Catalog without being a table. What should you use? || A DBFS root folder ;; *A volume ;; A view ;; A temporary table || Volumes govern non-tabular files with the same privileges model as tables.
+%doc https://docs.databricks.com/aws/en/data-governance/unity-catalog/ | What is Unity Catalog?
+
+@@ compute-types | Choosing compute for each workload | 1.2 | serverless, classic-compute, sql-warehouse
+%what Databricks offers several kinds of compute. Serverless compute for notebooks, jobs and pipelines starts in seconds and needs no configuration. Classic compute is a cluster of VMs you configure: all-purpose (interactive, shared, started by people) or job compute (created for one job run and terminated after it). SQL warehouses run SQL, dashboards and BI tools.
+%why Expect two or three questions of the form "which compute is the most cost-effective or simplest for this workload".
+%how Classic clusters bill DBUs (at a rate that depends on the compute type) plus the cloud VMs. Job compute has a lower DBU rate than all-purpose compute. Serverless bills DBUs only, with the infrastructure included, and scales without you choosing instance types.
+%table
+Workload | Good choice | Why
+Scheduled nightly ETL notebook | Serverless jobs or job compute | Starts for the run, stops after it, lower rate than all-purpose
+Developers exploring data together | All-purpose cluster or serverless notebooks | Interactive, attaches many notebooks
+BI dashboards and ad hoc SQL | Serverless SQL warehouse | Fast start, scales with concurrency, Photon
+Small single-machine pandas or ML experiment | Single-node cluster | No workers to pay for
+Spark Declarative Pipeline | Serverless pipeline or pipeline cluster | Managed by the pipeline
+Code needing a custom JVM library or GPU | Classic compute | Serverless does not support every customisation
+%limits
+- Serverless notebooks and jobs support Python and SQL; Scala and R need classic compute.
+- Serverless restricts Spark configuration to a small supported set; you cannot pick instance types or install init scripts.
+- Free Edition offers serverless compute and a small SQL warehouse only.
+%use Default to serverless for new jobs and SQL when it supports what you need; fall back to classic job compute for unsupported languages, libraries or networking.
+%mistakes
+- Running production jobs on an all-purpose cluster (higher rate, kept running between runs).
+- Choosing a large multi-node cluster for a job that processes a few megabytes.
+%keywords serverless, all-purpose, job compute, SQL warehouse, single node, DBU, instance pool, Photon
+%tip "Reduce cost of scheduled jobs that run on an interactive cluster" means moving them to job compute or serverless jobs.
+%check A nightly notebook job runs on a shared all-purpose cluster. What change reduces cost most simply? || Add more workers ;; *Run the task on job compute (or serverless) created for the run ;; Use a larger driver ;; Turn on Photon || Job compute has a lower DBU rate and terminates after the run.
+%see page:databricks/compute/ | Databricks track: compute
+%doc https://docs.databricks.com/aws/en/compute/choose-compute | Compute configuration recommendations
+
+@@ compute-settings | Cluster settings that change cost and behaviour | 1.2 | classic-compute, serverless
+%what On classic compute you choose the Databricks Runtime version, access mode, node types, autoscaling range and auto-termination. Instance pools keep idle VMs ready to cut start times. Photon is the vectorised engine that speeds up SQL and DataFrame work.
+%how Access mode matters for Unity Catalog: standard access mode (formerly shared) lets many users share a cluster with isolation; dedicated access mode (formerly single user) is assigned to one user or group and supports more languages and APIs. Auto-termination stops an idle all-purpose cluster after the minutes you set. Autoscaling adds workers when work queues and removes them when idle.
+%table
+Setting | Effect
+Databricks Runtime (LTS) | Spark and library versions; LTS releases are supported longest
+Access mode: standard | Multi-user, Unity Catalog isolation
+Access mode: dedicated | One user or group; needed for some APIs and RDD code
+Autoscaling min and max workers | Pays only for the workers in use within the range
+Auto-termination | Stops idle all-purpose clusters
+Instance pool | Faster start using pre-warmed VMs
+Photon | Faster SQL and DataFrame operations, billed at a higher DBU rate
+%mistakes
+- Leaving auto-termination off on an interactive cluster.
+- Expecting Photon to speed up Python UDFs: it accelerates built-in SQL and DataFrame operators.
+%keywords Databricks Runtime, LTS, access mode, standard, dedicated, autoscaling, auto-termination, instance pool, Photon
+%check An interactive cluster is often left idle overnight. Which setting addresses this? || Increase the minimum workers ;; *Set auto-termination ;; Use a larger instance pool ;; Enable Photon || Auto-termination shuts the cluster down after the idle time you choose.
+%doc https://docs.databricks.com/aws/en/compute/configure | Compute configuration reference

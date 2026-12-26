@@ -1,0 +1,110 @@
+@@ privileges | Unity Catalog privileges and inheritance | Governance | A,P | A7.2, P6.1, P7.2
+%purpose Who can do what on each securable, granted with SQL or Catalog Explorer and inherited down the hierarchy.
+%what Privileges are granted to users, groups or service principals on a metastore, catalog, schema or object. A grant on a catalog or schema applies to current and future objects inside it. To use an object you also need `USE CATALOG` and `USE SCHEMA` on its parents. Owners have all privileges and can grant; `MANAGE` lets others manage grants. `REVOKE` removes a grant. Unity Catalog has no `DENY` grant: the `DENY` statement works only on the legacy `hive_metastore`; to exclude people, grant to narrower groups or use ABAC policies with `EXCEPT`.
+%code sql Read-only access for analysts
+GRANT USE CATALOG ON CATALOG prod TO `analysts`;
+GRANT USE SCHEMA ON SCHEMA prod.sales TO `analysts`;
+GRANT SELECT ON SCHEMA prod.sales TO `analysts`;      -- every current and future table in the schema
+REVOKE SELECT ON TABLE prod.sales.salaries FROM `analysts`;   -- fails to restrict: the schema grant still applies
+SHOW GRANTS ON SCHEMA prod.sales;
+%features
+- Common privileges: USE CATALOG, USE SCHEMA, SELECT, MODIFY, CREATE TABLE, CREATE SCHEMA, READ VOLUME, WRITE VOLUME, EXECUTE, BROWSE, MANAGE, ALL PRIVILEGES.
+- Grant to groups, not to individuals; use service principals for jobs.
+- `BROWSE` lets people discover objects without reading data.
+%mistakes
+- Revoking a table-level grant while a schema-level grant still gives access.
+- Granting `ALL PRIVILEGES` where `SELECT` is enough.
+%keywords GRANT, REVOKE, USE CATALOG, USE SCHEMA, SELECT, MODIFY, inheritance, owner, MANAGE, BROWSE, least privilege, service principal
+%card databricks/unity-catalog/access/
+%doc https://docs.databricks.com/aws/en/data-governance/unity-catalog/manage-privileges/ | Manage privileges in Unity Catalog
+%related unity-catalog, abac, row-filters-masks
+
+@@ row-filters-masks | Row filters and column masks | Security and privacy | A,P | A7.3, P6.2
+%purpose Table-level rules that hide rows or mask column values depending on who is querying.
+%what A row filter is a SQL UDF returning BOOLEAN, applied with `ALTER TABLE ... SET ROW FILTER f ON (col)`; rows where it returns false are invisible. A column mask is a UDF returning the column's type, applied with `ALTER TABLE ... ALTER COLUMN c SET MASK f`. Inside the function, `is_account_group_member('group')` checks the querying user's group. They apply to every query, from every compute that supports them.
+%code sql Hide other regions and mask salaries
+CREATE FUNCTION main.gov.region_filter(region STRING)
+RETURN is_account_group_member('admins') OR region = 'EMEA';
+ALTER TABLE main.hr.employees SET ROW FILTER main.gov.region_filter ON (region);
+
+CREATE FUNCTION main.gov.salary_mask(salary DECIMAL(10,2))
+RETURN CASE WHEN is_account_group_member('hr') THEN salary ELSE NULL END;
+ALTER TABLE main.hr.employees ALTER COLUMN salary SET MASK main.gov.salary_mask;
+%use Use them for a few tables with specific rules. At scale, use ABAC policies driven by tags.
+%mistakes
+- Using `current_user()` lists instead of groups, which breaks when people change roles.
+%keywords row filter, column mask, SET ROW FILTER, SET MASK, is_account_group_member, row-level security, column-level security
+%doc https://docs.databricks.com/aws/en/tables/row-and-column-filters | Row filters and column masks
+%related abac, privileges, udfs
+
+@@ abac | Attribute-based access control (ABAC) policies | Security and privacy | A,P | A7.4, P6.2
+%purpose Central policies that apply row filters and column masks to every table or column carrying a governed tag, across a catalog or schema.
+%what An ABAC policy is created on a catalog or schema (or the metastore) with `CREATE POLICY`. It names a filter or mask function, the principals it applies `TO` and those it exempts with `EXCEPT`, a `WHEN` condition on table tags and `MATCH COLUMNS` conditions on column tags such as `has_tag_value('pii', 'ssn')`. New tables that get the tag are protected automatically. Governed tags control who may assign each tag.
+%code sql Mask every column tagged pii = ssn in a schema
+CREATE POLICY mask_ssn
+ON SCHEMA main.hr
+COLUMN MASK main.gov.mask_ssn
+TO `account users` EXCEPT `hr_admins`
+FOR TABLES
+MATCH COLUMNS has_tag_value('pii', 'ssn') AS ssn_col
+ON COLUMN ssn_col;
+%use Use it when many tables share the same rule (all PII, all regional data) and new tables must be covered without manual work.
+%keywords ABAC, CREATE POLICY, governed tags, has_tag, has_tag_value, MATCH COLUMNS, EXCEPT, attribute-based access control
+%doc https://docs.databricks.com/aws/en/data-governance/unity-catalog/abac/ | Attribute-based access control in Unity Catalog
+%related row-filters-masks, tags, privileges
+
+@@ tags | Tags and comments | Governance | P | P6.2, P7.1
+%purpose Metadata on catalogs, schemas, tables, columns and volumes that improves search and drives ABAC policies.
+%what Tags are key-value pairs (`ALTER TABLE t SET TAGS ('domain' = 'sales')`, `ALTER TABLE t ALTER COLUMN email SET TAGS ('pii' = 'email')`). Governed tags are defined at account level with allowed values and permission to assign. Comments (`COMMENT ON TABLE`, column comments) describe objects in Catalog Explorer and help AI-assisted search and Genie. Tags are queryable in `information_schema` tag views.
+%keywords tags, governed tags, SET TAGS, COMMENT ON, information_schema, discoverability
+%doc https://docs.databricks.com/aws/en/database-objects/tags | Apply tags to Unity Catalog securable objects
+%related abac, unity-catalog
+
+@@ lineage | Data lineage | Governance | A,P | A1.1, P7.1
+%purpose Automatic table- and column-level lineage across notebooks, jobs, pipelines, queries and dashboards.
+%what Unity Catalog captures which tables and columns each query reads and writes, shows upstream and downstream graphs in Catalog Explorer and records lineage in system tables (`system.access.table_lineage`, `system.access.column_lineage`). It needs no code.
+%keywords lineage, column lineage, Catalog Explorer, table_lineage, impact analysis
+%doc https://docs.databricks.com/aws/en/data-governance/unity-catalog/data-lineage | Data lineage
+%related unity-catalog, system-tables
+
+@@ system-tables | System tables | Monitoring | P | P4.1, P8.1
+%purpose Databricks-hosted tables in the `system` catalog for billing, compute, jobs, pipelines, audit, lineage and query history.
+%what Account admins enable system schemas; access is then granted like any table. Common tables: `system.billing.usage` (DBUs by SKU and tags) with `system.billing.list_prices`, `system.compute.clusters` and `system.compute.node_timeline`, `system.lakeflow.jobs`, `system.lakeflow.job_run_timeline`, `system.lakeflow.job_task_run_timeline`, `system.access.audit`, `system.access.table_lineage` and `system.query.history`.
+%code sql DBUs per job over the last 30 days
+SELECT usage_metadata.job_id, SUM(usage_quantity) AS dbus
+FROM system.billing.usage
+WHERE usage_date >= current_date() - INTERVAL 30 DAYS
+  AND usage_metadata.job_id IS NOT NULL
+GROUP BY usage_metadata.job_id
+ORDER BY dbus DESC;
+%use Use them for cost reports, audits, failed-run monitoring and alerts.
+%keywords system tables, system.billing.usage, list_prices, system.lakeflow, job_run_timeline, system.access.audit, system.query.history
+%doc https://docs.databricks.com/aws/en/admin/system-tables/ | Monitor account activity with system tables
+%related alerts, lakeflow-jobs
+
+@@ metric-views | Unity Catalog metric views | AI and BI | P | P9.2
+%purpose Governed, reusable business metrics defined once in YAML and queried from any SQL tool with consistent results.
+%what A metric view is created with `CREATE VIEW ... WITH METRICS LANGUAGE YAML AS $$ ... $$`. The YAML names a source table or query, joins, dimensions (fields) and measures (aggregate expressions). Queries call `MEASURE(total_revenue)` and group by any dimension, so the same definition serves dashboards, Genie and notebooks.
+%code sql A small metric view
+CREATE VIEW main.sales.order_metrics
+WITH METRICS LANGUAGE YAML AS $$
+version: 0.1
+source: main.sales.orders
+dimensions:
+  - name: order_month
+    expr: date_trunc('MONTH', order_date)
+measures:
+  - name: revenue
+    expr: SUM(amount)
+  - name: orders
+    expr: COUNT(1)
+$$;
+
+SELECT order_month, MEASURE(revenue), MEASURE(orders)
+FROM main.sales.order_metrics GROUP BY order_month;
+%use Use them when several teams must calculate the same KPI the same way.
+%limits
+- YAML spec versions differ (older 0.1 with dimensions, newer versions with fields); check the version your runtime supports.
+%keywords metric view, WITH METRICS, MEASURE(), semantic layer, dimensions, measures
+%doc https://docs.databricks.com/aws/en/uc-semantics/metric-views/create | Create a metric view
+%related materialized-views, dashboards

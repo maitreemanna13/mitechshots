@@ -1,0 +1,207 @@
+@@ dea-p-001 | dea | 1.1 | delta, unity-catalog | Easy | single | lakehouse, architecture
+%problem A retail bank keeps raw card files in Amazon S3, a data warehouse for finance reports and a separate cluster for data science. Teams copy data between the three every night and the copies disagree.
+%req
+- One copy of the data for BI, SQL and machine learning.
+- ACID updates and a full history of changes.
+%constraints
+- Data must stay in the bank's own S3 buckets in an open format.
+%q Which design meets the requirements?
+%o
+Load everything into the data warehouse and export extracts for data science
+Keep raw files in S3 and give each team its own copy in Parquet
+* Store the data as Delta tables in S3, governed by Unity Catalog, and run SQL, BI and ML on the same tables
+Move all data into a proprietary database managed by Databricks
+%why A lakehouse keeps one copy in open Delta format in the customer's object storage. The Delta transaction log gives ACID updates and history, and Unity Catalog governs access for every workload.
+%wrong
+Warehouse exports keep the copy problem the bank wants to remove.
+Per-team Parquet copies drift apart and plain Parquet has no ACID log.
+Delta tables are stored in open formats in the customer's storage, not in a proprietary database.
+%arch S3 (Delta tables) → Unity Catalog → SQL warehouses for BI, notebooks and jobs for ML and ETL.
+%tip "One copy for BI and ML" plus "open format" describes the lakehouse.
+%kw lakehouse, one copy, open format, ACID
+%ref lakehouse
+%doc https://docs.databricks.com/aws/en/lakehouse/ | What is a data lakehouse?
+
+@@ dea-p-002 | dea | 1.1 | delta | Easy | single | delta, transaction-log
+%q What does the `_delta_log` directory of a Delta table contain?
+%o
+The data files in Parquet format
+* JSON commit files and Parquet checkpoints that record every change to the table
+A copy of every query run on the table
+The table's access control list
+%why Each commit is a JSON file listing added and removed files and metadata; checkpoints summarise the state. Readers use the log to find the current set of files.
+%wrong
+Data files sit in the table directory, not in the log.
+Queries are not recorded in the table's log.
+Permissions are held in Unity Catalog, not in the log.
+%ref delta-basics
+
+@@ dea-p-003 | dea | 1.1 | unity-catalog | Easy | single | unity-catalog, namespace
+%q A query must read table `cards` in schema `retail` of catalog `prod_bank`. Which name is correct?
+%o
+prod_bank/retail/cards
+retail.cards@prod_bank
+cards.retail.prod_bank
+* prod_bank.retail.cards
+%why Unity Catalog uses a three-level namespace: catalog.schema.object.
+%wrong
+Slashes are path syntax, not table names.
+The @ form is not SQL syntax in Databricks.
+The order is catalog first, then schema, then table.
+%ref uc-overview
+
+@@ dea-p-004 | dea | 1.1 | delta, unity-catalog | Medium | single | control-plane, compute-plane
+%problem An insurance company's security team asks where its claims data is processed and stored when engineers use classic job clusters on Databricks in AWS.
+%req
+- Explain which plane runs the web application and job scheduler.
+- Explain where the claims data is read and processed.
+%constraints
+- The company uses classic compute, not serverless.
+%q Which statement is correct?
+%o
+The control plane reads and processes the claims data in Databricks' account
+Both planes run inside the customer's AWS account
+Data is copied to the control plane before every query
+* The control plane (web app, jobs, Unity Catalog services) runs in Databricks' account; classic clusters run in the customer's AWS account and read data from the customer's S3
+%why With classic compute, clusters (the compute plane) run in the customer's cloud account and process data from the customer's storage. The control plane hosts the web app, job scheduler and services.
+%wrong
+The control plane manages, it does not process customer data on classic compute.
+The control plane is operated by Databricks.
+Data is not copied into the control plane for queries.
+%arch Control plane (Databricks account) → classic compute plane (customer AWS account) → S3 buckets (customer).
+%tip Serverless compute runs in Databricks' account; classic compute runs in yours. Read which one the question uses.
+%kw control plane, compute plane, classic, serverless
+%ref control-compute-plane
+%doc https://docs.databricks.com/aws/en/getting-started/overview | Databricks architecture overview
+
+@@ dea-p-005 | dea | 1.2 | serverless, classic-compute, sql-warehouse | Easy | single | compute
+%q Analysts run dashboards and ad hoc SQL all day. Which compute is designed for this?
+%o
+A single-node all-purpose cluster
+* A serverless SQL warehouse
+A job cluster
+A pipeline compute
+%why SQL warehouses are optimised for SQL and BI concurrency; serverless warehouses start quickly and scale.
+%wrong
+A single-node cluster is for small interactive Spark work, not BI concurrency.
+Job clusters exist only for one job run.
+Pipeline compute runs declarative pipelines, not dashboards.
+%ref compute-types
+
+@@ dea-p-006 | dea | 1.2 | classic-compute, serverless | Medium | single | compute, cost
+%problem A data team schedules five nightly notebooks on one all-purpose cluster that stays on all day because developers also use it. Finance asks why compute costs are high.
+%req
+- Lower the cost of the nightly runs.
+- Keep the runs isolated from developers' interactive work.
+%constraints
+- The notebooks need no special libraries or init scripts.
+%q What should the team change?
+%o
+Keep the all-purpose cluster but enable autoscaling
+* Run the scheduled notebooks as job tasks on serverless compute or job compute
+Run the notebooks on a SQL warehouse
+Increase the auto-termination time of the cluster
+%why Job compute and serverless jobs are billed at lower rates than all-purpose compute and exist only for the run, so nothing idles and runs are isolated.
+%wrong
+Autoscaling helps capacity but the cluster still idles and uses all-purpose rates.
+SQL warehouses run SQL, not Python notebooks with Spark code in general.
+Longer auto-termination increases idle cost.
+%arch Lakeflow Job → tasks on serverless (or a job cluster per run) → Delta tables.
+%tip Scheduled production work never belongs on all-purpose compute in exam answers.
+%kw all-purpose, job compute, serverless, cost
+%ref compute-types
+%doc https://docs.databricks.com/aws/en/compute/use-compute | Compute configuration recommendations
+
+@@ dea-p-007 | dea | 1.2 | classic-compute | Easy | single | access-mode
+%q Several users must share one classic cluster with Unity Catalog, with isolation between them. Which access mode should the cluster use?
+%o
+Dedicated (formerly single user)
+No isolation shared
+Custom
+* Standard (formerly shared)
+%why Standard access mode lets many users share a cluster with user isolation and Unity Catalog enforcement.
+%wrong
+Dedicated mode is for one user or group.
+No isolation shared does not support Unity Catalog's isolation.
+There is no Custom access mode.
+%ref compute-settings
+
+@@ dea-p-008 | dea | 1.2 | photon | Medium | single | photon
+%q Which workload benefits least from enabling Photon?
+%o
+* A job whose time is spent almost entirely inside a row-by-row Python UDF
+A large SQL aggregation over Delta tables
+A DataFrame join and group-by in PySpark using built-in functions
+A MERGE into a large Delta table
+%why Photon accelerates engine operators. Python UDF code runs in Python, so a job dominated by a UDF gains little.
+%wrong
+SQL aggregations are a primary Photon workload.
+Built-in DataFrame operations run in the engine and benefit.
+Photon speeds up Delta writes and MERGE.
+%ref compute-settings
+
+@@ dea-p-009 | dea | 1.1 | volumes, unity-catalog | Easy | single | volumes
+%q A team must store PDF statements and CSV extracts as files governed by Unity Catalog permissions. What should they use?
+%o
+The DBFS root
+A Delta table with a BINARY column only
+* A Unity Catalog volume
+A cluster's local disk
+%why Volumes hold non-tabular files under catalog.schema.volume with Unity Catalog privileges (READ VOLUME, WRITE VOLUME).
+%wrong
+The DBFS root is legacy and not governed by Unity Catalog.
+A table is for rows; volumes are designed for files.
+Local disk disappears with the cluster.
+%ref uc-overview
+
+@@ dea-p-010 | dea | 1.2 | serverless | Medium | single | serverless
+%problem A small team in an insurer wants to start notebooks in seconds and does not want to tune clusters, manage instance types or patch runtimes. Their code uses standard PySpark and SQL.
+%req
+- Fast start.
+- No cluster administration.
+%constraints
+- No GPUs, custom containers or init scripts are needed.
+%q Which compute fits best?
+%o
+Classic all-purpose clusters with pools
+* Serverless compute for notebooks and jobs
+A fixed-size job cluster with spot instances
+A SQL warehouse for Python notebooks
+%why Serverless starts quickly, is managed by Databricks and needs no cluster configuration, which suits standard PySpark and SQL work without special requirements.
+%wrong
+Pools speed up classic start-up but the team still manages clusters.
+Job clusters are configured by the team and are not interactive.
+SQL warehouses do not run general Python notebook code.
+%arch Notebooks and jobs on serverless; Unity Catalog tables in S3.
+%tip Choose classic only when the question names something serverless cannot do (GPUs, init scripts, custom images).
+%kw serverless, fast start, no administration
+%ref compute-types
+%doc https://docs.databricks.com/aws/en/compute/serverless/ | Connect to serverless compute
+
+@@ dea-p-011 | dea | 1.1 | delta | Medium | single | schema-enforcement
+%q A job appends a DataFrame with an extra column `channel` to a Delta table that does not have it, using default options. What happens?
+%o
+The column is added automatically
+The extra column is silently dropped
+The table is overwritten with the new schema
+* The write fails because of schema enforcement
+%why Delta enforces the table schema on write. Adding columns needs mergeSchema or automatic schema evolution.
+%wrong
+Columns are added only with schema evolution enabled.
+Delta does not silently drop data.
+Append never overwrites the table.
+%ref delta-basics
+
+@@ dea-p-012 | dea | 1.2 | sql-warehouse, serverless | Medium | single | cost, warehouses
+%q Dashboards are used from 8:00 to 18:00 only. Which SQL warehouse setting avoids paying for idle compute overnight?
+%o
+* Use auto-stop so the warehouse stops after a short idle period
+Set a very large cluster size
+Disable Photon
+Set the maximum number of clusters to 10
+%why Auto-stop shuts the warehouse after the idle period; serverless warehouses restart quickly when the next query arrives.
+%wrong
+Size affects speed and cost per hour, not idle time.
+Photon affects performance, not idle cost.
+Max clusters affects concurrency scaling, not idle shutdown.
+%ref compute-types

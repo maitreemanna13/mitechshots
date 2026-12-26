@@ -1,0 +1,726 @@
+@@ dea-p-013 | dea | 2.1 | file-upload, volumes | Easy | single | local-files
+%q An analyst has a 20 MB CSV of branch targets on their laptop and needs it as a Unity Catalog table once. What is the simplest option?
+%o
+Write a JDBC job to load it
+Set up Lakeflow Connect
+Configure Auto Loader with file events
+* Use the add data UI to upload the file and create a table (or upload it to a volume)
+%why The upload UI creates a governed table from a small local file in a few clicks; uploading to a volume is the file-based alternative.
+%wrong
+JDBC reads databases, not local files.
+Lakeflow Connect is for enterprise sources such as databases and SaaS apps.
+Auto Loader is for continuously arriving files in cloud storage.
+%ref ingest-patterns
+
+@@ dea-p-014 | dea | 2.1 | auto-loader, structured-streaming | Easy | single | patterns
+%q Which ingestion pattern processes only data that has arrived since the last run, then stops until the next scheduled run?
+%o
+Full batch reload
+Continuous streaming
+Manual upload
+* Incremental batch, for example Auto Loader with trigger availableNow
+%why Incremental batch tracks what was processed (in a checkpoint) and processes only new data on each scheduled run.
+%wrong
+Full reload reads everything every time.
+Continuous streaming keeps running instead of stopping.
+Manual upload is not a repeatable pattern.
+%ref ingest-patterns
+
+@@ dea-p-015 | dea | 2.1 | structured-streaming, auto-loader | Medium | single | patterns
+%problem A card issuer receives authorisation events all day. Fraud analysts need new events in a Delta table within about a minute. Monthly reports can wait until the next morning.
+%req
+- Fraud feed latency of about one minute.
+- Lowest cost for the monthly reporting tables.
+%constraints
+- Both use the same bronze table.
+%q Which combination fits best?
+%o
+Run everything as a nightly full reload
+Run everything as continuous streams on always-on compute
+* Stream events continuously into bronze for fraud, and build the reporting tables with scheduled incremental batch runs
+Ask the analysts to query the landing files directly
+%why Choose the pattern per consumer: a continuous stream meets the one-minute need; reports tolerate a daily incremental run, which avoids paying for always-on compute.
+%wrong
+A nightly reload misses the one-minute requirement.
+Streaming the reports adds cost without a business need.
+Querying raw files gives no governance, quality or performance.
+%arch Kafka or files → continuous stream → bronze; scheduled availableNow job → silver/gold for reports.
+%tip Latency requirements decide the trigger: seconds or a minute means streaming; hours or a day means scheduled batch.
+%kw latency, streaming, incremental batch, cost
+%ref ingest-patterns
+%doc https://docs.databricks.com/aws/en/ingestion/ | Ingest data into a Databricks lakehouse
+
+@@ dea-p-016 | dea | 2.2 | copy-into | Easy | single | copy-into
+%q What makes COPY INTO idempotent?
+%o
+It deletes the source files after loading
+It overwrites the table each time
+It only reads files newer than one day
+* It records which files were loaded into the target and skips them on later runs
+%why COPY INTO tracks loaded files in the table's metadata, so rerunning it loads only new files.
+%wrong
+COPY INTO does not delete source files.
+It appends; it does not overwrite.
+There is no fixed one-day window.
+%ref copy-into
+
+@@ dea-p-017 | dea | 2.2 | copy-into | Medium | single | copy-into, schema
+%q A new column appears in the JSON files loaded with COPY INTO. Which option lets COPY INTO add the column to the target table?
+%o
+* COPY_OPTIONS ('mergeSchema' = 'true')
+FORMAT_OPTIONS ('mergeSchema' = 'true')
+COPY_OPTIONS ('force' = 'true')
+FILEFORMAT = DELTA
+%why mergeSchema is a copy option of COPY INTO that evolves the target table's schema.
+%wrong
+In FORMAT_OPTIONS, mergeSchema affects how source files are read and inferred, not the target table.
+force reloads files already loaded.
+DELTA is not a valid source file format for this case.
+%ref copy-into
+
+@@ dea-p-018 | dea | 2.2 | copy-into | Medium | single | copy-into, sql
+%problem A finance team loads daily general-ledger CSV exports, about 30 files a day, into a Unity Catalog table. They work only in SQL and rerun loads when a job fails halfway.
+%req
+- Reruns must not duplicate rows.
+- SQL only.
+%constraints
+- File volume is small and stable.
+%q Which approach fits best?
+%o
+A Python Structured Streaming job with a custom checkpoint
+* COPY INTO from the S3 path into the table, scheduled as a SQL task
+INSERT INTO ... SELECT * FROM read_files(...) on every run
+A notebook that lists files and inserts them one by one
+%why COPY INTO is SQL, idempotent and suits a small, steady number of files; reruns skip files already loaded.
+%wrong
+Python streaming works but contradicts the SQL-only constraint and adds complexity.
+INSERT from read_files reads all files every run and duplicates data.
+Hand-written listing loops are fragile and not idempotent by default.
+%arch S3 landing → COPY INTO (SQL task in a Lakeflow Job) → bronze GL table.
+%tip SQL-only and a few thousand files or fewer points to COPY INTO; millions of files points to Auto Loader.
+%kw COPY INTO, idempotent, SQL only
+%ref copy-into
+%doc https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/copy-into/ | COPY INTO
+
+@@ dea-p-019 | dea | 2.2 | copy-into | Hard | single | copy-into
+%q A COPY INTO statement is rerun with COPY_OPTIONS ('force' = 'true') on a folder whose 50 files were loaded yesterday; 5 new files arrived today. How many files are loaded?
+%o
+* 55
+5
+50
+0
+%why force = true ignores the load history, so all 55 files in the folder are loaded, duplicating the 50 from yesterday.
+%wrong
+5 would be the result without force.
+The new files are included too.
+Files are loaded, not skipped.
+%ref copy-into
+
+@@ dea-p-020 | dea | 2.3 | auto-loader | Easy | single | auto-loader
+%q Which format name starts Auto Loader in `spark.readStream.format(...)`?
+%o
+* cloudFiles
+autoloader
+delta
+files
+%why Auto Loader is the cloudFiles source.
+%wrong
+autoloader is not a format name.
+delta reads Delta tables.
+files is not a source name.
+%ref auto-loader-basics
+
+@@ dea-p-021 | dea | 2.3 | auto-loader | Medium | single | auto-loader, schema
+%q An Auto Loader stream (not in a pipeline) reads JSON without a provided schema. Which option is required?
+%o
+* cloudFiles.schemaLocation
+cloudFiles.maxFilesPerTrigger
+cloudFiles.includeExistingFiles
+cloudFiles.useManagedFileEvents
+%why Auto Loader stores the inferred schema and its changes in schemaLocation. Pipelines manage it automatically.
+%wrong
+maxFilesPerTrigger limits batch size.
+includeExistingFiles controls backfill.
+File events change discovery, not schema storage.
+%ref auto-loader-schema
+
+@@ dea-p-022 | dea | 2.3 | auto-loader | Medium | single | auto-loader, schema-evolution
+%problem A payments processor sends JSON files to S3. Twice a year it adds fields without notice. The bank's bronze ingestion must keep running and add the new fields to the bronze table.
+%req
+- Detect new columns automatically.
+- Add them to the bronze table.
+%constraints
+- Brief interruptions are acceptable if the job recovers by itself.
+%q How should the Auto Loader job be configured?
+%o
+schemaEvolutionMode = none with a fixed schema
+* schemaEvolutionMode = addNewColumns (the default), with mergeSchema on the write and job retries enabled
+schemaEvolutionMode = rescue
+failOnNewColumns with an alert
+%why addNewColumns stops the stream once with an error when new columns appear, records the new schema, and continues on restart; retries make the recovery automatic. mergeSchema lets the write add the column.
+%wrong
+none ignores the new fields.
+rescue keeps the schema fixed and puts new fields in _rescued_data instead of adding columns.
+failOnNewColumns stops and waits for manual action.
+%arch S3 → Auto Loader (addNewColumns, schemaLocation) → bronze with mergeSchema; job task retries.
+%tip addNewColumns always stops the stream once: the answer that includes retries is usually the right one.
+%kw schema evolution, addNewColumns, new columns, retries
+%ref auto-loader-schema
+%doc https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/schema | Schema inference and evolution in Auto Loader
+
+@@ dea-p-023 | dea | 2.3 | auto-loader | Medium | single | rescued-data
+%q With Auto Loader, a value "12,50" arrives in a column hinted as DECIMAL(12,2). Where does the value go with default settings?
+%o
+The row is dropped
+The job fails
+* The column is NULL and the original value is stored in the _rescued_data column
+The value is silently converted to 12.50
+%why Values that do not match the schema are captured in the rescued data column, so nothing is lost.
+%wrong
+Rows are not dropped.
+Type mismatches do not fail the stream by default.
+Auto Loader does not guess locale formats.
+%ref auto-loader-schema
+
+@@ dea-p-024 | dea | 2.3 | auto-loader | Hard | single | file-discovery
+%problem A bank's landing bucket has 40 million historical files and receives 200,000 new files a day. Auto Loader in directory listing mode spends most of each run listing the bucket.
+%req
+- Discover new files without listing the whole path each run.
+- Keep using Auto Loader.
+%constraints
+- The bucket is registered as a Unity Catalog external location.
+%q What should the engineer do?
+%o
+Increase the number of workers
+* Enable file events on the external location and set cloudFiles.useManagedFileEvents = true
+Switch to COPY INTO
+Partition the bucket by hour and start one stream per hour
+%why File events let Auto Loader read storage change notifications through the external location instead of listing millions of files.
+%wrong
+More workers do not remove the listing cost.
+COPY INTO still lists the source path and is not meant for millions of files.
+Many hourly streams multiply complexity and still list.
+%arch S3 → event notifications → Unity Catalog file events (external location) → Auto Loader.
+%tip Slow discovery at large file counts is the cue for file events.
+%kw file events, directory listing, millions of files
+%ref file-detection
+%doc https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/file-detection-modes | Auto Loader file detection modes
+
+@@ dea-p-025 | dea | 2.3 | auto-loader | Easy | single | availableNow
+%q Which trigger makes an Auto Loader stream process all files available now in one or more batches, then stop?
+%o
+trigger(processingTime="0 seconds")
+trigger(continuous="1 second")
+No trigger
+* trigger(availableNow=True)
+%why availableNow processes the backlog and stops, which suits scheduled incremental jobs.
+%wrong
+A processing-time trigger keeps running.
+Continuous mode keeps running.
+The default trigger runs micro-batches indefinitely.
+%ref auto-loader-basics
+
+@@ dea-p-026 | dea | 2.3 | auto-loader | Medium | single | checkpoint
+%q An Auto Loader job is moved to read a different S3 prefix. The engineer keeps the old checkpoint location. What is the risk?
+%o
+None; checkpoints are path independent
+The job will reprocess every file twice
+Schema inference is disabled
+* The checkpoint belongs to the old source; reusing it for a different source can skip or misprocess files, so a new checkpoint is needed
+%why A checkpoint records progress for one query and one source. A new source needs its own checkpoint.
+%wrong
+Checkpoints are tied to the query's source.
+Duplication is not the defined outcome; the state simply does not match.
+Schema inference is unrelated.
+%ref auto-loader-basics
+
+@@ dea-p-027 | dea | 2.3 | auto-loader | Medium | single | schema-hints
+%problem An insurer loads CSV claim files with Auto Loader. Inference reads `claim_amount` as STRING and `policy_id` sometimes as INT, which breaks joins with the policy table where it is STRING.
+%req
+- Force claim_amount to DECIMAL(12,2) and policy_id to STRING.
+- Keep inference for the other 60 columns.
+%constraints
+- No fixed schema for the whole file.
+%q Which option should be used?
+%o
+cloudFiles.inferColumnTypes = false
+cloudFiles.schemaEvolutionMode = rescue
+A full schema in .schema(...)
+* cloudFiles.schemaHints = 'claim_amount DECIMAL(12,2), policy_id STRING'
+%why Schema hints override the inferred type for named columns and leave the rest to inference.
+%wrong
+Turning off type inference makes everything STRING.
+rescue controls evolution, not types.
+A full schema contradicts keeping inference for other columns.
+%arch S3 claims CSV → Auto Loader with schemaHints → bronze claims.
+%tip "Force the type of a few columns" is schemaHints.
+%kw schemaHints, type inference
+%ref auto-loader-schema
+%doc https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/schema | Schema inference and evolution in Auto Loader
+
+@@ dea-p-028 | dea | 2.4 | lakeflow-connect | Easy | single | lakeflow-connect
+%q What is the difference between Lakeflow Connect managed connectors and standard connectors?
+%o
+Managed connectors only work with files
+Standard connectors require a third-party tool
+There is no difference
+* Managed connectors are fully managed ingestion for SaaS apps and databases; standard connectors (such as Auto Loader and cloud storage sources) give more control over how you ingest
+%why Managed connectors (Salesforce, Workday, SQL Server and others) handle extraction and incremental loads for you; standard connectors are building blocks you configure.
+%wrong
+Managed connectors target databases and SaaS apps, not only files.
+Standard connectors are part of Databricks.
+They differ in management and control.
+%ref lakeflow-connect
+
+@@ dea-p-029 | dea | 2.4 | lakeflow-connect | Medium | single | lakeflow-connect, saas
+%problem A bank's marketing team needs Salesforce leads and opportunities in Unity Catalog tables, updated incrementally several times a day. Nobody on the team writes Python.
+%req
+- Incremental updates from Salesforce.
+- Minimal code and maintenance.
+%constraints
+- Tables must be governed in Unity Catalog.
+%q What should the data engineer use?
+%o
+A notebook that calls the Salesforce REST API and writes JSON to a volume
+Lakehouse Federation to Salesforce
+COPY INTO from Salesforce
+* A Lakeflow Connect managed connector for Salesforce, with an ingestion pipeline on a schedule
+%why The managed Salesforce connector handles authentication, incremental extraction and schema changes into Unity Catalog tables with no code.
+%wrong
+Custom REST code needs writing and maintaining.
+Federation is for querying databases in place, not incremental SaaS ingestion.
+COPY INTO loads files from storage, not from Salesforce.
+%arch Salesforce → Lakeflow Connect managed connector (ingestion pipeline) → Unity Catalog streaming tables.
+%tip SaaS application plus "minimal code" points to a managed connector.
+%kw managed connector, Salesforce, minimal code
+%ref lakeflow-connect
+%doc https://docs.databricks.com/aws/en/ingestion/lakeflow-connect/ | Managed connectors in Lakeflow Connect
+
+@@ dea-p-030 | dea | 2.4 | lakeflow-connect | Medium | single | database-cdc
+%q Which component of a Lakeflow Connect database connector (for example SQL Server) reads changes from the source database?
+%o
+The SQL warehouse
+The Unity Catalog metastore
+The job scheduler
+* The ingestion gateway
+%why The gateway runs close to the database, captures snapshots and changes and stages them; the ingestion pipeline applies them to tables.
+%wrong
+Warehouses run SQL queries, not CDC capture.
+The metastore holds metadata.
+The scheduler triggers runs; it does not read changes.
+%ref lakeflow-connect
+
+@@ dea-p-031 | dea | 2.5 | jdbc-rest, lakeflow-jobs | Medium | single | jdbc
+%problem An insurer must copy a small policy-holder reference table (200,000 rows) from an on-premises Oracle database each night. No managed connector covers its setup, and network access from Databricks compute to the database exists.
+%req
+- Nightly full copy into a Unity Catalog table.
+- Credentials must not appear in code.
+%constraints
+- Must be orchestrated with Lakeflow Jobs.
+%q Which approach fits best?
+%o
+Hard-code the JDBC password in a notebook and run it manually
+COPY INTO from the Oracle URL
+* A notebook that reads with spark.read.format("jdbc"), takes the password from dbutils.secrets, writes the table with overwrite, scheduled as a job task
+Auto Loader on the Oracle database
+%why JDBC reads relational databases from Spark; secrets keep credentials out of code; a job schedules it.
+%wrong
+Hard-coded passwords and manual runs break both requirements.
+COPY INTO reads files in storage.
+Auto Loader reads files, not databases.
+%arch Oracle → JDBC read (secret scope credentials) → overwrite Delta table, scheduled job task.
+%tip When no managed connector fits, JDBC in a notebook task with secrets is the standard pattern.
+%kw JDBC, secrets, nightly, job
+%ref jdbc-rest
+%doc https://docs.databricks.com/aws/en/connect/external-systems/jdbc | Query databases using JDBC
+
+@@ dea-p-032 | dea | 2.5 | jdbc-rest | Medium | single | jdbc, parallel
+%q A JDBC read of a 50-million-row table runs in a single task. Which options allow Spark to read it in parallel?
+%o
+fetchsize only
+* partitionColumn, lowerBound, upperBound and numPartitions
+spark.sql.shuffle.partitions
+spark.default.parallelism
+%why Without a partition column and bounds, Spark reads JDBC tables with one query in one task; these options split it into ranges.
+%wrong
+fetchsize changes rows per round trip, not parallelism.
+Shuffle partitions apply after a shuffle, not to the source read.
+default.parallelism does not split a JDBC query.
+%ref jdbc-rest
+
+@@ dea-p-033 | dea | 2.5 | jdbc-rest, volumes | Medium | single | rest
+%problem A bank pulls daily FX rates from a partner's REST API that returns JSON. The rates must be kept as raw files for audit and loaded into a table.
+%req
+- Keep each raw API response.
+- Load the rates into a Unity Catalog table.
+%constraints
+- The API key must be stored securely.
+%q What design fits?
+%o
+* A notebook task calls the API with the key from a secret scope, writes the raw JSON to a volume, then a second task loads new files into the table
+Call the API from a SQL warehouse
+Store the API key in the notebook and append the JSON directly to the table only
+Use Lakehouse Federation to the REST API
+%why Landing raw responses in a volume keeps the audit copy; a separate load step (COPY INTO or Auto Loader) builds the table; secrets protect the key.
+%wrong
+SQL warehouses do not call REST APIs this way.
+Storing the key in code and skipping raw files break two requirements.
+Federation connects to databases, not REST APIs.
+%arch REST API → notebook (secret) → volume (raw JSON) → COPY INTO / Auto Loader → table.
+%tip Land raw, then load: it gives audit and replay.
+%kw REST, volume, raw files, secrets
+%ref jdbc-rest
+%doc https://docs.databricks.com/aws/en/security/secrets/ | Secret management
+
+@@ dea-p-034 | dea | 2.6 | auto-loader, copy-into, lakeflow-connect | Medium | single | choose-ingestion
+%q Which situation is best served by Auto Loader rather than COPY INTO?
+%o
+A one-time load of 20 files
+* Hundreds of thousands of new files a day with an evolving schema
+A nightly copy of a SQL Server table
+Querying a PostgreSQL table in place
+%why Auto Loader scales to millions of files and handles schema inference and evolution.
+%wrong
+A few files are fine with COPY INTO or upload.
+A database table is a Lakeflow Connect or JDBC case.
+Querying in place is federation.
+%ref choose-ingestion
+
+@@ dea-p-035 | dea | 2.6 | lakeflow-connect, auto-loader, jdbc-rest | Hard | single | choose-ingestion
+%problem A bank is onboarding three new sources: (1) card transaction files in S3, 300,000 a day; (2) the core banking SQL Server database, needed with changes every 15 minutes; (3) a one-off spreadsheet of branch codes.
+%req
+- Use the least custom code for each source.
+- Govern everything in Unity Catalog.
+%constraints
+- A managed SQL Server connector is available in the workspace.
+%q Which mapping is best?
+%o
+COPY INTO for all three
+(1) JDBC, (2) Auto Loader, (3) Lakehouse Federation
+(1) Lakeflow Connect, (2) COPY INTO, (3) Auto Loader
+* (1) Auto Loader, (2) Lakeflow Connect SQL Server connector, (3) file upload
+%why Each source gets the tool built for it: file streams → Auto Loader; database CDC → managed connector; a one-off small file → upload.
+%wrong
+COPY INTO cannot read a database or efficiently handle 300,000 files a day.
+JDBC for files and Auto Loader for a database are mismatched.
+Lakeflow Connect does not ingest S3 file streams as its main use; COPY INTO cannot read SQL Server.
+%arch S3 → Auto Loader; SQL Server → Lakeflow Connect; spreadsheet → upload UI.
+%tip Match each source type first (files, database, SaaS, one-off), then volume and frequency.
+%kw choose ingestion, managed connector, Auto Loader, upload
+%ref choose-ingestion
+%doc https://docs.databricks.com/aws/en/ingestion/ | Ingest data into a Databricks lakehouse
+
+@@ dea-p-036 | dea | 2.7 | read-files, dataframe-api | Easy | single | json
+%q A JSON column `payload` is a STRING. Which function converts it to a STRUCT using a schema?
+%o
+* from_json
+to_json
+get_json_object only
+explode
+%why from_json parses a JSON string into a struct (or array or map) given a schema.
+%wrong
+to_json does the opposite.
+get_json_object extracts one value as a string, not a struct.
+explode turns arrays into rows.
+%ref semi-structured
+
+@@ dea-p-037 | dea | 2.7 | dataframe-api | Medium | single | explode
+%q A row has `tags = []` (empty array). Which function keeps the row with a NULL tag when expanding the array?
+%o
+* explode_outer
+explode
+posexplode
+flatten
+%why explode_outer returns one row with NULL for empty or NULL arrays; explode drops the row.
+%wrong
+explode drops rows with empty arrays.
+posexplode also drops them and adds a position.
+flatten merges nested arrays, it does not create rows.
+%ref semi-structured
+
+@@ dea-p-038 | dea | 2.7 | read-files | Medium | single | json, multiline
+%problem An insurer receives claim JSON files where each file is one pretty-printed JSON document spread over many lines. The first load produced only `_corrupt_record` values.
+%req
+- Parse each file as one JSON document.
+%constraints
+- Keep using spark.read or Auto Loader.
+%q What should be set?
+%o
+header = true
+* multiLine = true
+inferSchema = false
+mode = DROPMALFORMED
+%why By default JSON is read as one record per line; multiLine reads a document that spans lines.
+%wrong
+header is a CSV option.
+Disabling inference does not fix line splitting.
+DROPMALFORMED would drop every record instead of parsing it.
+%arch S3 claims → spark.read.option("multiLine", "true").json(...) → bronze.
+%tip _corrupt_record on every row of valid JSON usually means multi-line documents.
+%kw multiLine, JSON, corrupt record
+%ref semi-structured
+%doc https://docs.databricks.com/aws/en/query/formats/json | JSON file
+
+@@ dea-p-039 | dea | 2.7 | read-files | Medium | single | xml, unstructured
+%q Scanned loan application PDFs must be landed as files governed by Unity Catalog and later parsed with AI. Where should they be stored first?
+%o
+* In a Unity Catalog volume (optionally indexed into a table with the binaryFile format)
+In a Delta table as STRING
+In the driver's local disk
+In a SQL warehouse cache
+%why Volumes hold unstructured files with governance; binaryFile can turn them into rows (path, length, content) when needed.
+%wrong
+PDFs are binary, not strings.
+Local disk is temporary and not governed.
+Warehouse caches are not storage.
+%ref semi-structured
+
+@@ dea-p-040 | dea | 2.7 | read-files, dataframe-api | Hard | single | nested-json
+%q Given `{"id":1,"customer":{"id":"C1"},"items":[{"sku":"A"},{"sku":"B"}]}` parsed into struct `e`, which expression returns two rows with customer C1 and skus A and B?
+%o
+SELECT e.customer.id, e.items.sku FROM t
+SELECT e.customer.id, flatten(e.items) FROM t
+* SELECT e.customer.id, i.sku FROM t LATERAL VIEW explode(e.items) x AS i
+SELECT e.customer.id, e.items[0].sku FROM t
+%why explode creates one row per array element; dot syntax reads the nested fields.
+%wrong
+e.items.sku returns an array of skus in one row.
+flatten does not create rows and works on nested arrays.
+items[0] returns only the first element.
+%ref semi-structured
+
+@@ dea-p-041 | dea | 2.3 | auto-loader | Medium | single | includeExistingFiles
+%problem An Auto Loader stream is being set up on a folder that already contains three years of files. The business wants only files arriving from today onward.
+%req
+- Skip the existing files.
+- Process new files incrementally.
+%constraints
+- This is the stream's first start.
+%q Which option should be set before the first start?
+%o
+cloudFiles.maxFilesPerTrigger = 0
+cloudFiles.schemaEvolutionMode = none
+modifiedBefore = today
+* cloudFiles.includeExistingFiles = false
+%why includeExistingFiles (default true) is evaluated on the first start; false makes the stream ignore files already present.
+%wrong
+maxFilesPerTrigger limits batches; it does not skip history.
+Schema evolution is unrelated.
+modifiedBefore would keep old files and drop new ones.
+%arch Existing folder → Auto Loader (includeExistingFiles=false) → bronze from today.
+%tip Changing includeExistingFiles after the first start has no effect with the same checkpoint.
+%kw includeExistingFiles, backfill
+%ref file-detection
+%doc https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/options | Auto Loader options
+
+@@ dea-p-042 | dea | 2.1 | lakeflow-connect, auto-loader | Medium | single | patterns, kafka
+%q A team reads a Kafka topic with Structured Streaming and parses `value` with from_json, but every parsed field is NULL. What is the most likely cause?
+%o
+The topic is empty
+* value is binary and was not cast to STRING before parsing
+startingOffsets is latest
+The checkpoint is missing
+%why Kafka returns key and value as binary; cast with CAST(value AS STRING) before from_json.
+%wrong
+An empty topic gives no rows, not NULL fields.
+startingOffsets changes which offsets are read.
+A missing checkpoint does not make fields NULL.
+%ref kafka-ingest
+
+@@ dea-p-043 | dea | 2.1 | structured-streaming | Medium | single | kafka
+%problem A bank streams card events from Kafka into bronze. Kafka keeps messages for 3 days. The team may need to reprocess a month of events after a bug fix in silver logic.
+%req
+- Be able to rebuild silver for the last month.
+%constraints
+- Kafka retention cannot be increased.
+%q What design makes reprocessing possible?
+%o
+Re-read the month from Kafka after the fix
+* Store the raw payloads in a bronze Delta table and rebuild silver from bronze
+Keep only the parsed silver table to save storage
+Increase the number of Kafka partitions
+%why Bronze Delta keeps raw history beyond the bus's retention, so silver can be rebuilt at any time.
+%wrong
+Kafka holds only 3 days.
+Without raw data a silver bug cannot be fixed retroactively.
+Partitions do not change retention.
+%arch Kafka → bronze (raw value, offset, timestamp) → silver → gold.
+%tip Message buses are transport, bronze is history.
+%kw bronze, replay, retention
+%ref kafka-ingest
+%doc https://docs.databricks.com/aws/en/connect/streaming/kafka | Stream processing with Apache Kafka and Databricks
+
+@@ dea-p-044 | dea | 2.2 | copy-into | Easy | single | copy-into, pattern
+%q Which COPY INTO clause loads only files whose names match `txn_2026*.csv`?
+%o
+WHERE file_name LIKE 'txn_2026%'
+FILES = 'txn_2026*'
+* PATTERN = 'txn_2026*.csv'
+FILTER = 'txn_2026*.csv'
+%why PATTERN takes a glob pattern; FILES lists exact file names.
+%wrong
+COPY INTO has no WHERE on file names.
+FILES expects explicit file names, not globs.
+FILTER is not a COPY INTO clause.
+%ref copy-into
+
+@@ dea-p-045 | dea | 2.3 | auto-loader, lakeflow-pipelines | Medium | single | read_files
+%q In a pipeline, which SQL creates a streaming table that incrementally ingests JSON files from a volume?
+%o
+* CREATE OR REFRESH STREAMING TABLE bronze AS SELECT * FROM STREAM read_files('/Volumes/main/bank/landing/', format => 'json')
+CREATE TABLE bronze AS SELECT * FROM json.`/Volumes/main/bank/landing/`
+CREATE MATERIALIZED VIEW bronze AS SELECT * FROM read_files('/Volumes/main/bank/landing/')
+COPY INTO STREAMING TABLE bronze FROM '/Volumes/main/bank/landing/'
+%why STREAM read_files in a streaming table uses Auto Loader under the hood.
+%wrong
+CTAS is a one-off batch load.
+A materialized view recomputes rather than appending new files once.
+COPY INTO does not target streaming tables like this.
+%ref auto-loader-basics
+
+@@ dea-p-046 | dea | 2.6 | lakehouse-federation, lakeflow-connect | Medium | single | choose-ingestion, federation
+%problem Risk analysts want to check a few rows in an operational PostgreSQL table once a week. The data must stay governed in Unity Catalog, and nobody wants to build a pipeline for it.
+%req
+- Occasional reads, current data.
+- Governed by Unity Catalog.
+%constraints
+- No ingestion pipeline.
+%q What should the engineer set up?
+%o
+A Lakeflow Connect PostgreSQL pipeline
+* A Lakehouse Federation connection and foreign catalog
+A nightly JDBC copy
+COPY INTO from a database dump
+%why Federation queries the source in place under Unity Catalog permissions, without building or running a pipeline.
+%wrong
+A CDC pipeline is more than occasional reads need.
+A nightly copy is a pipeline and the data could be a day old.
+A dump requires an export process and is stale.
+%arch PostgreSQL ← connection ← foreign catalog (UC) ← analysts' queries.
+%tip "Without copying" or "query in place" means federation.
+%kw federation, foreign catalog, in place
+%ref choose-ingestion
+%doc https://docs.databricks.com/aws/en/query-federation/ | What is Lakehouse Federation?
+
+@@ dea-p-047 | dea | 2.3 | auto-loader | Hard | single | rescue-mode
+%problem A regulator's report depends on a fixed bronze schema. Upstream teams sometimes add fields. The bank must not lose those fields, but the bronze schema must not change without review.
+%req
+- Bronze schema stays fixed.
+- Unexpected fields are kept for review.
+%constraints
+- The stream must not stop when fields are added.
+%q Which schemaEvolutionMode fits?
+%o
+* rescue
+addNewColumns
+failOnNewColumns
+none
+%why rescue keeps the schema unchanged and stores new or mismatched fields in _rescued_data, without stopping the stream.
+%wrong
+addNewColumns changes the schema.
+failOnNewColumns stops the stream.
+none ignores new fields, so they are lost.
+%arch Auto Loader (rescue) → bronze with _rescued_data → review → planned schema change.
+%tip "Fixed schema" + "do not lose data" + "keep running" = rescue.
+%kw rescue, fixed schema, _rescued_data
+%ref auto-loader-schema
+%doc https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/schema | Schema inference and evolution in Auto Loader
+
+@@ dea-p-048 | dea | 2.4 | lakeflow-connect | Hard | single | database-cdc
+%problem A bank wants SQL Server customer and account tables replicated to Unity Catalog with changes every few minutes, using the managed connector. The connector set-up reports that some tables cannot be captured.
+%req
+- Capture inserts, updates and deletes.
+%constraints
+- The DBA can change database settings.
+%q What is the most likely missing prerequisite?
+%o
+The tables need a Delta format
+The Databricks workspace needs Photon
+* Change tracking or change data capture is not enabled on the database and tables
+The tables need to be exported to S3 first
+%why The SQL Server connector reads changes through change tracking or CDC, which must be enabled on the source.
+%wrong
+Source tables are SQL Server tables, not Delta.
+Photon is unrelated to source capture.
+The connector reads the database directly; no export is needed.
+%arch SQL Server (CT/CDC enabled) → ingestion gateway → staging → ingestion pipeline → UC tables.
+%tip Database CDC questions often hinge on the source-side log setting.
+%kw change tracking, CDC, SQL Server, prerequisite
+%ref lakeflow-connect
+%doc https://docs.databricks.com/aws/en/ingestion/lakeflow-connect/ | Managed connectors in Lakeflow Connect
+
+@@ dea-p-049 | dea | 2.7 | variant, read-files | Medium | single | variant
+%problem App events arrive as JSON with fields that change every sprint. Analysts query a few common fields; the rest must stay available.
+%req
+- Ingestion must not break when fields change.
+- Queries on common fields must be fast.
+%constraints
+- No manual schema updates.
+%q Which bronze design fits?
+%o
+A STRUCT column with every known field, updated each sprint
+Keep JSON as STRING and parse it in every query
+One table per event version
+* Parse the JSON into a VARIANT column with parse_json and extract common fields into typed columns
+%why VARIANT stores evolving JSON efficiently and queries paths quickly; typed columns for common fields speed up filters.
+%wrong
+A STRUCT needs schema changes each sprint.
+Parsing strings in every query is slow.
+Per-version tables multiply maintenance.
+%arch Files → bronze (VARIANT + typed key fields) → silver.
+%tip Evolving JSON with no schema maintenance is the VARIANT use case.
+%kw VARIANT, parse_json, schema drift
+%ref semi-structured
+%doc https://docs.databricks.com/aws/en/semi-structured/variant | Query variant data
+
+@@ dea-p-050 | dea | 2.1 | auto-loader | Medium | single | metadata
+%q Which column can Auto Loader add to record the source file of each row?
+%o
+input_file_name() only on classic compute
+_source.path
+* _metadata.file_path (the file metadata column)
+_rescued_data
+%why The _metadata column exposes file_path, file_name, file_size and file_modification_time for file sources.
+%wrong
+input_file_name is legacy and not supported in Unity Catalog shared modes.
+_source is not a column.
+_rescued_data holds unexpected values, not the file name.
+%ref auto-loader-basics
+
+@@ dea-p-051 | dea | 2.6 | auto-loader, copy-into | Medium | single | choose-ingestion
+%problem A bank has used COPY INTO for a year. The landing path now receives 80,000 files an hour from a new card scheme and runs take longer each day.
+%req
+- Keep up with the file rate.
+- Keep loads incremental and exactly once.
+%constraints
+- Minimal changes to the downstream tables.
+%q What should the engineer do?
+%o
+Run COPY INTO every five minutes
+Use COPY INTO with force = true
+Split the folder manually each night
+* Move ingestion to Auto Loader (ideally with file events) writing to the same bronze table
+%why Auto Loader scales to high file rates with checkpoints and efficient discovery; the bronze target can stay the same.
+%wrong
+More frequent COPY INTO still lists the growing path.
+force reloads everything.
+Manual splitting is operational toil.
+%arch S3 (file events) → Auto Loader → existing bronze table.
+%tip When COPY INTO "gets slower each day" the answer is Auto Loader.
+%kw scale, Auto Loader, file events
+%ref choose-ingestion
+%doc https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/ | What is Auto Loader?
+
+@@ dea-p-052 | dea | 2.2 | copy-into, unity-catalog, external-locations | Medium | single | permissions
+%q COPY INTO from `s3://acme-bank-landing/gl/` fails with a permission error. What does the user need in Unity Catalog?
+%o
+CREATE CATALOG on the metastore
+SELECT on every table in the schema
+Workspace admin rights
+* READ FILES on the external location covering the path (and MODIFY on the target table)
+%why Reading a cloud path through Unity Catalog requires READ FILES on the external location; writing needs MODIFY on the table.
+%wrong
+Creating catalogs is unrelated.
+SELECT on tables does not grant file access.
+Workspace admin is not a Unity Catalog data privilege.
+%ref copy-into

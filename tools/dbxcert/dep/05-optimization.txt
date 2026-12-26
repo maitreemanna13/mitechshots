@@ -1,0 +1,199 @@
+#page optimization | Cost and performance optimization: Delta layout, queries and compute | 5 | Optimization
+#intro Making tables, queries and compute cheaper and faster, and proving it. The order matters: first read less data (layout, statistics, clustering), then process it better (Photon, joins, AQE, skew, spill), then pay less for the compute that remains (serverless modes, sizing, policies). Ten worked scenarios at the end show the reasoning, the assumptions and the metrics that prove an improvement. No configuration guarantees a run time: always measure before and after on the same data.
+#revise
+- The transaction log keeps per-file min/max and null counts for the first 32 columns (by default): queries skip files whose ranges cannot match.
+- Liquid clustering replaces partitioning and Z-ORDER for most tables; keys can change; OPTIMIZE clusters incrementally. CLUSTER BY AUTO lets predictive optimization pick keys (UC managed tables).
+- Predictive optimization runs OPTIMIZE, VACUUM and statistics collection for UC managed tables automatically.
+- Deletion vectors make DELETE, UPDATE and MERGE mark rows instead of rewriting files; files are rewritten later by OPTIMIZE or REORG ... APPLY (PURGE).
+- Small files: optimized writes and auto compaction prevent them; OPTIMIZE fixes them.
+- Disk cache keeps remote Parquet/Delta data on local SSDs automatically; the Spark cache (cache()) keeps DataFrames in memory and must be managed; the SQL result cache reuses identical query results.
+- Query profile and Spark UI: look for full scans (files pruned = 0), large shuffles, spill, skewed tasks.
+- Change data feed lets downstream jobs process only changed rows.
+#link page:databricks-advanced/performance/ | Databricks Advanced: performance
+#link page:databricks-advanced/cost/scenarios/ | Databricks Advanced: cost scenarios
+#link page:spark/performance/skew-aqe/ | Spark track: skew and AQE
+
+@@ delta-internals | Transaction log, statistics and file pruning | 5.2, 5.6 | delta, optimize-vacuum
+%what Each commit writes a JSON file in `_delta_log` listing files added and removed, with per-file statistics; every 10 commits (by default) a Parquet checkpoint summarises the state. Readers build the snapshot from the latest checkpoint plus later JSON files. Data skipping compares query filters with file statistics, so the fewer distinct values a file holds for a filter column, the more files can be skipped. Statistics cover the first 32 columns unless `delta.dataSkippingStatsColumns` or `delta.dataSkippingNumIndexedCols` say otherwise.
+%flow
+Query WHERE account_id = 'A10' -> Read snapshot from _delta_log -> Compare filter with each file's min/max account_id -> Skip files that cannot match -> Read remaining files
+%table
+Term | Meaning
+Commit (000…042.json) | One transaction: add/remove actions, metadata, commitInfo
+Checkpoint (.checkpoint.parquet) | Snapshot of state for fast reads of the log
+File statistics | numRecords, minValues, maxValues, nullCount per file
+Data skipping | Pruning files with statistics
+Small file problem | Thousands of tiny files: more metadata, more tasks, slower reads
+%code sql Inspect layout
+DESCRIBE DETAIL main.bank.silver_transactions;            -- numFiles, sizeInBytes, clusteringColumns
+DESCRIBE HISTORY main.bank.silver_transactions;           -- operationMetrics per commit
+ALTER TABLE main.bank.silver_transactions
+  SET TBLPROPERTIES ('delta.dataSkippingStatsColumns' = 'account_id,txn_date,amount');
+%traps
+- A filter column without statistics (for example column 40 in a wide table) cannot be used for skipping.
+- Wrapping the filter column in a function (`WHERE to_date(txn_ts) = ...`) can prevent skipping; filter on the stored column.
+%keywords _delta_log, commit, checkpoint, file statistics, data skipping, dataSkippingStatsColumns, numFiles, DESCRIBE DETAIL
+%check Queries filter on a column that is the 45th column of a wide table and never skip files. Why? || The table needs VACUUM ;; *Statistics are collected for the first 32 columns by default, so the column has none ;; Photon is off ;; Deletion vectors are enabled || Move the column earlier or set delta.dataSkippingStatsColumns to include it.
+%see dea:platform#delta-basics | Associate: Delta basics
+%doc https://docs.databricks.com/aws/en/delta/data-skipping | Data skipping for Delta Lake
+
+@@ managed-po | Managed tables, predictive optimization and liquid clustering | 5.1, 5.2 | predictive-optimization, liquid-clustering, unity-catalog
+%what Unity Catalog managed tables let Databricks own the storage layout, which enables predictive optimization: it decides when to run OPTIMIZE, VACUUM and ANALYZE (statistics) based on usage, and bills it as serverless usage. Liquid clustering organises data by clustering keys incrementally; CLUSTER BY AUTO lets predictive optimization choose and change keys from the query history. Together they remove most scheduled maintenance jobs.
+%code sql
+CREATE TABLE main.bank.silver_transactions (...) CLUSTER BY AUTO;          -- needs predictive optimization
+ALTER TABLE main.bank.silver_cards CLUSTER BY (card_id, txn_date);         -- explicit keys
+ALTER CATALOG main ENABLE PREDICTIVE OPTIMIZATION;                         -- or SCHEMA / account level
+SELECT * FROM system.storage.predictive_optimization_operations_history
+WHERE table_name = 'silver_transactions' ORDER BY start_time DESC;
+%table
+Task | Before (manual) | With managed tables
+Compaction | Nightly OPTIMIZE job | Predictive optimization
+Old file cleanup | Weekly VACUUM job | Predictive optimization
+Statistics | ANALYZE in a job | Predictive optimization
+Choosing layout keys | Engineer guesses partition columns | CLUSTER BY AUTO or explicit liquid keys
+%limits
+- Predictive optimization and CLUSTER BY AUTO apply to Unity Catalog managed tables, not external tables.
+%keywords predictive optimization, CLUSTER BY AUTO, managed table, ANALYZE, predictive_optimization_operations_history, maintenance overhead
+%check A team runs nightly OPTIMIZE and weekly VACUUM jobs on 300 external tables and wants less maintenance. What is the main step? || Increase the cluster size ;; *Convert them to Unity Catalog managed tables and enable predictive optimization ;; Partition all tables by date ;; Disable VACUUM || Predictive optimization runs maintenance automatically, but only for managed tables.
+%see svc:predictive-optimization | Predictive optimization
+%see compare:managed-external | Managed vs external tables
+%doc https://docs.databricks.com/aws/en/optimizations/predictive-optimization | Predictive optimization for Unity Catalog managed tables
+
+@@ choose-layout | Liquid clustering, partitioning, Z-ORDER and deletion vectors | 5.2, 5.6, 9.1 | liquid-clustering, partitioning-zorder, deletion-vectors
+%what Choose the layout by table size, query filters and write pattern. Liquid clustering suits almost every new table: keys can change without rewriting, it clusters incrementally and works with concurrent writes. Partitioning still fits very large tables with a low-cardinality column that every query and retention job filters on (for example date for multi-terabyte append-only data), with partitions of at least about 1 GB. Z-ORDER is the older way to co-locate data inside partitions and cannot be combined with liquid clustering. Deletion vectors speed up row-level changes on any layout.
+%table
+Table and pattern | Recommendation | Reason
+New table, filters on customer and date | Liquid clustering (customer_id, txn_date) | Skipping on both keys, keys can evolve
+Small table (under 1 TB is often fine) | Often nothing, or CLUSTER BY AUTO | Few files, layout matters little
+Petabyte, append-only, every query and DELETE by day | Partition by date (optionally liquid within new tables) | Partition pruning and cheap partition-level deletes
+Frequent MERGE / DELETE of few rows | Deletion vectors on, cluster on merge keys | Fewer rewritten files
+High-cardinality column (customer_id) | Never partition on it | Millions of tiny partitions
+Access pattern unknown or changing | CLUSTER BY AUTO | Keys chosen from real queries
+%mistakes
+- Partitioning by a column with high cardinality or tiny partitions.
+- Choosing more than about four clustering keys; each extra key dilutes clustering.
+%traps
+- Z-ORDER and liquid clustering are mutually exclusive; partitioning and liquid clustering cannot be combined either.
+%keywords liquid clustering, partitioning, ZORDER, deletion vectors, clustering keys, cardinality, partition size
+%check A 20 TB transactions table is filtered by account_id and txn_date; a new table is being designed. What is recommended? || Partition by account_id ;; Partition by txn_date and Z-ORDER by account_id ;; *Liquid clustering on (account_id, txn_date) ;; No layout || Liquid clustering is the recommended layout for new tables and handles both filter columns.
+%see compare:lc-vs-partition | Liquid clustering vs partitioning
+%see compare:zorder-liquid | Z-ORDER vs liquid clustering
+%doc https://docs.databricks.com/aws/en/delta/clustering | Use liquid clustering for tables
+
+@@ small-files | Small files: optimized writes, auto compaction and OPTIMIZE | 5.2 | optimize-vacuum
+%what Streaming micro-batches, frequent small appends and over-partitioning create many small files. Optimized writes reduce the number of files a write produces (by shuffling before writing); auto compaction runs a small compaction after writes; OPTIMIZE compacts (and clusters) existing files; VACUUM removes the old files after the retention period. Predictive optimization does this for managed tables.
+%code sql
+ALTER TABLE main.bank.bronze_authorisations SET TBLPROPERTIES (
+  'delta.autoOptimize.optimizeWrite' = 'true',
+  'delta.autoOptimize.autoCompact' = 'auto');
+OPTIMIZE main.bank.bronze_authorisations;
+DESCRIBE DETAIL main.bank.bronze_authorisations;          -- compare numFiles and sizeInBytes before/after
+%traps
+- OPTIMIZE does not reduce storage: old files stay until VACUUM.
+%keywords optimized writes, auto compaction, optimizeWrite, autoCompact, OPTIMIZE, small files
+%check A streaming bronze table has 2 million files of about 50 KB and reads are slow. Which pair of actions addresses cause and symptom? || VACUUM and a bigger cluster ;; *Enable auto compaction/optimized writes and run OPTIMIZE ;; Partition by txn_id ;; Disable statistics || Auto compaction and optimized writes prevent new small files; OPTIMIZE compacts existing ones.
+%see compare:optimize-vacuum | OPTIMIZE vs VACUUM
+%doc https://docs.databricks.com/aws/en/delta/tune-file-size | Control data file size
+
+@@ caching | Disk cache, Spark cache and the SQL result cache | 5.3 | disk-cache
+%what Three different caches. The disk cache (formerly Delta cache) automatically copies remote Parquet and Delta data to local SSDs of the compute and serves repeated reads of the same files; it is on by default on many instance types and on SQL warehouses and stays consistent because files are immutable. The Spark cache (`df.cache()`, `CACHE TABLE`) keeps a DataFrame in memory or disk on the cluster, must be filled by an action and freed with unpersist, and can go stale. The SQL warehouse query result cache returns the stored result of an identical query when the underlying data has not changed.
+%table
+Cache | Stores | Managed by | Best for
+Disk cache | Remote file data on local SSD | Automatic | Repeated reads of the same tables
+Spark cache | Computed DataFrame in executor memory/disk | You | Reusing an expensive intermediate result within one job
+Query result cache | Final results of identical SQL | Warehouse | Dashboards re-running the same queries
+%traps
+- Caching a DataFrame used once only adds cost.
+- Serverless compute does not support df.cache()/persist in the same way; rely on the disk cache and query result cache there.
+%keywords disk cache, Delta cache, Spark cache, persist, unpersist, result cache, SSD
+%check Analysts repeatedly query the same gold tables on a SQL warehouse. Which cache helps without any code change? || df.cache() ;; *The disk cache (and the query result cache for identical queries) ;; CACHE TABLE in each query ;; None || Both are automatic on SQL warehouses.
+%see svc:disk-cache | Disk cache
+%doc https://docs.databricks.com/aws/en/optimizations/disk-cache | Optimize performance with caching on Databricks
+
+@@ query-tuning | Query profile, joins, AQE, skew, spill and Photon | 5.5 | query-profile, aqe, photon, spark-ui
+%what The query profile (SQL warehouses and serverless) and the Spark UI (classic compute) show where time goes. Read them in this order: how much was scanned and pruned, which join strategy was used, how large the shuffles were, whether tasks in a stage are balanced, and whether memory spilled to disk. Photon executes supported operators in a vectorised C++ engine; Python UDFs and some functions fall back to the JVM.
+%table
+Symptom in profile or UI | Meaning | Fix
+Files pruned 0 of N; bytes read ≈ table size | No data skipping | Cluster on filter columns; filter on raw columns
+Sort-merge join with a small side | Missed broadcast | Broadcast hint; fresher statistics (ANALYZE)
+One task 50× longer than the median | Skew | AQE skew join; salt hot keys; filter nulls in the key
+Spill (memory) and spill (disk) large | Partitions too big for memory | More partitions (AQE), larger workers, fewer wide columns
+Many tiny tasks | Too many shuffle partitions or small files | AQE coalesce; OPTIMIZE
+High GC time | Executor memory pressure | Memory-optimised workers; avoid collecting big objects; fewer cached objects
+Operators outside Photon | Unsupported functions or UDFs | Replace UDFs with built-ins
+%code sql Statistics and a broadcast hint
+ANALYZE TABLE main.bank.dim_branch COMPUTE STATISTICS FOR ALL COLUMNS;
+SELECT /*+ BROADCAST(b) */ t.*, b.region
+FROM main.bank.silver_transactions t JOIN main.bank.dim_branch b ON t.branch_id = b.branch_id;
+%keywords query profile, Spark UI, broadcast join, sort merge join, AQE, skew, spill, garbage collection, Photon, vectorized
+%check The Spark UI shows one task of a join stage running 40 minutes while the others take 30 seconds. What is the most likely cause? || Too few executors ;; *Data skew on the join key ;; Disk cache disabled ;; Small files || One very long task in a stage is the classic sign of skew.
+%see dea:troubleshooting#spark-ui-bottlenecks | Associate: skew, shuffle and spill
+%see compare:photon-nophoton | Photon vs no Photon
+%doc https://docs.databricks.com/aws/en/sql/user/queries/query-profile | Query profile
+
+@@ cdf-downstream | Change data feed for efficient downstream processing | 5.4 | change-data-feed
+%what With change data feed on, downstream jobs read only the rows inserted, updated or deleted since the last processed version, instead of rescanning or recomputing the whole table. A streaming read of the change feed (`readChangeFeed`) keeps the position in its checkpoint.
+%code python Propagate only changes from silver to gold
+changes = (spark.readStream.option("readChangeFeed", "true")
+           .table("main.bank.silver_customers")
+           .where("_change_type IN ('insert', 'update_postimage', 'delete')"))
+# then foreachBatch + MERGE into the gold table, deleting when _change_type = 'delete'
+%traps
+- CDF records changes only after it is enabled. Enabling it adds some write overhead and storage for the change files.
+%keywords change data feed, readChangeFeed, _change_type, update_postimage, incremental downstream
+%see code:cdf-ex | Change data feed example
+%see compare:cdf-cdc | CDF vs CDC
+%doc https://docs.databricks.com/aws/en/delta/delta-change-data-feed | Use Delta Lake change data feed on Databricks
+
+@@ compute-cost | Compute optimization: sizing, autoscaling, pools, policies and spot | 5.1 | classic-compute, serverless, system-tables
+%what Pay only for what the workload needs. Use job compute or serverless instead of all-purpose clusters for production. On classic compute, size workers for the workload (memory-optimised for wide joins and caching, compute-optimised for CPU-bound parsing), autoscale batch jobs within sensible bounds, use pools to cut start time, compute policies to cap sizes and enforce tags, and spot instances for workers of fault-tolerant jobs (keep the driver on-demand). Isolate heavy workloads so one team cannot starve another. Attribute cost with custom tags and system.billing.usage.
+%table
+Lever | Saves | Watch out
+Serverless jobs, standard mode | DBUs and idle time | Slower start
+Job compute instead of all-purpose | Lower DBU rate | No interactive use
+Autoscaling | Idle workers | Streaming autoscaling can lag; use enhanced autoscaling in pipelines
+Pools | Start time | Idle instances in the pool still cost cloud money
+Compute policies | Oversized clusters | Need maintenance
+Spot workers | VM cost | Lost workers re-run tasks; avoid for driver and tight SLAs
+Tags + billing tables | Visibility | Tags must be enforced (policies)
+%traps
+- Serverless prices include infrastructure; classic compute has DBU charges plus the cloud provider's VM charges. Do not add VM cost to serverless estimates.
+%keywords instance pools, compute policies, spot instances, autoscaling, custom tags, workload isolation, job compute, all-purpose
+%check A team wants every new cluster to carry a cost-centre tag and stay under 20 workers. What enforces this? || A naming convention ;; *A compute policy ;; An instance pool ;; A SQL alert || Compute policies limit attributes and enforce tags at creation.
+%see compare:jobs-allpurpose | Job compute vs all-purpose
+%see compare:autoscale-fixed | Autoscaling vs fixed size
+%doc https://docs.databricks.com/aws/en/admin/clusters/policies | Create and manage compute policies
+
+@@ merge-tuning | Reducing a slow MERGE | 5.2, 5.5 | delta, liquid-clustering, deletion-vectors
+%what A slow MERGE is usually slow because it reads and rewrites too many target files. Reduce what it touches: cluster the target on the merge key, add selective conditions (date range, region), deduplicate and pre-filter the source, keep deletion vectors on so matched rows are marked instead of whole files rewritten, and make sure the small side is broadcast. Measure with DESCRIBE HISTORY operationMetrics (numTargetFilesAdded/Removed, numTargetRowsUpdated, executionTimeMs) and the query profile.
+%table
+Metric (DESCRIBE HISTORY) | Healthy sign
+numTargetFilesRemoved vs total files | Small fraction of the table
+numTargetRowsCopied | Close to zero with deletion vectors
+scanTimeMs vs rewriteTimeMs | Neither dominates unexpectedly
+executionTimeMs | Falls after the change, on the same input size
+%keywords MERGE performance, operationMetrics, numTargetFilesRemoved, numTargetRowsCopied, deletion vectors, clustering on merge key
+%see dep:manipulation#complex-merge | Complex MERGE
+%doc https://docs.databricks.com/aws/en/delta/merge | Upsert into a Delta Lake table using merge
+
+@@ worked-scenarios | Ten worked optimization scenarios | 5.1, 5.2, 5.5, 5.6 | liquid-clustering, optimize-vacuum, aqe, serverless
+%what Each scenario lists the assumptions, the change, and how to check it worked. Figures are illustrative: the improvement you get depends on data, queries and compute, so always compare before and after on the same input.
+%table
+# | Situation | Likely cause | Change | Validate with
+1 | Optimize a 5 TB Delta table queried by account and date | Unclustered layout, stale stats | Liquid clustering (account_id, txn_date), OPTIMIZE, predictive optimization | Files pruned and bytes read in query profile before/after
+2 | 3-hour nightly MERGE | Whole target rewritten; duplicate source rows | Dedupe source, cluster target on key, selective ON, deletion vectors | operationMetrics: files removed, rows copied, executionTimeMs
+3 | Millions of small files | Streaming appends, no compaction | Optimized writes + auto compaction, OPTIMIZE, then VACUUM | numFiles and average file size in DESCRIBE DETAIL
+4 | Query scans unnecessary files | Filter on unclustered column or a function of it | Cluster on filter column; filter on stored column; stats columns | Files pruned ratio
+5 | High DBU consumption | All-purpose clusters for jobs, always-on streams | Job compute or serverless standard mode, availableNow schedules | system.billing.usage per job week over week
+6 | Job slower after data growth | Shuffle partitions and spill scale with data; skew appears | AQE on, bigger or memory-optimised workers, fix skew | Spark UI: spill, task time distribution
+7 | Partitioning vs liquid clustering for a new 50 TB table | Filters on customer and date; deletes by date | Liquid clustering; partition only if date-based drop/retention at petabyte scale dominates | Query and delete benchmarks on a sample
+8 | Heavily skewed join (one merchant = 30% of rows) | Hot key | AQE skew handling; salting the hot key; broadcast if the other side is small | Max vs median task duration
+9 | Process 1 TB within a 1-hour SLA | Unknown throughput | Benchmark on a representative 100 GB slice, scale workers, remove UDFs, incremental processing | Measured throughput per core; repeat at full size; never assume linear scaling
+10 | Compute for concurrent production pipelines | Contention on one shared cluster | Separate job compute or serverless per pipeline; pools for start time; policies | Queue/wait times, run duration variance
+%traps
+- "Add more workers" fixes neither skew nor bad layout.
+- Never accept a time guarantee from a configuration alone; ask for a benchmark and metrics.
+%keywords worked scenarios, benchmark, validation metrics, SLA, skew, small files, MERGE, DBU
+%check A job that ran in 40 minutes now takes 3 hours after data doubled. Spark UI shows heavy spill and one very slow task per stage. What is the first step? || Double the workers and stop there ;; *Confirm skew and spill in the Spark UI, then fix skew (AQE/salting) and partition sizing, and re-measure ;; Disable AQE ;; Partition by customer_id || Diagnose with metrics, fix the specific bottlenecks, and validate on the same input.
+%see page:databricks-advanced/case-studies/five-tb-sla/ | Case study: 5 TB within an SLA
+%doc https://docs.databricks.com/aws/en/optimizations/ | Optimization recommendations on Databricks

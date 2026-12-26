@@ -1,0 +1,96 @@
+#page troubleshooting | Troubleshooting, monitoring and optimization: run history, Spark UI, skew, spill, liquid clustering and failures | 6 | Troubleshooting
+#intro Finding out why a job is slow or failing. Run history and baselines, the job graph for upstream blockers, Spark UI stage metrics for skew, shuffle and spill, small files and data skipping, liquid clustering and predictive optimization, and the usual start-up, library and memory failures, each with the error, cause, where to look, fix and prevention.
+#revise
+- Run history: compare today's duration with recent runs (the matrix view shows each task over time).
+- Job graph: the first red task is the root cause; grey tasks downstream are Upstream failed.
+- Skew: a few tasks much slower or larger than the median in a stage. Fix: AQE skew join, salting, better keys.
+- Spill: data written to disk because memory ran out in a task. Fix: more partitions, bigger memory, less data per task.
+- Many small files: OPTIMIZE (or predictive optimization), auto compaction, fewer partitions.
+- Liquid clustering co-locates data by keys and can change keys; predictive optimization runs OPTIMIZE and VACUUM for managed tables.
+- OOM on driver: collect, toPandas, huge broadcasts. OOM on executor: skew, wide rows, too few partitions.
+#link page:spark/troubleshooting/ | Spark: troubleshooting
+#link page:databricks-advanced/troubleshooting/ | Databricks Advanced: troubleshooting
+
+@@ run-history | Run history and performance baselines | 6.1 | lakeflow-jobs, system-tables
+%what The Runs tab of a job lists every run with start time, duration, status and trigger. The matrix view shows each task's duration across runs, so a task that suddenly takes three times longer stands out. Compare against a baseline (the usual duration over the last weeks) before deciding something is wrong.
+%why The guide asks you to spot performance trends by comparing current run times against historical baselines.
+%how Typical causes of a growing duration: data volume growth, more small files, skew in new data, a changed query, a smaller cluster or a cold start. `system.lakeflow.job_run_timeline` holds run history for SQL analysis across all jobs.
+%code sql Median duration of the last 30 days versus today, per job
+SELECT job_id,
+       percentile(timestampdiff(SECOND, period_start_time, period_end_time), 0.5) AS median_sec_30d,
+       max_by(timestampdiff(SECOND, period_start_time, period_end_time), period_start_time) AS latest_sec
+FROM system.lakeflow.job_run_timeline
+WHERE period_start_time >= current_date() - INTERVAL 30 DAYS
+GROUP BY job_id;
+%keywords run history, matrix view, baseline, duration, trend, job_run_timeline
+%check A job that took 20 minutes for months now takes 65. Where do you look first? || The Git history only ;; *The run history matrix to see which task's duration grew, then that task's Spark UI or query profile ;; The cluster's init script ;; The workspace audit log || The matrix shows which task changed; then you inspect that task's execution.
+%doc https://docs.databricks.com/aws/en/jobs/monitor | Monitoring and observability for Lakeflow Jobs
+
+@@ job-graph-health | Monitoring pipeline health in the Jobs UI | 6.2 | lakeflow-jobs
+%what A run's graph view colours each task by status: succeeded, failed, upstream failed, excluded, skipped, running, waiting for retry. The first failed task (not the upstream-failed ones after it) is where to start. Task output and logs open from the task; job-level views show failure rates and run durations.
+%table
+Status | Meaning
+Succeeded | Task finished without error
+Failed | Task code or compute failed (after any retries)
+Upstream failed | Did not run because a dependency failed
+Excluded / Skipped | Not run because of an If/else branch or Run if condition
+Timed out | Exceeded the task timeout
+%keywords job graph, task status, upstream failed, excluded, failure rate, task output
+%check Seven tasks show "Upstream failed" and one shows "Failed". Which should you investigate? || The first upstream-failed task ;; *The failed task ;; All of them equally ;; The last task in the graph || Upstream failed tasks never ran; the root cause is the failed task.
+%doc https://docs.databricks.com/aws/en/jobs/monitor | Monitoring and observability for Lakeflow Jobs
+
+@@ spark-ui-bottlenecks | Skew, shuffle and spill in the Spark UI | 6.3 | spark-ui, aqe, query-profile
+%what In the Spark UI, open the slow stage and read the task summary: duration, input, shuffle read and write, spill (memory) and spill (disk) at min, 25th percentile, median, 75th percentile and max. Skew: max is many times the median. Heavy shuffle: large shuffle read and write between stages (joins, groupBy, repartition). Spill: tasks did not have enough memory and wrote to disk.
+%table
+Symptom in a stage | Likely cause | Fix
+Max task time 50x the median, one task with huge shuffle read | Skewed key (one merchant, NULL keys) | AQE skew join, salt the key, filter or isolate hot keys
+Gigabytes of shuffle on a join with a small table | Sort-merge join instead of broadcast | Broadcast hint or raise autoBroadcastJoinThreshold
+Spill (disk) large on many tasks | Too much data per task | More shuffle partitions, larger memory nodes, fewer wide columns
+Thousands of tasks reading a few KB each | Small files or too many partitions | OPTIMIZE, fewer partitions, AQE coalescing
+%code python Salting a skewed join key
+from pyspark.sql import functions as F
+SALT = 16
+big = spark.table("main.bank.silver_transactions").withColumn("salt", (F.rand() * SALT).cast("int"))
+small = (spark.table("main.bank.merchants")
+         .crossJoin(spark.range(SALT).withColumnRenamed("id", "salt")))
+joined = big.join(small, ["merchant_id", "salt"])
+%mistakes
+- Adding nodes to fix skew: one huge task stays one huge task.
+%keywords Spark UI, stage, task summary, skew, shuffle, spill, salting, AQE skew join, broadcast
+%check In a stage, the median task takes 8 seconds and the slowest takes 9 minutes with 40 GB of shuffle read. What is the problem? || Too few executors ;; *Data skew on the join or grouping key ;; Small files ;; Photon is disabled || One task processing far more data than the others is skew.
+%see svc:spark-ui | Spark UI feature card
+%doc https://docs.databricks.com/aws/en/optimizations/skew-join | Skew join optimization
+
+@@ layout-maintenance | Small files, data skipping, OPTIMIZE, VACUUM and liquid clustering | 6.4 | liquid-clustering, predictive-optimization, optimize-vacuum
+%what Delta keeps per-file min and max statistics so queries skip files that cannot match a filter (data skipping). Many small files and data spread randomly across files make skipping useless and slow every read. OPTIMIZE compacts files; liquid clustering keeps rows with similar key values together so filters on those keys skip most files; predictive optimization runs this maintenance automatically on Unity Catalog managed tables. VACUUM removes files no longer needed after the retention period, saving storage.
+%why The 2026 Associate guide names liquid clustering and predictive optimization explicitly.
+%code sql Turn a slow table into a clustered, maintained one
+ALTER TABLE main.bank.silver_transactions CLUSTER BY (account_id, txn_date);
+OPTIMIZE main.bank.silver_transactions;
+DESCRIBE DETAIL main.bank.silver_transactions;   -- numFiles, sizeInBytes, clusteringColumns
+%table
+Feature | What it does | Who runs it
+OPTIMIZE | Compacts small files and clusters data | You, or predictive optimization
+VACUUM | Deletes unreferenced old files after retention | You, or predictive optimization
+Liquid clustering | Organises data by clustering keys; keys can change | Defined on the table, applied by OPTIMIZE
+CLUSTER BY AUTO | Databricks picks the keys from query patterns | Needs predictive optimization
+Predictive optimization | Runs OPTIMIZE, VACUUM, ANALYZE when useful | Databricks, for managed tables
+%keywords small files, data skipping, statistics, OPTIMIZE, VACUUM, liquid clustering, CLUSTER BY, predictive optimization, DESCRIBE DETAIL
+%check A managed table is filtered by account_id in most queries and has thousands of small files. Which combination gives the most benefit with least ongoing work? || Partition by account_id ;; *Liquid clustering on account_id with predictive optimization enabled ;; Run VACUUM hourly ;; Convert to an external table || Clustering on the filter column enables skipping; predictive optimization keeps it compacted and clustered.
+%see compare:lc-vs-partition | Compare: liquid clustering vs partitioning vs ZORDER
+%doc https://docs.databricks.com/aws/en/delta/clustering | Use liquid clustering for tables
+
+@@ compute-failures | Cluster start failures, library conflicts and out-of-memory errors | 6.5 | classic-compute, serverless
+%what Common failures and where to look: cluster start failures (cloud quota, capacity, network or init script errors) appear in the compute event log; library conflicts show as import errors or version mismatch messages in task output; out-of-memory errors show in the driver log (driver) or as lost executors in the Spark UI (executors).
+%table
+Error message | Possible cause | Where to investigate | Resolution | Prevention
+Cluster terminated: CLOUD_PROVIDER_LAUNCH_FAILURE / quota exceeded | Not enough VM quota or capacity for the node type | Compute event log | Choose another node type or zone, raise quota | Pools, serverless, cluster policies
+Init script failure | Script exits non-zero | Init script logs in the event log | Fix the script | Test scripts; prefer environments over scripts
+ModuleNotFoundError or ImportError after upgrade | Library missing or pinned to an incompatible version | Task output, Libraries tab | Pin compatible versions; one install method | requirements file, serverless environment versions
+java.lang.OutOfMemoryError on the driver / driver restarted | collect(), toPandas() or a big broadcast | Driver log | Aggregate first, write results to tables, larger driver | Avoid collecting large data
+ExecutorLostFailure, container killed for exceeding memory | Skew or too much data per task | Spark UI stage, executor logs | More partitions, fix skew, larger memory nodes | Monitor spill and task sizes
+%mistakes
+- Installing the same library at cluster level and with `%pip` at different versions.
+%keywords cluster start failure, event log, init script, quota, library conflict, ModuleNotFoundError, OutOfMemoryError, driver log, executor lost
+%check A notebook calls toPandas() on a 200 GB DataFrame and the driver restarts. What is the fix? || Add more workers ;; *Aggregate or filter in Spark and write results to a table instead of collecting everything to the driver ;; Raise spark.sql.shuffle.partitions ;; Turn off Photon || toPandas() moves all data to the driver; more workers do not help.
+%doc https://docs.databricks.com/aws/en/compute/troubleshooting/ | Compute troubleshooting

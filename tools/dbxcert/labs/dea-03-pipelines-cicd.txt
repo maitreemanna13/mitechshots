@@ -1,0 +1,231 @@
+@@ first-pipeline | A simple declarative pipeline | dea | 40 | free | 3.6, 3.7, 2.3
+%objective Build a Lakeflow Spark Declarative Pipeline with a bronze streaming table (Auto Loader), a silver streaming table with expectations and a gold materialized view.
+%level Intermediate
+%flow
+Volume: tx_json -> ST tx_bronze_p (Auto Loader) -> ST tx_silver_p (expectations) -> MV spend_by_channel_p
+%prereq
+- JSON files from the Auto Loader lab in `/Volumes/workspace/bank_lab/landing/tx_json/`.
+- Free Edition allows one active pipeline per pipeline type.
+%data
+- The generated JSON transactions.
+%cost
+- No charge on Free Edition (serverless pipeline).
+%steps
+- In Jobs & Pipelines create an ETL pipeline; set the default catalog `workspace` and schema `bank_lab`; serverless.
+- Put the SQL below in the pipeline's source file.
+- Click Run pipeline (a triggered update) and open the graph.
+- Check the data quality tab for the expectations.
+%cli sql Pipeline source
+CREATE OR REFRESH STREAMING TABLE tx_bronze_p AS
+SELECT *, _metadata.file_path AS _file
+FROM STREAM read_files('/Volumes/workspace/bank_lab/landing/tx_json/', format => 'json');
+
+CREATE OR REFRESH STREAMING TABLE tx_silver_p (
+  CONSTRAINT valid_amount EXPECT (amount > 0) ON VIOLATION DROP ROW,
+  CONSTRAINT known_channel EXPECT (channel IN ('card', 'upi', 'branch'))
+) AS SELECT tx_id, account_id, CAST(amount AS DECIMAL(12,2)) AS amount, channel FROM STREAM tx_bronze_p;
+
+CREATE OR REFRESH MATERIALIZED VIEW spend_by_channel_p AS
+SELECT channel, count(*) AS tx, sum(amount) AS total FROM tx_silver_p GROUP BY channel;
+%expect
+- The graph shows three datasets; the update completes.
+- The data quality panel shows records dropped by valid_amount (the "N/A" amount from the schema evolution lab becomes NULL and fails the rule).
+%validate
+- `SELECT * FROM workspace.bank_lab.spend_by_channel_p` returns one row per channel.
+%trouble
+Symptom | Cause | Fix
+Table already exists | Name clash with a non-pipeline table | Use new names (the _p suffix)
+Second pipeline will not start | Free Edition one-active-pipeline limit | Stop or delete the other pipeline
+%cleanup
+- Delete the pipeline; this drops its tables.
+%check Which expectation action keeps failing rows but records them? || DROP ROW ;; FAIL UPDATE ;; *No ON VIOLATION clause (warn) ;; QUARANTINE || The default retains rows and counts failures.
+
+@@ first-bundle | Deploy a basic bundle | dea | 45 | free | 5.3, 5.4, 5.2
+%objective Create a bundle from the default template with the Databricks CLI, validate it, deploy it to a dev target and run its job.
+%level Intermediate
+%flow
+Your machine: CLI + bundle files -> bundle deploy -t dev -> Workspace: [dev you] job -> bundle run
+%prereq
+- Databricks CLI installed on your machine and logged in to your own workspace with `databricks auth login` (OAuth in the browser). This site never asks for your credentials.
+- Python 3 on your machine if you choose the Python template.
+%data
+- The template's sample code.
+%cost
+- No charge on Free Edition (serverless job).
+%steps
+- Run `databricks bundle init` and pick the default Python template; answer the prompts.
+- Open `databricks.yml` and look at the targets (dev, prod) and `resources/`.
+- Validate, deploy to dev, and run the job.
+- Find the deployed job in the workspace: its name starts with `[dev your_name]`.
+%cli bash Init, validate, deploy and run
+databricks auth login --host https://<your-workspace-url>
+databricks bundle init default-python
+cd my_project
+databricks bundle validate -t dev
+databricks bundle deploy -t dev
+databricks bundle summary -t dev
+databricks bundle run -t dev my_project_job
+%expect
+- validate prints the resolved configuration without errors; deploy uploads files and creates the job; run streams the run status and ends with SUCCESS.
+%validate
+- The job appears with the `[dev ...]` prefix and its schedule paused (development mode).
+%trouble
+Symptom | Cause | Fix
+Auth error | CLI not logged in to this host | Run databricks auth login again
+Job key not found | Different resource key | Use the key from `bundle summary`
+%cleanup
+- `databricks bundle destroy -t dev` removes everything this bundle deployed.
+%check What does mode: development change for a deployed job? || Runs it as admin ;; *Prefixes the name with your user and pauses schedules ;; Deletes it after a day ;; Disables logging || Dev mode isolates personal deployments.
+
+@@ git-folder | Branch, commit and pull request with a Git folder | dea | 30 | free | 5.1
+%objective Clone a repository into a Git folder, create a branch, commit a notebook change and open a pull request in your Git provider.
+%level Beginner
+%flow
+GitHub repo -> Git folder (workspace) -> branch feature/clean -> commit + push -> pull request
+%prereq
+- A free GitHub (or other provider) account and an empty repository you own.
+- Link your Git account under Settings → Linked accounts in your workspace. Do not paste tokens into notebooks.
+%data
+- The `clean_silver` notebook from the jobs labs.
+%cost
+- No charge.
+%steps
+- Create a Git folder from your repository URL.
+- Create a branch `feature/clean` in the Git dialog.
+- Copy `clean_silver` into the folder, commit with a message and push.
+- Open the pull request on GitHub and review the diff.
+%expect
+- The branch and commit appear on GitHub; the pull request shows the notebook file.
+%validate
+- The Git dialog shows no uncommitted changes after push.
+%trouble
+Symptom | Cause | Fix
+Push rejected | No write access or token scope | Re-link the Git account with repo scope
+Notebook shown as huge JSON | Saved as .ipynb with outputs | Commit as source format or clear outputs
+%cleanup
+- Delete the branch after merging or closing the pull request.
+%check Where is a pull request reviewed when using Git folders? || In the Databricks job UI ;; *In the Git provider ;; In Catalog Explorer ;; In system tables || Git folders sync; reviews happen in the provider.
+
+@@ spark-ui-skew | Find skew and spill in the Spark UI | dea | 30 | paid | 6.3, 3.5
+%objective Run a deliberately skewed aggregation on classic compute and find the skewed task and any spill in the Spark UI; then fix it with a broadcast join.
+%level Intermediate
+%flow
+Skewed data (90% one key) -> groupBy / join -> Spark UI: stage → task metrics -> broadcast fix
+%prereq
+- A paid workspace with a small classic cluster (Free Edition is serverless only; serverless offers the query profile instead of the full Spark UI).
+%data
+- 10 million generated rows where account_id 1 holds about 90% of rows.
+%cost
+- A small classic cluster for about 30 minutes; terminate it afterwards.
+%steps
+- Generate the skewed table with the SQL below.
+- Join it to a small account table and aggregate.
+- Open Spark UI → Stages, sort tasks by duration, compare max with median and look for spill columns.
+- Re-run with a BROADCAST hint and compare.
+%cli sql Skewed data and the query
+CREATE OR REPLACE TABLE bank_lab.skewed_tx AS
+SELECT id AS tx_id, CASE WHEN rand(1) < 0.9 THEN 1 ELSE CAST(rand(2) * 1000 AS INT) + 2 END AS account_id, rand(3) * 100 AS amount
+FROM range(10000000);
+CREATE OR REPLACE TABLE bank_lab.small_accounts AS SELECT id AS account_id, id % 4 AS segment FROM range(1, 1003);
+SELECT a.segment, sum(t.amount) FROM bank_lab.skewed_tx t JOIN bank_lab.small_accounts a USING (account_id) GROUP BY a.segment;
+SELECT /*+ BROADCAST(a) */ a.segment, sum(t.amount) FROM bank_lab.skewed_tx t JOIN bank_lab.small_accounts a USING (account_id) GROUP BY a.segment;
+%expect
+- Without broadcast (if the optimizer chose sort-merge), one task in the join stage processes far more records than the rest. With the hint, the plan shows BroadcastHashJoin and no shuffle of skewed_tx for the join.
+- AQE may already broadcast the small table automatically; then compare with spark.sql.autoBroadcastJoinThreshold set to -1 to see the skew.
+%validate
+- The SQL tab shows the join type you expected for each run.
+%trouble
+Symptom | Cause | Fix
+No skew visible | AQE broadcast or skew split already applied | Disable the threshold for the experiment only
+Cluster too slow | Very small nodes | Reduce rows to 2 million
+%cleanup
+- `DROP TABLE bank_lab.skewed_tx; DROP TABLE bank_lab.small_accounts;` and terminate the cluster.
+%check In the stage's task table, what signals skew? || All tasks equal ;; *Max task duration and input far above the median ;; Zero shuffle read ;; Many stages || Skew shows as outlier tasks.
+
+@@ liquid-po | Liquid clustering and predictive optimization | dea | 25 | free | 6.4
+%objective Create a liquid-clustered table, change its keys, run OPTIMIZE, and check whether predictive optimization is enabled for the schema.
+%level Beginner
+%flow
+CREATE TABLE CLUSTER BY -> OPTIMIZE -> ALTER CLUSTER BY -> DESCRIBE DETAIL
+%prereq
+- The lab schema (UC managed tables).
+%data
+- 2 million generated transactions.
+%cost
+- No charge on Free Edition.
+%steps
+- Create the table clustered by account_id.
+- Run OPTIMIZE and read DESCRIBE DETAIL (clusteringColumns).
+- Change keys to (account_id, txn_date) without rewriting.
+- Check predictive optimization status with DESCRIBE SCHEMA EXTENDED.
+%cli sql Clustered table
+CREATE OR REPLACE TABLE bank_lab.tx_clustered CLUSTER BY (account_id) AS
+SELECT id AS tx_id, CAST(rand(5) * 5000 AS INT) AS account_id, date_add('2026-01-01', CAST(rand(6) * 365 AS INT)) AS txn_date, rand(7) * 1000 AS amount
+FROM range(2000000);
+OPTIMIZE bank_lab.tx_clustered;
+DESCRIBE DETAIL bank_lab.tx_clustered;
+ALTER TABLE bank_lab.tx_clustered CLUSTER BY (account_id, txn_date);
+DESCRIBE DETAIL bank_lab.tx_clustered;
+DESCRIBE SCHEMA EXTENDED workspace.bank_lab;
+%expect
+- clusteringColumns shows ["account_id"], then ["account_id","txn_date"] with no rewrite at ALTER time.
+- The schema description shows whether predictive optimization is enabled (inherited or not).
+%validate
+- `DESCRIBE HISTORY bank_lab.tx_clustered` shows CLUSTER BY as a metadata change, not a full rewrite.
+%trouble
+Symptom | Cause | Fix
+ALTER CLUSTER BY fails | Table is partitioned | Liquid clustering cannot be combined with partitioning
+%cleanup
+- `DROP TABLE bank_lab.tx_clustered;`
+%check What happens to existing files when clustering keys change? || They are rewritten immediately ;; *Nothing immediately; later OPTIMIZE runs cluster by the new keys ;; The table is dropped ;; Partitions are created || Key changes are metadata-only.
+
+@@ jobs-history | Compare run times against history | dea | 20 | free | 6.1, 6.2
+%objective Use a job's run history to spot a slower run and the task responsible, as you would in production.
+%level Beginner
+%flow
+Job runs (several) -> Runs matrix -> slow run -> task run -> output and metrics
+%prereq
+- The multi-task job from the dependencies lab (or any job with several runs).
+%data
+- Make one run slower: run the job once with an extra notebook cell `import time; time.sleep(120)` in silver_clean.
+%cost
+- No charge on Free Edition.
+%steps
+- Run the job three times normally and once with the sleep.
+- Open the Runs tab and compare durations in the matrix view.
+- Open the slow run and find the task whose duration grew.
+%expect
+- The matrix shows silver_clean about two minutes longer in the slow run; other tasks unchanged.
+%validate
+- You can name the slow task and its extra duration from the UI alone.
+%trouble
+Symptom | Cause | Fix
+All runs similar | Sleep not saved | Save the notebook before running
+%cleanup
+- Remove the sleep cell and delete the job if you no longer need it.
+%check Which view compares task durations across many runs of one job? || Catalog Explorer ;; *The job runs matrix ;; Git folder ;; Volume browser || The matrix shows each task per run.
+
+@@ ingest-choice | Choose an ingestion method (design exercise) | dea | 20 | sim | 2.6, 2.4
+%objective Decide between upload, COPY INTO, Auto Loader, Lakeflow Connect and JDBC for six banking sources, and justify each choice.
+%level Intermediate
+%flow
+Source traits (volume, frequency, type, governance) -> decision -> method
+%prereq
+- The Associate lesson on ingestion patterns.
+%data
+- Sources: (1) a one-off 2 MB branch list in Excel; (2) hourly card files in S3, about 50,000 a day; (3) a monthly 3-file regulatory drop; (4) Salesforce opportunities; (5) a SQL Server core banking database; (6) a REST API for FX rates every 15 minutes.
+%cost
+- Nothing is created.
+%steps
+- For each source write the method, the trigger and one reason.
+- Check your answers against the expected results.
+%expect
+- (1) File upload / add data UI. (2) Auto Loader (file notification mode at this volume) in a job or pipeline. (3) COPY INTO or Auto Loader with availableNow. (4) Lakeflow Connect Salesforce connector. (5) Lakeflow Connect SQL Server connector (needs a paid workspace). (6) A notebook task calling the API with requests, landing JSON in a volume, scheduled by a job.
+%validate
+- Each choice matches the volume and frequency, and keeps data in Unity Catalog.
+%trouble
+Symptom | Cause | Fix
+Everything mapped to Auto Loader | Ignoring source type | Auto Loader reads files only
+%cleanup
+- Nothing to clean up.
+%check Which method fits a managed SaaS source like Salesforce with the least code? || COPY INTO ;; *A Lakeflow Connect managed connector ;; Auto Loader ;; File upload || Managed connectors handle SaaS APIs.

@@ -1,0 +1,571 @@
+@@ dep-p-089 | dep | 3.1 | dataframe-api, aqe | Hard | single | skew
+%problem A join of 3 billion card transactions with merchants is slow. The Spark UI shows one task running 40 minutes while 199 others finish in 20 seconds. One merchant (a large online marketplace) has 30% of rows.
+%req
+- Remove the straggler.
+%constraints
+- Merchants has 2 million rows (about 300 MB).
+%q What should the engineer do first?
+%o
+Increase spark.sql.shuffle.partitions to 10,000 only
+Collect transactions to the driver
+* Confirm AQE skew join handling is on, and broadcast the merchants table if it fits, avoiding the skewed shuffle
+Repartition merchants by merchant_id
+%why Broadcasting the smaller side removes the shuffle of the skewed key; AQE splits skewed partitions when a shuffle is needed.
+%wrong
+More partitions do not split one hot key.
+Collecting fails at this size.
+Repartitioning the small side does not fix the skewed large side.
+%arch transactions JOIN broadcast(merchants); AQE skewJoin on.
+%tip One slow task = skew.
+%kw skew, broadcast, AQE
+%ref advanced-transforms
+%doc https://docs.databricks.com/aws/en/optimizations/aqe | Adaptive query execution
+
+@@ dep-p-090 | dep | 3.1 | dataframe-api | Medium | single | window-latest
+%q How do you keep the latest row per account_id by updated_at in Databricks SQL most concisely?
+%o
+* SELECT * FROM t QUALIFY ROW_NUMBER() OVER (PARTITION BY account_id ORDER BY updated_at DESC) = 1
+GROUP BY account_id with MAX(*)
+SELECT DISTINCT account_id
+ORDER BY updated_at LIMIT 1
+%why QUALIFY filters on a window function directly.
+%wrong
+MAX(*) is not valid and loses other columns.
+DISTINCT keeps only the key.
+LIMIT 1 keeps one row overall.
+%ref advanced-transforms
+
+@@ dep-p-091 | dep | 3.1 | dataframe-api | Medium | single | running-balance
+%problem Each account needs a running balance by transaction time, plus a 7-day rolling sum of withdrawals, for 500 million rows.
+%req
+- Both columns in one pass.
+%constraints
+- PySpark.
+%q Which window specification is right for the 7-day sum?
+%o
+Window.partitionBy("account_id").orderBy("ts").rowsBetween(-7, 0)
+* Window.partitionBy("account_id").orderBy(col("ts").cast("long")).rangeBetween(-7*86400, 0)
+Window.orderBy("ts") without partition
+groupBy("account_id").sum()
+%why A range frame over seconds covers 7 days regardless of row count; rows frames count rows, not time.
+%wrong
+rowsBetween counts the last 8 rows, not 7 days.
+No partition mixes accounts and pulls data to one partition.
+groupBy loses row-level output.
+%arch running: rowsBetween(unboundedPreceding, currentRow); 7-day: rangeBetween on epoch seconds.
+%tip Time-based window = rangeBetween on a numeric time.
+%kw rangeBetween, rolling window
+%ref advanced-transforms
+%doc https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-window-functions | Window functions
+
+@@ dep-p-092 | dep | 3.1 | delta | Hard | single | merge-duplicates
+%problem A MERGE into silver customers fails with "multiple source rows matched and attempted to modify the same target row". The daily batch contains several updates for some customers.
+%req
+- Apply only the newest update per customer.
+%constraints
+- Single MERGE.
+%q What should the engineer do?
+%o
+Retry the MERGE
+* Deduplicate the source to the latest row per key (for example with ROW_NUMBER over updated_at) before MERGE
+Switch to INSERT OVERWRITE
+Disable the check
+%why MERGE requires at most one source row per matched target row.
+%wrong
+Retries fail the same way.
+Overwrite replaces the whole table.
+The check cannot be disabled.
+%arch source → QUALIFY ROW_NUMBER() = 1 → MERGE.
+%tip Multiple matches = deduplicate source.
+%kw MERGE, duplicates, ROW_NUMBER
+%ref complex-merge
+%doc https://docs.databricks.com/aws/en/delta/merge | Upsert into a Delta Lake table using merge
+
+@@ dep-p-093 | dep | 3.1 | delta | Medium | single | not-matched-by-source
+%q A full daily extract of active products must make the target match it, deleting products that disappeared. Which MERGE clause handles deletions?
+%o
+WHEN MATCHED THEN DELETE
+WHEN NOT MATCHED THEN DELETE
+DELETE before MERGE for all rows
+* WHEN NOT MATCHED BY SOURCE THEN DELETE
+%why Not matched by source finds target rows absent from the source.
+%wrong
+Matched rows still exist.
+Not matched (by target) is for inserts.
+Deleting everything first loses history and is not atomic with the load.
+%ref complex-merge
+
+@@ dep-p-094 | dep | 3.1 | delta | Medium | single | merge-schema-evolution
+%problem The source of a MERGE added a column loyalty_tier. The MERGE runs but the column never appears in the target.
+%req
+- Add the new column automatically.
+%constraints
+- Keep MERGE.
+%q What should be used?
+%o
+ALTER TABLE manually every time
+INSERT OVERWRITE
+mergeSchema on read
+* MERGE WITH SCHEMA EVOLUTION INTO target ... (or enable autoMerge for the session)
+%why Schema evolution in MERGE adds new source columns to the target.
+%wrong
+Manual changes do not scale.
+Overwrite replaces data.
+mergeSchema on read does not change the target.
+%arch MERGE WITH SCHEMA EVOLUTION INTO silver USING src ON ... WHEN MATCHED UPDATE SET * WHEN NOT MATCHED INSERT *.
+%tip New source columns in MERGE = schema evolution.
+%kw MERGE, schema evolution
+%ref complex-merge
+%doc https://docs.databricks.com/aws/en/delta/update-schema | Update table schema
+
+@@ dep-p-095 | dep | 3.1 | dataframe-api | Medium | single | explode-outer
+%q Loans have an array of collateral items; some loans have none. The output must keep loans without collateral. Which function?
+%o
+explode
+* explode_outer
+flatten
+posexplode only
+%why explode_outer keeps rows with empty or NULL arrays, producing NULL.
+%wrong
+explode drops them.
+flatten merges nested arrays.
+posexplode also drops them.
+%ref advanced-transforms
+
+@@ dep-p-096 | dep | 3.1 | dataframe-api | Hard | single | hof
+%problem Each order row holds an array of line items with price and qty. The team computes order totals by exploding, aggregating and joining back, which triples runtime.
+%req
+- Compute the total inside the row.
+%constraints
+- No UDF.
+%q Which expression fits?
+%o
+A Python UDF that loops over items
+explode then groupBy
+* aggregate(items, 0D, (acc, x) -> acc + x.price * x.qty)
+size(items)
+%why Higher-order functions operate on arrays within a row without exploding.
+%wrong
+UDFs are slower.
+Explode and regroup adds shuffles.
+size counts items only.
+%arch SELECT order_id, aggregate(items, 0D, (acc, x) -> acc + x.price * x.qty) AS total.
+%tip Array math without explode = higher-order functions.
+%kw aggregate, transform, higher-order functions
+%ref advanced-transforms
+%doc https://docs.databricks.com/aws/en/semi-structured/higher-order-functions | Higher-order functions
+
+@@ dep-p-097 | dep | 3.2 | variant | Medium | single | variant-why
+%problem A payment gateway sends JSON whose fields change every few weeks. The team stores it as a STRING and calls from_json with a large schema, which breaks on each change and is slow.
+%req
+- Flexible schema.
+- Fast field access.
+%constraints
+- Unity Catalog, recent runtime.
+%q How should the payload be stored?
+%o
+As a STRING, re-parsed per query
+As a STRUCT with every possible field
+As binary
+* As a VARIANT column created with parse_json, queried with path expressions
+%why VARIANT stores semi-structured data in an efficient binary encoding without a fixed schema.
+%wrong
+Strings are parsed on every read.
+A huge struct breaks on new fields.
+Binary is not queryable.
+%arch bronze: parse_json(raw) AS payload VARIANT → silver: payload:amount::decimal(18,2).
+%tip Changing JSON, fast queries = VARIANT.
+%kw VARIANT, parse_json
+%ref variant-modeling
+%doc https://docs.databricks.com/aws/en/semi-structured/variant | Query variant data
+
+@@ dep-p-098 | dep | 3.2 | variant | Medium | single | variant-path
+%q Which expression reads the amount field from a VARIANT column payload as a decimal?
+%o
+payload.amount
+* payload:amount::DECIMAL(18,2) (or variant_get(payload, '$.amount', 'DECIMAL(18,2)'))
+get_json_object(payload, 'amount')
+payload['amount'] AS INT
+%why The colon path with a cast, or variant_get, extracts typed values from VARIANT.
+%wrong
+Dot notation is for structs.
+get_json_object works on strings.
+This does not extract and cast correctly.
+%ref variant-modeling
+
+@@ dep-p-099 | dep | 3.2 | variant | Hard | single | try-parse
+%problem Some gateway messages are not valid JSON. parse_json makes the whole bronze job fail.
+%req
+- Keep processing.
+- Keep the bad messages for review.
+%constraints
+- VARIANT column.
+%q What should be used?
+%o
+Wrap the job in a retry
+Cast the string to VARIANT directly
+Delete bad files manually
+* try_parse_json, which returns NULL for invalid input, and route rows where the result is NULL to a quarantine table
+%why try_parse_json avoids failures and lets invalid rows be detected.
+%wrong
+Retries fail again.
+A cast does not parse JSON text.
+Manual deletion is not repeatable.
+%arch raw → try_parse_json → valid (payload NOT NULL) | quarantine (payload IS NULL).
+%tip Bad JSON without failing = try_ functions.
+%kw try_parse_json, quarantine
+%ref variant-modeling
+%doc https://docs.databricks.com/aws/en/sql/language-manual/functions/try_parse_json | try_parse_json function
+
+@@ dep-p-100 | dep | 3.2 | variant | Medium | single | variant-explode
+%q A VARIANT payload contains an array of items. Which function returns one row per array element?
+%o
+explode on a string
+* variant_explode (as a table-valued function, for example LATERAL variant_explode(payload:items))
+schema_of_variant
+to_json
+%why variant_explode expands VARIANT arrays or objects into rows.
+%wrong
+explode needs an array type.
+schema_of_variant returns the schema.
+to_json turns it back into text.
+%ref variant-modeling
+
+@@ dep-p-101 | dep | 3.2 | variant, auto-loader | Hard | single | variant-ingest
+%problem Ingesting JSON from 200 partner feeds with Auto Loader causes constant schema evolution restarts because every partner adds fields.
+%req
+- Ingest without schema restarts.
+- Query fields later.
+%constraints
+- Auto Loader.
+%q Which approach fits?
+%o
+schemaEvolutionMode = failOnNewColumns
+* Ingest each record into a single VARIANT column (for example with the singleVariantColumn option) and extract fields in silver
+Infer once and ignore new fields
+Store as CSV
+%why Ingesting into VARIANT avoids schema changes; fields are extracted later.
+%wrong
+Failing on new columns stops ingestion.
+Ignoring fields loses data.
+CSV loses structure.
+%arch Auto Loader (singleVariantColumn = "data") → bronze VARIANT → silver typed columns.
+%tip Many shifting schemas = ingest as VARIANT.
+%kw singleVariantColumn, VARIANT, Auto Loader
+%ref variant-modeling
+%doc https://docs.databricks.com/aws/en/ingestion/variant | Ingest data as semi-structured variant type
+
+@@ dep-p-102 | dep | 3.2 | variant | Medium | single | variant-vs-struct
+%q When is a STRUCT a better choice than VARIANT?
+%o
+* When the schema is stable and known, so types are enforced at write time
+When the schema changes weekly
+When fields are unknown
+When the data is free text
+%why Structs enforce a fixed schema; VARIANT is for flexible data.
+%wrong
+Changing schemas favour VARIANT.
+Unknown fields favour VARIANT.
+Free text is a STRING.
+%ref variant-modeling
+
+@@ dep-p-103 | dep | 3.3 | ai-functions | Medium | single | ai-classify
+%problem A bank receives 50,000 customer complaints a day as text. Operations wants each labelled as fees, fraud, service or other, in the silver table.
+%req
+- SQL in the pipeline.
+- No model training.
+%constraints
+- Workspace has AI functions enabled.
+%q Which function fits?
+%o
+regexp_extract
+A pandas UDF with a dictionary
+* ai_classify(complaint_text, ARRAY('fees', 'fraud', 'service', 'other'))
+sentiment()
+%why ai_classify assigns one of the given labels using a hosted model.
+%wrong
+Regex cannot understand meaning.
+Dictionaries miss phrasing.
+There is no sentiment() for labels.
+%arch bronze complaints → silver: ai_classify(text, labels) AS category.
+%tip Fixed labels from text = ai_classify.
+%kw ai_classify, AI functions
+%ref ai-functions
+%doc https://docs.databricks.com/aws/en/large-language-models/ai-functions | Apply AI on data using Databricks AI Functions
+
+@@ dep-p-104 | dep | 3.3 | ai-functions | Medium | single | ai-query
+%q A team has its own fraud model on a Model Serving endpoint and wants scores in a SQL pipeline. Which function?
+%o
+ai_classify
+ai_extract
+* ai_query('fraud-endpoint', named_struct(...)) with a return type
+read_kafka
+%why ai_query calls any serving endpoint, including custom models.
+%wrong
+ai_classify uses a general model with labels.
+ai_extract pulls entities.
+read_kafka reads streams.
+%ref ai-functions
+
+@@ dep-p-105 | dep | 3.3 | ai-functions | Hard | single | ai-query-errors
+%problem A batch ai_query over 20 million rows fails near the end because a few rows exceed model limits, and the whole run is lost.
+%req
+- Finish the batch.
+- Keep failed rows for retry.
+%constraints
+- ai_query.
+%q What should be set?
+%o
+Retry the full batch
+* failOnError => false, so the result includes an error message per row; write failed rows to a retry table
+Lower the warehouse size
+Use a Python loop calling the endpoint
+%why With failOnError false, errors are returned per row instead of failing the query.
+%wrong
+A retry fails the same way.
+Size does not fix model limits.
+A Python loop is slower and loses batch inference.
+%arch ai_query(..., failOnError => false) → result.response / result.errorMessage → retry table.
+%tip Batch AI with bad rows = failOnError false.
+%kw ai_query, failOnError, batch inference
+%ref ai-functions
+%doc https://docs.databricks.com/aws/en/sql/language-manual/functions/ai_query | ai_query function
+
+@@ dep-p-106 | dep | 3.3 | ai-functions | Medium | single | ai-extract
+%q From free-text loan notes, a team must pull employer name and annual income into columns. Which function fits?
+%o
+* ai_extract(notes, ARRAY('employer', 'annual_income'))
+ai_classify
+ai_summarize
+ai_translate
+%why ai_extract returns the requested entities from text.
+%wrong
+ai_classify chooses a label.
+ai_summarize writes a summary.
+ai_translate changes language.
+%ref ai-functions
+
+@@ dep-p-107 | dep | 3.3 | ai-functions, materialized-views | Hard | single | ai-cost
+%problem A materialized view calls ai_query on all 30 million historical reviews on every daily refresh, and the bill rose sharply.
+%req
+- Score each review once.
+%constraints
+- Declarative pipeline.
+%q What should the engineer change?
+%o
+Refresh hourly instead
+* Run the ai_query enrichment in a streaming table over new reviews only, so each row is scored once
+Use a larger warehouse
+Disable the pipeline
+%why Streaming tables process each new row once; MVs may recompute fully.
+%wrong
+More refreshes cost more.
+Size does not reduce calls.
+Disabling stops the feature.
+%arch reviews (ST) → enriched (ST with ai_query) → gold MV aggregates scores.
+%tip Expensive per-row calls belong in incremental (streaming) steps.
+%kw ai_query, streaming table, cost
+%ref ai-functions
+%doc https://docs.databricks.com/aws/en/large-language-models/ai-functions | Apply AI on data using Databricks AI Functions
+
+@@ dep-p-108 | dep | 3.3 | ai-functions, privileges | Medium | single | ai-perms
+%q A service principal running a job gets a permission error from ai_query on a custom endpoint. What does it need?
+%o
+SELECT on the endpoint
+MODIFY on the target table only
+* Permission to query the serving endpoint (CAN QUERY)
+Workspace admin
+%why Endpoints have their own permissions; querying needs CAN QUERY.
+%wrong
+SELECT is a table privilege.
+Table rights do not cover the endpoint.
+Admin overgrants.
+%ref ai-functions
+
+@@ dep-p-109 | dep | 3.4 | expectations | Medium | single | expect-drop
+%problem Card transactions with NULL card_id appear in silver and break joins. Valid rows must still load; the count of dropped rows must be visible.
+%req
+- Drop bad rows.
+- Metrics on drops.
+%constraints
+- Declarative pipeline.
+%q Which expectation fits?
+%o
+CONSTRAINT valid_card EXPECT (card_id IS NOT NULL)
+CONSTRAINT valid_card EXPECT (card_id IS NOT NULL) ON VIOLATION FAIL UPDATE
+* CONSTRAINT valid_card EXPECT (card_id IS NOT NULL) ON VIOLATION DROP ROW
+A WHERE clause without an expectation
+%why DROP ROW removes failing rows and records the count in the event log.
+%wrong
+Without an action, rows are kept (warn).
+FAIL UPDATE stops the update.
+A WHERE clause drops rows without quality metrics.
+%arch bronze → silver (EXPECT card_id IS NOT NULL ON VIOLATION DROP ROW).
+%tip Drop + metrics = expectation with DROP ROW.
+%kw expectations, DROP ROW
+%ref quality-rules
+%doc https://docs.databricks.com/aws/en/ldp/expectations | Manage data quality with pipeline expectations
+
+@@ dep-p-110 | dep | 3.4 | expectations | Medium | single | expect-fail
+%q A regulatory table must never contain a negative balance; if any appears, the update must stop. Which action?
+%o
+Default (warn)
+DROP ROW
+* FAIL UPDATE
+A comment on the column
+%why FAIL UPDATE stops the update when the condition is violated.
+%wrong
+Warn keeps the row.
+DROP ROW hides the problem.
+Comments do not enforce.
+%ref quality-rules
+
+@@ dep-p-111 | dep | 3.4 | expectations | Hard | single | quarantine
+%problem Operations wants invalid loan records kept in a separate table for repair, not silently dropped, while silver gets only valid rows.
+%req
+- Valid rows to silver.
+- Invalid rows to quarantine with the reason.
+%constraints
+- Declarative pipeline.
+%q Which pattern fits?
+%o
+* Define the rules once; silver uses expect_all_or_drop(rules) and a quarantine table selects rows where NOT(all rules), with flags per rule
+One table with DROP ROW
+FAIL UPDATE on every rule
+Delete invalid rows in bronze
+%why Quarantine is built with a second table using the inverse condition.
+%wrong
+DROP ROW loses invalid rows.
+FAIL UPDATE stops the pipeline.
+Deleting bronze loses the record.
+%arch rules dict → silver (expect_all_or_drop) | quarantine (filter NOT rules).
+%tip Keep bad rows = quarantine table with inverse rules.
+%kw quarantine, expect_all_or_drop
+%ref quality-rules
+%doc https://docs.databricks.com/aws/en/ldp/expectation-patterns | Expectation recommendations and advanced patterns
+
+@@ dep-p-112 | dep | 3.4 | expectations, pipeline-event-log | Medium | single | expect-metrics
+%q Where are expectation pass and fail counts recorded?
+%o
+In the target table's comment
+In the job's stdout only
+In the Spark UI SQL tab
+* In the pipeline event log (flow_progress events with data quality details) and the pipeline UI
+%why The event log records data quality metrics per flow.
+%wrong
+Comments do not hold metrics.
+stdout is not where they are stored.
+The Spark UI shows query plans.
+%ref quality-rules
+
+@@ dep-p-113 | dep | 3.4 | expectations | Medium | single | expect-all
+%q A team has 12 rules to apply with the same action. What is the simplest Python approach?
+%o
+12 separate decorators written by hand
+A UDF that checks all rules
+A WHERE clause in each query
+* @dp.expect_all_or_drop(rules) with a dictionary of rule names to conditions
+%why expect_all variants apply many rules from one dictionary.
+%wrong
+Twelve decorators repeat code.
+UDFs lose metrics.
+WHERE clauses lose metrics.
+%ref quality-rules
+
+@@ dep-p-114 | dep | 3.4 | expectations | Hard | single | warn-vs-drop
+%problem A data scientist wants every transaction kept in silver, even unusual ones, but needs to know how many rows fail an amount range rule each day.
+%req
+- Keep all rows.
+- Track failures.
+%constraints
+- Expectation.
+%q Which action?
+%o
+DROP ROW
+FAIL UPDATE
+Remove the rule
+* The default (no ON VIOLATION clause), which keeps rows and records failures
+%why The default warn action retains rows and records metrics.
+%wrong
+DROP ROW removes rows.
+FAIL UPDATE stops processing.
+Removing the rule loses metrics.
+%arch EXPECT (amount BETWEEN 0 AND 1000000) with no action.
+%tip Keep + count = warn (default).
+%kw expectations, warn
+%ref quality-rules
+%doc https://docs.databricks.com/aws/en/ldp/expectations | Manage data quality with pipeline expectations
+
+@@ dep-p-115 | dep | 3.1 | delta, auto-cdc | Hard | single | cdc-worked
+%problem A team writes its own MERGE for CDC events (I/U/D) from foreachBatch. Out-of-order events sometimes reapply an older update after a newer one.
+%req
+- Latest change wins.
+%constraints
+- Keep foreachBatch MERGE.
+%q What should the MERGE include?
+%o
+* Dedupe each batch to the latest event per key, and add a condition such as WHEN MATCHED AND s.seq > t.seq so older events are ignored
+WHEN MATCHED THEN UPDATE SET * with no condition
+Sort the batch before MERGE only
+Use INSERT only
+%why The sequence condition stops stale events overwriting newer data across batches.
+%wrong
+Unconditional updates let stale events win.
+Sorting does not affect MERGE semantics.
+Insert-only duplicates keys.
+%arch batch → latest per key → MERGE with seq guard; deletes WHEN MATCHED AND s.op='D' AND s.seq > t.seq.
+%tip Hand-written CDC needs a sequence guard.
+%kw MERGE, sequence, out-of-order
+%ref cdc-worked
+%doc https://docs.databricks.com/aws/en/delta/merge | Upsert into a Delta Lake table using merge
+
+@@ dep-p-116 | dep | 3.1 | dataframe-api | Medium | single | anti-join
+%q Which join returns customers with no transactions?
+%o
+inner join
+left semi join
+cross join
+* left anti join (customers LEFT ANTI JOIN transactions)
+%why Anti join keeps left rows with no match.
+%wrong
+Inner keeps matches.
+Semi keeps rows with matches.
+Cross multiplies rows.
+%ref advanced-transforms
+
+@@ dep-p-117 | dep | 3.1 | dataframe-api | Hard | single | range-join
+%problem Transactions must be matched with the FX rate valid at their timestamp; rates have valid_from and valid_to. The join on BETWEEN runs for hours.
+%req
+- Faster interval join.
+%constraints
+- Rates table 50,000 rows; transactions 2 billion.
+%q What should the engineer try?
+%o
+A cross join and filter
+Collect rates in a Python loop per row
+* Broadcast the small rates table (and use a range join optimization hint where appropriate)
+Sort both tables
+%why Broadcasting the small side avoids shuffling the large side; range join optimizations help interval conditions.
+%wrong
+Cross join multiplies work.
+Per-row loops are very slow.
+Sorting alone does not fix the plan.
+%arch tx JOIN /*+ BROADCAST(r) */ rates r ON tx.ccy = r.ccy AND tx.ts BETWEEN r.valid_from AND r.valid_to.
+%tip Small interval table = broadcast.
+%kw range join, broadcast
+%ref advanced-transforms
+%doc https://docs.databricks.com/aws/en/optimizations/range-join | Range join optimization
+
+@@ dep-p-118 | dep | 3.1 | dataframe-api | Medium | single | pivot
+%q Monthly spend per customer must become one column per month. Which operation?
+%o
+* groupBy("customer_id").pivot("month").sum("amount")
+explode
+union
+window with lag
+%why pivot turns distinct values into columns.
+%wrong
+explode creates rows.
+union stacks rows.
+lag looks at previous rows.
+%ref advanced-transforms
