@@ -14,13 +14,13 @@ TRACK = {
 
 
 ORDER = ['method', 'patterns', 'python-toolkit', 'warmups', 'easy-arrays-hashing', 'easy-strings', 'easy-structures', 'arrays-hashing', 'window-pointers', 'search-problems', 'stacks-heaps',
-         'backtracking-problems', 'trees-graphs-dp', 'tree-graph-problems', 'dp-problems', 'mock-1'] + [f'mock-{n}' for n in range(2, 11)]
+         'backtracking-problems', 'trees-graphs-dp', 'tree-graph-problems', 'dp-problems', 'medium-arrays-strings', 'medium-structures', 'medium-graphs-search', 'mock-1'] + [f'mock-{n}' for n in range(2, 11)]
 
 
 def chapters():
     import re
-    from dsaref import faang_more, mocks, problems_easy
-    found = {c['id']: c for c in _core() + faang_more.chapters() + problems_easy.chapters() + mocks.chapters()}
+    from dsaref import faang_more, mocks, problems_easy, problems_medium
+    found = {c['id']: c for c in _core() + faang_more.chapters() + problems_easy.chapters() + problems_medium.chapters() + mocks.chapters()}
     assert sorted(found) == sorted(ORDER), sorted(set(found) ^ set(ORDER))
     ids = re.findall(r'<div class="dsa-prob" id="([^"]+)"', ''.join(c['html'] for c in found.values()))
     assert len(ids) == len(set(ids)), 'duplicate problem ids'
