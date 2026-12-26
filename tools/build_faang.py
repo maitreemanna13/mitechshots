@@ -19,7 +19,14 @@ BASE = 'faang-interview-preparation/'
 NAME = 'FAANG Preparation'
 REVIEWED = '26 December 2026'
 esc = lambda s: html.escape(s, quote=False)
-inline = kit.inline
+_A = re.compile(r'<a\b[^>]*>.*?</a>', re.S)
+
+
+def inline(text):
+    """kit.inline (escapes HTML, renders `code`, **bold** and [label](url)), keeping links already built by the registry."""
+    keep = []
+    text = _A.sub(lambda m: keep.append(m.group(0)) or f'\x00{len(keep) - 1}\x00', text)
+    return re.sub('\x00(\\d+)\x00', lambda m: keep[int(m.group(1))], kit.inline(text))
 
 PAGES = [  # slug, tab label, title, accent, description, module function name
     ('', 'Overview', 'FAANG Interview Preparation', 'From Engineer to Principal Architect', ''),
@@ -115,6 +122,7 @@ def build(ns):
         doc = doc.replace('<head>\n', '<head>\n<base href="/">\n', 1).replace('href="#main"', f'href="{path}#main"')
         doc = doc.replace('</body>', f'<script src="assets/faang.js?v={v}" defer></script>\n</body>', 1)
         doc = re.sub(r'href="([^"]* Reference\.html)', lambda m: 'href="' + m.group(1).replace(' ', '%20'), doc)
+        assert '&lt;a ' not in doc, f'escaped link markup on {path}'
         write(path + 'index.html', doc)
         pages.append((path, 'tools/faang/'))
         search.append(dict(title=title, desc=desc[:300], topics=['FAANG', 'Interview'], url=path, track=NAME, key='interview', q=1))
