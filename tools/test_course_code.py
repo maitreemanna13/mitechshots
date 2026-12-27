@@ -246,6 +246,7 @@ LABS = {
     'agent_graph': [(['graph_lab.py'], 'graph_lab', False), (['-m', 'unittest', 'test_graph.py'], None, False)],
     'agent_sdks': [(['agents_lab.py'], 'agents_lab', False), (['-m', 'unittest', 'test_agents.py'], None, False)],
     'multi_agent': [(['multiagent_lab.py'], 'multiagent_lab', False), (['-m', 'unittest', 'test_multiagent.py'], None, False)],
+    'mcp_basics': [(['mcp_lab.py'], 'mcp_lab', False), (['-m', 'unittest', 'test_mcpwire.py'], None, False)],
 }
 
 

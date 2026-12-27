@@ -606,6 +606,7 @@ CONTENT = {
     ('agentic-ai-development', 'frameworks-langchain-langgraph'): ('ch_langchain_langgraph', 'review'),
     ('agentic-ai-development', 'frameworks-agents-sdk-crewai'): ('ch_agents_sdk_crewai', 'review'),
     ('agentic-ai-development', 'multi-agent-systems'): ('ch_multi_agent_systems', 'review'),
+    ('agentic-ai-development', 'mcp-fundamentals'): ('ch_mcp_fundamentals', 'review'),
 }
 
 PATHS = [
