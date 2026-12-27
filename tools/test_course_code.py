@@ -252,6 +252,7 @@ LABS = {
     'agentic_rag': [(['arag_lab.py'], 'arag_lab', False), (['-m', 'unittest', 'test_arag.py'], None, False)],
     'agent_security': [(['agentsec_lab.py'], 'agentsec_lab', False), (['-m', 'unittest', 'test_agentsec.py'], None, False)],
     'hitl': [(['hitl_lab.py'], 'hitl_lab', False), (['-m', 'unittest', 'test_hitl.py'], None, False)],
+    'agent_eval': [(['eval_lab.py'], 'eval_lab', False), (['-m', 'unittest', 'test_evalkit.py'], None, False)],
 }
 
 
