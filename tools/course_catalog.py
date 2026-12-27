@@ -615,6 +615,7 @@ CONTENT = {
     ('agentic-ai-development', 'agent-evaluation-observability'): ('ch_agent_eval_observability', 'review'),
     ('agentic-ai-development', 'agent-deployment-cost'): ('ch_agent_deployment_cost', 'review'),
     ('agentic-ai-development', 'agent-projects-lab'): ('ch_agent_projects_lab', 'review'),
+    ('agentic-ai-development', 'multi-agent-dataops-case-study'): ('ch_multi_agent_dataops_case', 'review'),
 }
 
 PATHS = [

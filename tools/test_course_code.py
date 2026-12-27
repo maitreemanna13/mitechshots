@@ -255,6 +255,7 @@ LABS = {
     'agent_eval': [(['eval_lab.py'], 'eval_lab', False), (['-m', 'unittest', 'test_evalkit.py'], None, False)],
     'agent_cost': [(['cost_lab.py'], 'cost_lab', False), (['-m', 'unittest', 'test_agentcost.py'], None, False)],
     'pipeline_doctor': [(['doctor_lab.py'], 'doctor_lab', False), (['-m', 'unittest', 'test_doctor.py'], None, False)],
+    'dataops_case': [(['dataops_lab.py'], 'dataops_lab', False), (['-m', 'unittest', 'test_dataops.py'], None, False)],
 }
 
 
