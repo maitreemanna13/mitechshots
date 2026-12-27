@@ -1,0 +1,37 @@
+1. 5 sources described by configuration
+   customers  mode merge        key customer_id  drift allow_new  rules 2
+   orders     mode incremental  key order_id     drift fail       rules 2
+   products   mode full         key sku          drift allow_new  rules 1
+   payments   mode incremental  key payment_id   drift fail       rules 1
+   stores     mode merge        key store_id     drift allow_new  rules 1
+
+2. Run 1: audit
+   source    status    read  loaded  quar.  rows  watermark  note
+   customers ok         200     200      0   200  2026-12-01
+   orders    ok         500     499      1   499  2026-12-02
+   products  ok          80      80      0    80  -
+   payments  ok         450     449      1   449  2026-12-02
+   stores    ok          20      20      0    20  2026-11-01
+
+3. Run 2: audit
+   source    status    read  loaded  quar.  rows  watermark  note
+   customers ok          50      49      1   220  2026-12-03 added column segment
+   orders    ok         490     490      0   739  2026-12-03
+   products  ok          78      78      0    78  -          added column brand
+   payments  failed       0       0      0     -  2026-12-02 schema drift: +currency --; policy fail
+   stores    ok           1       1      0    21  2026-12-03
+
+4. Quarantined rows and reasons
+   run 1 orders    range:amount                1
+   run 1 payments  in_set:method               1
+   run 2 customers not_null:name               1
+
+5. Checks
+   duplicate orders after the overlapping re-send: 0
+   customers with the new segment column filled: 49
+
+6. Fix payments: approve the new column in configuration, then rerun day 2
+   payments ok: read 249, loaded 249, quarantined 0, rows 698, watermark 2026-12-03
+
+7. Onboarding a sixth source needs configuration only
+   returns ok: loaded 25 rows; engine code unchanged

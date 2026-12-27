@@ -631,6 +631,7 @@ CONTENT = {
     ('capstones-interviews', 'capstone-guide'): ('ch_capstone_guide', 'review'),
     ('capstones-interviews', 'capstone-banking-risk'): ('ch_capstone_banking_risk', 'review'),
     ('capstones-interviews', 'capstone-realtime-transactions'): ('ch_capstone_realtime_transactions', 'review'),
+    ('capstones-interviews', 'capstone-metadata-framework'): ('ch_capstone_metadata_framework', 'review'),
 }
 
 PATHS = [

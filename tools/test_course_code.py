@@ -271,6 +271,7 @@ LABS = {
     'capstone_guide': [(['capstone_lab.py'], 'capstone_lab', False), (['-m', 'unittest', 'test_capstone.py'], None, False)],
     'banking_risk': [(['risk_lab.py'], 'risk_lab', False), (['-m', 'unittest', 'test_riskreport.py'], None, False)],
     'realtime_tx': [(['stream_lab.py'], 'stream_lab', False), (['-m', 'unittest', 'test_stream.py'], None, False)],
+    'metadata_framework': [(['framework_lab.py'], 'framework_lab', False), (['-m', 'unittest', 'test_framework.py'], None, False)],
 }
 
 
