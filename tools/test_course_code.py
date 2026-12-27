@@ -242,6 +242,7 @@ LABS = {
     'knowledge_assistant': [(['assistant_lab.py'], 'assistant_lab', False), (['-m', 'unittest', 'test_assistant.py'], None, False)],
     'agent_vs_workflow': [(['triage_lab.py'], 'triage_lab', False), (['-m', 'unittest', 'test_triage.py'], None, False)],
     'agent_planning': [(['planner_lab.py'], 'planner_lab', False), (['-m', 'unittest', 'test_planner.py'], None, False)],
+    'agent_memory': [(['memory_lab.py'], 'memory_lab', False), (['-m', 'unittest', 'test_memory.py'], None, False)],
 }
 
 
