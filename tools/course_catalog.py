@@ -621,6 +621,7 @@ CONTENT = {
     ('architecture-leadership', 'presenting-defending-architecture'): ('ch_presenting_defending_architecture', 'review'),
     ('architecture-leadership', 'technology-vendor-selection'): ('ch_technology_vendor_selection', 'review'),
     ('architecture-leadership', 'estimation-tco-roi'): ('ch_estimation_tco_roi', 'review'),
+    ('architecture-leadership', 'finops-cost-reduction'): ('ch_finops_cost_reduction', 'review'),
 }
 
 PATHS = [
