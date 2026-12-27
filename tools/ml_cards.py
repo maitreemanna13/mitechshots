@@ -3,7 +3,7 @@
 Machine learning and data science material lives here, in the Learn section, so the masterclass never holds a second copy.
 Each guide module runs its examples when the page is generated and embeds the real output. Generate with an interpreter that has
 numpy, pandas, matplotlib, scikit-learn, pydantic, shap and torch (CPU); the
-Generative AI guides (gen_*.py) also need transformers, peft, sentence-transformers, faiss-cpu, tiktoken and scipy, and download models
+Generative AI guides (gen_*.py) also need transformers, peft, sentence-transformers, faiss-cpu, tiktoken and scipy (gen_agents: mcp and langgraph; gen_ops: mlflow and fastapi), and download models
 from Hugging Face on first run. Generate one guide at a time on a machine with little RAM:
     <python> tools/ml_cards.py [module ...]
 The build (build_site.py) only reads the generated guide sources in tools/guides/; it does not run these modules.
@@ -14,6 +14,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TRACK = 'data-science'
 G1, G2 = 'Foundations', 'Machine learning engineering'
 GA = 'LLM engineering in depth'
+GB = 'Agents, operations and security'
 
 # module, file, title, card description, topics, group, page subtitle, letter
 CARDS = [
@@ -46,8 +47,20 @@ CARDS = [
   'When to fine-tune, SFT data and loss masking, LoRA from scratch, a real LoRA fine-tune with PEFT, forgetting checks, int8, int4 and NF4 quantisation, QLoRA memory, DPO preference tuning and serving adapters.',
   ['LoRA / QLoRA', 'DPO', 'Quantisation'], GA,
   'Adapting open-weights models with LoRA, quantisation and preference tuning, with a real model fine-tuned and evaluated before and after.', 'F'),
+ ('gen_agents', 'Agentic AI and MCP Reference.html', 'Agentic AI &amp; MCP',
+  'Workflows versus agents, workflow patterns, LangGraph graphs with checkpoints and human approval, short- and long-term memory, supervisors, the Model Context Protocol with a real server and client, tool poisoning and pinning, and agent evaluation.',
+  ['LangGraph', 'MCP', 'Agent evaluation'], GB,
+  'Agents and tool-using workflows built with LangGraph and the official MCP Python SDK, with every graph, server and evaluation run and its real output shown.', 'A'),
+ ('gen_ops', 'MLOps and LLMOps Reference.html', 'MLOps &amp; LLMOps',
+  'The model lifecycle, MLflow experiment tracking, model registry and aliases, serving with FastAPI, canary and shadow releases, tracing LLM pipelines, prompt versioning, evaluation gates in CI, cost budgets, LLM serving capacity and cloud platforms.',
+  ['MLflow', 'Tracing', 'Eval gates'], GB,
+  'Taking models and LLM applications to production and keeping them healthy: tracking, registries, serving, tracing, evaluation gates and cost controls, all run.', 'O'),
+ ('gen_sec', 'AI Security and Governance Reference.html', 'AI Security &amp; Governance',
+  'The OWASP 2026 risk lists, prompt injection measured on a real model, output handling, PII redaction, excessive agency, model supply chain, RAG poisoning, unbounded consumption, red-teaming, NIST AI RMF and the EU AI Act.',
+  ['Prompt injection', 'OWASP LLM Top 10', 'EU AI Act'], GB,
+  'Attacks on LLM applications reproduced and defended against with measured results, and the frameworks and regulations that govern AI systems.', 'S'),
 ]
-TRACK_OF = {'gen_llm': 'gen-ai', 'gen_rag': 'gen-ai', 'gen_ft': 'gen-ai'}
+TRACK_OF = {m: 'gen-ai' for m in ('gen_llm', 'gen_rag', 'gen_ft', 'gen_agents', 'gen_ops', 'gen_sec')}
 KICKER = {'gen-ai': 'Generative AI', TRACK: 'Data Science &amp; ML'}
 
 ML_GUIDES = [(f, title, desc, topics, [TRACK_OF.get(mod, TRACK)], group)

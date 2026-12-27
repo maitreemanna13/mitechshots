@@ -13,6 +13,9 @@ NLP = 'NLP and Transformers Reference.html'
 LLMG = 'LLM Engineering Reference.html'
 RAGG = 'Vector Search and RAG Reference.html'
 FTG = 'Fine-Tuning LLMs Reference.html'
+AGG = 'Agentic AI and MCP Reference.html'
+OPSG = 'MLOps and LLMOps Reference.html'
+SECG = 'AI Security and Governance Reference.html'
 GAI = 'Generative AI Reference.html'
 GDE = 'GenAI for Data Engineers Reference.html'
 SDAI = 'system-design/ai-genai-design/'
@@ -205,7 +208,7 @@ MODULES = {
          ('Parameter counts of a transformer block', (NLP, 'nlp-block')), ('Structured outputs and validation', (LLMG, 'llm-structured'))]),
  'agents': dict(slug='agentic-ai/', tab='Agentic AI', t1='Agentic', t2='AI',
    lead='From a single model call to tools, workflows and agents: function calling, the agent loop, when a deterministic workflow is the better design, '
-        'and how to keep agents safe, observable and within budget.',
+        'LangGraph graphs with memory and human approval, the Model Context Protocol, and how to keep agents safe, observable and within budget.',
    why='Agents add autonomy and risk at the same time. Interviewers look for engineers who can say when not to use one, and how to bound one when they do.',
    chapters=[
     ('Tool use and agents', 'How a model requests tools and how the loop around it works.', (GAI, 'tools')),
@@ -214,8 +217,63 @@ MODULES = {
     ('Designing simple, dependable agent systems', 'Least privilege, budgets, human approval, idempotent tools and evaluation.', (GDE, 'ai-agent-design')),
     ('Agentic AI system design', 'Workflow or agent, core design elements and agentic data engineering.', SDAI + '#sd-ai-agents'),
     ('Case study: data engineering incident agent', 'A full design for an agent that investigates pipeline failures.', SDAI + '#sd-case-data-agent'),
+    ('Workflow patterns and when not to build an agent', 'Chaining, routing, parallel calls with timeouts, orchestrators and evaluators.', (AGG, 'agents-spectrum')),
+    ('Agent graphs with LangGraph', 'A real graph with conditional routing, checkpoints and a human-approval interrupt.', (AGG, 'agents-langgraph')),
+    ('Short- and long-term memory', 'Trimming to a token budget, and per-user memory retrieval with a real embedding model.', (AGG, 'agents-memory')),
+    ('Multi-agent systems: supervisor and handoffs', 'A supervisor graph routing work to specialists, and when one agent is enough.', (AGG, 'agents-multi')),
+    ('Model Context Protocol: concepts', 'Hosts, clients, servers, tools, resources and prompts, from the current specification.', (AGG, 'mcp-concepts')),
+    ('Building an MCP server and client', 'A server with the official Python SDK, called in-process and over stdio.', (AGG, 'mcp-build')),
+    ('MCP security: poisoned tools and pinning', 'A poisoned tool description flagged, and changed definitions caught by hash pinning.', (AGG, 'mcp-security')),
+    ('Evaluating agents', 'Trajectory, forbidden-action and cost metrics comparing two agent versions.', (AGG, 'agents-eval')),
+    ('Running agents in production', 'Budgets, approvals, least privilege, idempotency, durable state and kill switches.', (AGG, 'agents-production')),
+    ('Interview questions: agents and MCP', 'Fifteen questions on agent design, MCP, memory, evaluation and safety.', (AGG, 'agents-interview')),
    ],
-   also=[('Retries, backoff and idempotency (Python)', (MATH, 'python-ai')), ('Failure modes: prompt injection', (GDE, 'ai-failures'))]),
+   also=[('Retries, backoff and idempotency (Python)', (MATH, 'python-ai')), ('Failure modes: prompt injection', (GDE, 'ai-failures')),
+         ('Function calling and the tool loop', (LLMG, 'llm-tools')), ('AI security and governance module', 'genai-engineering/ai-security/')]),
+ 'ops': dict(slug='mlops-llmops/', tab='MLOps &amp; LLMOps', t1='MLOps and', t2='LLMOps',
+   lead='Taking models and LLM applications to production and keeping them healthy: experiment tracking, model and prompt registries, serving, shadow and '
+        'canary releases, tracing, evaluation gates, cost budgets, GPU capacity and the cloud platforms that provide each piece.',
+   why='Most AI projects fail after the demo. Production interviews test whether you can release safely, see what a system is doing and keep its cost '
+       'under control.',
+   chapters=[
+    ('The model lifecycle: MLOps and LLMOps', 'What gets versioned, evaluated, released and monitored, for models and for LLM applications.', (OPSG, 'ops-lifecycle')),
+    ('Experiment tracking with MLflow', 'Six real runs tracked with parameters, cross-validated metrics, data version and models.', (OPSG, 'ops-tracking')),
+    ('Model registry, aliases and rollback', 'Champion and challenger aliases, promotion and rollback as pointer moves.', (OPSG, 'ops-registry')),
+    ('Serving a model with FastAPI', 'Validated input, model version in every response, and tests with TestClient.', (OPSG, 'ops-serving')),
+    ('Shadow and canary releases', 'Two real models compared on shadow traffic, hashed canary assignment and a guard rule.', (OPSG, 'ops-release')),
+    ('Monitoring models and LLM applications', 'The signals to watch, alert rules on a request log, and why small counts cause false alarms.', (OPSG, 'ops-monitoring')),
+    ('Tracing LLM and RAG pipelines', 'MLflow traces with retriever, prompt and model spans.', (OPSG, 'ops-tracing')),
+    ('Prompt versioning', 'A prompt registry with production and staging aliases.', (OPSG, 'ops-prompts')),
+    ('Evaluation gates in CI', 'A paired bootstrap that shows why 24 examples cannot separate two models.', (OPSG, 'ops-eval-gate')),
+    ('Cost control and token budgets', 'Cost per request with a real tokenizer, and per-user budgets enforced in code.', (OPSG, 'ops-cost')),
+    ('Self-hosting LLMs: capacity planning', 'KV-cache memory per token and concurrent requests per GPU.', (OPSG, 'ops-llm-serving')),
+    ('Cloud platforms for ML and GenAI', 'AWS, Microsoft Azure and Databricks services mapped to each building block.', (OPSG, 'ops-cloud')),
+    ('Interview questions: MLOps and LLMOps', 'Fifteen questions on releases, tracing, evaluation gates, cost and capacity.', (OPSG, 'ops-interview')),
+   ],
+   also=[('Production ML: serving, drift, retraining', (MLE, 'ml-production')), ('Serving: KV cache, batching and quantisation', (LLMG, 'llm-serving')),
+         ('Timeouts, retries and rate limits', (LLMG, 'llm-reliability')), ('Evaluating LLM features', (LLMG, 'llm-eval')),
+         ('Merging, serving and versioning adapters', (FTG, 'ft-serve'))]),
+ 'sec': dict(slug='ai-security/', tab='AI Security &amp; Governance', t1='AI Security and', t2='Governance',
+   lead='The risks specific to LLM applications and agents, from the OWASP 2026 lists, reproduced and defended against with measured results, and the '
+        'frameworks and regulations that govern AI systems: the NIST AI RMF and the EU AI Act.',
+   why='Security reviews now ask about prompt injection, data leakage and agent permissions, and regulated customers ask about governance. Engineers '
+       'who can measure the risks and design the controls are rare.',
+   chapters=[
+    ('The threat landscape: OWASP Top 10 lists', 'The 2026 LLM and agentic application risk lists, mapped to the chapters that cover them.', (SECG, 'sec-owasp')),
+    ('Prompt injection, measured', 'Attack success rates on a real model with and without prompt defences, and the defences that hold.', (SECG, 'sec-injection')),
+    ('Improper output handling', 'Escaping HTML, parameterised SQL, and allow-listed structured output.', (SECG, 'sec-output')),
+    ('Detecting and redacting PII', 'A rule-based detector scored for precision and recall, with the Luhn check.', (SECG, 'sec-pii')),
+    ('Excessive agency: a policy engine for tool calls', 'Allow-lists, argument limits, approvals and rate limits checked in code.', (SECG, 'sec-agency')),
+    ('Model supply chain', 'Code execution from a pickle file shown safely, safetensors and hash pinning.', (SECG, 'sec-supply')),
+    ('Poisoning a RAG index', 'One planted page measured against 34 questions, and the controls that remove it.', (SECG, 'sec-rag-poison')),
+    ('Unbounded consumption', 'A token-bucket rate limiter against an abusive client, and size limits.', (SECG, 'sec-consumption')),
+    ('Red-teaming and security testing', 'Scoping, threat models, attack suites in CI and manual rounds.', (SECG, 'sec-redteam')),
+    ('AI governance: NIST AI RMF and the EU AI Act', 'The four RMF functions, the Act\'s risk levels and its timeline.', (SECG, 'sec-governance')),
+    ('Model cards and tamper-evident audit logs', 'A hash-chained audit log that detects edits, and a system card.', (SECG, 'sec-audit')),
+    ('Interview questions: AI security and governance', 'Fifteen questions on injection, leakage, agency, poisoning and regulation.', (SECG, 'sec-interview')),
+   ],
+   also=[('Evaluation, guardrails and safety', (GAI, 'eval')), ('Failure modes and prompt injection', (GDE, 'ai-failures')),
+         ('MCP security: poisoned tools and pinning', (AGG, 'mcp-security')), ('Permission filters in retrieval', (RAGG, 'rag-filters'))]),
  'design': dict(slug='ai-system-design/', tab='AI System Design', t1='AI and GenAI', t2='System Design',
    lead='Designing ML and GenAI systems the way senior and principal interviews expect: requirements, capacity, architecture, failure handling, security, '
         'cost and trade-offs, practised on full case studies.',
@@ -231,7 +289,7 @@ MODULES = {
    also=[('System design hub', 'System Design Reference.html'), ('FAANG system design preparation', FG + 'system-design/'),
          ('Production ML: serving and drift', (MLE, 'ml-production'))]),
 }
-MODULE_ORDER = ['maths', 'ml', 'dl', 'nlp', 'llm', 'vectors', 'rag', 'ft', 'agents', 'design']
+MODULE_ORDER = ['maths', 'ml', 'dl', 'nlp', 'llm', 'vectors', 'rag', 'ft', 'agents', 'ops', 'sec', 'design']
 
 # ---------------------------------------------------------------- the learning roadmap (9 stages)
 # key, title, topics line, colour 1-4, module keys it opens, beginner hours, extra resources, in-depth status
@@ -246,13 +304,11 @@ STAGES = [
       res=[('NLP &amp; Transformers guide', (NLP, '')), ('What LLMs are', (GAI, 'what'))]),
  dict(key='llm', title='Generative AI &amp; LLM Engineering', topics='Prompting, inference, structured outputs', col=1, mods=['llm'], hours=35, res=[]),
  dict(key='rag', title='Advanced RAG &amp; Fine-Tuning', topics='Vector search, reranking, LoRA, QLoRA', col=2, mods=['vectors', 'rag', 'ft'], hours=45, res=[]),
- dict(key='agents', title='Agentic AI', topics='LangGraph, tool calling, MCP, agent workflows', col=3, mods=['agents'], hours=40, res=[],
-      next='Framework walkthroughs (LangGraph and others) and a Model Context Protocol module are planned.'),
- dict(key='ops', title='Production AI &amp; LLMOps', topics='Deployment, evaluation, security, monitoring, cost', col=4, mods=[], hours=40,
+ dict(key='agents', title='Agentic AI', topics='LangGraph, tool calling, MCP, agent workflows', col=3, mods=['agents'], hours=40, res=[]),
+ dict(key='ops', title='Production AI &amp; LLMOps', topics='Deployment, evaluation, security, monitoring, cost', col=4, mods=['ops', 'sec'], hours=40,
       res=[('Production ML: serving, drift, retraining', (MLE, 'ml-production')), ('Evaluation, guardrails and safety', (GAI, 'eval')),
            ('Cost, caching and performance', (GAI, 'cost')), ('Failure modes and prompt injection', (GDE, 'ai-failures')),
-           ('Serving: KV cache, batching and quantisation', (LLMG, 'llm-serving')), ('Timeouts, retries and rate limits', (LLMG, 'llm-reliability'))],
-      next='Dedicated MLOps and LLMOps, and AI security and governance modules (deployment, monitoring, OWASP LLM risks) are planned.'),
+           ('Serving: KV cache, batching and quantisation', (LLMG, 'llm-serving')), ('Timeouts, retries and rate limits', (LLMG, 'llm-reliability'))]),
  dict(key='design', title='AI System Design &amp; FAANG Preparation', topics='Scalable architecture, projects, mock interviews', col=1, mods=['design'], hours=40,
       res=[('FAANG preparation hub', FG), ('AI / ML engineer role preparation', FG + 'roles/#ai-ml-engineer'), ('Mock interviews', FG + 'mock-interviews/')]),
 ]
