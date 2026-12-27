@@ -264,6 +264,7 @@ LABS = {
     'finops': [(['finops_lab.py'], 'finops_lab', False), (['-m', 'unittest', 'test_finops.py'], None, False)],
     'risk_debt': [(['riskdebt_lab.py'], 'riskdebt_lab', False), (['-m', 'unittest', 'test_riskdebt.py'], None, False)],
     'roadmap': [(['roadmap_lab.py'], 'roadmap_lab', False), (['-m', 'unittest', 'test_roadmap.py'], None, False)],
+    'arch_review': [(['review_lab.py'], 'review_lab', False), (['-m', 'unittest', 'test_review.py'], None, False)],
 }
 
 
