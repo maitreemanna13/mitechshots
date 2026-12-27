@@ -1,0 +1,28 @@
+1. Server started as a subprocess; tools and generated input schemas
+   corvane-catalog
+   list_tables(limit: integer=10, cursor: string='')  required []
+   aggregate(table: string, measure: string, group_by: string)  required ['table', 'measure', 'group_by']
+   sample_rows(table: string, n: integer=5)  required ['table']
+
+2. A good call
+   kwh by region: [['harbour', 208.0], ['north', 218.0], ['south', 208.0]]
+
+3. Validation and safe SQL
+   ['measure', 'table'] -> protocol error -32602: Invalid params: missing argument group_by
+   ['group_by', 'measure', 'table'] -> protocol error -32602: Invalid params: argument group_by must be string
+   ['group_by', 'measure', 'table', 'where'] -> protocol error -32602: Invalid params: unexpected argument where
+   injection in group_by -> isError True: Use measure in ['kwh'] and group_by in ['region', 'read_date', 'meter_id'].
+
+4. Authorization by caller
+   analyst-metering on billing_daily: Permission denied: analyst-metering cannot read billing_daily.
+   analyst-billing on billing_daily: [['A-500', 'north', '2026-11-01', 20.0], ['A-501', 'south', '2026-11-02', 31.0]]
+
+5. Pagination and size caps
+   page 1 ['billing_daily'] nextCursor 1; page 2 ['meter_daily'] nextCursor None
+   by meter_id: 8 groups, returned 5, truncated True
+   asked for 500 rows, got 5, capped True
+
+6. Audit log of the metering analyst's session
+   #1 analyst-metering aggregate {'table': 'meter_daily', 'measure': 'kwh', 'group_by': 'region'} -> ok
+   #2 analyst-metering aggregate {'table': 'meter_daily', 'measure': 'kwh', 'group_by': 'region; DROP TABLE meter_daily'} -> error: Use measure in ['kwh'] and group_by in ['region', 'read_date', 'meter_id'].
+   #3 analyst-metering sample_rows {'table': 'billing_daily', 'n': 2} -> error: Permission denied: analyst-metering cannot read billing_daily.
