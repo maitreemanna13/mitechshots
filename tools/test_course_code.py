@@ -277,6 +277,7 @@ LABS = {
     'capstone_dataops': [(['dataops_lab.py'], 'dataops_lab', False), (['-m', 'unittest', 'test_investigate.py'], None, False)],
     'interview_de': [(['interview_lab.py'], 'interview_lab', False), (['-m', 'unittest', 'test_signals.py'], None, False)],
     'interview_architect': [(['estimate_lab.py'], 'estimate_lab', False), (['-m', 'unittest', 'test_estimate.py'], None, False)],
+    'interview_manager': [(['stories_lab.py'], 'stories_lab', False), (['-m', 'unittest', 'test_stories.py'], None, False)],
 }
 
 
