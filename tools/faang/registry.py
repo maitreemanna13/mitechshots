@@ -155,6 +155,9 @@ GUIDE_SECTIONS = [
     ('mle:compare', 'ML algorithm comparison and model selection', 'Machine Learning Engineering Reference.html', 'ml-compare', 'ML'),
     ('nlp:attention', 'Self-attention, explained and implemented', 'NLP and Transformers Reference.html', 'nlp-attention', 'ML'),
     ('dl:troubleshooting', 'Troubleshooting neural network training', 'Deep Learning Reference.html', 'dl-troubleshooting', 'ML'),
+    ('llm:structured', 'Structured outputs and validation, measured', 'LLM Engineering Reference.html', 'llm-structured', 'GenAI'),
+    ('rag:eval', 'Evaluating RAG: retrieval metrics and answer checks', 'Vector Search and RAG Reference.html', 'rag-eval', 'GenAI'),
+    ('ft:lora', 'Fine-tuning with LoRA, before and after', 'Fine-Tuning LLMs Reference.html', 'ft-train', 'GenAI'),
     ('mle:production', 'Production ML: serving, drift and retraining', 'Machine Learning Engineering Reference.html', 'ml-production', 'ML'),
 ]
 

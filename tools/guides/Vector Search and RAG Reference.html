@@ -1,0 +1,503 @@
+<doc-page margin="0.9in">
+  <a href="Reference Docs Index.html" style="display: inline-block; text-decoration: none; background: #f3d9e4; color: #7c2a52; font-weight: 700; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; padding: 6px 16px; border-radius: 999px; margin-bottom: 24px;">← Reference Library</a>
+
+  <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #94506f; margin-bottom: 8px;">Generative AI</div>
+  <h1 style="font-size: 46px; color: #2b1e25; margin: 0 0 14px; line-height: 1.1;">Vector Search &amp; RAG</h1>
+  <p style="font-size: 18px; line-height: 1.65; color: #5e4a55; margin: 0 0 40px; max-width: 640px;">Retrieval-augmented generation built and measured end to end on a labelled corpus: every retrieval choice scored with recall, MRR and nDCG, and every answer checked.</p>
+
+  <div style="background: #f7e1e8; border-radius: 20px; padding: 24px 28px; margin-bottom: 48px;">
+    <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #94506f; margin-bottom: 12px;">Contents</div>
+    <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 24px; font-size: 15px;">
+      <a href="#rag-overview" style="text-decoration: none;">1. The RAG Pipeline and the Test Corpus</a>
+      <a href="#rag-embeddings" style="text-decoration: none;">2. Embeddings for Retrieval</a>
+      <a href="#rag-metrics" style="text-decoration: none;">3. Retrieval Metrics</a>
+      <a href="#rag-chunking" style="text-decoration: none;">4. Chunking Strategies, Compared</a>
+      <a href="#rag-ann" style="text-decoration: none;">5. Vector Indexes: Exact, IVF, HNSW and PQ</a>
+      <a href="#rag-hybrid" style="text-decoration: none;">6. Keyword Search (BM25) and Hybrid Retrieval</a>
+      <a href="#rag-rerank" style="text-decoration: none;">7. Reranking with a Cross-Encoder</a>
+      <a href="#rag-filters" style="text-decoration: none;">8. Metadata, Permissions and Freshness</a>
+      <a href="#rag-generate" style="text-decoration: none;">9. Generating Grounded Answers with Citations</a>
+      <a href="#rag-eval" style="text-decoration: none;">10. Evaluating Answers End to End</a>
+      <a href="#rag-advanced" style="text-decoration: none;">11. Advanced Retrieval Patterns</a>
+      <a href="#rag-vector-db" style="text-decoration: none;">12. Choosing a Vector Store</a>
+      <a href="#rag-failures" style="text-decoration: none;">13. Debugging a RAG System</a>
+      <a href="#rag-interview" style="text-decoration: none;">14. Interview Questions</a>
+    </div>
+  </div>
+
+  <h2 id="rag-overview" style="font-size: 28px; color: #9d2f5e; margin: 0 0 16px;">1. The RAG Pipeline and the Test Corpus</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Retrieval-augmented generation answers a question in two stages: <strong>retrieve</strong> the passages most likely to contain the answer, then <strong>generate</strong> an answer from those passages only. Most failures are retrieval failures, so this guide spends most of its time on retrieval and measures every choice on labelled questions.</p>
+  <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px;"><div style="background: #f7e1e8; border-radius: 16px; padding: 16px 20px;"><strong style="font-size: 14.5px;">Offline: ingest</strong><div style="font-size: 14px; color: #5e4a55; margin-top: 6px; line-height: 1.55;">Load documents, clean, split into chunks, attach metadata, embed, index.</div></div><div style="background: #f7e1e8; border-radius: 16px; padding: 16px 20px;"><strong style="font-size: 14.5px;">Online: retrieve</strong><div style="font-size: 14px; color: #5e4a55; margin-top: 6px; line-height: 1.55;">Embed the question, search (vector, keyword or both), filter by permissions, rerank.</div></div><div style="background: #f7e1e8; border-radius: 16px; padding: 16px 20px;"><strong style="font-size: 14.5px;">Online: generate</strong><div style="font-size: 14px; color: #5e4a55; margin-top: 6px; line-height: 1.55;">Build a prompt with numbered sources, generate, cite, or abstain when the sources do not answer.</div></div><div style="background: #f7e1e8; border-radius: 16px; padding: 16px 20px;"><strong style="font-size: 14.5px;">Always: evaluate</strong><div style="font-size: 14px; color: #5e4a55; margin-top: 6px; line-height: 1.55;">Retrieval metrics on labelled questions, answer correctness and faithfulness, cost and latency.</div></div></div>
+  <h3 style="font-size: 19px; margin: 28px 0 10px;">The corpus</h3>
+  <p style="font-size: 16px; line-height: 1.75;">The examples use a fictional company handbook written for this page: 24 short documents on HR policy, IT, security, billing and data-platform runbooks, with deliberate traps: near-identical policies for two regions, an out-of-date policy that was replaced, error codes, and questions the handbook cannot answer. Each of the 34 questions lists the document that answers it and a phrase the answering passage must contain.</p>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">from handbook import DOCS, QUERIES  # the fictional handbook used on this page
+
+print(len(DOCS), &quot;documents,&quot;, sum(len(d[&quot;text&quot;].split()) for d in DOCS), &quot;words&quot;)
+for d in DOCS[:4]:
+    print(f&quot;  {d[&#x27;id&#x27;]:&lt;17} {d[&#x27;region&#x27;]:&lt;4} {d[&#x27;updated&#x27;]}  {d[&#x27;title&#x27;]}&quot;)
+print(&quot;  ...&quot;)
+answerable = [q for q in QUERIES if q[1]]
+print(len(QUERIES), &quot;questions:&quot;, len(answerable), &quot;answerable,&quot;, len(QUERIES) - len(answerable), &quot;not answerable from the handbook&quot;)
+for q, doc, phrase in QUERIES[:3] + QUERIES[-1:]:
+    print(f&quot;  {q!r} -&gt; {doc}, must contain {phrase!r}&quot;)</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">24 documents, 1656 words
+  hr-leave-uk       UK   2026-03-01  Parental leave (United Kingdom)
+  hr-leave-in       IN   2026-03-01  Parental leave (India)
+  hr-expenses-2024  ALL  2024-01-10  Travel and expenses policy (2024, superseded)
+  hr-expenses-2026  ALL  2026-04-01  Travel and expenses policy (2026)
+  ...
+34 questions: 32 answerable, 2 not answerable from the handbook
+  &#x27;How many weeks of fully paid parental leave do UK employees get?&#x27; -&gt; hr-leave-uk, must contain &#x27;20 weeks&#x27;
+  &#x27;Which form do I submit to request parental leave?&#x27; -&gt; hr-leave-uk, must contain &#x27;HR-17&#x27;
+  &#x27;How long is paid leave for adoptive parents in India?&#x27; -&gt; hr-leave-in, must contain &#x27;12 weeks&#x27;
+  &#x27;How many parking spaces for cars does the Berlin office have?&#x27; -&gt; None, must contain None</pre>
+
+  <h2 id="rag-embeddings" style="font-size: 28px; color: #9d2f5e; margin: 40px 0 16px;">2. Embeddings for Retrieval</h2>
+  <p style="font-size: 16px; line-height: 1.75;">An embedding model maps text to a fixed-length vector so that texts with similar meaning land close together. <strong>all-MiniLM-L6-v2</strong> is a small, widely used open model (384 dimensions, 22M parameters) that runs comfortably on CPU. With vectors normalised to length 1, cosine similarity is a dot product.</p>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">import numpy as np, torch
+from sentence_transformers import SentenceTransformer
+
+torch.set_num_threads(4)
+embedder = SentenceTransformer(&quot;sentence-transformers/all-MiniLM-L6-v2&quot;, device=&quot;cpu&quot;)
+def embed(texts):
+    return embedder.encode(texts, normalize_embeddings=True, batch_size=64)
+
+q = embed([&quot;Can I take my work computer on a trip abroad?&quot;])[0]
+candidates = [&quot;Laptops may be taken abroad for business trips.&quot;,
+              &quot;You may work from another country for up to 20 working days per calendar year.&quot;,
+              &quot;Engineers receive a 16 GB or 32 GB laptop depending on role.&quot;,
+              &quot;Hotel stays are reimbursed up to 220 USD per night in tier-1 cities.&quot;]
+E = embed(candidates)
+print(&quot;dimensions:&quot;, E.shape[1], &quot;| vector length:&quot;, round(float(np.linalg.norm(E[0])), 4))
+for s, text in sorted(zip(E @ q, candidates), reverse=True):
+    print(f&quot;{s:.3f}  {text}&quot;)</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">dimensions: 384 | vector length: 1.0
+0.689  Laptops may be taken abroad for business trips.
+0.498  You may work from another country for up to 20 working days per calendar year.
+0.363  Engineers receive a 16 GB or 32 GB laptop depending on role.
+0.144  Hotel stays are reimbursed up to 220 USD per night in tier-1 cities.</pre>
+  <p style="font-size: 16px; line-height: 1.75;">The laptop sentence ranks first. The working-abroad sentence comes second: a related topic (going abroad) that does not answer the question. The laptop specification shares the word "laptop" yet scores lower than that, so the model is matching meaning rather than words, but imperfectly: a related, wrong passage can outrank a right one, which is why retrieval is measured rather than assumed.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #f7e1e8;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Choice</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Guidance</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Model</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Pick by measured retrieval quality on your own questions, not leaderboard rank alone; check languages and maximum input length</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Dimensions</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">More dimensions cost memory and search time linearly; some models allow truncated (Matryoshka) embeddings</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Input limit</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Text beyond the model's maximum sequence length is truncated silently; this model was trained on inputs up to 128 word pieces</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Queries versus documents</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Some models expect different prefixes or encoders for queries and passages; follow the model card</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Versioning</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Vectors from different models (or versions) are not comparable; re-embed everything when you change models</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="rag-metrics" style="font-size: 28px; color: #9d2f5e; margin: 40px 0 16px;">3. Retrieval Metrics</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Retrieval is a ranking problem, so it is measured with ranking metrics over labelled questions. A retrieved chunk counts as relevant here if it comes from the answering document <em>and</em> contains the answer phrase, so a chunk from the right document that misses the answer does not count.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #f7e1e8;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Metric</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Question it answers</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Recall@k (hit rate)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Is at least one relevant chunk in the top k? The ceiling for the generator: it cannot use what it never sees.</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Precision@k</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">What fraction of the top k is relevant? Low precision fills the context with distractors.</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">MRR (mean reciprocal rank)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">How high is the first relevant chunk? 1 if first, 0.5 if second, and so on.</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">nDCG@k</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Rank quality with a logarithmic discount, supporting graded relevance.</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">import math
+
+def is_relevant(chunk, doc_id, phrase):
+    return chunk[&quot;doc&quot;] == doc_id and phrase.lower() in chunk[&quot;text&quot;].lower()
+
+def evaluate(search, chunks, queries=None, k_values=(1, 3, 5)):
+    queries = queries or [q for q in QUERIES if q[1]]
+    hits = {k: 0 for k in k_values}; prec = {k: 0.0 for k in k_values}; mrr = ndcg = 0.0
+    for question, doc_id, phrase in queries:
+        ranked = search(question)  # list of chunk indices, best first
+        rel = [is_relevant(chunks[i], doc_id, phrase) for i in ranked[:max(k_values)]]
+        for k in k_values:
+            hits[k] += any(rel[:k]); prec[k] += sum(rel[:k]) / k
+        first = next((r for r, x in enumerate(rel, 1) if x), None)
+        mrr += 1 / first if first else 0
+        dcg = sum(1 / math.log2(r + 1) for r, x in enumerate(rel[:5], 1) if x)
+        ideal = sum(1 / math.log2(r + 1) for r in range(1, min(5, sum(is_relevant(c, doc_id, phrase) for c in chunks)) + 1))
+        ndcg += dcg / ideal if ideal else 0
+    n = len(queries)
+    return {**{f&quot;R@{k}&quot;: hits[k] / n for k in k_values}, &quot;P@3&quot;: prec[3] / n, &quot;MRR&quot;: mrr / n, &quot;nDCG@5&quot;: ndcg / n}
+
+def show(name, m):
+    print(f&quot;{name:&lt;42}&quot; + &quot;  &quot;.join(f&quot;{k} {v:.2f}&quot; for k, v in m.items()))</pre>
+
+  <h2 id="rag-chunking" style="font-size: 28px; color: #9d2f5e; margin: 40px 0 16px;">4. Chunking Strategies, Compared</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Chunking decides what a "passage" is. Too large and the embedding blurs several topics together and wastes context; too small and the answer is split from the words that make it findable. Four strategies, each evaluated with the same embedding model and the same questions:</p>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">import re
+
+def whole_documents():
+    return [{&quot;doc&quot;: d[&quot;id&quot;], &quot;text&quot;: d[&quot;title&quot;] + &quot;\n&quot; + d[&quot;text&quot;].strip()} for d in DOCS]
+
+def fixed_words(size, overlap=0):
+    out = []
+    for d in DOCS:
+        words = d[&quot;text&quot;].split()
+        step = size - overlap
+        for start in range(0, max(len(words) - overlap, 1), step):
+            out.append({&quot;doc&quot;: d[&quot;id&quot;], &quot;text&quot;: &quot; &quot;.join(words[start:start + size])})
+    return out
+
+def by_section(with_title=True):
+    out = []
+    for d in DOCS:
+        for part in re.split(r&quot;\n(?=## )&quot;, d[&quot;text&quot;].strip()):
+            heading, _, body = part.partition(&quot;\n&quot;)
+            prefix = f&quot;{d[&#x27;title&#x27;]} &gt; {heading.lstrip(&#x27;# &#x27;)}\n&quot; if with_title else &quot;&quot;
+            out.append({&quot;doc&quot;: d[&quot;id&quot;], &quot;text&quot;: prefix + body.strip(), &quot;section&quot;: heading.lstrip(&quot;# &quot;)})
+    return out
+
+def dense_search(chunks, k=10):
+    M = embed([c[&quot;text&quot;] for c in chunks])
+    def search(question, k=k):
+        return list(np.argsort(-(M @ embed([question])[0]))[:k])
+    return search
+
+strategies = {&quot;whole documents&quot;: whole_documents(),
+              &quot;fixed 25 words&quot;: fixed_words(25),
+              &quot;fixed 25 words, 8 overlap&quot;: fixed_words(25, 8),
+              &quot;sections, no title&quot;: by_section(False),
+              &quot;sections with title prefix&quot;: by_section(True)}
+for name, chunks in strategies.items():
+    words = np.mean([len(c[&quot;text&quot;].split()) for c in chunks])
+    show(f&quot;{name} ({len(chunks)}, ~{words:.0f} words)&quot;, evaluate(dense_search(chunks), chunks))
+CHUNKS = strategies[&quot;sections with title prefix&quot;]</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">whole documents (24, ~73 words)           R@1 0.88  R@3 0.94  R@5 0.97  P@3 0.31  MRR 0.91  nDCG@5 0.92
+fixed 25 words (76, ~22 words)            R@1 0.59  R@3 0.81  R@5 0.94  P@3 0.27  MRR 0.73  nDCG@5 0.78
+fixed 25 words, 8 overlap (98, ~23 words) R@1 0.50  R@3 0.78  R@5 0.91  P@3 0.31  MRR 0.65  nDCG@5 0.71
+sections, no title (72, ~20 words)        R@1 0.69  R@3 0.94  R@5 0.94  P@3 0.31  MRR 0.80  nDCG@5 0.84
+sections with title prefix (72, ~27 words)R@1 0.75  R@3 0.91  R@5 0.97  P@3 0.30  MRR 0.84  nDCG@5 0.87</pre>
+  <p style="font-size: 16px; line-height: 1.75;">Two results stand out. First, in this corpus whole documents win, because the documents average about 73 words: each one is a single focused topic that fits the embedding model's input comfortably. Real handbooks run to pages; a whole-document embedding then blurs many topics together, gets truncated, and wastes the generator's context. Second, among the chunked strategies, cutting along section boundaries beats fixed windows, and prefixing each section with its document title and heading improves the first result further, because a 20-word section headed "Pay" means little without "Parental leave (United Kingdom)". Overlap did not help the fixed windows here: it adds near-duplicate chunks that crowd the top results. The rest of the guide uses sections with title prefixes.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #f7e1e8;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Strategy</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Good for</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Watch out</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Fixed size (tokens or words)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Unstructured text; simple and predictable</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Cuts sentences and tables; needs overlap</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Recursive (paragraph, then sentence, then words)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">General prose</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Chunk sizes vary; still structure-blind</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Structure-aware (headings, sections, pages)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Policies, docs, wikis, contracts</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Very long sections need a second split</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Contextual headers (title and section path prefixed)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Short chunks whose meaning depends on the document</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Adds tokens to every chunk</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Parent-child (search small, return the parent)</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Precise matching with enough context to answer</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Two levels to index and keep in sync</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="rag-ann" style="font-size: 28px; color: #9d2f5e; margin: 40px 0 16px;">5. Vector Indexes: Exact, IVF, HNSW and PQ</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Exact search compares the query with every vector: perfect recall, cost linear in the number of vectors. At millions of vectors, approximate nearest neighbour (ANN) indexes trade a little recall for large speed-ups. The comparison below uses <strong>FAISS</strong> on 50,000 synthetic 384-dimensional vectors that, like real embeddings, vary mostly along a small number of directions (a 24-dimensional latent space plus noise). Recall@10 is measured against exact search; each query is timed on its own, as a service would receive it, on the CPU that generated this page.</p>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">import time, faiss
+
+rng = np.random.default_rng(0)
+d, n, nq = 384, 50_000, 500
+basis = rng.normal(size=(24, d)).astype(&quot;float32&quot;)
+X = rng.normal(size=(n, 24)).astype(&quot;float32&quot;) @ basis + 0.5 * rng.normal(size=(n, d)).astype(&quot;float32&quot;)
+Q = rng.normal(size=(nq, 24)).astype(&quot;float32&quot;) @ basis + 0.5 * rng.normal(size=(nq, d)).astype(&quot;float32&quot;)
+faiss.normalize_L2(X); faiss.normalize_L2(Q)
+faiss.omp_set_num_threads(1)
+
+def timed_search(index):
+    t = time.perf_counter()
+    I = np.vstack([index.search(Q[i:i + 1], 10)[1] for i in range(nq)])  # one query at a time
+    return I, (time.perf_counter() - t) / nq * 1000
+
+flat = faiss.IndexFlatIP(d); flat.add(X)
+truth, ms_flat = timed_search(flat)
+def recall(I): return np.mean([len(set(a) &amp; set(b)) / 10 for a, b in zip(I, truth)])
+print(f&quot;{&#x27;index&#x27;:&lt;26}{&#x27;recall@10&#x27;:&gt;10}{&#x27;ms/query&#x27;:&gt;10}{&#x27;bytes/vector&#x27;:&gt;14}&quot;)
+print(f&quot;{&#x27;exact (Flat)&#x27;:&lt;26}{1.0:&gt;10.3f}{ms_flat:&gt;10.3f}{d * 4:&gt;14}&quot;)
+
+def timed(index, label, bytes_per_vector):
+    I, ms = timed_search(index)
+    print(f&quot;{label:&lt;26}{recall(I):&gt;10.3f}{ms:&gt;10.3f}{bytes_per_vector:&gt;14}&quot;)
+
+ivf = faiss.IndexIVFFlat(faiss.IndexFlatIP(d), d, 512, faiss.METRIC_INNER_PRODUCT)
+ivf.train(X); ivf.add(X)
+for nprobe in (1, 8, 32, 64):
+    ivf.nprobe = nprobe
+    timed(ivf, f&quot;IVF512, nprobe={nprobe}&quot;, d * 4)
+
+hnsw = faiss.IndexHNSWFlat(d, 32, faiss.METRIC_INNER_PRODUCT); hnsw.add(X)
+for ef in (16, 64, 256):
+    hnsw.hnsw.efSearch = ef
+    timed(hnsw, f&quot;HNSW32, efSearch={ef}&quot;, d * 4 + 2 * 32 * 4)
+
+pq = faiss.IndexIVFPQ(faiss.IndexFlatIP(d), d, 512, 48, 8, faiss.METRIC_INNER_PRODUCT)
+pq.train(X); pq.add(X); pq.nprobe = 32
+timed(pq, &quot;IVF512 + PQ48, nprobe=32&quot;, 48)
+del flat, ivf, hnsw, pq, X, Q  # free the memory before the language model is loaded later
+import gc; gc.collect()</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">index                      recall@10  ms/query  bytes/vector
+exact (Flat)                   1.000    13.499          1536
+IVF512, nprobe=1               0.146     0.158          1536
+IVF512, nprobe=8               0.499     0.352          1536
+IVF512, nprobe=32              0.820     0.900          1536
+IVF512, nprobe=64              0.931     2.522          1536
+HNSW32, efSearch=16            0.852     0.445          1792
+HNSW32, efSearch=64            0.992     1.077          1792
+HNSW32, efSearch=256           1.000     2.804          1792
+IVF512 + PQ48, nprobe=32       0.566     0.505            48</pre>
+  <p style="font-size: 16px; line-height: 1.75;">Exact search scans every vector, so its cost grows linearly with the collection. IVF with one probe is the fastest index here but finds only 15% of the true neighbours, because many of them sit in clusters it never searches; raising nprobe buys recall back with time. HNSW reaches 0.99 recall at efSearch 64 in about a millisecond, the best trade-off on this data, at the cost of memory for its graph links. Product quantisation shrinks each vector from 1,536 bytes to 48 but recall@10 falls to 0.57, which is why compressed indexes fetch extra candidates and re-score them with full vectors. At 50,000 vectors any of these is fast; the differences decide cost at hundreds of millions.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #f7e1e8;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Index</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">How it works</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Tune</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Trade-off</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Flat (exact)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Compare with every vector</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">—</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Perfect recall; fine up to roughly a million vectors on one machine</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">IVF</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Cluster the vectors; search only the nprobe nearest clusters</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">nlist, nprobe</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Needs training; recall drops when the answer sits in an unsearched cluster</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">HNSW</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">A layered graph of neighbours walked greedily towards the query</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">M, efConstruction, efSearch</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">High recall and speed; more memory; deletes are costly</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">PQ (product quantisation)</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Compress each vector to a few bytes of codebook indices</sc-raw-td><sc-raw-td style="padding: 9px 14px;">sub-vectors, bits</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Large memory savings; lower recall, so often followed by reranking</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <h3 style="font-size: 19px; margin: 28px 0 10px;">Sizing an index</h3>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">def index_gib(n_vectors, dims, bytes_per_dim=4, graph_links=0):
+    return n_vectors * (dims * bytes_per_dim + graph_links * 2 * 4) / 2**30
+
+for n_vec, dims in [(1_000_000, 384), (50_000_000, 768), (500_000_000, 1024)]:
+    print(f&quot;{n_vec:&gt;12,} x {dims:&gt;4} dims: float32 {index_gib(n_vec, dims):8,.1f} GiB | &quot;
+          f&quot;+HNSW M=32 {index_gib(n_vec, dims, graph_links=32):8,.1f} GiB | PQ 64 bytes {n_vec * 64 / 2**30:6,.1f} GiB&quot;)</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">   1,000,000 x  384 dims: float32      1.4 GiB | +HNSW M=32      1.7 GiB | PQ 64 bytes    0.1 GiB
+  50,000,000 x  768 dims: float32    143.1 GiB | +HNSW M=32    155.0 GiB | PQ 64 bytes    3.0 GiB
+ 500,000,000 x 1024 dims: float32  1,907.3 GiB | +HNSW M=32  2,026.6 GiB | PQ 64 bytes   29.8 GiB</pre>
+
+  <h2 id="rag-hybrid" style="font-size: 28px; color: #9d2f5e; margin: 40px 0 16px;">6. Keyword Search (BM25) and Hybrid Retrieval</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Dense embeddings capture meaning but blur exact strings: error codes, product names, form numbers and IDs. <strong>BM25</strong>, the standard keyword ranking function, matches those exactly and weights rare terms highly. Implemented here in a few lines:</p>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">from collections import Counter
+
+def tokenize(text):
+    return re.findall(r&quot;[a-z0-9]+(?:-[a-z0-9]+)*&quot;, text.lower())
+
+class BM25:
+    def __init__(self, texts, k1=1.5, b=0.75):
+        self.docs = [Counter(tokenize(t)) for t in texts]
+        self.lens = np.array([sum(d.values()) for d in self.docs]); self.avg = self.lens.mean()
+        df = Counter(term for d in self.docs for term in d)
+        N = len(texts)
+        self.idf = {t: math.log(1 + (N - n + 0.5) / (n + 0.5)) for t, n in df.items()}
+        self.k1, self.b = k1, b
+    def scores(self, query):
+        s = np.zeros(len(self.docs))
+        for term in set(tokenize(query)):
+            if term not in self.idf:
+                continue
+            tf = np.array([d[term] for d in self.docs])
+            s += self.idf[term] * tf * (self.k1 + 1) / (tf + self.k1 * (1 - self.b + self.b * self.lens / self.avg))
+        return s
+
+bm25 = BM25([c[&quot;text&quot;] for c in CHUNKS])
+bm25_search = lambda q, k=10: list(np.argsort(-bm25.scores(q))[:k])
+dense = dense_search(CHUNKS)
+
+codes = [q for q in QUERIES if q[1] and re.search(r&quot;[A-Z]{2,}-\d+|duplicate key&quot;, q[0])]
+others = [q for q in QUERIES if q[1] and q not in codes]
+for name, fn in [(&quot;dense&quot;, dense), (&quot;BM25&quot;, bm25_search)]:
+    show(f&quot;{name}: all questions&quot;, evaluate(fn, CHUNKS))
+    show(f&quot;{name}: {len(codes)} code/exact-string questions&quot;, evaluate(fn, CHUNKS, codes))
+    show(f&quot;{name}: {len(others)} other questions&quot;, evaluate(fn, CHUNKS, others))</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">dense: all questions                      R@1 0.75  R@3 0.91  R@5 0.97  P@3 0.30  MRR 0.84  nDCG@5 0.87
+dense: 3 code/exact-string questions      R@1 0.00  R@3 0.33  R@5 1.00  P@3 0.11  MRR 0.32  nDCG@5 0.48
+dense: 29 other questions                 R@1 0.83  R@3 0.97  R@5 0.97  P@3 0.32  MRR 0.90  nDCG@5 0.91
+BM25: all questions                       R@1 0.62  R@3 0.88  R@5 0.91  P@3 0.29  MRR 0.75  nDCG@5 0.79
+BM25: 3 code/exact-string questions       R@1 0.33  R@3 1.00  R@5 1.00  P@3 0.33  MRR 0.67  nDCG@5 0.75
+BM25: 29 other questions                  R@1 0.66  R@3 0.86  R@5 0.90  P@3 0.29  MRR 0.75  nDCG@5 0.79</pre>
+  <h3 style="font-size: 19px; margin: 28px 0 10px;">Hybrid search with Reciprocal Rank Fusion</h3>
+  <p style="font-size: 16px; line-height: 1.75;">Dense and BM25 scores are on different scales, so instead of adding scores, <strong>Reciprocal Rank Fusion</strong> adds 1 / (k + rank) from each list. It needs no tuning beyond k (60 is the common default) and is what several search engines and vector databases implement for hybrid queries.</p>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">def rrf(*rankings, k=60, top=10):
+    score = Counter()
+    for ranking in rankings:
+        for rank, idx in enumerate(ranking, 1):
+            score[idx] += 1 / (k + rank)
+    return [idx for idx, _ in score.most_common(top)]
+
+hybrid = lambda q: rrf(dense(q, 20), bm25_search(q, 20))
+for name, fn in [(&quot;dense&quot;, dense), (&quot;BM25&quot;, bm25_search), (&quot;hybrid (RRF)&quot;, hybrid)]:
+    show(name, evaluate(fn, CHUNKS))</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">dense                                     R@1 0.75  R@3 0.91  R@5 0.97  P@3 0.30  MRR 0.84  nDCG@5 0.87
+BM25                                      R@1 0.62  R@3 0.88  R@5 0.91  P@3 0.29  MRR 0.75  nDCG@5 0.79
+hybrid (RRF)                              R@1 0.81  R@3 0.94  R@5 0.94  P@3 0.31  MRR 0.88  nDCG@5 0.89</pre>
+  <p style="font-size: 16px; line-height: 1.75;">Dense search never ranked the right chunk first for the three code questions (DPL-4012, DPL-5003 and the duplicate-key error), while BM25 found all three in its top 3. On paraphrased questions the order reverses. Fusing the two with RRF beats either one on recall@1 and MRR. Recall@5 dipped slightly, because fusion can push out a chunk that only one retriever ranked highly; reranking, next, recovers it. Three questions are a small sample, but the pattern, dense for meaning and BM25 for exact strings, is the standard reason production systems use hybrid search.</p>
+
+  <h2 id="rag-rerank" style="font-size: 28px; color: #9d2f5e; margin: 40px 0 16px;">7. Reranking with a Cross-Encoder</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Embedding search scores the query and each chunk separately (a <strong>bi-encoder</strong>), which is fast because chunk vectors are computed once. A <strong>cross-encoder</strong> reads the query and a chunk together and outputs a relevance score; it is far more accurate and far too slow to run over the whole corpus. The standard pattern is to retrieve 20 to 100 candidates cheaply and rerank them.</p>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">from sentence_transformers import CrossEncoder
+
+reranker = CrossEncoder(&quot;cross-encoder/ms-marco-MiniLM-L6-v2&quot;, device=&quot;cpu&quot;)
+
+def reranked(first_stage, n_candidates=20):
+    def search(question):
+        cand = first_stage(question)[:n_candidates]
+        scores = reranker.predict([(question, CHUNKS[i][&quot;text&quot;]) for i in cand])
+        return [cand[i] for i in np.argsort(-scores)]
+    return search
+
+hybrid20 = lambda q: rrf(dense(q, 20), bm25_search(q, 20), top=20)
+rerank = reranked(hybrid20)
+show(&quot;hybrid&quot;, evaluate(hybrid20, CHUNKS))
+show(&quot;hybrid + cross-encoder rerank&quot;, evaluate(rerank, CHUNKS))
+
+t = time.perf_counter()
+for question, *_ in QUERIES[:10]:
+    dense(question)
+t_dense = (time.perf_counter() - t) / 10
+t = time.perf_counter()
+for question, *_ in QUERIES[:10]:
+    rerank(question)
+t_rr = (time.perf_counter() - t) / 10
+print(f&quot;\nper query on CPU: dense search {t_dense * 1000:.0f} ms, hybrid + rerank of 20 candidates {t_rr * 1000:.0f} ms&quot;)</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">hybrid                                    R@1 0.81  R@3 0.94  R@5 0.94  P@3 0.31  MRR 0.88  nDCG@5 0.89
+hybrid + cross-encoder rerank             R@1 0.88  R@3 1.00  R@5 1.00  P@3 0.33  MRR 0.93  nDCG@5 0.95
+
+per query on CPU: dense search 23 ms, hybrid + rerank of 20 candidates 538 ms</pre>
+  <p style="font-size: 16px; line-height: 1.75;">Reranking the top 20 hybrid candidates raised recall@1 and put a relevant chunk in the top 3 for every answerable question. The price is latency: here the reranked search is more than an order of magnitude slower than the dense search, because the cross-encoder runs once per candidate. Batching the candidates, a GPU and a smaller candidate pool all bring it down.</p>
+  <h3 style="font-size: 19px; margin: 28px 0 10px;">What still fails</h3>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">misses = []
+for question, doc_id, phrase in [q for q in QUERIES if q[1]]:
+    top = rerank(question)[:3]
+    if not any(is_relevant(CHUNKS[i], doc_id, phrase) for i in top):
+        misses.append((question, doc_id, [CHUNKS[i][&quot;doc&quot;] for i in top]))
+print(len(misses), &quot;questions without a relevant chunk in the top 3&quot;)
+for question, want, got in misses:
+    print(f&quot;  {question!r}\n     wanted {want}, got {got}&quot;)</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">0 questions without a relevant chunk in the top 3</pre>
+  <p style="font-size: 16px; line-height: 1.75;">With reranking, no answerable question is left without a relevant chunk in its top 3. Retrieval is no longer the bottleneck on this corpus, which makes the next sections a clean test of what metadata and the generator do with good retrieval.</p>
+
+  <h2 id="rag-filters" style="font-size: 28px; color: #9d2f5e; margin: 40px 0 16px;">8. Metadata, Permissions and Freshness</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Similarity alone cannot know that the reader works in the UK, that a policy was replaced, or that a document is restricted to one team. That information lives in <strong>metadata</strong> stored with each chunk and applied as filters. Two problems from the handbook:</p>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">for c in CHUNKS:
+    meta = next(d for d in DOCS if d[&quot;id&quot;] == c[&quot;doc&quot;])
+    c.update(region=meta[&quot;region&quot;], updated=meta[&quot;updated&quot;], superseded=&quot;superseded&quot; in meta[&quot;title&quot;])
+
+def top3(question, search=rerank):
+    return [(CHUNKS[i][&quot;doc&quot;], CHUNKS[i][&quot;section&quot;]) for i in search(question)[:3]]
+
+print(&quot;A UK employee asks about parental leave pay:&quot;)
+print(&quot;  &quot;, top3(&quot;How much parental leave pay do I get?&quot;))
+print(&quot;Someone asks about hotel limits:&quot;)
+print(&quot;  &quot;, top3(&quot;What is the maximum I can spend on a hotel per night?&quot;))</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">A UK employee asks about parental leave pay:
+   [(&#x27;hr-leave-in&#x27;, &#x27;Pay&#x27;), (&#x27;hr-leave-uk&#x27;, &#x27;Pay&#x27;), (&#x27;hr-leave-in&#x27;, &#x27;Eligibility&#x27;)]
+Someone asks about hotel limits:
+   [(&#x27;hr-expenses-2026&#x27;, &#x27;Hotels&#x27;), (&#x27;hr-expenses-2024&#x27;, &#x27;Hotels&#x27;), (&#x27;hr-expenses-2026&#x27;, &#x27;Meals&#x27;)]</pre>
+  <p style="font-size: 16px; line-height: 1.75;">Both results are wrong in a way similarity cannot see. The UK employee's question ranks the India pay section first, because the two sections differ only in their numbers. The hotel question ranks the current policy first, but the superseded 2024 policy is close behind in second place, and a generator that reads both may quote the old limit; the next section shows the small model doing exactly that.</p>
+  <h3 style="font-size: 19px; margin: 28px 0 10px;">Pre-filtering versus post-filtering</h3>
+  <p style="font-size: 16px; line-height: 1.75;">A filter can be applied <strong>before</strong> the similarity search (search only chunks the user may see) or <strong>after</strong> it (search everything, then drop what fails the filter). Post-filtering is simpler and silently returns fewer results, or none, when the allowed chunks rank below the cut-off:</p>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">def allowed(c, region):
+    return c[&quot;region&quot;] in (region, &quot;ALL&quot;) and not c[&quot;superseded&quot;]
+
+def pre_filter(question, region, k=3):
+    ids = [i for i, c in enumerate(CHUNKS) if allowed(c, region)]
+    sub = [CHUNKS[i] for i in ids]
+    M = embed([c[&quot;text&quot;] for c in sub])
+    return [ids[j] for j in np.argsort(-(M @ embed([question])[0]))[:k]]
+
+def post_filter(question, region, k=3):
+    return [i for i in dense(question)[:k] if allowed(CHUNKS[i], region)]
+
+for question, region in [(&quot;How much parental leave pay do I get?&quot;, &quot;IN&quot;), (&quot;What is the hotel limit per night?&quot;, &quot;UK&quot;)]:
+    print(question, f&quot;(user region {region})&quot;)
+    print(&quot;  post-filter:&quot;, [(CHUNKS[i][&quot;doc&quot;], CHUNKS[i][&quot;section&quot;]) for i in post_filter(question, region)])
+    print(&quot;  pre-filter: &quot;, [(CHUNKS[i][&quot;doc&quot;], CHUNKS[i][&quot;section&quot;]) for i in pre_filter(question, region)])</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">How much parental leave pay do I get? (user region IN)
+  post-filter: [(&#x27;hr-leave-in&#x27;, &#x27;Pay&#x27;)]
+  pre-filter:  [(&#x27;hr-leave-in&#x27;, &#x27;Pay&#x27;), (&#x27;hr-leave-in&#x27;, &#x27;Eligibility&#x27;), (&#x27;hr-leave-in&#x27;, &#x27;How to apply&#x27;)]
+What is the hotel limit per night? (user region UK)
+  post-filter: [(&#x27;hr-expenses-2026&#x27;, &#x27;Hotels&#x27;), (&#x27;hr-holiday&#x27;, &#x27;Booking&#x27;)]
+  pre-filter:  [(&#x27;hr-expenses-2026&#x27;, &#x27;Hotels&#x27;), (&#x27;hr-holiday&#x27;, &#x27;Booking&#x27;), (&#x27;hr-expenses-2026&#x27;, &#x27;Meals&#x27;)]</pre>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li>Enforce permissions in retrieval, before the model sees anything: a model told "do not reveal restricted data" can still reveal it.</li><li>Store tenant, access group, region, source, version and timestamps on every chunk; most vector databases support filtering on such fields during search.</li><li>Delete or mark superseded content at ingestion; boosting recent documents is a weaker fallback.</li><li>Propagate deletions: when a source document is deleted or access is revoked, its chunks must leave the index promptly.</li></ul>
+
+  <h2 id="rag-generate" style="font-size: 28px; color: #9d2f5e; margin: 40px 0 16px;">9. Generating Grounded Answers with Citations</h2>
+  <p style="font-size: 16px; line-height: 1.75;">The generator receives the question and the retrieved chunks, numbered so the answer can cite them, with instructions to use only those sources and to say when they do not contain the answer. Here the generator is the small local model SmolLM2-135M-Instruct, so answers are weaker than a production model's, and the evaluation below shows exactly how.</p>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">from transformers import AutoTokenizer, AutoModelForCausalLM
+
+NAME = &quot;HuggingFaceTB/SmolLM2-135M-Instruct&quot;
+tok = AutoTokenizer.from_pretrained(NAME)
+lm = AutoModelForCausalLM.from_pretrained(NAME, dtype=torch.float32).eval()
+
+SYSTEM = (&quot;Answer the question using only the numbered sources. Cite the source number in square brackets, like [1]. &quot;
+          &quot;If the sources do not contain the answer, reply exactly: Not in the handbook.&quot;)
+
+def build_prompt(question, idx):
+    sources = &quot;\n\n&quot;.join(f&quot;[{n}] {CHUNKS[i][&#x27;text&#x27;]}&quot; for n, i in enumerate(idx, 1))
+    return [{&quot;role&quot;: &quot;system&quot;, &quot;content&quot;: SYSTEM},
+            {&quot;role&quot;: &quot;user&quot;, &quot;content&quot;: f&quot;Sources:\n{sources}\n\nQuestion: {question}&quot;}]
+
+def answer(question, k=3):
+    idx = rerank(question)[:k]
+    enc = tok.apply_chat_template(build_prompt(question, idx), add_generation_prompt=True, return_tensors=&quot;pt&quot;, return_dict=True)
+    with torch.no_grad():
+        out = lm.generate(**enc, max_new_tokens=60, do_sample=False, pad_token_id=tok.eos_token_id)
+    return tok.decode(out[0, enc[&quot;input_ids&quot;].shape[1]:], skip_special_tokens=True).strip(), idx
+
+for question in [&quot;What is the hotel limit per night in London?&quot;, &quot;How do I fix error DPL-5003?&quot;]:
+    text, idx = answer(question)
+    print(&quot;Q:&quot;, question)
+    print(&quot;A:&quot;, text)
+    print(&quot;   sources:&quot;, [CHUNKS[i][&quot;doc&quot;] + &quot; &gt; &quot; + CHUNKS[i][&quot;section&quot;] for i in idx], &quot;\n&quot;)</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">Q: What is the hotel limit per night in London?
+A: The hotel limit per night in London is 150 USD per night.
+   sources: [&#x27;hr-expenses-2026 &gt; Hotels&#x27;, &#x27;hr-expenses-2024 &gt; Hotels&#x27;, &#x27;office-london &gt; Getting in&#x27;] 
+
+Q: How do I fix error DPL-5003?
+A: To fix the error DPL-5003, follow these steps:
+
+1. **Check the source IP address**: Verify that the source IP address is allowed for the connection. If it&#x27;s not, try changing it to a different IP address.
+
+2. **Restart the firewall
+   sources: [&#x27;dp-dpl5003 &gt; Fix&#x27;, &#x27;dp-dpl5003 &gt; Symptom&#x27;, &#x27;dp-dpl5003 &gt; Cause&#x27;] </pre>
+  <p style="font-size: 16px; line-height: 1.75;">Retrieval did its job in both cases, and both answers are still wrong. The hotel answer quotes 150 USD, the limit from the superseded 2024 policy that was retrieved second, instead of 220 USD. The fix belongs upstream: superseded documents should never reach the prompt. The DPL-5003 answer had all three sections of the right runbook and still invented steps that are not in it, and neither answer carries the requested citation. A 135M-parameter model follows its sources loosely; larger models do far better, but the same failure types, wrong source chosen, unsupported additions and missing citations, are what RAG evaluation has to detect.</p>
+  <h3 style="font-size: 19px; margin: 28px 0 10px;">Abstaining when retrieval finds nothing</h3>
+  <p style="font-size: 16px; line-height: 1.75;">Relying on the model to say "not in the handbook" is fragile, especially with small models. A more dependable gate uses the reranker's score: if even the best chunk scores low, do not call the generator at all. The threshold is chosen from labelled questions:</p>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">best = {}
+for question, doc_id, _ in QUERIES:
+    cand = hybrid20(question)
+    best[question] = float(reranker.predict([(question, CHUNKS[i][&quot;text&quot;]) for i in cand]).max())
+ans = sorted(best[q] for q, d, _ in QUERIES if d)
+no = sorted(best[q] for q, d, _ in QUERIES if not d)
+print(&quot;best rerank score, answerable questions:  &quot;, [round(s, 1) for s in ans[:6]], &quot;...&quot;)
+print(&quot;best rerank score, unanswerable questions:&quot;, [round(s, 1) for s in no])
+for th in (-10.0, -9.0, -8.0):
+    print(f&quot;threshold {th}: abstains on {sum(s &lt; th for s in no)}/{len(no)} unanswerable &quot;
+          f&quot;and wrongly on {sum(s &lt; th for s in ans)}/{len(ans)} answerable questions&quot;)
+print(&quot;lowest-scoring answerable question:&quot;, min((best[q], q) for q, d, _ in QUERIES if d)[1])
+for question, doc_id, _ in QUERIES[-2:]:
+    print(f&quot;model without the gate, {question!r}:\n   {answer(question)[0]}&quot;)</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">best rerank score, answerable questions:   [-9.6, -7.4, -5.4, -5.1, -3.0, -2.5] ...
+best rerank score, unanswerable questions: [-10.3, -8.9]
+threshold -10.0: abstains on 1/2 unanswerable and wrongly on 0/32 answerable questions
+threshold -9.0: abstains on 1/2 unanswerable and wrongly on 1/32 answerable questions
+threshold -8.0: abstains on 2/2 unanswerable and wrongly on 1/32 answerable questions
+lowest-scoring answerable question: I clicked a suspicious link in an email, who should I tell?
+model without the gate, &#x27;What is the company pension contribution?&#x27;:
+   The company pension contribution is the amount of money that employees are expected to contribute to the company&#x27;s pension fund each year. The amount is calculated based on the company&#x27;s total annual salary and the number of employees. The company will typically contribute a percentage of the total salary to the pension fund, which is
+model without the gate, &#x27;How many parking spaces for cars does the Berlin office have?&#x27;:
+   The Berlin office has 1 parking space for cars. The answer is 1.</pre>
+  <p style="font-size: 16px; line-height: 1.75;">The scores overlap. One unanswerable question (−8.9) scores higher than the lowest answerable one (−9.6, the suspicious-link question, which the handbook answers in different words: "phishing", "#security-incident"). A threshold of −8 stops both unanswerable questions and wrongly blocks one answerable question; −10 blocks nothing wrongly but lets one unanswerable question through. Without a gate, the model invented a pension policy and a parking count. Two unanswerable questions are far too few to choose a threshold: in production, collect real unanswerable questions from logs, set the threshold on them, and still let the generator reply "not found".</p>
+
+  <h2 id="rag-eval" style="font-size: 28px; color: #9d2f5e; margin: 40px 0 16px;">10. Evaluating Answers End to End</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Retrieval metrics tell you whether the right passage was found; answer metrics tell you whether the system used it. Two checks computed on every answerable question: <strong>correctness</strong> (does the answer contain the expected fact?) and a simple <strong>faithfulness</strong> check (does every number in the answer appear in the sources it was given?). Faithfulness catches answers that invent specifics even when they sound right.</p>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">def numbers(text):
+    return set(re.findall(r&quot;\d+(?:[.,]\d+)*&quot;, text))
+
+rows = []
+for question, doc_id, phrase in [q for q in QUERIES if q[1]]:
+    text, idx = answer(question)
+    context = &quot; &quot;.join(CHUNKS[i][&quot;text&quot;] for i in idx)
+    retrieved = any(is_relevant(CHUNKS[i], doc_id, phrase) for i in idx)
+    correct = phrase.lower() in text.lower()
+    unsupported = numbers(text) - numbers(context) - numbers(question)
+    rows.append((retrieved, correct, not unsupported, &quot;[&quot; in text))
+
+n = len(rows)
+print(f&quot;relevant chunk retrieved in top 3: {sum(r[0] for r in rows)}/{n}&quot;)
+print(f&quot;answer contains the expected fact: {sum(r[1] for r in rows)}/{n}&quot;)
+print(f&quot;  ...when retrieval succeeded:     {sum(r[1] for r in rows if r[0])}/{sum(r[0] for r in rows)}&quot;)
+print(f&quot;no unsupported numbers:            {sum(r[2] for r in rows)}/{n}&quot;)
+print(f&quot;answer includes a citation:        {sum(r[3] for r in rows)}/{n}&quot;)</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">relevant chunk retrieved in top 3: 32/32
+answer contains the expected fact: 10/32
+  ...when retrieval succeeded:     10/32
+no unsupported numbers:            18/32
+answer includes a citation:        9/32</pre>
+  <p style="font-size: 16px; line-height: 1.75;">Retrieval was perfect: every answerable question had a relevant chunk in its top 3. Yet only 10 answers in 32 contained the expected fact, 14 contained numbers that appear nowhere in their sources, and only 9 cited a source. With retrieval at 100%, every one of those failures is a generation failure. This is what a 135M-parameter model does with good context; a production-sized model scores far higher on the same pipeline. What carries over is the method: measure retrieval and generation separately, so you fix the stage that is actually failing.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #f7e1e8;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Metric</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Measures</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">How to compute at scale</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Context recall / hit rate</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Retrieval found what the answer needs</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Labelled questions with relevant passages (as above)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Answer correctness</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">The answer matches the reference</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Key-fact matching, or an LLM judge comparing with a reference answer</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Faithfulness / groundedness</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Every claim is supported by the provided sources</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Claim extraction plus checking each claim against the sources (NLI model or LLM judge)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Answer relevance</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">The answer addresses the question asked</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">LLM judge or embedding similarity to the question</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Citation accuracy</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Cited sources actually support the sentence</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Check each cited source against its sentence</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Abstention quality</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Says "not found" when it should, and only then</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Include unanswerable questions in the set</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 15px; color: #5e4a55; line-height: 1.65; margin-top: 10px;">Open-source evaluation libraries (for example RAGAS and DeepEval) implement LLM-judged versions of these metrics. Whatever you use, validate the judge on a sample of human-labelled answers before trusting its numbers.</p>
+
+  <h2 id="rag-advanced" style="font-size: 28px; color: #9d2f5e; margin: 40px 0 16px;">11. Advanced Retrieval Patterns</h2>
+  <h3 style="font-size: 19px; margin: 28px 0 10px;">Query rewriting and HyDE</h3>
+  <p style="font-size: 16px; line-height: 1.75;">Users ask short, vague or conversational questions. <strong>Query rewriting</strong> asks a model to turn the question into a better search query; <strong>HyDE</strong> (hypothetical document embeddings) asks it to write a plausible answer and searches with that, since an answer resembles the passages more than a question does. Both depend on the model, so both must be measured. With the small local model:</p>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">def hyde_text(question):
+    msgs = [{&quot;role&quot;: &quot;user&quot;, &quot;content&quot;: f&quot;Write two sentences from a company handbook that answer: {question}&quot;}]
+    enc = tok.apply_chat_template(msgs, add_generation_prompt=True, return_tensors=&quot;pt&quot;, return_dict=True)
+    with torch.no_grad():
+        out = lm.generate(**enc, max_new_tokens=50, do_sample=False, pad_token_id=tok.eos_token_id)
+    return tok.decode(out[0, enc[&quot;input_ids&quot;].shape[1]:], skip_special_tokens=True).strip()
+
+M_chunks = embed([c[&quot;text&quot;] for c in CHUNKS])
+hyde_cache = {q: hyde_text(q) for q, d, _ in QUERIES if d}
+print(&quot;example:&quot;, repr(hyde_cache[QUERIES[10][0]][:160]))
+hyde = lambda q: list(np.argsort(-(M_chunks @ embed([hyde_cache[q]])[0]))[:10])
+both = lambda q: list(np.argsort(-(M_chunks @ (embed([q])[0] + embed([hyde_cache[q]])[0])))[:10])
+show(&quot;dense, question&quot;, evaluate(dense, CHUNKS))
+show(&quot;dense, HyDE text only&quot;, evaluate(hyde, CHUNKS))
+show(&quot;dense, question + HyDE&quot;, evaluate(both, CHUNKS))</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">example: &#x27;&quot;Yes, please do not take your work computer on a trip abroad. It is not a necessary part of your work. We recommend that you use your computer for work only whe&#x27;
+dense, question                           R@1 0.75  R@3 0.91  R@5 0.97  P@3 0.30  MRR 0.84  nDCG@5 0.87
+dense, HyDE text only                     R@1 0.53  R@3 0.78  R@5 0.84  P@3 0.26  MRR 0.66  nDCG@5 0.71
+dense, question + HyDE                    R@1 0.72  R@3 0.88  R@5 0.94  P@3 0.29  MRR 0.81  nDCG@5 0.84</pre>
+  <p style="font-size: 16px; line-height: 1.75;">With this small model HyDE hurt. Searching with the generated text alone dropped recall@1 from 0.75 to 0.53, and combining it with the question still did not beat the question alone. The example shows why: the model's "handbook passage" says the opposite of the real policy. HyDE helps only when the generating model knows enough about the domain to write passages that look like the real ones, so test it on your data before adopting it.</p>
+  <h3 style="font-size: 19px; margin: 28px 0 10px;">Other patterns</h3>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #f7e1e8;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Pattern</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Idea</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">When it pays off</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Parent-child retrieval</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Index small chunks; return their parent section or page</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Precise matching but answers need surrounding context</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Multi-query</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Generate several rewrites, retrieve for each, fuse with RRF</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Ambiguous or multi-part questions</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Query decomposition / multi-hop</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Split a question into sub-questions answered in sequence</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Questions that combine facts from several documents</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Agentic RAG</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">A model decides whether, where and how often to search</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Varied questions across many sources; costs more calls and needs limits</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">GraphRAG</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Extract entities and relations into a graph; summarise communities</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Global questions about a whole corpus ("main themes"); expensive to build</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Long-context models instead of RAG</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Put the whole corpus in the prompt</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Small, stable corpora; cost and latency grow with every request</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="rag-vector-db" style="font-size: 28px; color: #9d2f5e; margin: 40px 0 16px;">12. Choosing a Vector Store</h2>
+  <p style="font-size: 16px; line-height: 1.75;">A vector index is a data structure; a vector <em>database</em> adds storage, updates, deletes, metadata filtering, replication, access control and an API. Choose by the operational needs, not only by benchmark speed.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #f7e1e8;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Option</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">What it is</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Fits when</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">FAISS, hnswlib</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">In-process libraries</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Offline experiments, batch jobs, a fixed index embedded in a service</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">pgvector</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">A PostgreSQL extension with exact search and HNSW and IVFFlat indexes</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">You already run Postgres and want vectors next to relational data, joins and transactions</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">OpenSearch / Elasticsearch</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Search engines with k-NN vector fields alongside BM25</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Hybrid keyword and vector search, existing search infrastructure</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Dedicated vector databases (e.g. Milvus, Qdrant, Weaviate; Pinecone as a managed service)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Systems built around vector search</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Large collections, heavy filtering, high query rates, managed scaling</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Cloud and warehouse vector search</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Vector search built into data platforms and cloud services</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Data already lives there and governance must stay in one place</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <h3 style="font-size: 19px; margin: 28px 0 10px;">Operational questions</h3>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li><strong>Updates and deletes</strong>: how fast do changes become searchable, and are deleted vectors really gone (graph indexes often mark-and-compact)?</li><li><strong>Filtering</strong>: are filters applied during the search, or after it, with the post-filtering problem shown above?</li><li><strong>Multi-tenancy</strong>: a namespace or collection per tenant, or a tenant field with a mandatory filter?</li><li><strong>Re-embedding</strong>: changing the embedding model means re-embedding everything; plan for a parallel index and a switch-over.</li><li><strong>Cost</strong>: memory dominates for HNSW; quantisation and disk-based indexes cut it at some recall cost.</li><li><strong>Backups and lineage</strong>: can you rebuild the index from source documents, and trace each chunk to its source version?</li></ul>
+
+  <h2 id="rag-failures" style="font-size: 28px; color: #9d2f5e; margin: 40px 0 16px;">13. Debugging a RAG System</h2>
+  <p style="font-size: 16px; line-height: 1.75;">When an answer is wrong, find the stage that failed before changing anything. Each stage can be checked in isolation with the tools on this page.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #f7e1e8;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Symptom</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Likely stage</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Check</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Fix</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Answer missing although the document exists</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Ingestion or chunking</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Is the passage in the index at all? Is it split from its heading?</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Structure-aware chunks, contextual headers, fix parsing (tables, PDFs)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Right document, wrong passage</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Chunking or ranking</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Recall@k versus recall@1</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Rerank, smaller chunks with parent context</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Exact codes and names not found</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Dense-only retrieval</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Compare BM25 on those queries</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Hybrid search</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Outdated or wrong-region answer</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Metadata</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Inspect retrieved metadata</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Filters, delete superseded versions at ingestion</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Relevant chunk retrieved but answer wrong</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Generation</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Correctness when retrieval succeeded</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Better model or prompt, fewer distractor chunks, put the best source first</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Confident answer to an unanswerable question</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">No abstention gate</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Include unanswerable questions in the evaluation</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Score threshold before generating; allow "not found"</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Leaks another user's data</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Permissions</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Are filters applied in retrieval?</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Pre-filter by access control; never rely on the prompt</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="rag-interview" style="font-size: 28px; color: #9d2f5e; margin: 40px 0 16px;">14. Interview Questions</h2>
+  <div style="background: #efe3d2; border-radius: 16px; padding: 18px 22px; margin: 0 0 14px;"><div style="font-size: 16px; font-weight: 700; line-height: 1.5;"><span style="color: #a9471f; margin-right: 6px;">Q1.</span>How do you evaluate a RAG system?</div><div style="font-size: 15px; line-height: 1.7; color: #66594a; margin-top: 8px;">Separately for retrieval and generation. Retrieval: recall@k, MRR and nDCG on labelled questions. Generation: correctness, faithfulness to the sources, citation accuracy and abstention on unanswerable questions. Plus latency and cost. Keep the set versioned and run it on every change.</div></div>
+  <div style="background: #efe3d2; border-radius: 16px; padding: 18px 22px; margin: 0 0 14px;"><div style="font-size: 16px; font-weight: 700; line-height: 1.5;"><span style="color: #a9471f; margin-right: 6px;">Q2.</span>Dense, sparse or hybrid retrieval?</div><div style="font-size: 15px; line-height: 1.7; color: #66594a; margin-top: 8px;">Dense captures paraphrase; BM25 captures exact terms such as codes and names. Hybrid with Reciprocal Rank Fusion is a robust default because each covers the other's blind spots; measure on your own questions.</div></div>
+  <div style="background: #efe3d2; border-radius: 16px; padding: 18px 22px; margin: 0 0 14px;"><div style="font-size: 16px; font-weight: 700; line-height: 1.5;"><span style="color: #a9471f; margin-right: 6px;">Q3.</span>How do you choose a chunk size?</div><div style="font-size: 15px; line-height: 1.7; color: #66594a; margin-top: 8px;">Empirically: try structure-aware chunks and a few sizes, measure recall@k and answer quality on labelled questions. Respect document structure, add contextual headers, and keep chunks within the embedding model's input limit.</div></div>
+  <div style="background: #efe3d2; border-radius: 16px; padding: 18px 22px; margin: 0 0 14px;"><div style="font-size: 16px; font-weight: 700; line-height: 1.5;"><span style="color: #a9471f; margin-right: 6px;">Q4.</span>Why rerank, and what does it cost?</div><div style="font-size: 15px; line-height: 1.7; color: #66594a; margin-top: 8px;">A cross-encoder reads query and passage together and ranks far more accurately than embedding similarity. It costs one model pass per candidate, so it is applied to the top 20 to 100 candidates only; budget the added latency.</div></div>
+  <div style="background: #efe3d2; border-radius: 16px; padding: 18px 22px; margin: 0 0 14px;"><div style="font-size: 16px; font-weight: 700; line-height: 1.5;"><span style="color: #a9471f; margin-right: 6px;">Q5.</span>HNSW versus IVF?</div><div style="font-size: 15px; line-height: 1.7; color: #66594a; margin-top: 8px;">HNSW is a graph index with high recall and low latency but higher memory and costly deletes. IVF clusters vectors and searches a few clusters; it needs training and nprobe tuning but uses less memory and combines with product quantisation for very large collections.</div></div>
+  <div style="background: #efe3d2; border-radius: 16px; padding: 18px 22px; margin: 0 0 14px;"><div style="font-size: 16px; font-weight: 700; line-height: 1.5;"><span style="color: #a9471f; margin-right: 6px;">Q6.</span>How do you enforce document permissions in RAG?</div><div style="font-size: 15px; line-height: 1.7; color: #66594a; margin-top: 8px;">Store access metadata on every chunk and filter during retrieval for the requesting user, before anything reaches the model. Never rely on the prompt to hide data. Propagate revocations and deletions to the index promptly.</div></div>
+  <div style="background: #efe3d2; border-radius: 16px; padding: 18px 22px; margin: 0 0 14px;"><div style="font-size: 16px; font-weight: 700; line-height: 1.5;"><span style="color: #a9471f; margin-right: 6px;">Q7.</span>What is the problem with post-filtering?</div><div style="font-size: 15px; line-height: 1.7; color: #66594a; margin-top: 8px;">Searching first and filtering afterwards can return fewer than k results, or none, when allowed chunks rank below the cut-off. Pre-filtering or filtered search inside the index avoids it.</div></div>
+  <div style="background: #efe3d2; border-radius: 16px; padding: 18px 22px; margin: 0 0 14px;"><div style="font-size: 16px; font-weight: 700; line-height: 1.5;"><span style="color: #a9471f; margin-right: 6px;">Q8.</span>The system answers confidently when the documents do not contain the answer. Fix it.</div><div style="font-size: 15px; line-height: 1.7; color: #66594a; margin-top: 8px;">Add unanswerable questions to the evaluation; gate generation on retrieval or reranker scores; instruct and allow the model to say "not found"; check faithfulness of claims against sources before returning.</div></div>
+  <div style="background: #efe3d2; border-radius: 16px; padding: 18px 22px; margin: 0 0 14px;"><div style="font-size: 16px; font-weight: 700; line-height: 1.5;"><span style="color: #a9471f; margin-right: 6px;">Q9.</span>How do you handle documents that change?</div><div style="font-size: 15px; line-height: 1.7; color: #66594a; margin-top: 8px;">Incremental ingestion keyed by document ID and content hash: re-chunk and re-embed only changed documents, delete stale chunks, record the source version on each chunk, and remove superseded versions.</div></div>
+  <div style="background: #efe3d2; border-radius: 16px; padding: 18px 22px; margin: 0 0 14px;"><div style="font-size: 16px; font-weight: 700; line-height: 1.5;"><span style="color: #a9471f; margin-right: 6px;">Q10.</span>When would you not use RAG?</div><div style="font-size: 15px; line-height: 1.7; color: #66594a; margin-top: 8px;">When the knowledge is small and stable enough for the prompt, when the task needs a skill or style rather than facts (fine-tuning), or when the answer requires exact computation over structured data (query the database with a tool instead).</div></div>
+  <div style="background: #efe3d2; border-radius: 16px; padding: 18px 22px; margin: 0 0 14px;"><div style="font-size: 16px; font-weight: 700; line-height: 1.5;"><span style="color: #a9471f; margin-right: 6px;">Q11.</span>How much memory does a vector index need?</div><div style="font-size: 15px; line-height: 1.7; color: #66594a; margin-top: 8px;">Vectors × dimensions × bytes per value, plus index overhead. 50 million 768-dimension float32 vectors are about 143 GiB before HNSW links; product quantisation to 64 bytes per vector cuts that to about 3 GiB at a recall cost.</div></div>
+  <div style="background: #efe3d2; border-radius: 16px; padding: 18px 22px; margin: 0 0 14px;"><div style="font-size: 16px; font-weight: 700; line-height: 1.5;"><span style="color: #a9471f; margin-right: 6px;">Q12.</span>What is HyDE and when does it help?</div><div style="font-size: 15px; line-height: 1.7; color: #66594a; margin-top: 8px;">Generate a hypothetical answer and search with its embedding, since answers resemble passages more than questions do. It helps when questions are short or phrased differently from documents and the generating model knows the domain; it adds a model call and can mislead with a weak model, so measure it.</div></div>
+  <div style="background: #efe3d2; border-radius: 16px; padding: 18px 22px; margin: 0 0 14px;"><div style="font-size: 16px; font-weight: 700; line-height: 1.5;"><span style="color: #a9471f; margin-right: 6px;">Q13.</span>What is Reciprocal Rank Fusion?</div><div style="font-size: 15px; line-height: 1.7; color: #66594a; margin-top: 8px;">A way to merge rankings by summing 1 / (k + rank) for each item across lists. It ignores incompatible score scales and needs only k, commonly 60.</div></div>
+  <div style="background: #efe3d2; border-radius: 16px; padding: 18px 22px; margin: 0 0 14px;"><div style="font-size: 16px; font-weight: 700; line-height: 1.5;"><span style="color: #a9471f; margin-right: 6px;">Q14.</span>How do you debug a wrong RAG answer?</div><div style="font-size: 15px; line-height: 1.7; color: #66594a; margin-top: 8px;">Trace the stages: was the passage ingested and chunked intact, retrieved in the top k, ranked high enough, included in the prompt, and used faithfully? Fix the first stage that failed and add the case to the evaluation set.</div></div>
+  <div style="background: #efe3d2; border-radius: 16px; padding: 18px 22px; margin: 0 0 14px;"><div style="font-size: 16px; font-weight: 700; line-height: 1.5;"><span style="color: #a9471f; margin-right: 6px;">Q15.</span>How would you scale RAG to millions of documents and many tenants?</div><div style="font-size: 15px; line-height: 1.7; color: #66594a; margin-top: 8px;">Incremental ingestion pipelines, a filtered ANN index with tenant isolation, hybrid retrieval plus reranking, caching of embeddings and frequent queries, evaluation per tenant segment, and cost controls on reranking and generation.</div></div>
+
+</doc-page>

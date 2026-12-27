@@ -10,6 +10,9 @@ MLE = 'Machine Learning Engineering Reference.html'
 MLB = 'Machine Learning Reference.html'
 DL = 'Deep Learning Reference.html'
 NLP = 'NLP and Transformers Reference.html'
+LLMG = 'LLM Engineering Reference.html'
+RAGG = 'Vector Search and RAG Reference.html'
+FTG = 'Fine-Tuning LLMs Reference.html'
 GAI = 'Generative AI Reference.html'
 GDE = 'GenAI for Data Engineers Reference.html'
 SDAI = 'system-design/ai-genai-design/'
@@ -128,6 +131,18 @@ MODULES = {
     ('Cost, caching and performance', 'Prompt caching, batching, model choice and latency budgets.', (GAI, 'cost')),
     ('Evaluation, guardrails and safety', 'Test sets for prompts, automated checks and guardrails around the model.', (GAI, 'eval')),
     ('GenAI on cloud and data platforms', 'Where managed model services fit in a data platform.', (GAI, 'platforms')),
+    ('How an LLM produces text', 'Chat templates, next-token probabilities, and prefill versus decode timed on a real model.', (LLMG, 'llm-inference')),
+    ('Tokens, context and cost, counted', 'Three tokenizers compared on prose, code, JSON and Hindi, and a batch-job cost estimate.', (LLMG, 'llm-tokens-cost')),
+    ('Prompt engineering, measured', 'Zero-shot, few-shot and constrained label scoring compared on 24 labelled tickets.', (LLMG, 'llm-prompting')),
+    ('Structured outputs and validation', 'Pydantic schemas, extraction scored for validity and correctness, and how a worked example can backfire.', (LLMG, 'llm-structured')),
+    ('Function calling and the tool loop', 'A tested tool loop with argument validation, approval for writes and step limits.', (LLMG, 'llm-tools')),
+    ('Hallucination, grounding and uncertainty', 'A real hallucination, the grounding that fixes it, and self-consistency as an uncertainty signal.', (LLMG, 'llm-hallucination')),
+    ('Timeouts, retries and rate limits', 'Backoff with jitter, a token bucket and a circuit breaker, simulated and measured.', (LLMG, 'llm-reliability')),
+    ('Exact and semantic caching', 'Cache keys, and the embedding similarities that make semantic caches risky.', (LLMG, 'llm-caching')),
+    ('Serving: KV cache, batching and quantisation', 'Each one measured on CPU, plus KV-cache memory for an 8B-class model.', (LLMG, 'llm-serving')),
+    ('Evaluating LLM features', 'Metrics, a regression suite with thresholds, and the pitfalls of LLM judges.', (LLMG, 'llm-eval')),
+    ('Model selection and routing', 'A confidence-based cascade measured on the ticket classifier.', (LLMG, 'llm-routing')),
+    ('Interview questions: LLM engineering', 'Fifteen questions on cost, structured output, tools, caching, serving and evaluation.', (LLMG, 'llm-interview')),
    ],
    also=[('Softmax, temperature and sampling (maths)', (MATH, 'distributions')), ('Pydantic validation of model output', (MATH, 'python-ai')),
          ('Generative AI interview questions', (GAI, 'faq'))]),
@@ -141,6 +156,12 @@ MODULES = {
     ('Chunking and indexing strategies', 'Fixed, recursive and structure-aware chunking, overlap and metadata.', (GDE, 'ai-chunking')),
     ('Semantic search pipelines', 'Ingestion, embedding, indexing and query pipelines end to end.', (GDE, 'ai-search-pipeline')),
     ('Retrieval: keyword, vector and hybrid (design)', 'How retrieval is designed in a production RAG system.', SDAI + '#sd-ai-rag'),
+    ('Embeddings for retrieval', 'A real sentence-embedding model, normalisation, and choosing a model.', (RAGG, 'rag-embeddings')),
+    ('Retrieval metrics', 'Recall@k, precision@k, MRR and nDCG implemented on labelled questions.', (RAGG, 'rag-metrics')),
+    ('Chunking strategies, compared', 'Whole documents, fixed windows, overlap and sections with title headers, each scored.', (RAGG, 'rag-chunking')),
+    ('Vector indexes: exact, IVF, HNSW and PQ', 'FAISS recall and latency measured, and how to size an index.', (RAGG, 'rag-ann')),
+    ('Keyword search (BM25) and hybrid retrieval', 'BM25 from scratch, where dense search misses exact codes, and Reciprocal Rank Fusion.', (RAGG, 'rag-hybrid')),
+    ('Choosing a vector store', 'Libraries, pgvector, search engines and vector databases, and the operational questions.', (RAGG, 'rag-vector-db')),
    ],
    also=[('PCA and dimensionality (maths)', (MATH, 'eigen')), ('FLOPs and matrix shapes (maths)', (MATH, 'linear-algebra'))]),
  'rag': dict(slug='rag/', tab='RAG', t1='Retrieval-Augmented', t2='Generation',
@@ -154,8 +175,34 @@ MODULES = {
     ('Chunking and indexing strategies', 'The chunking choices that most affect answer quality.', (GDE, 'ai-chunking')),
     ('GenAI and RAG system design', 'Ingestion, hybrid retrieval, grounding, security, evaluation and cost in one design.', SDAI + '#sd-ai-rag'),
     ('Case study: enterprise knowledge assistant', 'A full design with requirements, capacity, APIs, failures and follow-up questions.', SDAI + '#sd-case-enterprise-rag'),
+    ('The RAG pipeline and a labelled test corpus', 'The stages, and a handbook with 34 labelled questions, including unanswerable ones.', (RAGG, 'rag-overview')),
+    ('Reranking with a cross-encoder', 'Retrieve broadly, rerank precisely: the gain and the latency, measured.', (RAGG, 'rag-rerank')),
+    ('Metadata, permissions and freshness', 'Region and version traps, and pre-filtering versus post-filtering.', (RAGG, 'rag-filters')),
+    ('Grounded answers, citations and abstention', 'Numbered sources, and a reranker-score gate for questions the documents cannot answer.', (RAGG, 'rag-generate')),
+    ('Evaluating answers end to end', 'Correctness, faithfulness and citation checks computed on every question.', (RAGG, 'rag-eval')),
+    ('Advanced retrieval: HyDE, multi-query, GraphRAG', 'HyDE measured, and when the other patterns pay off.', (RAGG, 'rag-advanced')),
+    ('Debugging a RAG system', 'Symptoms, the stage that failed, the check and the fix.', (RAGG, 'rag-failures')),
+    ('Interview questions: RAG', 'Fifteen questions from chunking to multi-tenant scale.', (RAGG, 'rag-interview')),
    ],
    also=[('Evaluation, guardrails and safety', (GAI, 'eval')), ('Embeddings and vector databases module', 'genai-engineering/embeddings-vector-databases/')]),
+ 'ft': dict(slug='fine-tuning/', tab='Fine-Tuning', t1='Fine-Tuning and', t2='Model Adaptation',
+   lead='Adapting open-weights models: when fine-tuning beats prompting and retrieval, preparing SFT data, LoRA built from scratch and run with PEFT, '
+        'quantisation for QLoRA, preference tuning with DPO, and serving adapters.',
+   why='Fine-tuning is the expensive option. Interviews test whether you know when to use it, what it costs in memory and data, and how to prove it helped.',
+   chapters=[
+    ('Prompting, RAG or fine-tuning?', 'Which problems each one solves, and why the usual order is prompt, retrieve, then tune.', (FTG, 'ft-when')),
+    ('Training data for supervised fine-tuning', 'Chat formatting, loss masking, and the data checks that prevent leakage.', (FTG, 'ft-data')),
+    ('LoRA from scratch', 'A LoRA layer checked against PyTorch: identical at start, mergeable after training.', (FTG, 'ft-lora')),
+    ('Fine-tuning SmolLM2 with LoRA', 'A real PEFT fine-tune on CPU with held-out accuracy before and after.', (FTG, 'ft-train')),
+    ('Catastrophic forgetting and regression checks', 'Perplexity and answers on general text, base versus tuned.', (FTG, 'ft-forgetting')),
+    ('Quantisation: int8, int4 and NF4', 'Error measured on a real weight matrix, and why block size and NF4 matter.', (FTG, 'ft-quantisation')),
+    ('GPU memory: full fine-tuning, LoRA and QLoRA', 'Bytes per parameter for each method, from 135M to 70B parameters.', (FTG, 'ft-memory')),
+    ('Preference tuning: RLHF and DPO', 'The DPO loss implemented and trained, compared with PPO, GRPO and distillation.', (FTG, 'ft-dpo')),
+    ('Merging, serving and versioning adapters', 'Merge verified, adapter size on disk, multi-LoRA serving and rollback.', (FTG, 'ft-serve')),
+    ('Interview questions: fine-tuning', 'Fifteen questions on LoRA, QLoRA, DPO, data and evaluation.', (FTG, 'ft-interview')),
+   ],
+   also=[('Training loops in PyTorch (deep learning)', (DL, 'dl-pytorch')), ('Transfer learning (deep learning)', (DL, 'dl-transfer')),
+         ('Parameter counts of a transformer block', (NLP, 'nlp-block')), ('Structured outputs and validation', (LLMG, 'llm-structured'))]),
  'agents': dict(slug='agentic-ai/', tab='Agentic AI', t1='Agentic', t2='AI',
    lead='From a single model call to tools, workflows and agents: function calling, the agent loop, when a deterministic workflow is the better design, '
         'and how to keep agents safe, observable and within budget.',
@@ -184,7 +231,7 @@ MODULES = {
    also=[('System design hub', 'System Design Reference.html'), ('FAANG system design preparation', FG + 'system-design/'),
          ('Production ML: serving and drift', (MLE, 'ml-production'))]),
 }
-MODULE_ORDER = ['maths', 'ml', 'dl', 'nlp', 'llm', 'vectors', 'rag', 'agents', 'design']
+MODULE_ORDER = ['maths', 'ml', 'dl', 'nlp', 'llm', 'vectors', 'rag', 'ft', 'agents', 'design']
 
 # ---------------------------------------------------------------- the learning roadmap (9 stages)
 # key, title, topics line, colour 1-4, module keys it opens, beginner hours, extra resources, in-depth status
@@ -198,14 +245,14 @@ STAGES = [
  dict(key='nlp', title='NLP &amp; Transformer Architecture', topics='Tokenisation, attention, embeddings, GPT, BERT', col=4, mods=['nlp'], hours=35,
       res=[('NLP &amp; Transformers guide', (NLP, '')), ('What LLMs are', (GAI, 'what'))]),
  dict(key='llm', title='Generative AI &amp; LLM Engineering', topics='Prompting, inference, structured outputs', col=1, mods=['llm'], hours=35, res=[]),
- dict(key='rag', title='Advanced RAG &amp; Fine-Tuning', topics='Vector search, reranking, LoRA, QLoRA', col=2, mods=['vectors', 'rag'], hours=45, res=[],
-      next='Fine-tuning (LoRA, QLoRA, DPO, quantisation, GPU memory) and advanced retrieval (reranking, query rewriting, GraphRAG, RAG metrics) are planned modules.'),
+ dict(key='rag', title='Advanced RAG &amp; Fine-Tuning', topics='Vector search, reranking, LoRA, QLoRA', col=2, mods=['vectors', 'rag', 'ft'], hours=45, res=[]),
  dict(key='agents', title='Agentic AI', topics='LangGraph, tool calling, MCP, agent workflows', col=3, mods=['agents'], hours=40, res=[],
       next='Framework walkthroughs (LangGraph and others) and a Model Context Protocol module are planned.'),
  dict(key='ops', title='Production AI &amp; LLMOps', topics='Deployment, evaluation, security, monitoring, cost', col=4, mods=[], hours=40,
       res=[('Production ML: serving, drift, retraining', (MLE, 'ml-production')), ('Evaluation, guardrails and safety', (GAI, 'eval')),
-           ('Cost, caching and performance', (GAI, 'cost')), ('Failure modes and prompt injection', (GDE, 'ai-failures'))],
-      next='Dedicated MLOps and LLMOps, and AI security and governance modules (serving with vLLM, KV cache, batching, OWASP LLM risks) are planned.'),
+           ('Cost, caching and performance', (GAI, 'cost')), ('Failure modes and prompt injection', (GDE, 'ai-failures')),
+           ('Serving: KV cache, batching and quantisation', (LLMG, 'llm-serving')), ('Timeouts, retries and rate limits', (LLMG, 'llm-reliability'))],
+      next='Dedicated MLOps and LLMOps, and AI security and governance modules (deployment, monitoring, OWASP LLM risks) are planned.'),
  dict(key='design', title='AI System Design &amp; FAANG Preparation', topics='Scalable architecture, projects, mock interviews', col=1, mods=['design'], hours=40,
       res=[('FAANG preparation hub', FG), ('AI / ML engineer role preparation', FG + 'roles/#ai-ml-engineer'), ('Mock interviews', FG + 'mock-interviews/')]),
 ]

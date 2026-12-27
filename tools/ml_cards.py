@@ -2,7 +2,9 @@
 
 Machine learning and data science material lives here, in the Learn section, so the masterclass never holds a second copy.
 Each guide module runs its examples when the page is generated and embeds the real output. Generate with an interpreter that has
-numpy, pandas, matplotlib, scikit-learn, pydantic, shap and torch (CPU):
+numpy, pandas, matplotlib, scikit-learn, pydantic, shap and torch (CPU); the
+Generative AI guides (gen_*.py) also need transformers, peft, sentence-transformers, faiss-cpu, tiktoken and scipy, and download models
+from Hugging Face on first run. Generate one guide at a time on a machine with little RAM:
     <python> tools/ml_cards.py [module ...]
 The build (build_site.py) only reads the generated guide sources in tools/guides/; it does not run these modules.
 """
@@ -11,6 +13,7 @@ import os, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TRACK = 'data-science'
 G1, G2 = 'Foundations', 'Machine learning engineering'
+GA = 'LLM engineering in depth'
 
 # module, file, title, card description, topics, group, page subtitle, letter
 CARDS = [
@@ -30,9 +33,24 @@ CARDS = [
   'Learning types, splits, leakage and cross-validation, bias and variance, every core algorithm with scikit-learn, pipelines, tuning, SHAP, drift, feature stores, serving and retraining.',
   ['scikit-learn', 'XGBoost', 'Production ML'], G2,
   'From the bias-variance trade-off to models in production: each algorithm trained on realistic data with scikit-learn, compared, explained and monitored.', 'E'),
+ # Generative AI track (the same generator; these guides run a real open-weights model on CPU)
+ ('gen_llm', 'LLM Engineering Reference.html', 'LLM Engineering',
+  'How an LLM produces text, tokens and cost, prompting measured on labelled data, structured outputs and validation, function calling, hallucination, retries and rate limits, caching, serving, evaluation and routing.',
+  ['Structured outputs', 'Evaluation', 'Serving'], GA,
+  'Building dependable features on language models, with every technique run against a real open-weights model and measured, including where it fails.', 'L'),
+ ('gen_rag', 'Vector Search and RAG Reference.html', 'Vector Search &amp; RAG',
+  'Embeddings, retrieval metrics, chunking strategies compared, FAISS indexes (IVF, HNSW, PQ), BM25 and hybrid search, cross-encoder reranking, filters and permissions, grounded answers, abstention and end-to-end evaluation.',
+  ['Hybrid search', 'Reranking', 'RAG evaluation'], GA,
+  'Retrieval-augmented generation built and measured end to end on a labelled corpus: every retrieval choice scored with recall, MRR and nDCG, and every answer checked.', 'V'),
+ ('gen_ft', 'Fine-Tuning LLMs Reference.html', 'Fine-Tuning LLMs',
+  'When to fine-tune, SFT data and loss masking, LoRA from scratch, a real LoRA fine-tune with PEFT, forgetting checks, int8, int4 and NF4 quantisation, QLoRA memory, DPO preference tuning and serving adapters.',
+  ['LoRA / QLoRA', 'DPO', 'Quantisation'], GA,
+  'Adapting open-weights models with LoRA, quantisation and preference tuning, with a real model fine-tuned and evaluated before and after.', 'F'),
 ]
+TRACK_OF = {'gen_llm': 'gen-ai', 'gen_rag': 'gen-ai', 'gen_ft': 'gen-ai'}
+KICKER = {'gen-ai': 'Generative AI', TRACK: 'Data Science &amp; ML'}
 
-ML_GUIDES = [(f, title, desc, topics, [TRACK], group)
+ML_GUIDES = [(f, title, desc, topics, [TRACK_OF.get(mod, TRACK)], group)
              for mod, f, title, desc, topics, group, sub, letter in CARDS
              if os.path.exists(os.path.join(ROOT, 'tools', 'guides', f))]
 
@@ -51,7 +69,7 @@ def build(only=None):
                 continue
             raise
         sections = [(i, t, [b.replace('<code>', CODE) for b in blocks]) for i, t, blocks in m.sections()]
-        make_page(ROOT, f, 'Data Science &amp; ML', title, sub, sections, letter)
+        make_page(ROOT, f, KICKER[TRACK_OF.get(mod, TRACK)], title, sub, sections, letter)
         print('built', f, len(sections), 'sections')
 
 

@@ -23,7 +23,7 @@ second copy.
 
 ## Gaps
 
-No maths-for-AI material; no in-depth ML engineering (SHAP, drift, feature stores, retraining); deep learning, NLP and
+(Before phase 1.) No maths-for-AI material; no in-depth ML engineering (SHAP, drift, feature stores, retraining); deep learning, NLP and
 transformers only at intro level; nothing on fine-tuning, MCP, LLMOps serving (vLLM, KV cache, batching), AI security
 (OWASP LLM), cloud AI paths, projects with runnable repos, a GenAI interview bank, or interactive tools.
 
@@ -34,7 +34,12 @@ transformers only at intro level; nothing on fine-tuning, MCP, LLMOps serving (v
    **Mathematics for AI** and **Machine Learning Engineering**. FAANG hub link.
 2. **Done (phase 2).** Learn guides: **Deep Learning** (17 sections) and **NLP & Transformers** (15 sections; NumPy and PyTorch self-attention checked
    against `nn.MultiheadAttention`, RoPE, a tiny GPT trained on CPU). Hub tabs for both.
-3. LLM engineering depth, embeddings and vector databases, RAG (evaluation metrics computed), fine-tuning.
+3. **Done (phase 3).** Generative AI track guides, run against a real open-weights model (SmolLM2-135M-Instruct) on CPU:
+   **LLM Engineering** (prompting measured, structured outputs, tool loop, hallucination, retries, caching, serving, evaluation, routing),
+   **Vector Search and RAG** (labelled fictional handbook in `tools/handbook.py`; chunking, FAISS indexes, BM25, hybrid, reranking, filters,
+   abstention and answer metrics computed) and **Fine-Tuning LLMs** (LoRA from scratch and with PEFT, forgetting, NF4, QLoRA memory, DPO).
+   Hub: new chapters appended to the LLM, vectors and RAG modules (tick ids are positional, so existing ticks keep their meaning) and a
+   new Fine-Tuning module.
 4. Agentic AI, MCP, MLOps & LLMOps, AI security and governance, cloud AI paths (verified against official docs).
 5. AI system design case studies (15), projects (8), interview bank (300+), quizzes (150+), cheat sheets.
 6. Interactive tools (gradient descent, attention, tokeniser, similarity, chunking, RAG simulator, token cost, GPU memory,
@@ -44,6 +49,8 @@ A tab appears only when its page has real content (no empty tabs).
 
 ## Testing
 
-Every Python example runs at generation time (scikit-learn, NumPy, pandas, PyTorch CPU) and its real output is shown;
+Every Python example runs at generation time (scikit-learn, NumPy, pandas, PyTorch CPU; from phase 3 also transformers, PEFT,
+sentence-transformers and FAISS with models downloaded from Hugging Face) and its real output is shown. The machine has about 8 GB of
+RAM: generate one guide at a time, or model jobs run out of memory;
 examples that need a paid API or cloud are labelled untested. Then: full build, `check_links.py`, `content_checks.py`,
 `smoke.mjs`, responsive check of the new templates, light and dark screenshots.
