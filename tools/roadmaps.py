@@ -65,6 +65,9 @@ ML = 'Machine Learning Reference.html'
 MLE = 'Machine Learning Engineering Reference.html'
 MATH = 'Mathematics for AI Reference.html'
 NLPG = 'NLP and Transformers Reference.html'
+LLMG = 'LLM Engineering Reference.html'
+RAGG = 'Vector Search and RAG Reference.html'
+FTG = 'Fine-Tuning LLMs Reference.html'
 
 SQLX = 'practice/sql-exercises/'
 PYX = 'practice/python/exercises/'
@@ -379,18 +382,21 @@ TOPICS = {
     'genai-structured': T(
         'Structured outputs, tool use and agents', 8,
         'JSON and function calling for pipelines, tools and agents, and designing agent systems that stay dependable.',
-        g(GENAI, 'extraction', 'tools') + g(GAIDE, 'ai-structured', 'ai-agents', 'ai-workflows', 'ai-agent-design'),
+        g(GENAI, 'extraction', 'tools') + g(GAIDE, 'ai-structured', 'ai-agents', 'ai-workflows', 'ai-agent-design')
+        + g(LLMG, 'llm-structured', 'llm-tools'),
         prod=g(GAIDE, 'ai-workflows')),
     'genai-rag': T(
         'Embeddings, vector search and RAG', 10,
         'Embeddings, chunking and indexing, semantic search pipelines and retrieval-augmented generation.',
-        g(GENAI, 'embeddings', 'rag') + g(GAIDE, 'ai-embeddings', 'ai-chunking', 'ai-search-pipeline', 'ai-rag'),
+        g(GENAI, 'embeddings', 'rag') + g(GAIDE, 'ai-embeddings', 'ai-chunking', 'ai-search-pipeline', 'ai-rag')
+        + g(RAGG, 'rag-chunking', 'rag-hybrid', 'rag-rerank', 'rag-eval'),
+        ask=g(RAGG, 'rag-interview'),
         prod=g(GENAI, 'data-eng')),
     'genai-prod': T(
         'GenAI in production: evaluation, safety and cost', 8,
         'Evaluating outputs, guardrails, caching and cost control, and GenAI on cloud data platforms.',
-        g(GENAI, 'eval', 'cost', 'platforms') + g(ARCH, 'ai'),
-        ask=g(GENAI, 'faq'),
+        g(GENAI, 'eval', 'cost', 'platforms') + g(ARCH, 'ai') + g(LLMG, 'llm-eval', 'llm-reliability', 'llm-serving') + g(FTG, 'ft-when'),
+        ask=g(GENAI, 'faq') + g(LLMG, 'llm-interview'),
         prod=g(DBXA, 'sharing')),
 }
 

@@ -40,7 +40,7 @@ TRACKS = [
                pillbg='#d6f2e3', pilltext='#064e3b', codebg='#0d2a22', desk='#ddf3e8', g1='#047857', g2='#0e7490')),
  dict(slug='gen-ai', key='genai', name='Generative AI', short='Gen AI',
       tagline='LLMs, prompting, RAG and AI engineering',
-      desc='How LLMs work and how to build with them: prompting, structured extraction, tool use and agents, embeddings, RAG, evaluation and cost control.',
+      desc='How LLMs work and how to build with them: prompting, structured outputs, tool use and agents, embeddings and vector search, RAG, fine-tuning, evaluation and cost control.',
       icon='sparkle',
       pal=dict(page='#fdf5ff', card='#f8e5fc', border='#efc8f7', accent='#a21caf', heading='#86198f', kicker='#9d1aa8',
                pillbg='#f5dcfb', pilltext='#701a75', codebg='#2b0f30', desk='#f6e1fb', g1='#a21caf', g2='#c2410c')),
@@ -1098,6 +1098,7 @@ TRACK_GROUPS = {
     ],
     'gen-ai': [
         ('Foundations', ['Generative AI Reference.html']),
+        ('LLM engineering in depth', ['LLM Engineering Reference.html', 'Vector Search and RAG Reference.html', 'Fine-Tuning LLMs Reference.html']),
         ('Advanced: from the Advanced Data Engineering track', ['GenAI for Data Engineers Reference.html']),
     ],
 }

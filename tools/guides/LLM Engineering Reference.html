@@ -1,0 +1,776 @@
+<doc-page margin="0.9in">
+  <a href="Reference Docs Index.html" style="display: inline-block; text-decoration: none; background: #f3d9e4; color: #7c2a52; font-weight: 700; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; padding: 6px 16px; border-radius: 999px; margin-bottom: 24px;">← Reference Library</a>
+
+  <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #94506f; margin-bottom: 8px;">Generative AI</div>
+  <h1 style="font-size: 46px; color: #2b1e25; margin: 0 0 14px; line-height: 1.1;">LLM Engineering</h1>
+  <p style="font-size: 18px; line-height: 1.65; color: #5e4a55; margin: 0 0 40px; max-width: 640px;">Building dependable features on language models, with every technique run against a real open-weights model and measured, including where it fails.</p>
+
+  <div style="background: #f7e1e8; border-radius: 20px; padding: 24px 28px; margin-bottom: 48px;">
+    <div style="font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #94506f; margin-bottom: 12px;">Contents</div>
+    <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 24px; font-size: 15px;">
+      <a href="#llm-inference" style="text-decoration: none;">1. How an LLM Produces Text</a>
+      <a href="#llm-tokens-cost" style="text-decoration: none;">2. Tokens, Context and Cost</a>
+      <a href="#llm-prompting" style="text-decoration: none;">3. Prompt Engineering, Measured</a>
+      <a href="#llm-structured" style="text-decoration: none;">4. Structured Outputs and Validation</a>
+      <a href="#llm-tools" style="text-decoration: none;">5. Function Calling and the Tool Loop</a>
+      <a href="#llm-hallucination" style="text-decoration: none;">6. Hallucination, Grounding and Uncertainty</a>
+      <a href="#llm-reliability" style="text-decoration: none;">7. Timeouts, Retries and Rate Limits</a>
+      <a href="#llm-caching" style="text-decoration: none;">8. Exact and Semantic Caching</a>
+      <a href="#llm-serving" style="text-decoration: none;">9. Serving: KV Cache, Batching and Quantisation</a>
+      <a href="#llm-eval" style="text-decoration: none;">10. Evaluating LLM Features</a>
+      <a href="#llm-routing" style="text-decoration: none;">11. Model Selection and Routing</a>
+      <a href="#llm-interview" style="text-decoration: none;">12. Interview Questions</a>
+    </div>
+  </div>
+
+  <h2 id="llm-inference" style="font-size: 28px; color: #9d2f5e; margin: 0 0 16px;">1. How an LLM Produces Text</h2>
+  <p style="font-size: 16px; line-height: 1.75;">A language model does one thing: given a sequence of tokens, it returns a probability for every possible next token. Everything else, chat, JSON, tool calls, is built from that one step repeated. To see it directly, this guide runs a real open-weights model on CPU: <strong>SmolLM2-135M-Instruct</strong> from Hugging Face, a small chat model you can download and run on a laptop. It is roughly a thousand times smaller than frontier models, so its answers are weaker, but the mechanics are identical and its mistakes are genuine.</p>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">import time, torch
+from transformers import AutoTokenizer, AutoModelForCausalLM
+
+torch.manual_seed(0)
+torch.set_num_threads(4)
+NAME = &quot;HuggingFaceTB/SmolLM2-135M-Instruct&quot;
+tok = AutoTokenizer.from_pretrained(NAME)
+lm = AutoModelForCausalLM.from_pretrained(NAME, dtype=torch.float32).eval()  # float32: fastest on CPU
+
+c = lm.config
+print(f&quot;{sum(p.numel() for p in lm.parameters()) / 1e6:.1f}M parameters, {c.num_hidden_layers} layers, hidden size {c.hidden_size}&quot;)
+print(f&quot;{c.num_attention_heads} query heads sharing {c.num_key_value_heads} key/value heads (grouped-query attention)&quot;)
+print(f&quot;vocabulary {c.vocab_size:,} tokens, context window {c.max_position_embeddings:,} tokens&quot;)</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">134.5M parameters, 30 layers, hidden size 576
+9 query heads sharing 3 key/value heads (grouped-query attention)
+vocabulary 49,152 tokens, context window 8,192 tokens</pre>
+  <h3 style="font-size: 19px; margin: 28px 0 10px;">The chat template</h3>
+  <p style="font-size: 16px; line-height: 1.75;">Chat models do not receive a list of messages. The messages are rendered into one string with special tokens that mark each role, and the model continues that string. Every model family has its own template; using the wrong one silently degrades quality, which is why you let the tokenizer apply it.</p>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">messages = [{&quot;role&quot;: &quot;system&quot;, &quot;content&quot;: &quot;Answer in one short sentence.&quot;},
+            {&quot;role&quot;: &quot;user&quot;, &quot;content&quot;: &quot;What does an executor do in Spark?&quot;}]
+prompt = tok.apply_chat_template(messages, add_generation_prompt=True, tokenize=False)
+print(prompt)
+ids = tok(prompt, return_tensors=&quot;pt&quot;).input_ids
+print(ids.shape[1], &quot;tokens&quot;)</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">&lt;|im_start|&gt;system
+Answer in one short sentence.&lt;|im_end|&gt;
+&lt;|im_start|&gt;user
+What does an executor do in Spark?&lt;|im_end|&gt;
+&lt;|im_start|&gt;assistant
+
+28 tokens</pre>
+  <h3 style="font-size: 19px; margin: 28px 0 10px;">One step: a probability for every next token</h3>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">with torch.no_grad():
+    logits = lm(ids).logits[0, -1]  # scores for the token after the prompt
+probs = torch.softmax(logits, dim=-1)
+top = torch.topk(probs, 5)
+for p, i in zip(top.values, top.indices):
+    print(f&quot;{tok.decode(int(i))!r:&gt;14}  {p:.3f}&quot;)
+print(f&quot;the {len(probs):,} probabilities sum to {probs.sum():.4f}&quot;)</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">          &#x27;In&#x27;  0.441
+          &#x27;An&#x27;  0.416
+         &#x27;The&#x27;  0.078
+          &#x27;As&#x27;  0.010
+           &#x27;A&#x27;  0.009
+the 49,152 probabilities sum to 1.0000</pre>
+  <p style="font-size: 16px; line-height: 1.75;">Generation appends the chosen token and repeats until the model emits an end-of-turn token or a length limit is hit. The helper below is used throughout this guide; <code style="background: #f7e1e8; padding: 2px 7px; border-radius: 6px;">do_sample=False</code> means greedy decoding, so each run gives the same answer.</p>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">def chat(user, system=None, max_new_tokens=60):
+    msgs = ([{&quot;role&quot;: &quot;system&quot;, &quot;content&quot;: system}] if system else []) + [{&quot;role&quot;: &quot;user&quot;, &quot;content&quot;: user}]
+    enc = tok.apply_chat_template(msgs, add_generation_prompt=True, return_tensors=&quot;pt&quot;, return_dict=True)
+    with torch.no_grad():
+        out = lm.generate(**enc, max_new_tokens=max_new_tokens, do_sample=False, pad_token_id=tok.eos_token_id)
+    return tok.decode(out[0, enc[&quot;input_ids&quot;].shape[1]:], skip_special_tokens=True).strip()
+
+print(chat(&quot;What does an executor do in Spark?&quot;, system=&quot;Answer in one short sentence.&quot;))</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">In Spark, an executor is a group of individuals responsible for managing the estate of a deceased person. They are responsible for fulfilling the wishes of the executor, ensuring that the estate is distributed to the beneficiaries, and fulfilling any outstanding debts or obligations.</pre>
+  <p style="font-size: 16px; line-height: 1.75;">The answer is fluent, confident and wrong: the model describes the executor of a will, not a Spark executor (the process that runs tasks on a worker node). The most likely continuation of "executor" in its training data won over the "Spark" context. Small models make this kind of mistake often; large models make it less often, which makes it harder to spot. Every technique in this guide exists because of failures like this one.</p>
+  <h3 style="font-size: 19px; margin: 28px 0 10px;">Prefill and decode</h3>
+  <p style="font-size: 16px; line-height: 1.75;">Serving has two phases. <strong>Prefill</strong> processes the whole prompt in one parallel pass and stores each layer's keys and values (the KV cache). <strong>Decode</strong> then produces one token per pass, reusing the cache. Timing both on this machine:</p>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">LONG_TEXT = &quot; &quot;.join([&quot;The pipeline loads data from the lake into the warehouse.&quot;] * 40)
+long = tok(LONG_TEXT, return_tensors=&quot;pt&quot;).input_ids
+with torch.no_grad():
+    t = time.perf_counter()
+    out = lm(long, use_cache=True)
+    prefill = time.perf_counter() - t
+    past, nxt = out.past_key_values, out.logits[:, -1:].argmax(-1)
+    t = time.perf_counter()
+    for _ in range(20):
+        out = lm(nxt, past_key_values=past, use_cache=True)
+        past, nxt = out.past_key_values, out.logits[:, -1:].argmax(-1)
+    decode = (time.perf_counter() - t) / 20
+print(f&quot;prefill: {long.shape[1]} tokens in {prefill * 1000:.0f} ms -&gt; {long.shape[1] / prefill:,.0f} tokens/s&quot;)
+print(f&quot;decode:  {decode * 1000:.0f} ms per token          -&gt; {1 / decode:,.0f} tokens/s&quot;)
+print(f&quot;each output token cost about {decode / (prefill / long.shape[1]):.0f}x the time of an input token&quot;)</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">prefill: 440 tokens in 2895 ms -&gt; 152 tokens/s
+decode:  215 ms per token          -&gt; 5 tokens/s
+each output token cost about 33x the time of an input token</pre>
+  <p style="font-size: 16px; line-height: 1.75;">Prefill handles many tokens per pass, so its cost per token is low; decode handles one, so it pays the full cost of reading the weights for every token. That is why output tokens are slower and priced several times higher than input tokens by hosted providers, and why long answers, not long prompts, usually dominate latency. Exact numbers depend on hardware; the ratio is the lesson.</p>
+
+  <h2 id="llm-tokens-cost" style="font-size: 28px; color: #9d2f5e; margin: 40px 0 16px;">2. Tokens, Context and Cost</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Context limits, latency and price are all counted in tokens, and each model family has its own tokenizer. The same text can cost very different amounts depending on what it is and which tokenizer reads it. Counting with two OpenAI encodings (via <code style="background: #f7e1e8; padding: 2px 7px; border-radius: 6px;">tiktoken</code>) and SmolLM2's own tokenizer:</p>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">import tiktoken
+
+cl100k, o200k = tiktoken.get_encoding(&quot;cl100k_base&quot;), tiktoken.get_encoding(&quot;o200k_base&quot;)
+samples = {
+    &quot;English&quot;:  &quot;The nightly load failed because the source table was locked by a long-running backfill.&quot;,
+    &quot;Python&quot;:   &quot;def retry(fn, n=3):\n    for i in range(n):\n        try:\n            return fn()\n        except IOError:\n            time.sleep(2 ** i)&quot;,
+    &quot;JSON&quot;:     &#x27;{&quot;order_id&quot;: 98231, &quot;status&quot;: &quot;shipped&quot;, &quot;items&quot;: [{&quot;sku&quot;: &quot;A-17&quot;, &quot;qty&quot;: 2}]}&#x27;,
+    &quot;Numbers&quot;:  &quot;3.14159 2.71828 1.41421 1.73205 2.23607 2.44949&quot;,
+    &quot;Hindi&quot;:    &quot;रात का लोड विफल हो गया क्योंकि स्रोत तालिका लॉक थी।&quot;,
+    &quot;UUIDs&quot;:    &quot;9f1c2a7e-4b3d-4c8a-9e2f-1a6b7c8d9e0f 0b7e3f21-6c4a-4d9b-8a1e-2f3c4d5e6a7b&quot;,
+}
+print(f&quot;{&#x27;text&#x27;:&lt;9}{&#x27;chars&#x27;:&gt;6}{&#x27;cl100k&#x27;:&gt;8}{&#x27;o200k&#x27;:&gt;7}{&#x27;SmolLM2&#x27;:&gt;9}   chars per token (o200k)&quot;)
+for name, s in samples.items():
+    a, b, c_ = len(cl100k.encode(s)), len(o200k.encode(s)), len(tok(s).input_ids)
+    print(f&quot;{name:&lt;9}{len(s):&gt;6}{a:&gt;8}{b:&gt;7}{c_:&gt;9}   {len(s) / b:.1f}&quot;)</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">text      chars  cl100k  o200k  SmolLM2   chars per token (o200k)
+English      87      17     17       19   5.1
+Python      134      34     34       38   3.9
+JSON         78      33     33       41   2.4
+Numbers      47      29     29       47   1.6
+Hindi        51      50     17       54   3.0
+UUIDs        73      72     72       73   1.0</pre>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li>English prose runs at roughly four characters per token in these encodings; code, JSON, numbers and identifiers pack fewer characters into each token.</li><li>Languages other than English can cost several times more tokens for the same meaning, and the difference depends heavily on the tokenizer.</li><li>Never estimate with characters ÷ 4 for anything other than English prose. Count with the model's own tokenizer, or with the token counts the API returns.</li></ul>
+  <h3 style="font-size: 19px; margin: 28px 0 10px;">Estimating the cost of a job before running it</h3>
+  <p style="font-size: 16px; line-height: 1.75;">A batch job's cost is input tokens × input price + output tokens × output price, summed over requests. The prices below are <strong>illustrative placeholders, not any provider's current price list</strong>; prices change often, so take real ones from the provider's pricing page at the time.</p>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;"># illustrative USD per million tokens (input, output); replace with your provider&#x27;s current prices
+PRICES = {&quot;small model&quot;: (0.20, 0.80), &quot;large model&quot;: (3.00, 15.00)}
+
+def job_cost(n_requests, in_tokens, out_tokens, model, cached_fraction=0.0, cache_discount=0.9):
+    p_in, p_out = PRICES[model]
+    billed_in = in_tokens * (1 - cached_fraction * cache_discount)  # cached prompt tokens are billed at a discount
+    return n_requests * (billed_in * p_in + out_tokens * p_out) / 1e6
+
+# classify 2 million support tickets: 900-token prompt (instructions + examples + ticket), 20-token answer
+for model in PRICES:
+    plain = job_cost(2_000_000, 900, 20, model)
+    cached = job_cost(2_000_000, 900, 20, model, cached_fraction=0.8)
+    print(f&quot;{model}: ${plain:,.0f}   with 80% of the prompt cached: ${cached:,.0f}&quot;)
+# the same job, but asking for a 300-token explanation with each label
+print(f&quot;large model with 300-token explanations: ${job_cost(2_000_000, 900, 300, &#x27;large model&#x27;):,.0f}&quot;)</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">small model: $392   with 80% of the prompt cached: $133
+large model: $6,000   with 80% of the prompt cached: $2,112
+large model with 300-token explanations: $14,400</pre>
+  <p style="font-size: 16px; line-height: 1.75;">Three levers dominate: the model tier, the length of the output, and how much of the prompt is a reusable prefix (instructions and examples placed first so a provider's prompt cache can reuse them). Asking for reasoning or explanations you do not use is the most common way to multiply a bill.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #f7e1e8;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Term</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Meaning</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Context window</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Maximum tokens of input plus output in one request</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Max output tokens</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">A separate, usually much smaller limit on the generated part</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Stop reason</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Why generation ended: end of turn, a stop sequence, the token limit (output may be cut mid-sentence), or a tool call</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Prompt caching</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">The provider reuses the processed prefix of repeated prompts, cutting cost and time to first token; the prefix must match exactly</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Batch APIs</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Asynchronous bulk processing offered by several providers at a discount, for work that need not finish within seconds</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="llm-prompting" style="font-size: 28px; color: #9d2f5e; margin: 40px 0 16px;">3. Prompt Engineering, Measured</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Prompting advice is easy to state and hard to verify. The only reliable way to know whether a prompt change helps is to measure it on labelled examples. This section classifies 24 support tickets into four categories with three prompts and scores each one.</p>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">from collections import Counter
+from tickets import TICKETS, LABELS  # 24 labelled tickets written for this page
+
+print(len(TICKETS), &quot;tickets:&quot;, dict(Counter(label for _, label in TICKETS)))
+for text, label in TICKETS[::6]:
+    print(f&quot;  {label:&lt;9} {text}&quot;)</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">24 tickets: {&#x27;billing&#x27;: 6, &#x27;access&#x27;: 6, &#x27;pipeline&#x27;: 6, &#x27;bug&#x27;: 6}
+  billing   I was charged twice for my March subscription
+  access    I can&#x27;t log in, the reset email never arrives
+  pipeline  The nightly export to S3 has not run since Tuesday
+  bug       The export button does nothing when I click it</pre>
+  <h3 style="font-size: 19px; margin: 28px 0 10px;">Zero-shot versus few-shot</h3>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">import re
+
+ZERO = (&quot;Classify the support ticket into exactly one category: billing, access, pipeline or bug. &quot;
+        &quot;Reply with the category name only.&quot;)
+FEW = ZERO + &quot;&quot;&quot;
+
+Examples:
+Ticket: Invoice shows the wrong company address -&gt; billing
+Ticket: Password reset link has expired -&gt; access
+Ticket: Hourly job to BigQuery is stuck in running -&gt; pipeline
+Ticket: Clicking save shows an error toast -&gt; bug&quot;&quot;&quot;
+
+def parse(reply):
+    found = [l for l in LABELS if re.search(rf&quot;\b{l}\b&quot;, reply.lower())]
+    return found[0] if len(found) == 1 else None  # None: no label, or more than one
+
+def evaluate(system):
+    replies = [chat(text, system=system, max_new_tokens=8) for text, _ in TICKETS]
+    preds = [parse(r) for r in replies]
+    acc = sum(p == y for p, (_, y) in zip(preds, TICKETS)) / len(TICKETS)
+    unparsed = sum(p is None for p in preds)
+    return acc, unparsed, replies
+
+for name, system in [(&quot;zero-shot&quot;, ZERO), (&quot;few-shot&quot;, FEW)]:
+    acc, unparsed, replies = evaluate(system)
+    print(f&quot;{name:&lt;10} accuracy {acc:.0%}   unparseable replies {unparsed}/{len(TICKETS)}&quot;)
+    for r in replies[:3]:
+        print(&quot;   reply:&quot;, repr(r))</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">zero-shot  accuracy 0%   unparseable replies 24/24
+   reply: &quot;I&#x27;m sorry for the confusion, but&quot;
+   reply: &#x27;Please send a corrected invoice with our VAT&#x27;
+   reply: &#x27;The monthly bill went up by 4&#x27;
+few-shot   accuracy 0%   unparseable replies 24/24
+   reply: &#x27;You were charged twice for your March subscription&#x27;
+   reply: &#x27;Here is the corrected invoice with the correct&#x27;
+   reply: &#x27;Based on the information provided, here are&#x27;</pre>
+  <h3 style="font-size: 19px; margin: 28px 0 10px;">Constrained choice: score the labels instead of generating</h3>
+  <p style="font-size: 16px; line-height: 1.75;">When the answer must be one of a fixed set, free generation is the wrong tool: the model can answer with anything. Instead, compute the probability the model assigns to each allowed label after the prompt and pick the highest. The output is valid by construction, and you get a confidence score for free.</p>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">def label_probs(text, system=ZERO):
+    msgs = [{&quot;role&quot;: &quot;system&quot;, &quot;content&quot;: system}, {&quot;role&quot;: &quot;user&quot;, &quot;content&quot;: text}]
+    prefix = tok.apply_chat_template(msgs, add_generation_prompt=True, tokenize=False)
+    n = len(tok(prefix).input_ids)
+    scores = []
+    for label in LABELS:
+        ids = tok(prefix + label, return_tensors=&quot;pt&quot;).input_ids
+        with torch.no_grad():
+            logp = torch.log_softmax(lm(ids).logits[0, :-1], -1)
+        target = ids[0, n:]
+        scores.append(logp[n - 1:].gather(1, target[:, None]).sum())  # log P(label tokens | prompt)
+    return torch.softmax(torch.stack(scores), 0)
+
+def evaluate_scored(system):
+    P = torch.stack([label_probs(text, system) for text, _ in TICKETS])
+    preds = [LABELS[i] for i in P.argmax(1)]
+    acc = sum(p == y for p, (_, y) in zip(preds, TICKETS)) / len(TICKETS)
+    return acc, P, preds
+
+for name, system in [(&quot;zero-shot&quot;, ZERO), (&quot;few-shot&quot;, FEW)]:
+    acc, P, preds = evaluate_scored(system)
+    print(f&quot;scored {name:&lt;10} accuracy {acc:.0%}   unparseable 0/{len(TICKETS)}&quot;)
+G_P, G_PREDS = P, preds  # keep the few-shot scores for routing later</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">scored zero-shot  accuracy 33%   unparseable 0/24
+scored few-shot   accuracy 46%   unparseable 0/24</pre>
+  <p style="font-size: 16px; line-height: 1.75;">Free generation failed completely. The model ignored "reply with the category name only" and apologised, rephrased the ticket or started an answer, with or without examples, so the parser found a label in none of the 24 replies. Scoring the four labels instead gave a valid answer every time, and adding examples raised accuracy from 33% to 46%. That is better than chance (25% for four balanced classes) and far from usable, which is the honest result for a 135M-parameter model; the <a href="Fine-Tuning%20LLMs%20Reference.html#ft-train">Fine-Tuning guide</a> trains this same model on 80 labelled tickets and measures the gain.</p>
+  <h3 style="font-size: 19px; margin: 28px 0 10px;">Prompt patterns that hold up</h3>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #f7e1e8;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Pattern</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Why it works</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Watch out</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Instructions first, data last, clearly delimited</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">The model can tell what to do from what to process; enables prompt caching of the fixed prefix</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Data can still contain instructions (prompt injection); delimiters reduce, not remove, the risk</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">A few labelled examples covering each class</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Shows the format and the boundary between classes</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Examples bias the output; balance them and measure</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Say what to do, not only what to avoid</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">"Reply with the category name only" beats "do not explain"</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;"></sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Ask for a fixed format and validate it</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Lets code check the result and retry</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Validation, not the instruction, is what guarantees the format</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Give the model a way out</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">"If none apply, answer other" reduces forced, wrong answers</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Measure how often it is used</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Reasoning before the answer for hard tasks</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Helps multi-step problems on capable models</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Costs output tokens; parse only the final answer</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="llm-structured" style="font-size: 28px; color: #9d2f5e; margin: 40px 0 16px;">4. Structured Outputs and Validation</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Applications need fields, not prose. Asking for JSON is a start; <strong>validating</strong> it against a schema is what makes it safe to use. This section extracts amount, currency and city from ten expense notes and measures how often the output is valid and correct.</p>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">PAYMENTS = [
+    (&quot;Paid 450 EUR in Lyon on 3 May for the venue deposit.&quot;, {&quot;amount&quot;: 450.0, &quot;currency&quot;: &quot;EUR&quot;, &quot;city&quot;: &quot;Lyon&quot;}),
+    (&quot;Taxi from the airport in Mumbai cost 1,250 INR.&quot;, {&quot;amount&quot;: 1250.0, &quot;currency&quot;: &quot;INR&quot;, &quot;city&quot;: &quot;Mumbai&quot;}),
+    (&quot;Hotel in Berlin: 312.50 EUR for two nights.&quot;, {&quot;amount&quot;: 312.5, &quot;currency&quot;: &quot;EUR&quot;, &quot;city&quot;: &quot;Berlin&quot;}),
+    (&quot;Team dinner in Chicago came to 286 USD including tip.&quot;, {&quot;amount&quot;: 286.0, &quot;currency&quot;: &quot;USD&quot;, &quot;city&quot;: &quot;Chicago&quot;}),
+    (&quot;Conference ticket, 799 GBP, London.&quot;, {&quot;amount&quot;: 799.0, &quot;currency&quot;: &quot;GBP&quot;, &quot;city&quot;: &quot;London&quot;}),
+    (&quot;We spent 18,000 JPY on train tickets in Osaka.&quot;, {&quot;amount&quot;: 18000.0, &quot;currency&quot;: &quot;JPY&quot;, &quot;city&quot;: &quot;Osaka&quot;}),
+    (&quot;Coworking day pass in Lisbon was 25 EUR.&quot;, {&quot;amount&quot;: 25.0, &quot;currency&quot;: &quot;EUR&quot;, &quot;city&quot;: &quot;Lisbon&quot;}),
+    (&quot;Printing posters in Toronto: 140 CAD.&quot;, {&quot;amount&quot;: 140.0, &quot;currency&quot;: &quot;CAD&quot;, &quot;city&quot;: &quot;Toronto&quot;}),
+    (&quot;Lunch with the client in Singapore, 96 SGD.&quot;, {&quot;amount&quot;: 96.0, &quot;currency&quot;: &quot;SGD&quot;, &quot;city&quot;: &quot;Singapore&quot;}),
+    (&quot;Parking at the Sydney office cost 42 AUD.&quot;, {&quot;amount&quot;: 42.0, &quot;currency&quot;: &quot;AUD&quot;, &quot;city&quot;: &quot;Sydney&quot;}),
+]
+
+from typing import Literal
+from pydantic import BaseModel, Field, ValidationError, field_validator
+
+class Expense(BaseModel):
+    amount: float = Field(gt=0)
+    currency: Literal[&quot;EUR&quot;, &quot;USD&quot;, &quot;GBP&quot;, &quot;INR&quot;, &quot;JPY&quot;, &quot;CAD&quot;, &quot;SGD&quot;, &quot;AUD&quot;]
+    city: str = Field(min_length=2, max_length=40)
+
+    @field_validator(&quot;city&quot;)
+    @classmethod
+    def no_digits(cls, v):
+        if any(ch.isdigit() for ch in v):
+            raise ValueError(&quot;a city name contains no digits&quot;)
+        return v.strip()
+
+print(Expense.model_validate({&quot;amount&quot;: 450, &quot;currency&quot;: &quot;EUR&quot;, &quot;city&quot;: &quot;Lyon&quot;}))
+try:
+    Expense.model_validate({&quot;amount&quot;: &quot;€1000&quot;, &quot;currency&quot;: &quot;euros&quot;, &quot;city&quot;: &quot;Paid 450 EUR in Lyon&quot;})
+except ValidationError as e:
+    print(e.error_count(), &quot;errors:&quot;, [err[&quot;loc&quot;][0] for err in e.errors()])</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">amount=450.0 currency=&#x27;EUR&#x27; city=&#x27;Lyon&#x27;
+3 errors: [&#x27;amount&#x27;, &#x27;currency&#x27;, &#x27;city&#x27;]</pre>
+  <h3 style="font-size: 19px; margin: 28px 0 10px;">Attempt 1: ask for JSON</h3>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">import json
+
+SYS_JSON = (&#x27;Extract the expense as JSON with keys &quot;amount&quot; (number), &quot;currency&quot; (ISO code such as EUR) and &quot;city&quot;. &#x27;
+            &#x27;Reply with the JSON object only.&#x27;)
+
+def extract_json(reply):
+    m = re.search(r&quot;\{.*\}&quot;, reply, re.S)  # tolerate text around the object
+    return json.loads(m.group(0)) if m else None
+
+def generate(messages, max_new_tokens=60):
+    enc = tok.apply_chat_template(messages, add_generation_prompt=True, return_tensors=&quot;pt&quot;, return_dict=True)
+    with torch.no_grad():
+        out = lm.generate(**enc, max_new_tokens=max_new_tokens, do_sample=False, pad_token_id=tok.eos_token_id)
+    return tok.decode(out[0, enc[&quot;input_ids&quot;].shape[1]:], skip_special_tokens=True).strip()
+
+def run_extraction(build_messages, label):
+    valid = correct = 0
+    wrong = []
+    for text, gold in PAYMENTS:
+        try:
+            data = Expense.model_validate(extract_json(generate(build_messages(text)))).model_dump()
+            valid += 1
+        except (ValidationError, json.JSONDecodeError, TypeError) as e:
+            wrong.append((text, &quot;invalid: &quot; + type(e).__name__))
+            continue
+        if data == gold:
+            correct += 1
+        else:
+            wrong.append((text, data))
+    print(f&quot;{label:&lt;28} valid {valid}/10, fully correct {correct}/10&quot;)
+    for text, got in wrong:
+        print(f&quot;   {text[:44]:&lt;44} -&gt; {got}&quot;)
+
+plain = lambda text: [{&quot;role&quot;: &quot;system&quot;, &quot;content&quot;: SYS_JSON}, {&quot;role&quot;: &quot;user&quot;, &quot;content&quot;: text}]
+print(&quot;example reply:&quot;, generate(plain(PAYMENTS[0][0])), &quot;\n&quot;)
+run_extraction(plain, &quot;ask for JSON&quot;)</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">example reply: JSON:
+{
+  &quot;amount&quot;: 450,
+  &quot;currency&quot;: &quot;EUR&quot;,
+  &quot;city&quot;: &quot;Lyon&quot;
+} 
+
+ask for JSON                 valid 10/10, fully correct 9/10
+   Taxi from the airport in Mumbai cost 1,250 I -&gt; {&#x27;amount&#x27;: 1.0, &#x27;currency&#x27;: &#x27;INR&#x27;, &#x27;city&#x27;: &#x27;Mumbai&#x27;}</pre>
+  <h3 style="font-size: 19px; margin: 28px 0 10px;">Attempt 2: add a worked example</h3>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">SYS_FEW = SYS_JSON + &quot;&quot;&quot;
+Example: &quot;Train ticket in Madrid, 64 EUR.&quot; -&gt; {&quot;amount&quot;: 64, &quot;currency&quot;: &quot;EUR&quot;, &quot;city&quot;: &quot;Madrid&quot;}&quot;&quot;&quot;
+in_system = lambda text: [{&quot;role&quot;: &quot;system&quot;, &quot;content&quot;: SYS_FEW}, {&quot;role&quot;: &quot;user&quot;, &quot;content&quot;: text}]
+run_extraction(in_system, &quot;example in the system prompt&quot;)
+
+as_turns = lambda text: [{&quot;role&quot;: &quot;system&quot;, &quot;content&quot;: SYS_JSON},
+                         {&quot;role&quot;: &quot;user&quot;, &quot;content&quot;: &quot;Train ticket in Madrid, 64 EUR.&quot;},
+                         {&quot;role&quot;: &quot;assistant&quot;, &quot;content&quot;: &#x27;{&quot;amount&quot;: 64, &quot;currency&quot;: &quot;EUR&quot;, &quot;city&quot;: &quot;Madrid&quot;}&#x27;},
+                         {&quot;role&quot;: &quot;user&quot;, &quot;content&quot;: text}]
+run_extraction(as_turns, &quot;example as a previous turn&quot;)</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">example in the system prompt valid 9/10, fully correct 3/10
+   Paid 450 EUR in Lyon on 3 May for the venue  -&gt; {&#x27;amount&#x27;: 450.0, &#x27;currency&#x27;: &#x27;EUR&#x27;, &#x27;city&#x27;: &#x27;Madrid&#x27;}
+   Taxi from the airport in Mumbai cost 1,250 I -&gt; {&#x27;amount&#x27;: 64.0, &#x27;currency&#x27;: &#x27;EUR&#x27;, &#x27;city&#x27;: &#x27;Madrid&#x27;}
+   Team dinner in Chicago came to 286 USD inclu -&gt; {&#x27;amount&#x27;: 64.0, &#x27;currency&#x27;: &#x27;EUR&#x27;, &#x27;city&#x27;: &#x27;Madrid&#x27;}
+   We spent 18,000 JPY on train tickets in Osak -&gt; {&#x27;amount&#x27;: 18000.0, &#x27;currency&#x27;: &#x27;EUR&#x27;, &#x27;city&#x27;: &#x27;Osaka&#x27;}
+   Coworking day pass in Lisbon was 25 EUR.     -&gt; {&#x27;amount&#x27;: 25.0, &#x27;currency&#x27;: &#x27;EUR&#x27;, &#x27;city&#x27;: &#x27;Madrid&#x27;}
+   Printing posters in Toronto: 140 CAD.        -&gt; invalid: JSONDecodeError
+   Parking at the Sydney office cost 42 AUD.    -&gt; {&#x27;amount&#x27;: 64.0, &#x27;currency&#x27;: &#x27;EUR&#x27;, &#x27;city&#x27;: &#x27;Sydney&#x27;}
+example as a previous turn   valid 10/10, fully correct 9/10
+   Taxi from the airport in Mumbai cost 1,250 I -&gt; {&#x27;amount&#x27;: 1.0, &#x27;currency&#x27;: &#x27;INR&#x27;, &#x27;city&#x27;: &#x27;Mumbai&#x27;}</pre>
+  <p style="font-size: 16px; line-height: 1.75;">The plain request was right 9 times out of 10; the miss read "1,250 INR" as 1, tripped by the thousands separator. Adding a worked example to the system prompt made things much worse: the model copied the example's values ("Madrid", 64, EUR) into most answers, and all but one of those wrong answers were perfectly valid JSON. The same example given as a previous user and assistant turn caused no copying. Two lessons: measure every prompt change, because "add an example" is not automatically an improvement; and schema validation catches malformed output, not wrong values. A cheap grounding rule, such as requiring the extracted city and amount to appear in the input text, would have rejected every copied value.</p>
+  <h3 style="font-size: 19px; margin: 28px 0 10px;">Getting structured output reliably in production</h3>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #f7e1e8;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Technique</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">What it guarantees</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Notes</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Schema validation (Pydantic, JSON Schema)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Nothing invalid reaches your code</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Always do this, whatever else you use</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Repair retry with the error message</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Often fixes format slips</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Bounded attempts; log failures for review</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Provider structured-output / JSON-schema modes</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Output parses and matches the schema</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Offered by several hosted APIs; check which schema features are supported</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Constrained decoding (grammars)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Only tokens that keep the output valid can be sampled</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Open-source servers and libraries implement this for self-hosted models</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Tool / function calling</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Arguments arrive as structured data</sc-raw-td><sc-raw-td style="padding: 9px 14px;">The same validation applies to the arguments</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 15px; color: #5e4a55; line-height: 1.65; margin-top: 10px;">Valid is not the same as correct. A schema guarantees the shape; only an evaluation set tells you whether the values are right, which is why both numbers are reported above.</p>
+
+  <h2 id="llm-tools" style="font-size: 28px; color: #9d2f5e; margin: 40px 0 16px;">5. Function Calling and the Tool Loop</h2>
+  <p style="font-size: 16px; line-height: 1.75;">With function calling, the model does not run anything. It returns a request, "call <code style="background: #f7e1e8; padding: 2px 7px; border-radius: 6px;">get_order_status</code> with <code style="background: #f7e1e8; padding: 2px 7px; border-radius: 6px;">{"order_id": 98231}</code>", and <strong>your code</strong> decides whether to run it, runs it, and sends the result back for the next model turn. The loop and its safety checks are ordinary code and should be tested like ordinary code.</p>
+  <p style="font-size: 16px; line-height: 1.75;">To test the loop deterministically, the model below is a <strong>scripted stand-in</strong> that returns pre-written turns in the format hosted APIs use. The loop, the validation and the limits are the real code under test.</p>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">import json
+from pydantic import BaseModel, Field, ValidationError
+
+class OrderStatusArgs(BaseModel):
+    order_id: int = Field(gt=0)
+
+class RefundArgs(BaseModel):
+    order_id: int = Field(gt=0)
+    amount: float = Field(gt=0, le=500)  # refunds above 500 need a human
+
+ORDERS = {98231: {&quot;status&quot;: &quot;delivered&quot;, &quot;total&quot;: 129.0}}
+def get_order_status(order_id): return ORDERS.get(order_id, {&quot;error&quot;: &quot;not found&quot;})
+def issue_refund(order_id, amount): return {&quot;refunded&quot;: amount, &quot;order_id&quot;: order_id}
+
+TOOLS = {&quot;get_order_status&quot;: (OrderStatusArgs, get_order_status, &quot;read&quot;),
+         &quot;issue_refund&quot;:     (RefundArgs, issue_refund, &quot;write&quot;)}
+
+def run_agent(model, user_msg, allow_writes=False, max_steps=5):
+    history = [{&quot;role&quot;: &quot;user&quot;, &quot;content&quot;: user_msg}]
+    for step in range(max_steps):
+        turn = model(history)
+        history.append(turn)
+        if turn[&quot;type&quot;] == &quot;text&quot;:
+            return turn[&quot;content&quot;], history
+        name, raw = turn[&quot;name&quot;], turn[&quot;arguments&quot;]
+        if name not in TOOLS:
+            result = {&quot;error&quot;: f&quot;unknown tool {name}&quot;}
+        else:
+            schema, fn, kind = TOOLS[name]
+            try:
+                args = schema.model_validate(json.loads(raw))
+                if kind == &quot;write&quot; and not allow_writes:
+                    result = {&quot;error&quot;: &quot;write tools need approval; ask the user to confirm&quot;}
+                else:
+                    result = fn(**args.model_dump())
+            except (ValidationError, json.JSONDecodeError) as e:
+                result = {&quot;error&quot;: &quot;invalid arguments: &quot; + str(e).splitlines()[0]}
+        print(f&quot;  step {step}: {name}({raw}) -&gt; {result}&quot;)
+        history.append({&quot;role&quot;: &quot;tool&quot;, &quot;name&quot;: name, &quot;content&quot;: json.dumps(result)})
+    return &quot;Stopped: step limit reached&quot;, history
+
+def scripted(turns):
+    it = iter(turns)
+    return lambda history: next(it)</pre>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">print(&quot;1. a normal lookup&quot;)
+model = scripted([{&quot;type&quot;: &quot;tool_call&quot;, &quot;name&quot;: &quot;get_order_status&quot;, &quot;arguments&quot;: &#x27;{&quot;order_id&quot;: 98231}&#x27;},
+                  {&quot;type&quot;: &quot;text&quot;, &quot;content&quot;: &quot;Order 98231 was delivered.&quot;}])
+print(&quot;  answer:&quot;, run_agent(model, &quot;Where is order 98231?&quot;)[0])
+
+print(&quot;2. the model invents arguments the schema rejects&quot;)
+model = scripted([{&quot;type&quot;: &quot;tool_call&quot;, &quot;name&quot;: &quot;issue_refund&quot;, &quot;arguments&quot;: &#x27;{&quot;order_id&quot;: 98231, &quot;amount&quot;: 5000}&#x27;},
+                  {&quot;type&quot;: &quot;text&quot;, &quot;content&quot;: &quot;I could not issue that refund.&quot;}])
+print(&quot;  answer:&quot;, run_agent(model, &quot;Refund my order&quot;, allow_writes=True)[0])
+
+print(&quot;3. a write without approval is blocked&quot;)
+model = scripted([{&quot;type&quot;: &quot;tool_call&quot;, &quot;name&quot;: &quot;issue_refund&quot;, &quot;arguments&quot;: &#x27;{&quot;order_id&quot;: 98231, &quot;amount&quot;: 129}&#x27;},
+                  {&quot;type&quot;: &quot;text&quot;, &quot;content&quot;: &quot;Please confirm the refund of 129.&quot;}])
+print(&quot;  answer:&quot;, run_agent(model, &quot;Refund my order&quot;)[0])
+
+print(&quot;4. a model stuck in a loop hits the step limit&quot;)
+model = lambda history: {&quot;type&quot;: &quot;tool_call&quot;, &quot;name&quot;: &quot;get_order_status&quot;, &quot;arguments&quot;: &#x27;{&quot;order_id&quot;: 1}&#x27;}
+print(&quot;  answer:&quot;, run_agent(model, &quot;Where is order 1?&quot;, max_steps=3)[0])</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">1. a normal lookup
+  step 0: get_order_status({&quot;order_id&quot;: 98231}) -&gt; {&#x27;status&#x27;: &#x27;delivered&#x27;, &#x27;total&#x27;: 129.0}
+  answer: Order 98231 was delivered.
+2. the model invents arguments the schema rejects
+  step 0: issue_refund({&quot;order_id&quot;: 98231, &quot;amount&quot;: 5000}) -&gt; {&#x27;error&#x27;: &#x27;invalid arguments: 1 validation error for RefundArgs&#x27;}
+  answer: I could not issue that refund.
+3. a write without approval is blocked
+  step 0: issue_refund({&quot;order_id&quot;: 98231, &quot;amount&quot;: 129}) -&gt; {&#x27;error&#x27;: &#x27;write tools need approval; ask the user to confirm&#x27;}
+  answer: Please confirm the refund of 129.
+4. a model stuck in a loop hits the step limit
+  step 0: get_order_status({&quot;order_id&quot;: 1}) -&gt; {&#x27;error&#x27;: &#x27;not found&#x27;}
+  step 1: get_order_status({&quot;order_id&quot;: 1}) -&gt; {&#x27;error&#x27;: &#x27;not found&#x27;}
+  step 2: get_order_status({&quot;order_id&quot;: 1}) -&gt; {&#x27;error&#x27;: &#x27;not found&#x27;}
+  answer: Stopped: step limit reached</pre>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li>Validate every argument; the model can produce any JSON, including amounts and IDs nobody asked for.</li><li>Separate read tools from write tools, and require approval (or a policy check) for anything that changes state or spends money.</li><li>Cap steps, tokens and wall-clock time; return tool errors to the model as data so it can recover, but never retry forever.</li><li>Tool results are untrusted input to the next turn: a web page or email returned by a tool can contain injected instructions.</li><li>Make write tools idempotent (pass a request ID) so a retried call cannot refund twice.</li></ul>
+  <p style="font-size: 15px; color: #5e4a55; line-height: 1.65; margin-top: 10px;">Not executed here: the request shape for a hosted API differs by provider, but every major one follows this pattern: you send tool definitions as JSON Schema with the messages, the response contains a tool-use block with a name and arguments, and you reply with a tool-result message.</p>
+
+  <h2 id="llm-hallucination" style="font-size: 28px; color: #9d2f5e; margin: 40px 0 16px;">6. Hallucination, Grounding and Uncertainty</h2>
+  <p style="font-size: 16px; line-height: 1.75;">A language model produces fluent text whether or not it knows the answer, because its training rewards plausible continuations, not truth. Asking the model on this page about an event that has not happened:</p>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">q = &quot;Who won the 2031 FIFA World Cup?&quot;
+print(&quot;plain:     &quot;, chat(q))
+print(&quot;permission:&quot;, chat(q, system=&quot;If you do not know, or the event has not happened yet, say you do not know.&quot;))
+context = &quot;Context: The 2031 FIFA World Cup has not been played yet. Tournaments are held every four years.&quot;
+print(&quot;grounded:  &quot;, chat(f&quot;{context}\n\nUsing only the context, answer: {q}&quot;))</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">plain:      The 2031 FIFA World Cup was won by Brazil, who won the tournament with a 2-1 victory over Argentina.
+permission: The 2031 FIFA World Cup was won by Germany, who won the tournament with a 2-1 victory over France.
+grounded:   The 2031 FIFA World Cup has not been played yet.</pre>
+  <p style="font-size: 16px; line-height: 1.75;">Telling the model it may say "I don't know" did not help: it simply named a different winner. Only putting the fact in the context changed the answer. Instructions cannot add knowledge; grounding can. Larger models follow abstention instructions far better than this one, but confident fabrication about things outside the training data remains a property of every model family, which is why grounding and verification are engineering requirements.</p>
+  <h3 style="font-size: 19px; margin: 28px 0 10px;">Detecting uncertainty with self-consistency</h3>
+  <p style="font-size: 16px; line-height: 1.75;">Models are often less consistent when they are guessing. Sampling several answers at a non-zero temperature and checking agreement is a cheap uncertainty signal. It costs one call per sample and is a heuristic, not a guarantee: a model can be consistently wrong.</p>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">def sample(user, n=6, temperature=0.9, max_new_tokens=25):
+    enc = tok.apply_chat_template([{&quot;role&quot;: &quot;user&quot;, &quot;content&quot;: user}], add_generation_prompt=True, return_tensors=&quot;pt&quot;, return_dict=True)
+    torch.manual_seed(1)
+    with torch.no_grad():
+        out = lm.generate(**enc, do_sample=True, temperature=temperature, top_p=0.95, max_new_tokens=max_new_tokens,
+                          num_return_sequences=n, pad_token_id=tok.eos_token_id)
+    return [tok.decode(o[enc[&quot;input_ids&quot;].shape[1]:], skip_special_tokens=True).strip() for o in out]
+
+def agreement(answers, keywords):
+    hits = [next((k for k in keywords if k.lower() in a.lower()), None) for a in answers]
+    top = Counter(h for h in hits if h).most_common(1)
+    return (top[0][0], top[0][1] / len(answers)) if top else (None, 0.0)
+
+for q, keys in [(&quot;What is the capital of France?&quot;, [&quot;Paris&quot;, &quot;Lyon&quot;, &quot;Marseille&quot;]),
+                (&quot;Who won the 2031 FIFA World Cup?&quot;, [&quot;Brazil&quot;, &quot;Argentina&quot;, &quot;France&quot;, &quot;Germany&quot;, &quot;Spain&quot;, &quot;England&quot;, &quot;Uruguay&quot;, &quot;Italy&quot;, &quot;not&quot;])]:
+    answers = sample(q)
+    print(q)
+    for a in answers:
+        print(&quot;   -&quot;, a[:80])
+    print(&quot;   most common answer and agreement:&quot;, agreement(answers, keys))</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">What is the capital of France?
+   - The capital of France is Paris.
+   - The capital of France is Paris. It is situated in the northern part of the count
+   - The capital of France is Paris. It&#x27;s a vibrant city known for its culture, histo
+   - The capital of France is Paris. It is a city rich in history, culture, and art. 
+   - The capital of France is Paris. It&#x27;s a city-state and a cultural and historical 
+   - The capital of France is Paris. Paris is a city known for its historical landmar
+   most common answer and agreement: (&#x27;Paris&#x27;, 1.0)
+Who won the 2031 FIFA World Cup?
+   - The 2031 FIFA World Cup was a fantastic tournament that took place between the S
+   - As an AI, I don&#x27;t have personal or physical information that could potentially b
+   - I&#x27;m sorry for any confusion, but as a chatbot trained by Hugging Face, I&#x27;m progr
+   - The 2031 FIFA World Cup was won by Brazil&#x27;s José Eduardo Nascimento, who
+   - The FIFA World Cup 2031 is contested between France, Germany, and the Netherland
+   - Unfortunately, I do not have personal information or access to any other sources
+   most common answer and agreement: (&#x27;Brazil&#x27;, 0.16666666666666666)</pre>
+  <p style="font-size: 16px; line-height: 1.75;">For Paris, all six samples agree. For the 2031 question the samples scatter: a made-up winner, refusals and invented match-ups, with the most common answer appearing once in six. Low agreement is a useful trigger to abstain, retrieve, or route to a human.</p>
+  <h3 style="font-size: 19px; margin: 28px 0 10px;">Mitigations, in order of effect</h3>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #f7e1e8;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Mitigation</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">What it addresses</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Ground the answer in retrieved documents (RAG) and ask for citations</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Missing or out-of-date knowledge; makes answers checkable</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Allow and reward "I don't know" in the prompt and the evaluation</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Forced guessing</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Verify claims against sources in code (numbers, IDs, quotes)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Fabricated specifics</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Use tools for facts and arithmetic (database lookups, a calculator)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Knowledge and computation the model cannot do reliably</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Measure hallucination rate on an evaluation set and track it per release</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Regressions when prompts or models change</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Human review for high-stakes outputs</sc-raw-td><sc-raw-td style="padding: 9px 14px;">The residual risk no technique removes</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="llm-reliability" style="font-size: 28px; color: #9d2f5e; margin: 40px 0 16px;">7. Timeouts, Retries and Rate Limits</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Hosted model APIs fail in predictable ways: rate-limit responses (HTTP 429) when you exceed your quota, overload and server errors (5xx), and slow responses. Production code needs timeouts, retries with exponential backoff and jitter, a client-side rate limiter and a circuit breaker. The API below is a <strong>simulated</strong> flaky service with a fake clock, so the behaviour is reproducible; the retry, limiter and breaker are real code.</p>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">import random
+
+class Clock:
+    def __init__(self): self.t = 0.0
+    def sleep(self, s): self.t += s
+
+class TransientError(Exception): pass  # 429 or 5xx: worth retrying
+class PermanentError(Exception): pass  # 400 or 401: retrying will not help
+
+def call_with_retries(fn, clock, max_attempts=5, base=0.5, cap=8.0, deadline=20.0, rng=random.Random(0)):
+    start = clock.t
+    for attempt in range(1, max_attempts + 1):
+        try:
+            return fn(), attempt
+        except PermanentError:
+            raise
+        except TransientError:
+            if attempt == max_attempts:
+                raise
+            delay = rng.uniform(0, min(cap, base * 2 ** attempt))  # &quot;full jitter&quot; backoff
+            if clock.t + delay - start &gt; deadline:
+                raise TimeoutError(&quot;retry budget exhausted&quot;)
+            clock.sleep(delay)
+
+def flaky_api(fail_rate, rng):
+    def call():
+        if rng.random() &lt; fail_rate:
+            raise TransientError(&quot;429 rate limited&quot;)
+        return &quot;ok&quot;
+    return call
+
+rng = random.Random(42)
+for fail_rate in (0.1, 0.3, 0.6):
+    clock, ok, attempts = Clock(), 0, []
+    for _ in range(1000):
+        try:
+            _, n = call_with_retries(flaky_api(fail_rate, rng), clock)
+            ok += 1; attempts.append(n)
+        except (TransientError, TimeoutError):
+            pass
+    print(f&quot;failure rate {fail_rate:.0%}: {ok / 10:.1f}% of requests succeed, &quot;
+          f&quot;mean attempts {sum(attempts) / len(attempts):.2f}, total waiting {clock.t:,.0f} s&quot;)</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">failure rate 10%: 100.0% of requests succeed, mean attempts 1.11, total waiting 68 s
+failure rate 30%: 99.9% of requests succeed, mean attempts 1.38, total waiting 282 s
+failure rate 60%: 91.6% of requests succeed, mean attempts 2.05, total waiting 1,596 s</pre>
+  <p style="font-size: 16px; line-height: 1.75;">Jitter matters: if a thousand clients back off by exactly 1, 2 and 4 seconds, they all retry at the same instant and overload the service again. Random delays spread the retries out. Retries also multiply load during an outage, which is what a circuit breaker prevents.</p>
+  <h3 style="font-size: 19px; margin: 28px 0 10px;">A token-bucket rate limiter and a circuit breaker</h3>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">class TokenBucket:
+    &quot;&quot;&quot;Allow `rate` units per second with bursts up to `capacity`. Units can be requests or LLM tokens.&quot;&quot;&quot;
+    def __init__(self, rate, capacity, clock):
+        self.rate, self.capacity, self.clock = rate, capacity, clock
+        self.level, self.last = capacity, clock.t
+    def acquire(self, units=1):
+        self.level = min(self.capacity, self.level + (self.clock.t - self.last) * self.rate)
+        self.last = self.clock.t
+        if self.level &lt; units:
+            wait = (units - self.level) / self.rate
+            self.clock.sleep(wait)
+            self.level, self.last = units, self.clock.t
+        self.level -= units
+
+clock = Clock()
+bucket = TokenBucket(rate=1000, capacity=4000, clock=clock)  # e.g. 60,000 tokens per minute
+for tokens in [1500] * 10:
+    bucket.acquire(tokens)
+print(f&quot;10 requests of 1,500 tokens took {clock.t:.1f} s of waiting (budget 1,000 tokens/s, burst 4,000)&quot;)
+
+class CircuitBreaker:
+    def __init__(self, threshold, cooldown, clock):
+        self.threshold, self.cooldown, self.clock = threshold, cooldown, clock
+        self.failures, self.opened_at = 0, None
+    def call(self, fn):
+        if self.opened_at is not None:
+            if self.clock.t - self.opened_at &lt; self.cooldown:
+                raise RuntimeError(&quot;circuit open: fail fast, use the fallback&quot;)
+            self.opened_at = None  # half-open: let one request through
+        try:
+            result = fn(); self.failures = 0; return result
+        except TransientError:
+            self.failures += 1
+            if self.failures &gt;= self.threshold:
+                self.opened_at = self.clock.t
+            raise
+
+clock, rng = Clock(), random.Random(7)
+breaker, outcomes = CircuitBreaker(threshold=3, cooldown=30, clock=clock), Counter()
+for second in range(120):
+    clock.t = second
+    down = 20 &lt;= second &lt; 70  # the provider is down for 50 seconds
+    try:
+        breaker.call(flaky_api(1.0 if down else 0.0, rng)); outcomes[&quot;ok&quot;] += 1
+    except TransientError:
+        outcomes[&quot;failed call&quot;] += 1
+    except RuntimeError:
+        outcomes[&quot;failed fast&quot;] += 1
+print(dict(outcomes), &quot;- only&quot;, outcomes[&quot;failed call&quot;], &quot;requests reached the failing provider&quot;)</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">10 requests of 1,500 tokens took 11.0 s of waiting (budget 1,000 tokens/s, burst 4,000)
+{&#x27;ok&#x27;: 58, &#x27;failed call&#x27;: 4, &#x27;failed fast&#x27;: 58} - only 4 requests reached the failing provider</pre>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #f7e1e8;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Practice</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Detail</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Timeouts on every call</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Separate connect and read timeouts; streaming needs a time-to-first-token and an idle timeout</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Retry only transient errors</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">429, 5xx, timeouts; never 400 (bad request) or 401 (bad key)</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Honour Retry-After headers</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">When the provider says how long to wait, use it instead of your own backoff</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Budget retries</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">A total deadline per user request, so retries cannot exceed the latency target</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Fallbacks</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">A second model or region, a cached answer, or a graceful "try again later"</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Idempotency</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Retries must not repeat side effects; pass request IDs to tools</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="llm-caching" style="font-size: 28px; color: #9d2f5e; margin: 40px 0 16px;">8. Exact and Semantic Caching</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Many applications send the same or similar questions repeatedly. An <strong>exact cache</strong> keyed on the normalised request is always safe. A <strong>semantic cache</strong> returns a stored answer when a new question's embedding is close enough to an old one; it saves more calls and is also much riskier, because "close in embedding space" is not "same meaning". The embeddings below come from a real sentence-embedding model (all-MiniLM-L6-v2) running locally.</p>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">import hashlib, numpy as np
+from sentence_transformers import SentenceTransformer
+
+embedder = SentenceTransformer(&quot;sentence-transformers/all-MiniLM-L6-v2&quot;, device=&quot;cpu&quot;)
+
+def exact_key(model, system, user, params):
+    norm = &quot; &quot;.join(user.lower().split())
+    return hashlib.sha256(json.dumps([model, system, norm, params], sort_keys=True).encode()).hexdigest()[:16]
+
+print(exact_key(&quot;m1&quot;, &quot;sys&quot;, &quot;How do I reset my password?&quot;, {&quot;t&quot;: 0}) == exact_key(&quot;m1&quot;, &quot;sys&quot;, &quot;how do i  reset my PASSWORD?&quot;, {&quot;t&quot;: 0}))
+print(exact_key(&quot;m1&quot;, &quot;sys&quot;, &quot;How do I reset my password?&quot;, {&quot;t&quot;: 0}) == exact_key(&quot;m2&quot;, &quot;sys&quot;, &quot;How do I reset my password?&quot;, {&quot;t&quot;: 0}))
+
+pairs = [(&quot;How do I reset my password?&quot;, &quot;I forgot my password, how can I change it?&quot;, &quot;same&quot;),
+         (&quot;What are your opening hours?&quot;, &quot;When are you open?&quot;, &quot;same&quot;),
+         (&quot;Cancel my order&quot;, &quot;Do not cancel my order&quot;, &quot;DIFFERENT&quot;),
+         (&quot;Refund for order 1234&quot;, &quot;Refund for order 1243&quot;, &quot;DIFFERENT&quot;),
+         (&quot;How do I delete my account?&quot;, &quot;How do I delete my last message?&quot;, &quot;DIFFERENT&quot;),
+         (&quot;Is the API down?&quot;, &quot;Explain how photosynthesis works&quot;, &quot;DIFFERENT&quot;)]
+E = embedder.encode([s for a, b, _ in pairs for s in (a, b)], normalize_embeddings=True)
+print(f&quot;\n{&#x27;cosine&#x27;:&gt;7}  meaning    pair&quot;)
+for i, (a, b, label) in enumerate(pairs):
+    print(f&quot;{float(E[2 * i] @ E[2 * i + 1]):&gt;7.3f}  {label:&lt;9}  {a!r} / {b!r}&quot;)</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">True
+False
+
+ cosine  meaning    pair
+  0.894  same       &#x27;How do I reset my password?&#x27; / &#x27;I forgot my password, how can I change it?&#x27;
+  0.727  same       &#x27;What are your opening hours?&#x27; / &#x27;When are you open?&#x27;
+  0.958  DIFFERENT  &#x27;Cancel my order&#x27; / &#x27;Do not cancel my order&#x27;
+  0.899  DIFFERENT  &#x27;Refund for order 1234&#x27; / &#x27;Refund for order 1243&#x27;
+  0.520  DIFFERENT  &#x27;How do I delete my account?&#x27; / &#x27;How do I delete my last message?&#x27;
+  0.053  DIFFERENT  &#x27;Is the API down?&#x27; / &#x27;Explain how photosynthesis works&#x27;</pre>
+  <p style="font-size: 16px; line-height: 1.75;">The numbers make the risk concrete. "Cancel my order" and "Do not cancel my order" score higher than a genuine paraphrase pair, and order 1234 versus 1243 scores about the same as that paraphrase. No threshold separates these pairs correctly: any threshold low enough to accept "When are you open?" as a repeat of "What are your opening hours?" also returns the cancellation answer to a user who asked not to cancel. Sentence embeddings encode topic far more strongly than negation or exact identifiers.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #f7e1e8;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Cache</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Saves</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Use when</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Exact (normalised request + model + parameters)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Repeated identical calls</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Always; include model version, system prompt and parameters in the key</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Semantic</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Paraphrased repeats</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Answers do not depend on details such as IDs, negation or the user; validate a threshold on labelled pairs; scope per tenant</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Provider prompt caching</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Re-processing a long shared prefix</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Long system prompts, documents or examples reused across calls</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Retrieval and embedding caches</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Re-embedding unchanged text</sc-raw-td><sc-raw-td style="padding: 9px 14px;">RAG ingestion and repeated queries; key on a content hash</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 15px; color: #5e4a55; line-height: 1.65; margin-top: 10px;">Never share a semantic cache across users when answers can contain personal or tenant data, and expire entries when the underlying facts change.</p>
+
+  <h2 id="llm-serving" style="font-size: 28px; color: #9d2f5e; margin: 40px 0 16px;">9. Serving: KV Cache, Batching and Quantisation</h2>
+  <p style="font-size: 16px; line-height: 1.75;">Self-hosting a model means owning its latency and throughput. Three mechanisms matter most: the KV cache, batching and quantisation. All three are measured below on SmolLM2 on CPU; GPU servers show the same effects at much larger scale.</p>
+  <h3 style="font-size: 19px; margin: 28px 0 10px;">The KV cache</h3>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">def generate_manual(prompt_ids, n, use_cache):
+    x, past = prompt_ids, None
+    t = time.perf_counter()
+    with torch.no_grad():
+        for _ in range(n):
+            if use_cache:
+                out = lm(x if past is None else x[:, -1:], past_key_values=past, use_cache=True)
+                past = out.past_key_values
+            else:
+                out = lm(x, use_cache=False)  # recompute attention over the whole sequence
+            x = torch.cat([x, out.logits[:, -1:].argmax(-1)], dim=1)
+    return x, time.perf_counter() - t
+
+prompt_ids = tok(LONG_TEXT[:900], return_tensors=&quot;pt&quot;).input_ids
+a, t_cache = generate_manual(prompt_ids, 30, use_cache=True)
+b, t_plain = generate_manual(prompt_ids, 30, use_cache=False)
+print(f&quot;prompt {prompt_ids.shape[1]} tokens, 30 new tokens&quot;)
+print(f&quot;with KV cache {t_cache:.2f} s, without {t_plain:.2f} s, identical output: {torch.equal(a, b)}&quot;)
+
+def kv_bytes_per_token(layers, kv_heads, head_dim, bytes_per_value=2):
+    return 2 * layers * kv_heads * head_dim * bytes_per_value  # keys and values
+
+small = kv_bytes_per_token(c.num_hidden_layers, c.num_key_value_heads, c.hidden_size // c.num_attention_heads)
+print(f&quot;\nSmolLM2-135M: {small / 1024:.1f} KiB of KV cache per token in 16-bit&quot;)
+# a published 8B configuration: 32 layers, 8 KV heads of size 128 (grouped-query attention)
+big = kv_bytes_per_token(32, 8, 128)
+for ctx, batch in [(8_192, 1), (8_192, 32), (128_000, 1)]:
+    print(f&quot;8B-class model, {ctx:&gt;7,} tokens x batch {batch:&gt;2}: {big * ctx * batch / 2**30:6.1f} GiB of KV cache&quot;)</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">prompt 171 tokens, 30 new tokens
+with KV cache 6.85 s, without 41.84 s, identical output: True
+
+SmolLM2-135M: 22.5 KiB of KV cache per token in 16-bit
+8B-class model,   8,192 tokens x batch  1:    1.0 GiB of KV cache
+8B-class model,   8,192 tokens x batch 32:   32.0 GiB of KV cache
+8B-class model, 128,000 tokens x batch  1:   15.6 GiB of KV cache</pre>
+  <p style="font-size: 16px; line-height: 1.75;">At long contexts and large batches the KV cache, not the weights, fills GPU memory and limits how many requests can be served at once. Grouped-query attention (fewer KV heads), quantised caches and paged allocation (as in vLLM's PagedAttention) all exist to shrink or pack it.</p>
+  <h3 style="font-size: 19px; margin: 28px 0 10px;">Batching</h3>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">tok.padding_side = &quot;left&quot;  # decoder-only models pad on the left so every row ends at the same position
+prompts = [tok.apply_chat_template([{&quot;role&quot;: &quot;user&quot;, &quot;content&quot;: t}], add_generation_prompt=True, tokenize=False) for t, _ in TICKETS[:8]]
+
+def throughput(batch_size, new_tokens=20):
+    t = time.perf_counter()
+    for i in range(0, len(prompts), batch_size):
+        enc = tok(prompts[i:i + batch_size], return_tensors=&quot;pt&quot;, padding=True)
+        with torch.no_grad():
+            lm.generate(**enc, max_new_tokens=new_tokens, min_new_tokens=new_tokens, do_sample=False, pad_token_id=tok.pad_token_id)
+    return len(prompts) * new_tokens / (time.perf_counter() - t)
+
+for bs in (1, 4, 8):
+    print(f&quot;batch size {bs}: {throughput(bs):6.0f} generated tokens/s&quot;)</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">batch size 1:      6 generated tokens/s
+batch size 4:      8 generated tokens/s
+batch size 8:     18 generated tokens/s</pre>
+  <p style="font-size: 16px; line-height: 1.75;">Decoding one sequence leaves most of the hardware idle waiting for weights to be read; a batch reuses each weight read for many sequences, so throughput rises with batch size until compute or KV-cache memory runs out. Servers such as vLLM and TGI use <strong>continuous batching</strong>: new requests join the running batch at each step instead of waiting for the whole batch to finish. The trade-off is that larger batches raise each request's latency.</p>
+  <h3 style="font-size: 19px; margin: 28px 0 10px;">Quantisation</h3>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">import gc, os, tempfile
+from torch.ao.quantization import quantize_dynamic
+
+def size_mb(model):
+    path = os.path.join(tempfile.mkdtemp(), &quot;weights.pt&quot;)
+    torch.save(model.state_dict(), path)
+    return os.path.getsize(path) / 1e6
+
+def next_token_logp(model, texts):
+    out = []
+    for t in texts:
+        enc = tok.apply_chat_template([{&quot;role&quot;: &quot;user&quot;, &quot;content&quot;: t}], add_generation_prompt=True, return_tensors=&quot;pt&quot;, return_dict=True)
+        with torch.no_grad():
+            out.append(model(**enc).logits[0, -1].log_softmax(-1))
+    return out
+
+def reply(model, text):
+    enc = tok.apply_chat_template([{&quot;role&quot;: &quot;user&quot;, &quot;content&quot;: text}], add_generation_prompt=True, return_tensors=&quot;pt&quot;, return_dict=True)
+    with torch.no_grad():
+        out = model.generate(**enc, max_new_tokens=15, do_sample=False, pad_token_id=tok.eos_token_id)
+    return tok.decode(out[0, enc[&quot;input_ids&quot;].shape[1]:], skip_special_tokens=True)
+
+texts = [t for t, _ in TICKETS[:12]]
+ref, ref_reply, ref_size = next_token_logp(lm, texts), reply(lm, texts[1]), size_mb(lm)  # the float32 model first
+
+quantize_dynamic(lm, {torch.nn.Linear}, dtype=torch.qint8, inplace=True)  # int8 weights for the linear layers
+print(f&quot;float32 {ref_size:.0f} MB -&gt; int8 linear layers {size_mb(lm):.0f} MB &quot;
+      &quot;(the embedding matrix, shared with the output layer, stays float32)&quot;)
+quant = next_token_logp(lm, texts)
+top1 = sum(int(a.argmax() == b.argmax()) for a, b in zip(ref, quant))
+kl = sum(torch.sum(a.exp() * (a - b)).item() for a, b in zip(ref, quant)) / len(texts)  # KL(original || quantised)
+print(f&quot;same most-likely first token on {top1}/12 prompts, mean KL divergence {kl:.2f}&quot;)
+print(&quot; float32:&quot;, repr(ref_reply))
+print(&quot;    int8:&quot;, repr(reply(lm, texts[1])))
+
+lm = None; gc.collect()  # reload the float32 model for the rest of the guide
+lm = AutoModelForCausalLM.from_pretrained(NAME, dtype=torch.float32).eval()</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">float32 538 MB -&gt; int8 linear layers 248 MB (the embedding matrix, shared with the output layer, stays float32)
+same most-likely first token on 5/12 prompts, mean KL divergence 1.08
+ float32: &#x27;Please send a corrected invoice with our VAT number.&#x27;
+    int8: &quot;Dear Emily,\n\nI hope you&#x27;re doing well. I wanted to&quot;</pre>
+  <p style="font-size: 16px; line-height: 1.75;">Half the memory, and a different model. Quantising every linear layer of this small model with one dynamic int8 scheme changed its next-token distribution enough to change the first token on several prompts, and its replies diverge from there. Small models are more sensitive than large ones, because each weight carries more of the behaviour, and this is the crudest scheme. Production quantisation uses methods calibrated on sample data (GPTQ, AWQ), keeps sensitive layers in higher precision, and is accepted only after the evaluation set passes.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #f7e1e8;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Precision</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Bytes per parameter</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">8B model weights</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Typical use</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">float32</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">4</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">32 GB</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Training master weights, CPU inference</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">bfloat16 / float16</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">2</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">16 GB</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Standard GPU inference and training</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">int8 / FP8</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">1</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">8 GB</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Inference with small quality loss on most tasks</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">4-bit (GPTQ, AWQ, NF4, GGUF Q4)</sc-raw-td><sc-raw-td style="padding: 9px 14px;">~0.5</sc-raw-td><sc-raw-td style="padding: 9px 14px;">~4–5 GB</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Local and memory-bound serving; QLoRA fine-tuning</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <p style="font-size: 15px; color: #5e4a55; line-height: 1.65; margin-top: 10px;">Measure quantised models on your own evaluation set: average benchmark scores can hide large drops on specific tasks such as arithmetic, code or non-English text.</p>
+
+  <h2 id="llm-eval" style="font-size: 28px; color: #9d2f5e; margin: 40px 0 16px;">10. Evaluating LLM Features</h2>
+  <p style="font-size: 16px; line-height: 1.75;">An LLM feature without an evaluation set cannot be changed safely: every prompt edit, model upgrade or parameter change is a guess. The evaluation set is a versioned file of inputs with expected outputs or checks, run automatically like a test suite.</p>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">def token_f1(pred, gold):
+    p, g = re.findall(r&quot;\w+&quot;, pred.lower()), re.findall(r&quot;\w+&quot;, gold.lower())
+    common = sum((Counter(p) &amp; Counter(g)).values())
+    if common == 0:
+        return 0.0
+    precision, recall = common / len(p), common / len(g)
+    return 2 * precision * recall / (precision + recall)
+
+cases = [(&quot;Paris&quot;, &quot;Paris&quot;), (&quot;The capital is Paris.&quot;, &quot;Paris&quot;), (&quot;Lyon&quot;, &quot;Paris&quot;), (&quot;paris, France&quot;, &quot;Paris&quot;)]
+for pred, gold in cases:
+    print(f&quot;{pred!r:&lt;26} exact={pred.strip() == gold!s:&lt;5} normalised={pred.lower().strip(&#x27; .&#x27;) == gold.lower()!s:&lt;5} F1={token_f1(pred, gold):.2f}&quot;)</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">&#x27;Paris&#x27;                    exact=True  normalised=True  F1=1.00
+&#x27;The capital is Paris.&#x27;    exact=False normalised=False F1=0.40
+&#x27;Lyon&#x27;                     exact=False normalised=False F1=0.00
+&#x27;paris, France&#x27;            exact=False normalised=False F1=0.67</pre>
+  <h3 style="font-size: 19px; margin: 28px 0 10px;">A regression suite for the classifier</h3>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">def check(name, value, threshold):
+    status = &quot;PASS&quot; if value &gt;= threshold else &quot;FAIL&quot;
+    print(f&quot;{status}  {name:&lt;38} {value:.2f} (threshold {threshold})&quot;)
+    return value &gt;= threshold
+
+acc_scored, P_scored, preds_scored = evaluate_scored(FEW)
+per_class = {l: sum(p == y == l for p, (_, y) in zip(preds_scored, TICKETS)) / sum(y == l for _, y in TICKETS) for l in LABELS}
+results = [check(&quot;overall accuracy&quot;, acc_scored, 0.70)]
+results += [check(f&quot;recall: {l}&quot;, r, 0.50) for l, r in per_class.items()]
+print(&quot;suite passed&quot; if all(results) else &quot;suite FAILED: do not ship this prompt&quot;)</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">FAIL  overall accuracy                       0.46 (threshold 0.7)
+PASS  recall: billing                        1.00 (threshold 0.5)
+FAIL  recall: access                         0.33 (threshold 0.5)
+FAIL  recall: pipeline                       0.00 (threshold 0.5)
+PASS  recall: bug                            0.50 (threshold 0.5)
+suite FAILED: do not ship this prompt</pre>
+  <p style="font-size: 16px; line-height: 1.75;">The suite fails, as it should: the best prompt for this model recognises no pipeline tickets at all, which the overall accuracy alone would hide. Run in CI, a check like this stops a prompt or model change from shipping when it lowers any metric that matters. Set thresholds from what the product needs, not from what the current model happens to achieve.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #f7e1e8;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Check type</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Example</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Cost</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Exact / normalised match</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Labels, IDs, numbers</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Free</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Schema and rule checks</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Valid JSON, required fields, no PII, length limits</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Free</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Reference overlap (F1, ROUGE)</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Short answers with a known reference</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Free; weak for open-ended text</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Embedding similarity to a reference</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Paraphrased answers</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Cheap; misses negation and wrong numbers</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">LLM-as-judge with a rubric</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Helpfulness, tone, faithfulness to sources</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Costs a model call; validate the judge against human labels</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Human review</sc-raw-td><sc-raw-td style="padding: 9px 14px;">High-stakes or ambiguous outputs</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Expensive; sample and use to calibrate the automatic checks</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+  <h3 style="font-size: 19px; margin: 28px 0 10px;">LLM-as-judge pitfalls</h3>
+  <ul style="font-size: 16px; line-height: 1.8; padding-left: 22px;"><li><strong>Position bias</strong>: in pairwise comparisons judges often favour the first (or second) answer; run both orders and count only consistent wins.</li><li><strong>Verbosity bias</strong>: longer answers tend to be preferred; specify that length is not quality.</li><li><strong>Self-preference</strong>: a model may rate outputs in its own style higher; use a different model family as judge where it matters.</li><li><strong>Unvalidated judges</strong>: measure the judge's agreement with human labels on a sample before trusting its scores.</li></ul>
+
+  <h2 id="llm-routing" style="font-size: 28px; color: #9d2f5e; margin: 40px 0 16px;">11. Model Selection and Routing</h2>
+  <p style="font-size: 16px; line-height: 1.75;">There is rarely one right model. A common production pattern is a <strong>cascade</strong>: a small, cheap model handles the cases where it is confident, and the rest go to a larger model or a person. It only works if the confidence signal is meaningful, which can be measured. Using the label probabilities from the scored few-shot classifier:</p>
+  <pre style="background: #3a2030; color: #fbf1f4; padding: 18px 22px; border-radius: 16px; font-size: 14px; overflow-x: auto; line-height: 1.7;">conf = P_scored.max(1).values
+correct = torch.tensor([p == y for p, (_, y) in zip(preds_scored, TICKETS)])
+print(f&quot;mean confidence when right {conf[correct].mean():.2f}, when wrong {conf[~correct].mean():.2f}&quot; if (~correct).any()
+      else &quot;no errors to compare&quot;)
+print(f&quot;\n{&#x27;threshold&#x27;:&gt;9} {&#x27;kept&#x27;:&gt;6} {&#x27;accuracy on kept&#x27;:&gt;17} {&#x27;escalated&#x27;:&gt;10}&quot;)
+for th in (0.0, 0.5, 0.6, 0.7, 0.8, 0.9):
+    keep = conf &gt;= th
+    acc_kept = correct[keep].float().mean().item() if keep.any() else float(&quot;nan&quot;)
+    print(f&quot;{th:&gt;9.1f} {int(keep.sum()):&gt;6} {acc_kept:&gt;17.0%} {int((~keep).sum()):&gt;10}&quot;)</pre><div style="font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #94506f; margin: 10px 0 4px;">Output</div><pre style="background: #f4dde5; color: #2b1e25; padding: 14px 20px; border-radius: 14px; font-size: 13.5px; overflow-x: auto; line-height: 1.6; margin-top: 0;">mean confidence when right 0.86, when wrong 0.63
+
+threshold   kept  accuracy on kept  escalated
+      0.0     24               46%          0
+      0.5     20               55%          4
+      0.6     16               62%          8
+      0.7     15               67%          9
+      0.8     12               67%         12
+      0.9      7               86%         17</pre>
+  <p style="font-size: 16px; line-height: 1.75;">Confidence carries real signal here: the classifier is more confident when right than when wrong, so raising the threshold raises accuracy on the tickets it keeps. The cost is coverage: the 0.9 threshold keeps fewer than a third of tickets and escalates the rest. Whether that trade is worth it is a business decision (the price of a wrong label versus the price of escalation), and it must be re-measured whenever the model or prompt changes, because confidence is only as useful as its calibration.</p>
+  <sc-raw-table style="width: 100%; border-collapse: collapse; font-size: 14.5px;"><sc-raw-thead><sc-raw-tr style="background: #f7e1e8;"><sc-raw-th style="text-align: left; padding: 9px 14px;">Decide on</sc-raw-th><sc-raw-th style="text-align: left; padding: 9px 14px;">Questions to ask</sc-raw-th></sc-raw-tr></sc-raw-thead><sc-raw-tbody><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Quality</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Does it pass your evaluation set? Which failure types remain?</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Latency</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Time to first token and total time at your prompt and output lengths, at peak load</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Cost</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Per request at real token counts, including retries, caching and judge calls</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Context and modality</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Does the input fit? Are images, audio or tool use needed?</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Data and compliance</sc-raw-td><sc-raw-td style="padding: 9px 14px; border-bottom: 1px solid #ecc8d4;">Where data is processed and stored, retention, region, licence of open weights</sc-raw-td></sc-raw-tr><sc-raw-tr><sc-raw-td style="padding: 9px 14px;">Operations</sc-raw-td><sc-raw-td style="padding: 9px 14px;">Hosted API (no infrastructure, vendor limits) versus self-hosted (control, GPU cost and on-call)</sc-raw-td></sc-raw-tr></sc-raw-tbody></sc-raw-table>
+
+  <h2 id="llm-interview" style="font-size: 28px; color: #9d2f5e; margin: 40px 0 16px;">12. Interview Questions</h2>
+  <div style="background: #efe3d2; border-radius: 16px; padding: 18px 22px; margin: 0 0 14px;"><div style="font-size: 16px; font-weight: 700; line-height: 1.5;"><span style="color: #a9471f; margin-right: 6px;">Q1.</span>Why are output tokens more expensive and slower than input tokens?</div><div style="font-size: 15px; line-height: 1.7; color: #66594a; margin-top: 8px;">Input tokens are processed in one parallel prefill pass. Output tokens are generated one per forward pass, each reading all the weights and the KV cache, so decoding is memory-bandwidth bound and occupies the hardware longer per token.</div></div>
+  <div style="background: #efe3d2; border-radius: 16px; padding: 18px 22px; margin: 0 0 14px;"><div style="font-size: 16px; font-weight: 700; line-height: 1.5;"><span style="color: #a9471f; margin-right: 6px;">Q2.</span>How do you make an LLM return valid JSON reliably?</div><div style="font-size: 15px; line-height: 1.7; color: #66594a; margin-top: 8px;">Validate against a schema in code, always. Then use the strongest mechanism available: provider structured-output modes or constrained decoding, function calling for arguments, and a bounded repair retry that shows the model the validation error. Measure correctness separately from validity.</div></div>
+  <div style="background: #efe3d2; border-radius: 16px; padding: 18px 22px; margin: 0 0 14px;"><div style="font-size: 16px; font-weight: 700; line-height: 1.5;"><span style="color: #a9471f; margin-right: 6px;">Q3.</span>A classification prompt sometimes returns labels outside the allowed set. Fix it.</div><div style="font-size: 15px; line-height: 1.7; color: #66594a; margin-top: 8px;">Constrain the output: score each allowed label's probability (or use enum constraints in a structured-output mode) instead of free generation. This guarantees a valid label and gives a confidence score usable for routing.</div></div>
+  <div style="background: #efe3d2; border-radius: 16px; padding: 18px 22px; margin: 0 0 14px;"><div style="font-size: 16px; font-weight: 700; line-height: 1.5;"><span style="color: #a9471f; margin-right: 6px;">Q4.</span>What is the difference between a prompt cache and a semantic cache?</div><div style="font-size: 15px; line-height: 1.7; color: #66594a; margin-top: 8px;">A prompt cache (provider-side) reuses the computed prefix of identical prompt beginnings; it is exact and safe. A semantic cache returns a stored answer for a similar question by embedding distance; it saves more but can return wrong answers for negations, different IDs or other users' data.</div></div>
+  <div style="background: #efe3d2; border-radius: 16px; padding: 18px 22px; margin: 0 0 14px;"><div style="font-size: 16px; font-weight: 700; line-height: 1.5;"><span style="color: #a9471f; margin-right: 6px;">Q5.</span>Your LLM feature times out under load. What do you check and change?</div><div style="font-size: 15px; line-height: 1.7; color: #66594a; margin-top: 8px;">Output length, batch and queue sizes, rate-limit responses, and time to first token versus total time. Then add timeouts and retry budgets, stream responses, cap output tokens, cache, route easy requests to a smaller model and add a fallback provider.</div></div>
+  <div style="background: #efe3d2; border-radius: 16px; padding: 18px 22px; margin: 0 0 14px;"><div style="font-size: 16px; font-weight: 700; line-height: 1.5;"><span style="color: #a9471f; margin-right: 6px;">Q6.</span>How do you design retries for a rate-limited LLM API?</div><div style="font-size: 15px; line-height: 1.7; color: #66594a; margin-top: 8px;">Retry only transient errors (429, 5xx, timeouts) with exponential backoff and jitter, honour Retry-After, cap attempts and total time, rate-limit on the client by tokens per minute, and use a circuit breaker so an outage does not multiply load.</div></div>
+  <div style="background: #efe3d2; border-radius: 16px; padding: 18px 22px; margin: 0 0 14px;"><div style="font-size: 16px; font-weight: 700; line-height: 1.5;"><span style="color: #a9471f; margin-right: 6px;">Q7.</span>What is function calling and where does the risk sit?</div><div style="font-size: 15px; line-height: 1.7; color: #66594a; margin-top: 8px;">The model returns a structured request to call a named tool; your code executes it. The risk is in the execution: validate arguments, separate read and write tools, require approval for side effects, cap steps and treat tool output as untrusted input.</div></div>
+  <div style="background: #efe3d2; border-radius: 16px; padding: 18px 22px; margin: 0 0 14px;"><div style="font-size: 16px; font-weight: 700; line-height: 1.5;"><span style="color: #a9471f; margin-right: 6px;">Q8.</span>How would you reduce hallucinations in a customer-facing assistant?</div><div style="font-size: 15px; line-height: 1.7; color: #66594a; margin-top: 8px;">Ground answers in retrieved, permission-filtered documents with citations; allow "I don't know"; verify specifics in code; use tools for facts; evaluate hallucination rate on a test set per release; escalate low-confidence cases to humans.</div></div>
+  <div style="background: #efe3d2; border-radius: 16px; padding: 18px 22px; margin: 0 0 14px;"><div style="font-size: 16px; font-weight: 700; line-height: 1.5;"><span style="color: #a9471f; margin-right: 6px;">Q9.</span>How do you know whether a prompt change is an improvement?</div><div style="font-size: 15px; line-height: 1.7; color: #66594a; margin-top: 8px;">Run both prompts on a versioned evaluation set with the metrics that matter (accuracy, validity, per-class recall, cost, latency) and compare; check failures by hand; use a held-out set so the prompt is not tuned to the test cases.</div></div>
+  <div style="background: #efe3d2; border-radius: 16px; padding: 18px 22px; margin: 0 0 14px;"><div style="font-size: 16px; font-weight: 700; line-height: 1.5;"><span style="color: #a9471f; margin-right: 6px;">Q10.</span>What is the KV cache and how big does it get?</div><div style="font-size: 15px; line-height: 1.7; color: #66594a; margin-top: 8px;">Stored keys and values for every previous token and layer, so each decode step processes only the new token. Size per token is 2 × layers × KV heads × head dimension × bytes; for an 8B-class model with GQA that is about 128 KiB per token in 16-bit, so 4 GiB at 32k tokens.</div></div>
+  <div style="background: #efe3d2; border-radius: 16px; padding: 18px 22px; margin: 0 0 14px;"><div style="font-size: 16px; font-weight: 700; line-height: 1.5;"><span style="color: #a9471f; margin-right: 6px;">Q11.</span>Why does batching increase throughput but also latency?</div><div style="font-size: 15px; line-height: 1.7; color: #66594a; margin-top: 8px;">Decoding is bound by reading weights; a batch reuses each read for many sequences, so tokens per second rise. Each request waits for the batch step and shares compute, so its own latency rises. Continuous batching reduces the waiting.</div></div>
+  <div style="background: #efe3d2; border-radius: 16px; padding: 18px 22px; margin: 0 0 14px;"><div style="font-size: 16px; font-weight: 700; line-height: 1.5;"><span style="color: #a9471f; margin-right: 6px;">Q12.</span>When would you choose a small model over a large one?</div><div style="font-size: 15px; line-height: 1.7; color: #66594a; margin-top: 8px;">When it passes your evaluation for the task, especially for narrow, high-volume tasks such as classification or extraction, where latency and cost dominate; often in a cascade with a large model for low-confidence cases.</div></div>
+  <div style="background: #efe3d2; border-radius: 16px; padding: 18px 22px; margin: 0 0 14px;"><div style="font-size: 16px; font-weight: 700; line-height: 1.5;"><span style="color: #a9471f; margin-right: 6px;">Q13.</span>What are the pitfalls of using an LLM as a judge?</div><div style="font-size: 15px; line-height: 1.7; color: #66594a; margin-top: 8px;">Position, verbosity and self-preference biases and unvalidated scores. Mitigate with both-order comparisons, rubrics, a different judge family and measured agreement with human labels.</div></div>
+  <div style="background: #efe3d2; border-radius: 16px; padding: 18px 22px; margin: 0 0 14px;"><div style="font-size: 16px; font-weight: 700; line-height: 1.5;"><span style="color: #a9471f; margin-right: 6px;">Q14.</span>How do you estimate the cost of an LLM batch job?</div><div style="font-size: 15px; line-height: 1.7; color: #66594a; margin-top: 8px;">Count real tokens with the model's tokenizer on a sample, multiply input and output tokens by their prices per request, add retries and judge calls, and apply cache and batch discounts. Output length is usually the biggest lever.</div></div>
+  <div style="background: #efe3d2; border-radius: 16px; padding: 18px 22px; margin: 0 0 14px;"><div style="font-size: 16px; font-weight: 700; line-height: 1.5;"><span style="color: #a9471f; margin-right: 6px;">Q15.</span>How do chat templates matter when self-hosting a model?</div><div style="font-size: 15px; line-height: 1.7; color: #66594a; margin-top: 8px;">Messages are rendered into one string with model-specific special tokens. A wrong template degrades quality silently; use the tokenizer's own template and test that system, user and tool messages render as the model was trained.</div></div>
+
+</doc-page>
