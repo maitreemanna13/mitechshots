@@ -1,0 +1,25 @@
+1. Happy path, auto-approved
+   profile: 2 rows, columns kwh, meter_id, read_ts
+   propose #1: meter_id STRING, read_ts TIMESTAMP, kwh DECIMAL(10,2)
+   validate: ok
+   approval: approve
+   create table silver.meter_reads
+   register silver.meter_reads in catalog
+   status done, tables ['silver.meter_reads'], catalog ['silver.meter_reads']
+
+2. Conditional edge: the first proposal fails validation and loops back
+   path: profile -> propose -> validate -> propose -> validate -> approve -> create -> register
+   attempts 2
+
+3. Interrupt: pause for a person, resume on the same thread
+   status interrupted at node 'approve', asking about silver.meter_reads
+   checkpoints saved 4, tables created so far 0
+   resumed with 'approve': status done, tables ['silver.meter_reads']
+   resumed with 'reject': status done, tables []
+
+4. Crash after create: resume from the checkpoint versus start again
+   with checkpointer   : first run failed (catalog API timeout); retry done, create called 1x, tables ['silver.meter_reads']
+   without checkpointer: first run failed (catalog API timeout); retry done, create called 2x, tables ['silver.meter_reads', 'silver.meter_reads']
+
+5. Recursion limit: a proposer that never gets it right
+   RecursionLimit: stopped after 10 steps without reaching END; tables created 0
