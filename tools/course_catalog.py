@@ -668,6 +668,42 @@ CAPSTONES = [
      'human-approved recovery.'),
 ]
 
+# Per capstone, in CAPSTONES order: level (a LEVELS key), the main technologies and the modules it draws on.
+CAPSTONE_META = [
+    ('E', ['Kafka', 'Debezium CDC', 'Amazon S3', 'Databricks', 'Unity Catalog', 'MongoDB'], [1, 3, 4, 8, 13, 14]),
+    ('A', ['Kafka', 'PyFlink', 'Python', 'Monitoring'], [3, 9, 14]),
+    ('A', ['Python', 'Airflow', 'Metadata store', 'Schema registry'], [8, 15]),
+    ('E', ['TOGAF ADM', 'Hadoop', 'AWS', 'Databricks', 'CDC'], [6, 11, 12]),
+    ('A', ['Embeddings', 'Vector store', 'Hybrid search', 'Rerankers', 'LLM evaluation'], [16, 17]),
+    ('E', ['AI agents', 'MCP', 'SQL', 'Lineage', 'Data quality'], [14, 18]),
+]
+
+# The masterclass landing page shows these as cards. A category either groups modules by section, or links an existing
+# page of the course ('page'). tone picks the card colour from the shared card styles (sysdesign.css).
+CATEGORIES = [
+    {'slug': 'advanced-data-engineering', 'title': 'Advanced Data Engineering', 'icon': 'database', 'tone': 'peach',
+     'desc': 'Advanced SQL and data modelling, Spark and PySpark, real-time CDC, and the Databricks lakehouse.',
+     'sections': ['advanced-de']},
+    {'slug': 'enterprise-data-architecture', 'title': 'Enterprise Data Architecture', 'icon': 'layers', 'tone': 'lav',
+     'desc': 'Architecture fundamentals, TOGAF, design patterns, metadata-driven engineering, distributed systems and platform system design.',
+     'sections': ['enterprise-architecture']},
+    {'slug': 'cloud-platform-engineering', 'title': 'Cloud & Platform Engineering', 'icon': 'cloud', 'tone': 'sand',
+     'desc': 'Cloud architecture, migration, governance, security, data quality, observability and DataOps.',
+     'sections': ['cloud-governance']},
+    {'slug': 'generative-ai-agentic-ai', 'title': 'Generative AI & Agentic AI', 'icon': 'sparkle', 'tone': 'rose',
+     'desc': 'LLMs, embeddings, RAG, AI agents and enterprise AI architecture.',
+     'sections': ['genai-agents']},
+    {'slug': 'architecture-leadership', 'title': 'Architecture Leadership & Interview Preparation', 'icon': 'chat', 'tone': 'lilac',
+     'desc': 'Technical leadership, decision-making, and preparation for senior, lead and principal architecture interviews.',
+     'sections': ['leadership']},
+    {'slug': 'projects', 'title': 'Enterprise Capstone Projects', 'icon': 'badge', 'tone': 'clay', 'page': 'projects/',
+     'desc': 'End-to-end architecture projects with design decisions, implementation and case studies.'},
+    {'slug': 'learning-paths', 'title': 'Role-Based Learning Paths', 'icon': 'book', 'tone': 'lav', 'page': 'learning-paths/',
+     'desc': 'Personalised preparation for senior engineers, leads and architects, with an optional diagnostic.'},
+    {'slug': 'practice-and-progress', 'title': 'Practice & My Progress', 'icon': 'chart', 'tone': 'sand', 'page': 'practice-and-progress/',
+     'desc': 'Practice questions, chapter assessments, completed chapters and your course progress.'},
+]
+
 COURSES = [{
     'slug': 'data-architecture',
     'title': 'Data Architecture, Advanced Data Engineering & Agentic AI Masterclass',
@@ -675,5 +711,5 @@ COURSES = [{
     'tagline': 'Learn to Engineer. Think like an Architect. Build with AI.',
     'status': 'review',          # review: every course page is noindex; published: published chapters are indexable
     'sections': SECTIONS, 'modules': MODULES, 'content': CONTENT, 'paths': PATHS, 'refreshers': REFRESHERS,
-    'diagnostic': DIAGNOSTIC, 'capstones': CAPSTONES,
+    'diagnostic': DIAGNOSTIC, 'capstones': CAPSTONES, 'capstone_meta': CAPSTONE_META, 'categories': CATEGORIES,
 }]

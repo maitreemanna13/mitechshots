@@ -9,6 +9,7 @@ Indexing rules (see course_catalog.py for chapter statuses):
   - only indexable pages are returned to build_site.py, which puts them in the sitemap and gives them share cards.
 Set MT_COURSE_PREVIEW=published to build review content as if published (for SEO checks of a local copy only).
 """
+import hashlib
 import html
 import importlib
 import json
@@ -97,7 +98,6 @@ def build(ns, course=None):
     pages = []
     modules = course['modules']
     by_n = {m['n']: m for m in modules}
-    sec_title = dict(course['sections'])
 
     def ch_url(ms, cs):
         return f'{C}{ms}/{cs}/'
@@ -116,6 +116,38 @@ def build(ns, course=None):
     all_sc = sum(len(chapters[(m['slug'], c['slug'])]['scenarios']) for m, c in avail)
     built_modules = [m for m in modules if any(available(m['slug'], c['slug']) for c in m['chapters'])]
 
+    # subject-area categories (course_catalog.CATEGORIES): every module belongs to exactly one
+    cats = course.get('categories', [])
+    mod_cats = [k for k in cats if 'page' not in k]
+    mod_cat = {m['n']: k for k in mod_cats for m in modules if m['section'] in k['sections']}
+    assert cats and len(mod_cat) == len(modules), 'every module needs a category'
+
+    def cat_url(k):
+        return C + k.get('page', k['slug'] + '/')
+
+    def cat_mods(k):
+        return [m for m in modules if mod_cat[m['n']] is k]
+
+    def mod_home(m):
+        """A module's page once it has chapters; until then, its entry on its category page."""
+        return f'{C}{m["slug"]}/' if m in built_modules else f'{cat_url(mod_cat[m["n"]])}#module-{m["n"]}'
+
+    def n_avail_of(m):
+        return sum(1 for c in m['chapters'] if available(m['slug'], c['slug']))
+
+    def progress_tag(prefixes, total):
+        """Filled in the browser from the saved course progress: how many of these chapters are completed."""
+        return f'<b class="cr-cprog" data-prefixes="{" ".join(prefixes)}" data-total="{total}" hidden></b>' if total else ''
+
+    def area_card(href, tone, ic, title, desc, foot):
+        return (f'<li><a class="dsa-card sd-{tone}" href="{href}">{icon(ic, 24)}<strong>{esc(title)}</strong>'
+                f'<span>{esc(desc)}</span><small class="fg-foot">{foot}</small></a></li>')
+
+    card_v = hashlib.md5(''.join(open(os.path.join(HERE, *p), encoding='utf-8').read() for p in
+                                 (('sysdesign', 'sysdesign.css'), ('faang', 'faang.css'))).encode('utf-8')).hexdigest()[:10]
+    card_css = (f'<link rel="stylesheet" href="assets/sysdesign.css?v={card_v}">\n'
+                f'<link rel="stylesheet" href="assets/faang.css?v={card_v}">\n')
+
     def robots(indexable):
         return '' if indexable else '<meta name="robots" content="noindex">\n'
 
@@ -127,9 +159,9 @@ def build(ns, course=None):
         return ('<nav class="crumbs" aria-label="Breadcrumb">' + '<span aria-hidden="true">/</span>'.join(
             f'<a href="{u or "index.html"}">{esc(n)}</a>' for n, u in items) + '</nav>')
 
-    def emit(page, title, desc, body, indexable, crumbs, ld_objs=(), data_attrs=''):
+    def emit(page, title, desc, body, indexable, crumbs, ld_objs=(), data_attrs='', css=''):
         ld_html = ''.join(ld(o) for o in ld_objs) + ld(breadcrumb_ld(crumbs))
-        doc = head(title, desc, robots(indexable), page=page, ld_html=ld_html) + (
+        doc = head(title, desc, robots(indexable) + css, page=page, ld_html=ld_html) + (
             f'\n<body data-track="de" class="cr-page"{data_attrs}>\n{header("courses")}\n{body}\n{footer()}')
         write(page + 'index.html', finish(doc, page))
         if indexable:
@@ -151,10 +183,9 @@ def build(ns, course=None):
     import page_frame
     page_frame.COURSE.update(
         prefix=C,
-        outline=[(st, [(f'module-{m["n"]}', m['title'], [(c['title'], ch_url(m['slug'], c['slug']) if available(m['slug'], c['slug']) else '') for c in m['chapters']])
-                       for m in modules if m['section'] == sk]) for sk, st in course['sections']],
-        modules=[(st, [(m['title'], f'{C}{m["slug"]}/' if m in built_modules else f'{C}#module-{m["n"]}') for m in modules if m['section'] == sk])
-                 for sk, st in course['sections']],
+        outline=[(k['title'], [(f'module-{m["n"]}', m['title'], [(c['title'], ch_url(m['slug'], c['slug']) if available(m['slug'], c['slug']) else '') for c in m['chapters']], mod_home(m))
+                               for m in cat_mods(k)]) for k in mod_cats],
+        modules=[(k['title'], [(m['title'], mod_home(m)) for m in cat_mods(k)]) for k in mod_cats],
         chapters={m['slug']: (f'Module {m["n"]}: {m["title"]}', f'{C}{m["slug"]}/',
                               [(c['title'], ch_url(m['slug'], c['slug'])) for c in m['chapters'] if available(m['slug'], c['slug'])]) for m in built_modules})
 
@@ -191,20 +222,34 @@ def build(ns, course=None):
                     f'{len(ch["questions"])} questions · lab {ch["lab_minutes"]} min</small></li>')
         return f'<li class="cr-ch"><span>{esc(c["title"])}</span>{level_chip(c["level"])}<span class="cr-tag cr-tag-later">Coming later</span></li>'
 
-    def module_block(m, open_=False):
+    def module_block(m, open_=False, summary=True):
         built = m in built_modules
         title = (f'<a href="{C}{m["slug"]}/">{esc(m["title"])}</a>' if built else esc(m['title']))
         return (f'<details class="cr-mod" id="module-{m["n"]}"{" open" if open_ else ""}><summary><span class="cr-mn">Module {m["n"]}</span>'
                 f'<span class="cr-mt">{esc(m["title"])}</span><span class="cr-mc">{sum(1 for c in m["chapters"] if available(m["slug"], c["slug"]))}'
                 f' of {len(m["chapters"])} chapters available</span></summary><div class="cr-mod-b">'
-                f'<p>{esc(m["summary"])}</p><p class="cr-case"><strong>Case study:</strong> {esc(m["case"])}</p>'
+                + (f'<p>{esc(m["summary"])}</p>' if summary else '') + f'<p class="cr-case"><strong>Case study:</strong> {esc(m["case"])}</p>'
                 + (f'<p><a class="cr-more" href="{C}{m["slug"]}/">Module overview: {title} {icon("arrow", 16)}</a></p>' if built else '')
                 + f'<ol class="cr-chs">{"".join(chapter_row(m, c) for c in m["chapters"])}</ol></div></details>')
 
-    secs = ''.join(
-        f'<section class="cr-sec" id="section-{sk}"><h3>{esc(st)}</h3>'
-        + ''.join(module_block(m, m in built_modules) for m in modules if m['section'] == sk) + '</section>'
-        for sk, st in course['sections'])
+    def area_foot(k):
+        if 'page' not in k:
+            mods = cat_mods(k)
+            av, tot = sum(n_avail_of(m) for m in mods), sum(len(m['chapters']) for m in mods)
+            lo, hi = min(m['n'] for m in mods), max(m['n'] for m in mods)
+            return (f'Module{"s" if hi > lo else ""} {lo}{f"–{hi}" if hi > lo else ""} · {av} of {tot} chapters available'
+                    + progress_tag([f'{C}{m["slug"]}/' for m in mods], av))
+        if k['slug'] == 'projects':
+            return f'{len(course["capstones"])} capstone projects'
+        if k['slug'] == 'learning-paths':
+            return f'{len(course["paths"])} learning paths and a diagnostic'
+        return f'{len(all_q)} practice questions · {n_avail} chapter assessments' + progress_tag([C], n_avail)
+
+    areas = ''.join(area_card(cat_url(k), k['tone'], k['icon'], k['title'], k['desc'], area_foot(k)) for k in cats)
+    # the curriculum used to be listed on this page: send old links to a module or section to its category page
+    moved = {f'module-{m["n"]}': '/' + f'{cat_url(mod_cat[m["n"]])}#module-{m["n"]}' for m in modules}
+    moved.update({f'section-{sk}': '/' + cat_url(k) for k in mod_cats for sk in k['sections']})
+    moved['capstones'] = '/' + C + 'projects/'
     refreshers = ''.join(f'<li><a href="{url(f)}">{esc(n)}</a><small>{esc(guide_title.get(f, ""))}</small></li>'
                          for n, f in course['refreshers'])
     landing_body = f"""
@@ -232,12 +277,9 @@ def build(ns, course=None):
       <a class="btn btn-line" href="{C}progress/">My course progress</a>
     </div>
 
-    <h2 class="display cr-h2" id="curriculum">Curriculum</h2>
-    <p>{len(modules)} modules in {len(course['sections'])} sections. Levels: {", ".join(CAT.LEVELS.values())}.</p>
-    {secs}
-
-    <h2 class="display cr-h2" id="capstones">Capstone projects</h2>
-    <p>Six end-to-end projects combine several modules. <a href="{C}projects/">See the projects</a>.</p>
+    <h2 class="display cr-h2" id="curriculum">Explore the Masterclass</h2>
+    <p>{len(modules)} modules in five subject areas, plus capstone projects, learning paths and practice. Choose an area to see its modules and chapters.</p>
+    <ul class="dsa-cards fg-areas cr-areas">{areas}</ul>
 
     <h2 class="display cr-h2" id="refreshers">Before you start: refreshers</h2>
     <p>The course assumes working knowledge of these. If any is rusty, start with the guide.</p>
@@ -254,13 +296,14 @@ def build(ns, course=None):
     </ul>
   </div>
 </main>
-<script>/* a link to a module also opens it */
-(function () {{ function open() {{ var d = document.getElementById(location.hash.slice(1)); if (d && d.tagName === 'DETAILS') d.open = true; }}
-window.addEventListener('hashchange', open); open(); }})();</script>"""
+<script>/* old links to a module or section of the curriculum go to its category page */
+(function () {{ var moved = {json.dumps(moved)};
+function go() {{ var to = moved[location.hash.slice(1)]; if (to) location.replace(to); }}
+window.addEventListener('hashchange', go); go(); }})();</script>"""
     emit(C, f'{course["title"]} · {SITE}',
          'Free self-paced course: advanced data engineering, data architecture, TOGAF and agentic AI, with tested '
          'labs, production scenarios and learning paths.', landing_body, course_public,
-         [('Home', ''), ('Courses', HUB), (course['short'], C)], [course_ld])
+         [('Home', ''), ('Courses', HUB), (course['short'], C)], [course_ld], css=card_css)
 
     # ------------------------------------------------------------------ learning paths and diagnostic
     def path_block(p):
@@ -276,7 +319,7 @@ window.addEventListener('hashchange', open); open(); }})();</script>"""
         name = f'Module {m["n"]}: {esc(m["title"])}'
         if m in built_modules:
             return f'<a href="{C}{m["slug"]}/">{name}</a> <small>{n_av} of {len(m["chapters"])} chapters available</small>'
-        return f'<a href="{C}#module-{m["n"]}">{name}</a> <small>coming later</small>'
+        return f'<a href="{mod_home(m)}">{name}</a> <small>coming later</small>'
 
     diag = ''.join(
         f'<fieldset class="cr-dq"><legend>{i + 1}. {esc(d["q"])}</legend>'
@@ -309,10 +352,24 @@ window.addEventListener('hashchange', open); open(); }})();</script>"""
          [('Home', ''), ('Courses', HUB), (course['short'], C), ('Learning paths', C + 'learning-paths/')])
 
     # ------------------------------------------------------------------ projects
-    proj = ''.join(f'<section class="cr-proj"><h2 class="display">{i + 1}. {esc(t)}</h2><p>{esc(d)}</p>'
-                   f'<p class="cr-note">Deliverables for every capstone: architecture decision records, a design '
-                   f'document with diagrams, working code with tests, a runbook, a cost estimate and a presentation for '
-                   f'a design review.</p><span class="cr-tag cr-tag-later">Detailed brief coming later</span></section>'
+    meta = course.get('capstone_meta') or [None] * len(course['capstones'])
+    assert len(meta) == len(course['capstones'])
+
+    def mod_ref(n):
+        return f'<a href="{mod_home(by_n[n])}">Module {n}: {esc(by_n[n]["title"])}</a>'
+
+    def proj_facts(i):
+        lv, tech, mods = meta[i]
+        return (f'<dl class="cr-pfacts"><dt>Difficulty</dt><dd>{level_chip(lv)}</dd>'
+                f'<dt>Technologies</dt><dd>{esc(", ".join(tech))}</dd>'
+                f'<dt>Builds on</dt><dd>{", ".join(mod_ref(n) for n in mods)}</dd>'
+                f'<dt>Status</dt><dd><span class="cr-tag cr-tag-later">Detailed brief coming later</span></dd></dl>')
+
+    proj = ''.join(f'<section class="cr-proj" id="capstone-{i + 1}"><h2 class="display">{i + 1}. {esc(t)}</h2><p>{esc(d)}</p>'
+                   + (proj_facts(i) if meta[i] else '<span class="cr-tag cr-tag-later">Detailed brief coming later</span>')
+                   + '<p class="cr-note">Deliverables for every capstone: architecture decision records, a design '
+                   'document with diagrams, working code with tests, a runbook, a cost estimate and a presentation for '
+                   'a design review.</p></section>'
                    for i, (t, d) in enumerate(course['capstones']))
     pj_body = f"""
 <main id="main" class="cr">
@@ -332,6 +389,129 @@ window.addEventListener('hashchange', open); open(); }})();</script>"""
          'migration, enterprise RAG and agentic DataOps.', pj_body, course_public,
          [('Home', ''), ('Courses', HUB), (course['short'], C), ('Capstone projects', C + 'projects/')])
 
+    # ------------------------------------------------------------------ category pages: the modules of one subject area
+    root = os.path.dirname(HERE)
+
+    def exists(rel):
+        return os.path.exists(os.path.join(root, *rel.rstrip('/').split('/'), *(['index.html'] if rel.endswith('/') else [])))
+
+    # existing pages elsewhere on the site, linked from a category; a page that is not built is left out
+    related = {
+        'generative-ai-agentic-ai': ('The wider GenAI engineering track', [
+            ('GenAI & Applied AI Engineering', 'genai-engineering/', 'Machine learning, deep learning, transformers, LLMOps and MCP'),
+            ('Gen AI learning track', 'gen-ai.html', 'Every Gen AI guide, practice set and interview resource on the site'),
+            ('Machine Learning reference', url('Machine Learning Reference.html'), 'Machine learning and deep learning fundamentals'),
+            ('Generative AI reference', url('Generative AI Reference.html'), 'Prompting, tool use, embeddings, RAG, evaluation and cost'),
+            ('GenAI for Data Engineers', url('GenAI for Data Engineers Reference.html'), 'Data pipelines and platforms for AI workloads'),
+            ('Python for GenAI', 'python/genai/', 'Calling models, embeddings and retrieval from Python'),
+            ('AI and GenAI system design', 'system-design/ai-genai-design/', 'Designing AI systems for interviews and production')]),
+        'architecture-leadership': ('Interview preparation elsewhere on the site', [
+            ('FAANG interview preparation', 'faang-interview-preparation/', 'Coding, system design, behavioural and leadership rounds'),
+            ('Leadership interviews', 'faang-interview-preparation/leadership/', 'Leadership and architecture rounds'),
+            ('System design interviews', 'faang-interview-preparation/system-design/', 'Design rounds for data platforms'),
+            ('Mock interviews', 'faang-interview-preparation/mock-interviews/', 'Timed practice interviews'),
+            ('Roles and levels', 'faang-interview-preparation/roles/', 'What each role and level is expected to show'),
+            ('Data Architect reference', url('Data Architect Reference.html'), 'Architect interview questions and scenarios'),
+            ('Course practice questions', C + 'practice/', 'Scenario and architecture questions from every available chapter')]),
+    }
+
+    def related_html(k):
+        if k['slug'] not in related:
+            return ''
+        head_, rows = related[k['slug']]
+        rows = [r for r in rows if r[1].startswith(C) or exists(html.unescape(r[1]).replace('%20', ' '))]
+        if not rows:
+            return ''
+        return (f'<h2 class="display cr-h2" id="related">{esc(head_)}</h2><ul class="cr-cards">'
+                + ''.join(f'<li><a href="{u}"><strong>{esc(t)}</strong><small>{esc(n)}</small></a></li>' for t, u, n in rows) + '</ul>')
+
+    def level_span(m):
+        order = list(CAT.LEVELS)
+        lv = sorted({c['level'] for c in m['chapters']}, key=order.index)
+        return CAT.LEVELS[lv[0]] if len(lv) == 1 else f'{CAT.LEVELS[lv[0]]} to {CAT.LEVELS[lv[-1]]}'
+
+    def module_card(k, m, page):
+        av, tot = n_avail_of(m), len(m['chapters'])
+        qs = sum(len(chapters[(m['slug'], c['slug'])]['questions']) for c in m['chapters'] if available(m['slug'], c['slug']))
+        foot = (f'{av} of {tot} chapters available · {av} lab{"s" if av != 1 else ""} · {qs} questions' + progress_tag([f'{C}{m["slug"]}/'], av)
+                if av else f'{tot} chapters planned · coming later')
+        first = re.split(r'(?<=[.!?])\s', m['summary'], 1)[0]
+        href = f'{C}{m["slug"]}/' if m in built_modules else f'{page}#module-{m["n"]}'
+        return (f'<li><a class="dsa-card sd-{k["tone"]}" href="{href}"><b class="cr-mnum">Module {m["n"]} · {esc(level_span(m))}</b>'
+                f'<strong>{esc(m["title"])}</strong><span>{esc(first)}</span><small class="fg-foot">{foot}</small></a></li>')
+
+    for k in mod_cats:
+        page, mods = cat_url(k), cat_mods(k)
+        av, tot = sum(n_avail_of(m) for m in mods), sum(len(m['chapters']) for m in mods)
+        crumbs = [('Home', ''), ('Courses', HUB), (course['short'], C), (k['title'], page)]
+        others = ''.join(f'<li><a href="{cat_url(o)}">{esc(o["title"])}</a></li>' for o in cats if o is not k)
+        body = f"""
+<main id="main" class="cr">
+  <div class="container cr-wrap">
+    {crumbs_html(crumbs)}
+    <span class="kicker">{esc(course['short'])}</span>
+    <h1 class="display">{esc(k['title'])}</h1>
+    {review_note}
+    <p class="cr-lead">{esc(k['desc'])}</p>
+    <div class="cr-stats">
+      <div><strong>{len(mods)}</strong><span>modules</span></div>
+      <div><strong>{tot}</strong><span>chapters planned</span></div>
+      <div><strong>{av}</strong><span>chapters available now</span></div>
+    </div>
+    <p class="cr-note">Available chapters are complete and in technical review; the others are planned and listed so you can see the whole module.{progress_tag([f'{C}{m["slug"]}/' for m in mods], av).replace('class="cr-cprog"', 'class="cr-cprog cr-cprog-line"')}</p>
+    <h2 class="display cr-h2" id="modules">Modules</h2>
+    <ul class="dsa-cards fg-areas cr-areas">{''.join(module_card(k, m, page) for m in mods)}</ul>
+    <h2 class="display cr-h2" id="chapters">Chapters by module</h2>
+    <p>Each chapter shows its level, its lab, scenarios and questions, and whether you have completed it in this browser.</p>
+    {''.join(module_block(m, False, summary=False) for m in mods)}
+    {related_html(k)}
+    <h2 class="display cr-h2" id="more">More of the masterclass</h2>
+    <ul class="cr-list">{others}</ul>
+    <p><a class="cr-more" href="{C}">Back to the masterclass overview {icon("arrow", 16)}</a></p>
+  </div>
+</main>
+<script>/* a link to a module also opens it */
+(function () {{ function open() {{ var d = document.getElementById(location.hash.slice(1)); if (d && d.tagName === 'DETAILS') d.open = true; }}
+window.addEventListener('hashchange', open); open(); }})();</script>"""
+        emit(page, f'{k["title"]} · {course["short"]} · {SITE}', k['desc'], body, course_public, crumbs, css=card_css)
+
+    # ------------------------------------------------------------------ practice and progress hub
+    pp = next(k for k in cats if k['slug'] == 'practice-and-progress')
+    pp_page = cat_url(pp)
+    pp_crumbs = [('Home', ''), ('Courses', HUB), (course['short'], C), (pp['title'], pp_page)]
+    assess = ''.join(
+        f'<li class="cr-ch is-on" data-ch="{ch_url(m["slug"], c["slug"])}"><a href="{ch_url(m["slug"], c["slug"])}#assessment">'
+        f'{esc(chapters[(m["slug"], c["slug"])]["title"])}</a>{level_chip(c["level"])}<small>Module {m["n"]}</small>'
+        f'<span class="cr-done-mark" hidden>Completed</span><span class="cr-ascore" data-ch="{ch_url(m["slug"], c["slug"])}" hidden></span></li>'
+        for m, c in avail)
+    pp_body = f"""
+<main id="main" class="cr">
+  <div class="container cr-wrap">
+    {crumbs_html(pp_crumbs)}
+    <span class="kicker">{esc(course['short'])}</span>
+    <h1 class="display">{esc(pp['title'])}</h1>
+    {review_note}
+    <p class="cr-lead">{esc(pp['desc'])} Progress is saved in this browser only.</p>
+    <div class="cr-stats" id="cr-summary" data-prefix="{C}" data-chapters="{n_avail}" data-questions="{len(all_q)}">
+      <div><strong data-k="done">0 / {n_avail}</strong><span>chapters completed</span></div>
+      <div><strong data-k="solved">0 / {len(all_q)}</strong><span>questions solved</span></div>
+      <div><strong data-k="assessed">0</strong><span>assessments taken</span></div>
+    </div>
+    <ul class="dsa-cards fg-areas cr-areas">
+      {area_card(C + 'practice/', 'peach', 'code', 'Practice questions', f'{len(all_q)} questions from {n_avail} chapters, filtered by chapter, difficulty, format and topic, with hints and solutions.', 'Hints, solutions and interview answers')}
+      {area_card(C + 'progress/', 'sand', 'chart', 'My progress dashboard', 'Every chapter you have completed, the questions you have solved, your best assessment scores and your bookmarks.', 'Saved in this browser')}
+      {area_card(C + 'learning-paths/', 'lav', 'book', 'Learning paths and diagnostic', 'Five role-based paths and an optional five-question diagnostic that suggests one.', f'{len(course["paths"])} learning paths')}
+    </ul>
+    <h2 class="display cr-h2" id="assessments">Chapter assessments</h2>
+    <p>Every available chapter ends with an assessment. Your best score appears here after you take it.</p>
+    <ol class="cr-chs">{assess}</ol>
+    <p><a class="cr-more" href="{C}">Back to the masterclass overview {icon("arrow", 16)}</a></p>
+  </div>
+</main>"""
+    emit(pp_page, f'{pp["title"]} · {course["short"]} · {SITE}',
+         'Practice questions, chapter assessments and your progress in the Data Architecture Masterclass.',
+         pp_body, course_public, pp_crumbs, css=card_css)
+
     # ------------------------------------------------------------------ module pages (only modules with chapters)
     for m in built_modules:
         page = f'{C}{m["slug"]}/'
@@ -340,20 +520,20 @@ window.addEventListener('hashchange', open); open(); }})();</script>"""
         body = f"""
 <main id="main" class="cr">
   <div class="container cr-wrap">
-    {crumbs_html([('Home', ''), ('Courses', HUB), (course['short'], C), (f'Module {m["n"]}', page)])}
-    <span class="kicker">Module {m['n']} · {esc(sec_title[m['section']])}</span>
+    {crumbs_html([('Home', ''), ('Courses', HUB), (course['short'], C), (mod_cat[m['n']]['title'], cat_url(mod_cat[m['n']])), (f'Module {m["n"]}', page)])}
+    <span class="kicker">Module {m['n']} · {esc(mod_cat[m['n']]['title'])}</span>
     <h1 class="display">{esc(m['title'])}</h1>
     {review_note}
     <p class="cr-lead">{esc(m['summary'])}</p>
     <p class="cr-case"><strong>Module case study:</strong> {esc(m['case'])}</p>
     <h2 class="display cr-h2">Chapters</h2>
     <ol class="cr-chs">{rows}</ol>
-    <p><a class="cr-more" href="{C}#curriculum">The full curriculum {icon("arrow", 16)}</a></p>
+    <p><a class="cr-more" href="{cat_url(mod_cat[m['n']])}">All modules in {esc(mod_cat[m['n']]['title'])} {icon("arrow", 16)}</a></p>
   </div>
 </main>"""
         emit(page, f'{m["title"]} · {course["short"]} · {SITE}',
              (m['summary'][:150].rsplit(' ', 1)[0] + '…') if len(m['summary']) > 155 else m['summary'], body, mod_public,
-             [('Home', ''), ('Courses', HUB), (course['short'], C), (m['title'], page)])
+             [('Home', ''), ('Courses', HUB), (course['short'], C), (mod_cat[m['n']]['title'], cat_url(mod_cat[m['n']])), (m['title'], page)])
 
     # ------------------------------------------------------------------ chapter pages
     practice_data = {}
@@ -363,7 +543,7 @@ window.addEventListener('hashchange', open); open(); }})();</script>"""
         page = ch_url(m['slug'], c['slug'])
         indexable = course_public and published(ch['status'])
         body = chapter_body(ch, m, c, page, idx, flat, chapters, C, crumbs_html, icon, url, course, published,
-                            ch_url, level_chip)
+                            ch_url, level_chip, (mod_cat[m['n']]['title'], cat_url(mod_cat[m['n']])))
         art = {'@context': 'https://schema.org', '@type': 'TechArticle', 'headline': ch['title'],
                'description': ch['description'], 'url': BASE_URL + page, 'mainEntityOfPage': BASE_URL + page,
                'inLanguage': 'en', 'datePublished': ch.get('published', ch['updated']), 'dateModified': ch['updated'],
@@ -374,7 +554,8 @@ window.addEventListener('hashchange', open); open(); }})();</script>"""
         if indexable:      # indexable pages get a share card (drawn by build_site.py), used as the article image
             art['image'] = f'{BASE_URL}{share.OG_DIR}/{share.key_for(page)}.png'
         emit(page, f'{ch["title"]} · {SITE}', ch['description'], body, indexable,
-             [('Home', ''), ('Courses', HUB), (course['short'], C), (m['title'], f'{C}{m["slug"]}/'), (ch['title'], page)],
+             [('Home', ''), ('Courses', HUB), (course['short'], C), (mod_cat[m['n']]['title'], cat_url(mod_cat[m['n']])),
+              (m['title'], f'{C}{m["slug"]}/'), (ch['title'], page)],
              [art], f' data-chapter="{page}" data-title="{esc(ch["title"])}"')
         for q in ch['questions']:
             practice_data[f'{page}#{q["id"]}'] = {
@@ -455,7 +636,7 @@ window.addEventListener('hashchange', open); open(); }})();</script>"""
     return pages, info
 
 
-def chapter_body(ch, m, c, page, idx, flat, chapters, C, crumbs_html, icon, url, course, published, ch_url, level_chip):
+def chapter_body(ch, m, c, page, idx, flat, chapters, C, crumbs_html, icon, url, course, published, ch_url, level_chip, area=None):
     words = len(plain(json.dumps(ch, default=str)).split())
     read_min = max(5, round(words / 220))
     status_banner = ('' if published(ch['status']) else
@@ -649,7 +830,7 @@ def chapter_body(ch, m, c, page, idx, flat, chapters, C, crumbs_html, icon, url,
     return f"""
 <main id="main" class="cr cr-chapter">
   <div class="container">
-    {crumbs_html([('Home', ''), ('Courses', HUB), (course['short'], C), (f'Module {m["n"]}', f'{C}{m["slug"]}/')])}
+    {crumbs_html([('Home', ''), ('Courses', HUB), (course['short'], C)] + ([area] if area else []) + [(f'Module {m["n"]}', f'{C}{m["slug"]}/')])}
       <article class="cr-art">
         <span class="kicker">Module {m['n']} · {esc(m['title'])}</span>
         <h1 class="display cr-h1">{esc(ch['title'])}</h1>
@@ -835,6 +1016,18 @@ COURSE_CSS = r'''
   .cr-cols, .cr-home-card { grid-template-columns: 1fr; }
 }
 @media (max-width: 560px) { .cr-wrap { padding-top: 12px; } .cr-mc { margin-left: 0; flex-basis: 100%; } .cr-pn { flex-direction: column; } .cr-pn a { max-width: none; } }
+
+/* masterclass hub: area and module cards reuse the FAANG / DSA card styles (sysdesign.css, faang.css) */
+.cr .cr-areas { margin-top: 18px; }
+.cr .dsa-card .cr-mnum { font-size: 12.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.cr .dsa-card .cr-cprog { font-weight: 700; color: var(--ink); }
+.cr .cr-cprog-line { font-weight: 600; color: var(--ink); }
+.cr-ch.is-done .cr-done-mark::before { content: '\2713  '; }
+.cr-ascore { font-size: 12.5px; font-weight: 700; color: var(--muted); margin-left: 8px; }
+.cr-pfacts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 12px 0; }
+.cr-pfacts dt { font-weight: 700; color: var(--muted); font-size: 14px; }
+.cr-pfacts dd { margin: 0; }
+@media (max-width: 560px) { .cr-pfacts { grid-template-columns: 1fr; } .cr-pfacts dd { margin-bottom: 6px; } }
 '''
 
 COURSE_JS = r'''
@@ -991,6 +1184,32 @@ COURSE_JS = r'''
         markPath(best);
       });
     }
+
+    // cards, chapter lists and the practice hub: what this browser has completed
+    (function () {
+      var d = load(), done = Object.keys(d.done);
+      Array.prototype.forEach.call(document.querySelectorAll('.cr-cprog'), function (el) {
+        var pre = el.getAttribute('data-prefixes').split(' '), total = +el.getAttribute('data-total');
+        var n = done.filter(function (k) { return pre.some(function (p) { return k.indexOf(p) === 0; }); }).length;
+        if (n) { el.textContent = el.classList.contains('cr-cprog-line') ? ' You have completed ' + n + ' of the ' + total + ' available.' : ' · ' + n + ' of ' + total + ' completed'; el.hidden = false; }
+      });
+      Array.prototype.forEach.call(document.querySelectorAll('.cr-ch[data-ch]'), function (li) {
+        var mark = li.querySelector('.cr-done-mark');
+        if (mark && d.done[li.getAttribute('data-ch')]) { mark.hidden = false; li.classList.add('is-done'); }
+      });
+      Array.prototype.forEach.call(document.querySelectorAll('.cr-ascore[data-ch]'), function (el) {
+        var q = d.quiz[el.getAttribute('data-ch')];
+        if (q) { el.textContent = 'Best ' + q.best + ' of ' + q.total; el.hidden = false; }
+      });
+      var sm = document.getElementById('cr-summary');
+      if (sm) {
+        var pre = sm.getAttribute('data-prefix');
+        var put = function (k, v) { var el = sm.querySelector('[data-k="' + k + '"]'); if (el) el.textContent = v; };
+        put('done', done.filter(function (k) { return k.indexOf(pre) === 0; }).length + ' / ' + sm.getAttribute('data-chapters'));
+        put('solved', Object.keys(d.solved).filter(function (k) { return k.indexOf(pre) === 0; }).length + ' / ' + sm.getAttribute('data-questions'));
+        put('assessed', String(Object.keys(d.quiz).filter(function (k) { return k.indexOf(pre) === 0; }).length));
+      }
+    })();
 
     // progress page
     var pg = document.getElementById('cr-progress');

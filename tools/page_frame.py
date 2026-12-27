@@ -119,10 +119,11 @@ def course_side():
     c, n, out = COURSE['prefix'], 0, ''
     for sec, rows in COURSE['outline']:
         out += f'<h2>{esc(sec)}</h2><ol>'
-        for mid, t, chs in rows:
+        for mid, t, chs, *where in rows:                            # where: the module's address, if not an anchor here
             n += 1
             subs = ''.join(f'<li>{f"""<a href="{u}">{esc(x)}</a>""" if u else f"<span>{esc(x)}</span>"}</li>' for x, u in chs)
-            out += (f'<li data-ch="{mid}"><a href="{c}#{mid}"><span>{n}</span> {esc(t)}</a><button type="button" class="sd-more" aria-expanded="false" '
+            href = where[0] if where else f'{c}#{mid}'
+            out += (f'<li data-ch="{mid}"><a href="{href}"><span>{n}</span> {esc(t)}</a><button type="button" class="sd-more" aria-expanded="false" '
                     f'aria-label="Chapters of {html.escape(html.unescape(t))}" hidden></button><ul>{subs}</ul></li>')
         out += '</ol>'
     return side_box('Modules', '<input type="search" class="sd-filter" placeholder="Filter modules and chapters" aria-label="Filter the modules and chapters" hidden>'
