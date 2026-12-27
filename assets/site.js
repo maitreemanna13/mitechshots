@@ -2351,6 +2351,80 @@
       });
     }
 
+    // learning areas, module progress and resume, and the chapter map
+    (function () {
+      var d = load();
+      Array.prototype.forEach.call(document.querySelectorAll('.cr-aprog[data-chs]'), function (el) {
+        var u = el.getAttribute('data-chs').split(' '), n = u.filter(function (x) { return d.done[x]; }).length;
+        el.querySelector('.dash-track span').style.width = Math.round(100 * n / u.length) + '%';
+        el.querySelector('em').textContent = n === u.length ? 'All ' + u.length + ' completed' : n + ' of ' + u.length + ' completed';
+        el.classList.toggle('is-started', n > 0);
+      });
+      var mp = document.querySelector('.cr-mprog[data-chs]');
+      if (mp) {
+        var u = mp.getAttribute('data-chs').split(' '), t = JSON.parse(mp.getAttribute('data-titles'));
+        var n = u.filter(function (x) { return d.done[x]; }).length, pct = Math.round(100 * n / u.length), nx = -1;
+        for (var i = 0; i < u.length; i++) if (!d.done[u[i]]) { nx = i; break; }
+        mp.querySelector('[data-k="count"]').textContent = n + ' of ' + u.length + ' chapters completed';
+        mp.querySelector('[data-k="pct"]').textContent = pct + '%';
+        mp.querySelector('.dash-track span').style.width = pct + '%';
+        var a = mp.querySelector('[data-k="resume"]');
+        if (nx < 0) { a.textContent = 'Module complete. Review: ' + t[0]; a.href = u[0]; }
+        else { a.href = u[nx]; a.textContent = (n ? 'Continue: ' : 'Start with: ') + t[nx]; }
+      }
+      Array.prototype.forEach.call(document.querySelectorAll('.cr-map-st[data-solved]'), function (el) {
+        var pre = el.getAttribute('data-solved'), n = Object.keys(d.solved).filter(function (k) { return k.indexOf(pre) === 0; }).length;
+        if (n) { el.textContent = n + ' of ' + el.getAttribute('data-total') + ' solved'; el.hidden = false; }
+      });
+      Array.prototype.forEach.call(document.querySelectorAll('.cr-map-st[data-assess]'), function (el) {
+        var r = d.quiz[el.getAttribute('data-assess')];
+        if (r) { el.textContent = 'best ' + r.best + ' of ' + r.total; el.hidden = false; }
+      });
+      // chapter: remember the section being read, and offer to go back to it next time
+      if (chapter && window.IntersectionObserver) {
+        var secs = document.querySelectorAll('.cr-s[id]'), names = {}, res = document.querySelector('.cr-resume');
+        Array.prototype.forEach.call(secs, function (s) { var h = s.querySelector('h2'); names[s.id] = h ? h.textContent : s.id; });
+        d.pos = d.pos || {};
+        var last = d.pos[chapter];
+        if (res && last && names[last] && last !== 'overview' && !location.hash) {
+          var ra = res.querySelector('a'); ra.href = chapter + '#' + last; ra.textContent = 'Resume where you left off: ' + names[last]; res.hidden = false;
+        }
+        var io = new IntersectionObserver(function (es) {
+          es.forEach(function (e) {
+            if (!e.isIntersecting) return;
+            var dd = load(); dd.pos = dd.pos || {}; dd.pos[chapter] = e.target.id; save(dd);
+          });
+        }, { rootMargin: '-30% 0px -60% 0px' });
+        Array.prototype.forEach.call(secs, function (s) { io.observe(s); });
+      }
+      // practice: pick an option first, then the answer is shown with the solution
+      Array.prototype.forEach.call(document.querySelectorAll('.cr-opts[data-answer]'), function (ol) {
+        var ans = +ol.getAttribute('data-answer'), items = ol.querySelectorAll('li');
+        Array.prototype.forEach.call(items, function (li, i) {
+          li.tabIndex = 0; li.setAttribute('role', 'button');
+          function pick() {
+            Array.prototype.forEach.call(items, function (x, j) { x.classList.toggle('is-right', j === ans); x.classList.toggle('is-wrong', j === i && i !== ans); });
+            var sol = ol.parentNode.querySelector('.cr-sol'); if (sol) sol.open = true;
+          }
+          li.addEventListener('click', pick);
+          li.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
+        });
+      });
+      // long code: start folded, with a button to show all of it
+      Array.prototype.forEach.call(document.querySelectorAll('.cr-codefig .qa-code'), function (box) {
+        var pre = box.querySelector('pre'), lines = pre ? pre.textContent.split('\n').length : 0;
+        if (lines <= 28) return;
+        box.classList.add('cr-fold');
+        var b = document.createElement('button'); b.type = 'button'; b.className = 'cr-b cr-expand';
+        b.textContent = 'Show all ' + lines + ' lines'; b.setAttribute('aria-expanded', 'false');
+        b.addEventListener('click', function () {
+          var shut = box.classList.toggle('cr-fold');
+          b.textContent = shut ? 'Show all ' + lines + ' lines' : 'Show less'; b.setAttribute('aria-expanded', String(!shut));
+        });
+        box.parentNode.insertBefore(b, box.nextSibling);
+      });
+    })();
+
     // cards, chapter lists and the practice hub: what this browser has completed
     (function () {
       var d = load(), done = Object.keys(d.done);
