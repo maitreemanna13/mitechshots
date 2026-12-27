@@ -68,6 +68,9 @@ NLPG = 'NLP and Transformers Reference.html'
 LLMG = 'LLM Engineering Reference.html'
 RAGG = 'Vector Search and RAG Reference.html'
 FTG = 'Fine-Tuning LLMs Reference.html'
+AGG = 'Agentic AI and MCP Reference.html'
+OPSG = 'MLOps and LLMOps Reference.html'
+SECG = 'AI Security and Governance Reference.html'
 
 SQLX = 'practice/sql-exercises/'
 PYX = 'practice/python/exercises/'
@@ -383,8 +386,9 @@ TOPICS = {
         'Structured outputs, tool use and agents', 8,
         'JSON and function calling for pipelines, tools and agents, and designing agent systems that stay dependable.',
         g(GENAI, 'extraction', 'tools') + g(GAIDE, 'ai-structured', 'ai-agents', 'ai-workflows', 'ai-agent-design')
-        + g(LLMG, 'llm-structured', 'llm-tools'),
-        prod=g(GAIDE, 'ai-workflows')),
+        + g(LLMG, 'llm-structured', 'llm-tools') + g(AGG, 'agents-langgraph', 'mcp-concepts', 'mcp-build', 'agents-eval'),
+        ask=g(AGG, 'agents-interview'),
+        prod=g(GAIDE, 'ai-workflows') + g(AGG, 'agents-production')),
     'genai-rag': T(
         'Embeddings, vector search and RAG', 10,
         'Embeddings, chunking and indexing, semantic search pipelines and retrieval-augmented generation.',
@@ -395,8 +399,9 @@ TOPICS = {
     'genai-prod': T(
         'GenAI in production: evaluation, safety and cost', 8,
         'Evaluating outputs, guardrails, caching and cost control, and GenAI on cloud data platforms.',
-        g(GENAI, 'eval', 'cost', 'platforms') + g(ARCH, 'ai') + g(LLMG, 'llm-eval', 'llm-reliability', 'llm-serving') + g(FTG, 'ft-when'),
-        ask=g(GENAI, 'faq') + g(LLMG, 'llm-interview'),
+        g(GENAI, 'eval', 'cost', 'platforms') + g(ARCH, 'ai') + g(LLMG, 'llm-eval', 'llm-reliability', 'llm-serving') + g(FTG, 'ft-when')
+        + g(OPSG, 'ops-tracing', 'ops-eval-gate', 'ops-cost') + g(SECG, 'sec-injection', 'sec-owasp'),
+        ask=g(GENAI, 'faq') + g(LLMG, 'llm-interview') + g(OPSG, 'ops-interview') + g(SECG, 'sec-interview'),
         prod=g(DBXA, 'sharing')),
 }
 

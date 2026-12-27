@@ -158,6 +158,9 @@ GUIDE_SECTIONS = [
     ('llm:structured', 'Structured outputs and validation, measured', 'LLM Engineering Reference.html', 'llm-structured', 'GenAI'),
     ('rag:eval', 'Evaluating RAG: retrieval metrics and answer checks', 'Vector Search and RAG Reference.html', 'rag-eval', 'GenAI'),
     ('ft:lora', 'Fine-tuning with LoRA, before and after', 'Fine-Tuning LLMs Reference.html', 'ft-train', 'GenAI'),
+    ('ag:mcp', 'Building an MCP server and client', 'Agentic AI and MCP Reference.html', 'mcp-build', 'GenAI'),
+    ('ops:gate', 'Evaluation gates in CI', 'MLOps and LLMOps Reference.html', 'ops-eval-gate', 'GenAI'),
+    ('sec:injection', 'Prompt injection, measured', 'AI Security and Governance Reference.html', 'sec-injection', 'GenAI'),
     ('mle:production', 'Production ML: serving, drift and retraining', 'Machine Learning Engineering Reference.html', 'ml-production', 'ML'),
 ]
 
