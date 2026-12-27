@@ -617,6 +617,7 @@ CONTENT = {
     ('agentic-ai-development', 'agent-projects-lab'): ('ch_agent_projects_lab', 'review'),
     ('agentic-ai-development', 'multi-agent-dataops-case-study'): ('ch_multi_agent_dataops_case', 'review'),
     ('architecture-leadership', 'technical-leadership'): ('ch_technical_leadership', 'review'),
+    ('architecture-leadership', 'stakeholder-management'): ('ch_stakeholder_management', 'review'),
 }
 
 PATHS = [
