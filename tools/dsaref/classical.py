@@ -13,12 +13,12 @@ PY_TIME = ('Python time complexity', 'https://wiki.python.org/moin/TimeComplexit
 
 
 ORDER = ['complexity', 'arrays', 'strings', 'hashing', 'searching', 'sorting', 'lists-stacks-queues', 'heaps', 'trees', 'graphs',
-         'recursion', 'dp-greedy', 'maths-bits']
+         'recursion', 'dp-greedy', 'maths-bits', 'complexity-reference']
 
 
 def chapters():
-    from dsaref import classical_more
-    found = {c['id']: c for c in _core() + classical_more.chapters()}
+    from dsaref import classical_more, complexity_ref
+    found = {c['id']: c for c in _core() + classical_more.chapters() + complexity_ref.chapters()}
     assert sorted(found) == sorted(ORDER), sorted(set(found) ^ set(ORDER))
     return [found[i] for i in ORDER]
 

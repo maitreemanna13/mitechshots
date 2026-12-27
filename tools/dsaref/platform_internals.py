@@ -5,7 +5,7 @@ TRACK = {
     'slug': 'platform-internals', 'short': 'Platform Internals', 'title': 'Platform', 'accent': 'Internals', 'icon': 'database', 'tone': 'sand',
     'card': 'Spark, Databricks, Kafka, database indexes, storage engines and 10 build-it-yourself projects.',
     'when': 'read it to connect algorithms to the tools you run: why a query is fast, a table needs compaction, or a filter skips files.',
-    'desc': 'The algorithms inside data platforms: B+Trees and LSM trees, columnar encodings, min-max data skipping, bitmap indexes, query execution, Kafka logs and 10 mini projects.',
+    'desc': 'The algorithms inside data platforms: B+Trees and LSM trees, columnar encodings, min-max data skipping, bitmap indexes, query execution, Kafka logs and 11 mini projects.',
     'lead': 'Databases, lakehouses and streaming systems are built from the structures in the other tracks. Each chapter simulates the general idea in plain Python, then says how specific platforms apply it, with links to their own documentation. General computer science and platform-specific behaviour are kept apart.',
 }
 

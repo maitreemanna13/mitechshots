@@ -1,4 +1,4 @@
-"""Ten mini projects (Platform Internals track). Each reference implementation runs and is tested at build time."""
+"""Eleven mini projects (Platform Internals track). Each reference implementation runs and is tested at build time."""
 from dsaref.kit import chapter, p, project
 
 
@@ -622,5 +622,136 @@ def chapters():
                     ''',
                     ['Respect a `Retry-After` value instead of fixed backoff.', 'Ingest incrementally: store the largest `updated_at` seen and request only newer records next run (watch for equal timestamps at the boundary).',
                      'Write each page to a staging table and commit the page and the cursor in one transaction.']),
+            project('PRJ-11', 'Real-time transaction monitoring', 'Advanced',
+                    'Build a monitor that reads card transactions in event-time order and raises alerts within the same event: too many payments in a minute (velocity), an amount far above what this card usually spends, two payments too far apart to travel between in the time (impossible travel), and duplicates resent by a retrying producer.',
+                    'Per-card sliding windows, running statistics, a haversine distance check, bounded deduplication and alert suppression, tested on a synthetic day of traffic with injected fraud patterns.',
+                    'Keyed state, sliding windows with a deque, Welford running mean and variance, z-scores on log amounts, TTL-based dedup, integer cents for money. The same state layout carries over to Flink or Spark keyed by card id.',
+                    ['Read transactions as (id, card, time, cents, location) and ignore an id seen in the last hour.',
+                     'Velocity: keep each card\N{RIGHT SINGLE QUOTATION MARK}s timestamps from the last 60 seconds in a deque; alert above 5.',
+                     'Amount: keep the running mean and standard deviation of log(amount) per card; after 20 payments, alert above mean + 4 standard deviations and keep the outlier out of the baseline.',
+                     'Impossible travel: compare with the card\N{RIGHT SINGLE QUOTATION MARK}s previous location; alert when the implied speed exceeds 900 km/h over more than 500 km.',
+                     'Raise at most one alert per card, rule and hour, then test on generated traffic: every injected case must be caught and normal cards must stay almost silent.'],
+                    '''
+                    import math, random, statistics
+                    from collections import defaultdict, deque
+
+                    def km(a, b):
+                        """Great-circle distance in km between (lat, lon) points (haversine)."""
+                        (lat1, lon1), (lat2, lon2) = a, b
+                        p1, p2 = math.radians(lat1), math.radians(lat2)
+                        h = math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(math.radians(lon2 - lon1) / 2) ** 2
+                        return 2 * 6371 * math.asin(math.sqrt(h))
+
+                    class RunningStats:
+                        """Welford's algorithm: mean and standard deviation in O(1) memory, numerically stable."""
+                        def __init__(self):
+                            self.n, self.mean, self.m2 = 0, 0.0, 0.0
+                        def add(self, x):
+                            self.n += 1
+                            d = x - self.mean
+                            self.mean += d / self.n
+                            self.m2 += d * (x - self.mean)
+                        def std(self):
+                            return math.sqrt(self.m2 / self.n) if self.n else 0.0
+
+                    class Monitor:
+                        """Per-card rules over an event-time-ordered stream of (txn_id, card, t_seconds, cents, (lat, lon))."""
+                        def __init__(self, max_per_minute=5, z=4.0, min_history=20, max_kmh=900, dedup_ttl=3600):
+                            self.max_per_minute, self.z, self.min_history = max_per_minute, z, min_history
+                            self.max_kmh, self.dedup_ttl = max_kmh, dedup_ttl
+                            self.recent = defaultdict(deque)           # card -> times in the last 60 s
+                            self.stats = defaultdict(RunningStats)     # card -> stats of log(amount)
+                            self.last = {}                             # card -> (time, location)
+                            self.seen, self.expiry = {}, deque()       # txn ids remembered for dedup_ttl seconds
+                            self.raised, self.alerts, self.duplicates = set(), [], 0
+
+                        def process(self, txn):
+                            tid, card, t, cents, loc = txn
+                            while self.expiry and self.expiry[0][0] <= t - self.dedup_ttl:
+                                self.seen.pop(self.expiry.popleft()[1], None)
+                            if tid in self.seen:
+                                self.duplicates += 1
+                                return []
+                            self.seen[tid] = t
+                            self.expiry.append((t, tid))
+
+                            rules = []
+                            window = self.recent[card]
+                            window.append(t)
+                            while window[0] <= t - 60:
+                                window.popleft()
+                            if len(window) > self.max_per_minute:
+                                rules.append("velocity")
+
+                            s, x = self.stats[card], math.log(cents)
+                            if s.n >= self.min_history and x > s.mean + self.z * max(s.std(), 0.05):
+                                rules.append("amount")                 # keep outliers out of the baseline
+                            else:
+                                s.add(x)
+
+                            if card in self.last:
+                                t0, loc0 = self.last[card]
+                                dist = km(loc0, loc)
+                                if dist > 500 and dist / max(t - t0, 1) * 3600 > self.max_kmh:
+                                    rules.append("travel")
+                            self.last[card] = (t, loc)
+
+                            new = []
+                            for rule in rules:                         # at most one alert per card, rule and hour
+                                key = (card, rule, t // 3600)
+                                if key not in self.raised:
+                                    self.raised.add(key)
+                                    new.append((t, card, rule))
+                            self.alerts += new
+                            return new
+
+                    # Simulated day of card traffic (synthetic data), with three injected fraud patterns and resent duplicates
+                    CITIES = {"London": (51.51, -0.13), "Paris": (48.86, 2.35), "New York": (40.71, -74.01), "Mumbai": (19.08, 72.88), "Tokyo": (35.68, 139.69)}
+                    rng = random.Random(42)
+                    txns, next_id = [], 0
+                    def txn(card, t, cents, loc):
+                        global next_id
+                        next_id += 1
+                        txns.append((f"t{next_id}", card, t, cents, loc))
+                    home = {}
+                    for card in range(200):
+                        lat, lon = CITIES[rng.choice(list(CITIES))]
+                        home[card] = (lat, lon)
+                        typical = rng.uniform(800, 8_000)                          # this card's usual spend in cents
+                        for _ in range(rng.randint(30, 70)):
+                            jitter = (lat + rng.uniform(-0.1, 0.1), lon + rng.uniform(-0.1, 0.1))
+                            txn(card, rng.randrange(86_400), max(1, int(rng.lognormvariate(math.log(typical), 0.3))), jitter)
+                    for k in range(8):
+                        txn(7, 50_000 + 5 * k, 2_000, home[7])                     # card 7: 8 payments in 40 seconds
+                    txn(13, 60_000, 900_000, home[13])                             # card 13: a single huge payment
+                    txn(21, 70_000, 3_000, CITIES["London"])                       # card 21: London, then Tokyo 20 minutes later
+                    txn(21, 71_200, 3_000, CITIES["Tokyo"])
+                    for tid, card, t, cents, loc in rng.sample(txns, 30):          # producer retries: the same id sent again
+                        txns.append((tid, card, t + rng.randint(1, 120), cents, loc))
+                    txns.sort(key=lambda e: e[2])
+
+                    mon = Monitor()
+                    for e in txns:
+                        mon.process(e)
+                    by_card = defaultdict(set)
+                    for _, card, rule in mon.alerts:
+                        by_card[card].add(rule)
+                    injected = {7: {"velocity"}, 13: {"amount"}, 21: {"travel"}}
+                    false_alerts = {c: r for c, r in by_card.items() if c not in injected}
+                    print(f"{len(txns):,} events, {mon.duplicates} duplicates ignored, {len(mon.alerts)} alerts")
+                    print("injected cases caught:", {c: sorted(by_card[c]) for c in injected})
+                    print("alerts on normal cards:", false_alerts)
+                    assert all(injected[c] <= by_card[c] for c in injected)
+                    assert mon.duplicates == 30 and len(false_alerts) <= 2
+
+                    ws, xs = RunningStats(), [rng.gauss(5, 2) for _ in range(1_000)]
+                    for x in xs:
+                        ws.add(x)
+                    assert math.isclose(ws.mean, statistics.fmean(xs)) and math.isclose(ws.std(), statistics.pstdev(xs))
+                    ''',
+                    ['Accept events up to two minutes late: buffer by event time and advance a watermark before evaluating windows.',
+                     'Expire per-card state for cards idle for 30 days, and bound the alert-suppression set the same way.',
+                     'Score with several weak signals combined instead of hard thresholds, and measure precision and recall on labelled history.',
+                     'Run it keyed by card id in Flink or Spark Structured Streaming with state in RocksDB, and write alerts idempotently by (card, rule, hour).']),
         ),
     ]
