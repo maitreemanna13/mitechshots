@@ -26,6 +26,7 @@ TRACKS = [
     ('data_eng', 'data-engineering-design', 'Data Engineering Design', 'Enterprise data platforms and distributed processing', 'database', 'clay'),
     ('cloud', 'cloud-architecture', 'Cloud Architecture', 'AWS, Azure, GCP and multi-cloud systems', 'cloud', 'lilac'),
     ('ai', 'ai-genai-design', 'AI & GenAI Design', 'RAG, ML platforms and agentic systems', 'brain', 'lav'),
+    ('ai_studies', 'ai-case-studies', 'AI Case Studies', 'Eleven FAANG-level AI and GenAI system designs', 'layers', 'rose'),
     ('interview', 'interview-prep', 'FAANG Interview Prep', 'Case studies, mock interviews and troubleshooting', 'chat', 'peach'),
 ]
 

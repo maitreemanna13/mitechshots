@@ -48,7 +48,13 @@ transformers only at intro level; nothing on fine-tuning, MCP, LLMOps serving (v
    output handling; PII detection scored; tool policy engine; pickle vs safetensors; RAG poisoning; rate limiting; NIST AI RMF; EU AI Act;
    hash-chained audit log). Hub: agents chapters appended, new MLOps & LLMOps and AI Security & Governance modules; the roadmap's
    "planned" notes removed. Time-sensitive facts and their sources are in `tools/genai/SOURCES.md`; simulated traffic is labelled.
-5. AI system design case studies (15), projects (8), interview bank (300+), quizzes (150+), cheat sheets.
+5. Split into three parts so depth is not traded for volume:
+   - **5a, done.** AI system design: 11 new case studies on a new **AI Case Studies** track (`system-design/ai-case-studies/`), in the
+     standard 23-step format with capacity maths and component sketches run at build time; with the 3 on the AI & GenAI Design page and
+     fraud detection on the Data Engineering Design page, all 15 from the brief exist. Hub AI System Design module and FAANG design
+     lists link them.
+   - 5b. Interview bank (300+, by topic and level), quizzes (150+ with explanations, timed mocks) and cheat sheets.
+   - 5c. Eight runnable projects with tests.
 6. Interactive tools (gradient descent, attention, tokeniser, similarity, chunking, RAG simulator, token cost, GPU memory,
    prompt playground, model selection).
 

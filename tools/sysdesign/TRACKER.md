@@ -10,7 +10,7 @@ track pages: `system-design/<slug>/`. Python examples run at build time (`kit.py
 | Tracks | 8 | 8 | Fundamentals, Distributed, HLD, LLD, Data Engineering, Cloud, AI & GenAI, Interview Prep |
 | HLD case studies (23-step) | 30 | 5 | URL shortener, rate limiter, news feed, chat, ticket booking |
 | Data engineering case studies | 35 | 4 | CDC framework, 1 TB batch, fraud detection, risk reporting |
-| AI case studies | 10 | 3 | Enterprise RAG, real-time recommendations, pipeline incident assistant |
+| AI case studies | 10 | 14 | Enterprise RAG, real-time recommendations, pipeline incident assistant; 11 more on the AI Case Studies track (`ai_studies.py`, `ai_studies_b.py`) |
 | LLD problems (tested) | 25 | 8 | Plus 22 design patterns with tested code |
 | Interview questions | 200 | 30 | Knowledge vs Design labelled |
 | Troubleshooting scenarios | 50 | 12 | Hypothetical, 10-part format |

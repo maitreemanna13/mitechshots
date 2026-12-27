@@ -19,6 +19,8 @@ SECG = 'AI Security and Governance Reference.html'
 GAI = 'Generative AI Reference.html'
 GDE = 'GenAI for Data Engineers Reference.html'
 SDAI = 'system-design/ai-genai-design/'
+SDCS = 'system-design/ai-case-studies/'
+SDDE = 'system-design/data-engineering-design/'
 FG = 'faang-interview-preparation/'
 
 # ---------------------------------------------------------------- modules (one hub tab each, when live)
@@ -276,7 +278,7 @@ MODULES = {
          ('MCP security: poisoned tools and pinning', (AGG, 'mcp-security')), ('Permission filters in retrieval', (RAGG, 'rag-filters'))]),
  'design': dict(slug='ai-system-design/', tab='AI System Design', t1='AI and GenAI', t2='System Design',
    lead='Designing ML and GenAI systems the way senior and principal interviews expect: requirements, capacity, architecture, failure handling, security, '
-        'cost and trade-offs, practised on full case studies.',
+        'cost and trade-offs, practised on fifteen full case studies.',
    why='At senior levels the model is a component. The interview tests whether you can design the system around it and defend the trade-offs.',
    chapters=[
     ('ML system design', 'Feature stores, training, registry, serving, monitoring and retraining.', SDAI + '#sd-ai-ml'),
@@ -285,6 +287,18 @@ MODULES = {
     ('Case study: enterprise knowledge assistant (RAG)', 'Requirements to disaster recovery, with principal-level follow-ups.', SDAI + '#sd-case-enterprise-rag'),
     ('Case study: real-time recommendations', 'Candidate generation, ranking, feature freshness and latency budgets.', SDAI + '#sd-case-realtime-recs'),
     ('Case study: data engineering incident agent', 'An agent with read-only tools, approvals and audit.', SDAI + '#sd-case-data-agent'),
+    ('Case study: AI-powered search engine', 'Hybrid retrieval with rank fusion, a learned ranker and asynchronous summaries.', SDCS + '#sd-case-ai-search'),
+    ('Case study: intelligent document processing', 'Extraction with confidence, deterministic validation and a review loop.', SDCS + '#sd-case-idp'),
+    ('Case study: multi-tenant AI chatbot', 'Tenant isolation, per-tenant token buckets and grounded answers.', SDCS + '#sd-case-chatbot'),
+    ('Case study: large-scale LLM inference platform', 'KV-cache capacity, continuous batching and priority scheduling.', SDCS + '#sd-case-llm-inference'),
+    ('Case study: distributed model training platform', 'Gang scheduling, sharded training, checkpoint intervals and quotas.', SDCS + '#sd-case-training-platform'),
+    ('Case study: real-time fraud detection', 'Streaming features and low-latency scoring with fallbacks.', SDDE + '#sd-case-fraud'),
+    ('Case study: enterprise text-to-SQL assistant', 'Schema retrieval, SQL validation and the user\'s own permissions.', SDCS + '#sd-case-text-to-sql'),
+    ('Case study: multi-agent workflow platform', 'Durable execution, a tool policy service and human approvals.', SDCS + '#sd-case-multi-agent'),
+    ('Case study: AI-powered data governance', 'Column classification in place, lineage propagation and tag-based policies.', SDCS + '#sd-case-ai-governance'),
+    ('Case study: large-scale embedding pipeline', 'Incremental, idempotent embedding and versioned index migration.', SDCS + '#sd-case-embedding-pipeline'),
+    ('Case study: AI model gateway and routing', 'Policy-aware routing with circuit breakers, budgets and metering.', SDCS + '#sd-case-model-gateway'),
+    ('Case study: real-time content moderation', 'Layered detection, cost-based thresholds and prioritised review.', SDCS + '#sd-case-content-moderation'),
    ],
    also=[('System design hub', 'System Design Reference.html'), ('FAANG system design preparation', FG + 'system-design/'),
          ('Production ML: serving and drift', (MLE, 'ml-production'))]),
