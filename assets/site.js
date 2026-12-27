@@ -1131,6 +1131,17 @@
         cont.hidden = true;
       }
       box.classList.toggle('is-complete', !next);
+      // stage-wise progress: bars in the progress box, stage cards, and the count beside each stage heading
+      Array.prototype.forEach.call(document.querySelectorAll('[data-stage-count], [data-stage-prog], [data-stage-done]'), function (el) {
+        var t = el.getAttribute('data-topics').split(' '), k = t.filter(function (x) { return d.topics[x]; }).length;
+        var bar = el.hasAttribute('data-stage-prog') ? el.querySelector('.dash-track span') : el.previousElementSibling && el.previousElementSibling.querySelector && el.previousElementSibling.querySelector('span');
+        if (bar) bar.style.width = Math.round(100 * k / t.length) + '%';
+        if (el.hasAttribute('data-stage-count')) el.textContent = k + ' of ' + t.length;
+        else if (el.hasAttribute('data-stage-done')) el.textContent = k === t.length ? 'complete' : k + ' done';
+        else el.querySelector('[data-stage-status]').textContent = k === t.length ? 'Stage complete' : k + ' of ' + t.length + ' topics done';
+      });
+      var ap = document.querySelector('[data-area-pct]');
+      if (ap) { ap.textContent = done + ' of ' + ids.length + ' topics done · ' + pct + '%'; ap.previousElementSibling.firstChild.style.width = pct + '%'; }
       if (!next && !box.querySelector('.rm-complete')) {
         var p = document.createElement('p'); p.className = 'rm-complete';
         p.textContent = 'Roadmap complete. Well done!';
@@ -1185,7 +1196,7 @@
     Array.prototype.forEach.call(fl.querySelectorAll('button'), function (x) { x.setAttribute('aria-pressed', String(x === b)); });
     Array.prototype.forEach.call(document.querySelectorAll('.rm-hubsec .rm-hubcard'), function (a) {
       var on = !f || a.getAttribute('data-cat').split(' ').indexOf(f) > -1;
-      a.hidden = !on; if (on) shown++;
+      (a.closest('li') || a).hidden = !on; if (on) shown++;
     });
     document.querySelector('.rm-empty').hidden = shown > 0;
   });
@@ -3493,7 +3504,7 @@
   }
 
   // ---------------------------------------------------------------- track pages: the guides that were opened in this browser
-  var cards = $$('.py-cards a[data-guide]');
+  var cards = $$('.py-cards a[data-guide], .dsa-cards a[data-guide]');
   if (cards.length) {
     var seen = {}; try { seen = JSON.parse(get('mt_progress_v1')).seen || {}; } catch (e) {}
     cards.forEach(function (a) { if (seen[a.getAttribute('data-guide')]) a.classList.add('is-seen'); });
