@@ -258,6 +258,7 @@ LABS = {
     'dataops_case': [(['dataops_lab.py'], 'dataops_lab', False), (['-m', 'unittest', 'test_dataops.py'], None, False)],
     'tech_lead': [(['lead_lab.py'], 'lead_lab', False), (['-m', 'unittest', 'test_teamhealth.py'], None, False)],
     'stakeholders': [(['stake_lab.py'], 'stake_lab', False), (['-m', 'unittest', 'test_stakemap.py'], None, False)],
+    'arch_defence': [(['defence_lab.py'], 'defence_lab', False), (['-m', 'unittest', 'test_defence.py'], None, False)],
 }
 
 
