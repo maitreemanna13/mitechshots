@@ -1,0 +1,25 @@
+1. S3 bucket corvane-kb-docs: 40 documents, each with a .metadata.json sidecar
+   e.g. manuals/p-200.txt.metadata.json = {"metadataAttributes": {"site": "south", "doc_type": "manual", "year": 2024, "groups": ["ops"]}}
+
+2. Knowledge base created with moto: name corvane-runbooks, status Active, storage OPENSEARCH_SERVERLESS (the id is generated, so it is not printed)
+
+3. Chunking strategies (data source setting, fixed at creation): 40 questions about one bolt torque each
+   strategy                       chunks  fact in top 3  words returned
+   FIXED_SIZE 300, 20% overlap        78          40/40             820
+   FIXED_SIZE 60, 10% overlap        320          40/40             139
+   HIERARCHICAL parent 400, child 60 299          37/40             938
+   NONE (whole document)              40          40/40            1110
+   hierarchical matches on 60-word children and returns the 400-word parent; with no overlap, 3 facts were
+   split between children, so their words no longer matched together; FIXED_SIZE 60 kept them with 10% overlap
+
+4. Ingestion job 1: {'numberOfDocumentsScanned': 40, 'numberOfMetadataDocumentsScanned': 40, 'numberOfNewDocumentsIndexed': 40}
+   changes: 1 text edit, 1 metadata edit, 2 deletions, 1 new document with broken metadata JSON
+   ingestion job 2: {'numberOfDocumentsScanned': 39, 'numberOfMetadataDocumentsScanned': 39, 'numberOfModifiedDocumentsIndexed': 2, 'numberOfDocumentsFailed': 1, 'numberOfDocumentsDeleted': 2}
+   failure reasons: ['runbooks/p-900.txt: metadata file is not valid JSON with metadataAttributes']
+
+5. Retrieve with metadata filters (same request body as bedrock-agent-runtime retrieve)
+   site = north               17 documents match
+   runbooks from 2022 on       9 documents match
+   readable by group ops      27 documents match
+   key that no document has    0 documents match
+   one result: uri s3://corvane-kb-docs/runbooks/p-205.txt, score 1.0, metadata keys ['doc_type', 'groups', 'site', 'x-amz-bedrock-kb-source-uri', 'year']

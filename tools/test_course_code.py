@@ -237,6 +237,7 @@ LABS = {
     'acl_retrieval': [(['acl_lab.py'], 'acl_lab', False), (['-m', 'unittest', 'test_acl.py'], None, False)],
     'incremental_index': [(['incr_lab.py'], 'incr_lab', False), (['-m', 'unittest', 'test_incr.py'], None, False)],
     'rag_eval': [(['rageval_lab.py'], 'rageval_lab', False), (['-m', 'unittest', 'test_rageval.py'], None, False)],
+    'bedrock_kb': [(['kb_lab.py'], 'kb_lab', 'moto'), (['-m', 'unittest', 'test_kb.py'], None, 'moto')],
 }
 
 
