@@ -260,6 +260,7 @@ LABS = {
     'stakeholders': [(['stake_lab.py'], 'stake_lab', False), (['-m', 'unittest', 'test_stakemap.py'], None, False)],
     'arch_defence': [(['defence_lab.py'], 'defence_lab', False), (['-m', 'unittest', 'test_defence.py'], None, False)],
     'vendor_select': [(['rfp_lab.py'], 'rfp_lab', False), (['-m', 'unittest', 'test_rfp.py'], None, False)],
+    'tco_roi': [(['tco_lab.py'], 'tco_lab', False), (['-m', 'unittest', 'test_tco.py'], None, False)],
 }
 
 
