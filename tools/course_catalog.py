@@ -601,6 +601,7 @@ CONTENT = {
     ('enterprise-architecture-togaf', 'togaf-adm-enterprise-data-architecture'): ('ch_togaf_adm', 'review'),
     ('agentic-ai-development', 'tool-calling-data-engineering-agent'): ('ch_tool_calling_agent', 'review'),
     ('agentic-ai-development', 'agents-vs-workflows'): ('ch_agents_vs_workflows', 'review'),
+    ('agentic-ai-development', 'planning-react-reflection'): ('ch_planning_react_reflection', 'review'),
 }
 
 PATHS = [
