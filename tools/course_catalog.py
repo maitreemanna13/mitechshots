@@ -614,6 +614,7 @@ CONTENT = {
     ('agentic-ai-development', 'human-in-the-loop'): ('ch_human_in_the_loop', 'review'),
     ('agentic-ai-development', 'agent-evaluation-observability'): ('ch_agent_eval_observability', 'review'),
     ('agentic-ai-development', 'agent-deployment-cost'): ('ch_agent_deployment_cost', 'review'),
+    ('agentic-ai-development', 'agent-projects-lab'): ('ch_agent_projects_lab', 'review'),
 }
 
 PATHS = [
