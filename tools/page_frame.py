@@ -178,7 +178,7 @@ def frame(name, doc):
         body, rows = headings(page, body)
         if len(rows) >= 3:
             toc = '<aside class="py-toc" aria-label="On this page"><h2>On this page</h2><ul>' + ''.join(f'<li><a href="{u}">{t}</a></li>' for t, u in rows) + '</ul></aside>'
-            box = ds.toc_box(rows)
+            box = '' if 'class="cr-map"' in body else ds.toc_box(rows)   # course chapters show their sections as cards instead
     if box:                                                        # under the title block: before the first h2 or its box
         first = re.search(r'<(?:section|div|details)\b[^>]*>\s*(?:<div[^>]*>\s*)*(?:<span class="kicker">[^<]*</span>\s*)?<h2|<h2', body)
         body = body[:first.start()] + box + '\n' + body[first.start():]

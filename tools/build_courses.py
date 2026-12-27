@@ -513,9 +513,62 @@ window.addEventListener('hashchange', open); open(); }})();</script>"""
          pp_body, course_public, pp_crumbs, css=card_css)
 
     # ------------------------------------------------------------------ module pages (only modules with chapters)
+    def module_areas(m):
+        """[(title, summary, [chapter dicts])]: the module's learning areas from CAT.AREAS, or its chapters grouped by level."""
+        by = {c['slug']: c for c in m['chapters']}
+        if m['slug'] in getattr(CAT, 'AREAS', {}):
+            areas = [(t, d, [by[x] for x in xs]) for t, d, xs in CAT.AREAS[m['slug']]]
+            listed = [c['slug'] for _, _, cs in areas for c in cs]
+            assert sorted(listed) == sorted(by) and len(listed) == len(set(listed)), f'AREAS for {m["slug"]} must list every chapter once'
+            return areas
+        return [(CAT.LEVELS[lv], f'{CAT.LEVELS[lv]} chapters of this module.', [c for c in m['chapters'] if c['level'] == lv])
+                for lv in CAT.LEVELS if any(c['level'] == lv for c in m['chapters'])]
+
+    def area_row(m, c):
+        """One chapter inside a learning-area card; keeps the cr-ch / data-ch hooks the progress script reads."""
+        if not available(m['slug'], c['slug']):
+            return f'<li class="cr-ch"><span>{esc(c["title"])}</span>{level_chip(c["level"])}<span class="cr-tag cr-tag-later">Coming later</span></li>'
+        ch, u = chapters[(m['slug'], c['slug'])], ch_url(m['slug'], c['slug'])
+        return (f'<li class="cr-ch is-on" data-ch="{u}"><a href="{u}">{esc(c["title"])}</a>{level_chip(c["level"])}'
+                f'<span class="cr-done-mark" hidden>Completed</span><small>{len(ch["questions"])} questions · '
+                f'{len(ch["scenarios"])} scenarios · lab {ch["lab_minutes"]} min</small></li>')
+
+    def facts(chs):
+        got = [chapters[(m_of[c['slug']], c['slug'])] for c in chs if (m_of[c['slug']], c['slug']) in chapters]
+        return (len(chs), sum(len(x['questions']) for x in got), sum(len(x['scenarios']) for x in got), sum(x['lab_minutes'] for x in got))
+
+    def fact_line(n, q, sc, lab):
+        return f'{n} chapter{"s" if n != 1 else ""} · {q} questions · {sc} production scenarios · labs about {lab} min'
+
+    def prog_bar(urls, label):
+        return (f'<span class="cr-aprog" data-chs="{" ".join(urls)}"><span class="dash-track" aria-hidden="true"><span style="width: 0%"></span></span>'
+                f'<em>0 of {len(urls)} {label}</em></span>')
+
+    AREA_ICONS = ('book', 'layers', 'code', 'flame', 'compass', 'check', 'sparkle')
     for m in built_modules:
         page = f'{C}{m["slug"]}/'
-        rows = ''.join(chapter_row(m, c) for c in m['chapters'])
+        m_of = {c['slug']: m['slug'] for c in m['chapters']}
+        on = [c for c in m['chapters'] if available(m['slug'], c['slug'])]
+        urls = [ch_url(m['slug'], c['slug']) for c in on]
+        n_all, q_all, s_all, lab_all = facts(m['chapters'])
+        cards = ''
+        for i, (title, summary, chs) in enumerate(module_areas(m)):
+            n, q, sc, lab = facts(chs)
+            aurls = [ch_url(m['slug'], c['slug']) for c in chs if available(m['slug'], c['slug'])]
+            cards += (f'<li><section class="cr-area sd-{AREA_TONES[i % len(AREA_TONES)]}" aria-labelledby="area-{i + 1}">'
+                      f'<div class="cr-area-h">{icon(AREA_ICONS[i % len(AREA_ICONS)], 24)}<h3 id="area-{i + 1}">{esc(title)}</h3></div>'
+                      f'<p>{esc(summary)}</p><p class="cr-area-facts">{fact_line(n, q, sc, lab)}</p>'
+                      + (prog_bar(aurls, 'completed') if aurls else '')
+                      + f'<ol class="cr-area-chs">{"".join(area_row(m, c) for c in chs)}</ol></section></li>')
+        resume = ''
+        if on:
+            first = chapters[(m['slug'], on[0]['slug'])]['title']
+            resume = (f'<div class="cr-mprog" data-chs="{" ".join(urls)}" data-titles="{esc(json.dumps([chapters[(m["slug"], c["slug"])]["title"] for c in on]))}">'
+                      f'<div class="cr-mprog-top"><strong data-k="count">0 of {len(urls)} chapters completed</strong><span data-k="pct">0%</span></div>'
+                      f'<span class="dash-track" aria-hidden="true"><span style="width: 0%"></span></span>'
+                      f'<p><a class="btn btn-rust" data-k="resume" href="{urls[0]}">Start with: {esc(first)}</a></p></div>')
+        rows = (f'<p class="cr-mfacts">{fact_line(n_all, q_all, s_all, lab_all)}</p>{resume}'
+                f'<h2 class="display cr-h2" id="chapters">Learning areas</h2><ul class="dsa-cards cr-areas-grid">{cards}</ul>')
         mod_public = course_public and any(published(ch_status(m['slug'], c['slug'])) for c in m['chapters'])
         body = f"""
 <main id="main" class="cr">
@@ -526,14 +579,14 @@ window.addEventListener('hashchange', open); open(); }})();</script>"""
     {review_note}
     <p class="cr-lead">{esc(m['summary'])}</p>
     <p class="cr-case"><strong>Module case study:</strong> {esc(m['case'])}</p>
-    <h2 class="display cr-h2">Chapters</h2>
-    <ol class="cr-chs">{rows}</ol>
+    {rows}
     <p><a class="cr-more" href="{cat_url(mod_cat[m['n']])}">All modules in {esc(mod_cat[m['n']]['title'])} {icon("arrow", 16)}</a></p>
   </div>
 </main>"""
         emit(page, f'{m["title"]} · {course["short"]} · {SITE}',
              (m['summary'][:150].rsplit(' ', 1)[0] + '…') if len(m['summary']) > 155 else m['summary'], body, mod_public,
-             [('Home', ''), ('Courses', HUB), (course['short'], C), (mod_cat[m['n']]['title'], cat_url(mod_cat[m['n']])), (m['title'], page)])
+             [('Home', ''), ('Courses', HUB), (course['short'], C), (mod_cat[m['n']]['title'], cat_url(mod_cat[m['n']])), (m['title'], page)],
+             css=card_css)
 
     # ------------------------------------------------------------------ chapter pages
     practice_data = {}
@@ -542,8 +595,10 @@ window.addEventListener('hashchange', open); open(); }})();</script>"""
         ch = chapters[(m['slug'], c['slug'])]
         page = ch_url(m['slug'], c['slug'])
         indexable = course_public and published(ch['status'])
+        mod_on = [x for x in m['chapters'] if available(m['slug'], x['slug'])]
         body = chapter_body(ch, m, c, page, idx, flat, chapters, C, crumbs_html, icon, url, course, published,
-                            ch_url, level_chip, (mod_cat[m['n']]['title'], cat_url(mod_cat[m['n']])))
+                            ch_url, level_chip, (mod_cat[m['n']]['title'], cat_url(mod_cat[m['n']])),
+                            mod_ctx=([ch_url(m['slug'], x['slug']) for x in mod_on], [x['slug'] for x in mod_on].index(c['slug'])))
         art = {'@context': 'https://schema.org', '@type': 'TechArticle', 'headline': ch['title'],
                'description': ch['description'], 'url': BASE_URL + page, 'mainEntityOfPage': BASE_URL + page,
                'inLanguage': 'en', 'datePublished': ch.get('published', ch['updated']), 'dateModified': ch['updated'],
@@ -556,7 +611,7 @@ window.addEventListener('hashchange', open); open(); }})();</script>"""
         emit(page, f'{ch["title"]} · {SITE}', ch['description'], body, indexable,
              [('Home', ''), ('Courses', HUB), (course['short'], C), (mod_cat[m['n']]['title'], cat_url(mod_cat[m['n']])),
               (m['title'], f'{C}{m["slug"]}/'), (ch['title'], page)],
-             [art], f' data-chapter="{page}" data-title="{esc(ch["title"])}"')
+             [art], f' data-chapter="{page}" data-title="{esc(ch["title"])}"', css=card_css)
         for q in ch['questions']:
             practice_data[f'{page}#{q["id"]}'] = {
                 'hint': q['hint'], 'solution': q['solution'], 'why': q['why'], 'output': q.get('output', ''),
@@ -636,7 +691,44 @@ window.addEventListener('hashchange', open); open(); }})();</script>"""
     return pages, info
 
 
-def chapter_body(ch, m, c, page, idx, flat, chapters, C, crumbs_html, icon, url, course, published, ch_url, level_chip, area=None):
+AREA_TONES = ('peach', 'lav', 'rose', 'sand')
+
+
+def chapter_map(ch, page, icon):
+    """The chapter's sections as six grouped cards (replaces the long 'On this page' list). Every link is an existing anchor."""
+    q = ch['questions']
+    code = ch['lab']['code']
+    lv = [('simple', 'Simple'), ('intermediate', 'Intermediate'), ('advanced', 'Advanced'), ('architect', 'Architect')]
+    groups = [
+        ('peach', 'book', 'Concepts and Theory', '#overview',
+         f'{len(ch["objectives"])} objectives, then the concepts at four depths.',
+         [('Overview', '#overview')] + [(f'Concepts: {n}', f'#concepts-{k}') for k, n in lv]),
+        ('lav', 'layers', 'Visual Learning', '#diagrams', f'{len(ch["diagrams"])} annotated diagrams.',
+         [(d['title'], f'#diagram-{d["id"]}') for d in ch['diagrams']]),
+        ('rose', 'code', 'Hands-on Lab', '#lab',
+         f'About {ch["lab_minutes"]} minutes · {len(code)} code example{"s" if len(code) != 1 else ""}'
+         f' ({sum(1 for x in code if x["status"] == "tested")} tested).',
+         [('Goal, setup and steps', '#lab')]),
+        ('sand', 'flame', 'Production Scenarios', '#scenarios', f'{len(ch["scenarios"])} simulated production scenarios.',
+         [(s['title'], f'#{s["id"]}') for s in ch['scenarios']]),
+        ('lav', 'check', 'Practice and Assessment', '#practice',
+         f'{len(q)} practice questions, {len(ch["mistakes"])} common mistakes and a {len(ch["assessment"]["quiz"])}-question assessment.',
+         [('Practice questions', '#practice'), ('Common mistakes', '#mistakes'), ('Assessment', '#assessment')]),
+        ('peach', 'sparkle', 'Quick Revision', '#revision', 'Key points, terms, a decision guide and references.',
+         [('Revision notes', '#revision'), ('Decision guide', '#decision'), ('References', '#references')]),
+    ]
+    extra = {'#practice': f'<em class="cr-map-st" data-solved="{page}#" data-total="{len(q)}" hidden></em>',
+             '#assessment': f'<em class="cr-map-st" data-assess="{page}" hidden></em>'}
+    cards = ''.join(
+        f'<li><div class="cr-mapcard sd-{tone}">{icon(ic, 24)}<a class="cr-map-t" href="{page}{href}">{title}</a>'
+        f'<p>{esc(desc)}</p><ul>' + ''.join(f'<li><a href="{page}{h}">{esc(n)}</a>{extra.get(h, "") if h != href or h == "#practice" else ""}</li>'
+                                            for n, h in links) + '</ul></div></li>'
+        for tone, ic, title, href, desc, links in groups)
+    return (f'<nav class="cr-map" aria-label="Chapter sections"><p class="cr-resume" hidden><a href="{page}">Resume where you left off</a></p>'
+            f'<ul class="dsa-cards">{cards}</ul></nav>')
+
+
+def chapter_body(ch, m, c, page, idx, flat, chapters, C, crumbs_html, icon, url, course, published, ch_url, level_chip, area=None, mod_ctx=None):
     words = len(plain(json.dumps(ch, default=str)).split())
     read_min = max(5, round(words / 220))
     status_banner = ('' if published(ch['status']) else
@@ -738,7 +830,7 @@ def chapter_body(ch, m, c, page, idx, flat, chapters, C, crumbs_html, icon, url,
     def question(q):
         opts = ''
         if q.get('options'):
-            opts = '<ol class="cr-opts" type="A">' + li(esc(o) for o in q['options']) + '</ol>'
+            opts = f'<ol class="cr-opts" type="A" data-answer="{q["answer"]}">' + li(esc(o) for o in q['options']) + '</ol>'
         sol = q['solution']
         sol_html = (f'<pre class="cr-sol-code"><code>{esc(sol)}</code></pre>' if q['format'] in ('Coding', 'SQL', 'PySpark')
                     else f'<p>{esc(sol)}</p>')
@@ -827,6 +919,15 @@ def chapter_body(ch, m, c, page, idx, flat, chapters, C, crumbs_html, icon, url,
     if next_:
         pn += f'<a class="cr-pn-next" href="{ch_url(next_[0]["slug"], next_[1]["slug"])}"><small>Next available chapter</small>{esc(chapters[(next_[0]["slug"], next_[1]["slug"])]["title"])}</a>'
     pn += '</nav>'
+    modbar = ''
+    if mod_ctx:
+        murls, pos = mod_ctx
+        step = lambda u, lbl, cls: f'<a class="cr-b {cls}" href="{u}" rel="{cls[3:]}">{lbl}</a>' if u else ''
+        modbar = (f'<div class="cr-modbar"><span>Chapter {pos + 1} of {len(murls)} in <a href="{C}{m["slug"]}/">Module {m["n"]}</a></span>'
+                  f'<span class="cr-aprog" data-chs="{" ".join(murls)}"><span class="dash-track" aria-hidden="true"><span style="width: 0%"></span></span>'
+                  f'<em>0 of {len(murls)} completed</em></span>'
+                  f'<span class="cr-modstep">{step(murls[pos - 1] if pos else "", "Previous chapter", "cr-prev")}'
+                  f'{step(murls[pos + 1] if pos + 1 < len(murls) else "", "Next chapter", "cr-next")}</span></div>')
     return f"""
 <main id="main" class="cr cr-chapter">
   <div class="container">
@@ -840,6 +941,8 @@ def chapter_body(ch, m, c, page, idx, flat, chapters, C, crumbs_html, icon, url,
         <div class="cr-actions"><button type="button" class="cr-b" id="cr-complete" aria-pressed="false">Mark chapter complete</button>
         <button type="button" class="cr-b" id="cr-bookmark" aria-pressed="false">Bookmark chapter</button>
         <a class="cr-b" href="{C}progress/">My progress</a></div>
+        {modbar}
+        {chapter_map(ch, page, icon)}
         {overview}{concepts}{diagrams}{labs}{scenarios}{practice}{mistakes}{decision}{assessment}{revision}{refs}
         {pn}
       </article>
@@ -1028,6 +1131,57 @@ COURSE_CSS = r'''
 .cr-pfacts dt { font-weight: 700; color: var(--muted); font-size: 14px; }
 .cr-pfacts dd { margin: 0; }
 @media (max-width: 560px) { .cr-pfacts { grid-template-columns: 1fr; } .cr-pfacts dd { margin-bottom: 6px; } }
+
+/* learning areas (module pages) and the chapter map: the shared pastel cards (sd-* tones from sysdesign.css) */
+.cr-mfacts { font-weight: 600; color: var(--ink); margin: 14px 0; }
+.cr-mprog { background: var(--paper); border: 1px solid var(--line); border-radius: 18px; padding: 16px 20px; max-width: 760px; margin: 18px 0; }
+.cr-mprog-top { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.cr-mprog p { margin: 14px 0 0; }
+.cr-mprog .dash-track span, .cr-aprog .dash-track span { transition: width .3s; }
+.cr-areas-grid { margin-top: 16px; }
+.cr-area { height: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; padding: 22px 24px; border-radius: 18px; border: 1px solid transparent; transition: border-color .15s ease; }
+.cr-area:hover, .cr-area:focus-within { border-color: var(--line); }
+.cr-area-h { display: flex; align-items: center; gap: 10px; }
+.cr-area-h svg { width: 24px; height: 24px; flex: none; }
+.cr-area h3 { margin: 0; font-size: 20px; line-height: 1.3; color: var(--ink); }
+.cr-area p { margin: 0; color: var(--muted); font-size: 15.5px; line-height: 1.55; }
+.cr-area .cr-area-facts { font-size: 14px; font-weight: 600; color: var(--ink); }
+.cr-aprog { display: flex; align-items: center; gap: 10px; }
+.cr-aprog .dash-track { flex: 1; height: 8px; background: var(--paper); }
+.cr-aprog em { font-style: normal; font-size: 13.5px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.cr-aprog.is-started em { color: var(--rust); }
+.cr-area-chs { list-style: none; margin: 6px 0 0; padding: 10px 0 0; border-top: 1px solid var(--line); display: grid; gap: 4px; }
+.cr-area-chs .cr-ch { margin: 0; padding: 6px 8px; border-radius: 10px; }
+.cr-area-chs .cr-ch:hover { background: var(--paper); }
+.cr-area-chs .cr-ch a { font-weight: 700; color: var(--ink); text-decoration: none; }
+.cr-area-chs .cr-ch a:hover { color: var(--rust); text-decoration: underline; }
+.cr-area-chs .cr-lv { margin-left: 6px; }
+.cr-area-chs small { font-size: 13.5px; }
+.cr-modbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin: 16px 0 6px; padding: 12px 16px; border-radius: 14px; background: var(--paper); border: 1px solid var(--line); font-size: 14.5px; font-weight: 600; }
+.cr-modbar .cr-aprog { flex: 1 1 200px; }
+.cr-modbar .cr-aprog .dash-track { background: var(--soft); }
+.cr-modstep { display: flex; gap: 8px; }
+.cr-map { margin: 22px 0 8px; }
+.cr-map .dsa-cards { margin: 12px 0 0; }
+.cr-mapcard { height: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; padding: 20px 22px; border-radius: 18px; border: 1px solid transparent; transition: border-color .15s ease; }
+.cr-mapcard:hover, .cr-mapcard:focus-within { border-color: var(--line); }
+.cr-mapcard svg { width: 24px; height: 24px; }
+.cr-map-t { font-size: 19px; font-weight: 700; line-height: 1.3; color: var(--ink); text-decoration: none; }
+.cr-map-t:hover { color: var(--rust); text-decoration: underline; }
+.cr-mapcard p { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.5; }
+.cr-mapcard ul { list-style: none; margin: 4px 0 0; padding: 8px 0 0; border-top: 1px solid var(--line); display: grid; gap: 2px; }
+.cr-mapcard li { margin: 0; font-size: 14.5px; line-height: 1.4; }
+.cr-mapcard li a { color: var(--ink); text-decoration: none; display: inline-block; padding: 3px 0; }
+.cr-mapcard li a:hover { color: var(--rust); text-decoration: underline; }
+.cr-map-st { font-style: normal; font-size: 13px; font-weight: 700; color: var(--rust); margin-left: 8px; }
+.cr-resume { margin: 0 0 4px; font-weight: 700; }
+.cr-opts[data-answer] li { cursor: pointer; border-radius: 8px; padding: 2px 6px; }
+.cr-opts[data-answer] li:hover, .cr-opts[data-answer] li:focus-visible { background: var(--soft); }
+.cr-opts li.is-right { background: var(--ok-soft); color: var(--ok-text); font-weight: 700; }
+.cr-opts li.is-wrong { background: var(--bad-soft); color: var(--bad-text); text-decoration: line-through; }
+.cr-codefig .qa-code.cr-fold pre { max-height: 22em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 75%, transparent); mask-image: linear-gradient(#000 75%, transparent); }
+.cr-expand { margin: 8px 0 0; }
+@media print { .cr-map, .cr-modbar { display: none; } .cr-codefig .qa-code.cr-fold pre { max-height: none; -webkit-mask-image: none; mask-image: none; } }
 '''
 
 COURSE_JS = r'''
@@ -1184,6 +1338,80 @@ COURSE_JS = r'''
         markPath(best);
       });
     }
+
+    // learning areas, module progress and resume, and the chapter map
+    (function () {
+      var d = load();
+      Array.prototype.forEach.call(document.querySelectorAll('.cr-aprog[data-chs]'), function (el) {
+        var u = el.getAttribute('data-chs').split(' '), n = u.filter(function (x) { return d.done[x]; }).length;
+        el.querySelector('.dash-track span').style.width = Math.round(100 * n / u.length) + '%';
+        el.querySelector('em').textContent = n === u.length ? 'All ' + u.length + ' completed' : n + ' of ' + u.length + ' completed';
+        el.classList.toggle('is-started', n > 0);
+      });
+      var mp = document.querySelector('.cr-mprog[data-chs]');
+      if (mp) {
+        var u = mp.getAttribute('data-chs').split(' '), t = JSON.parse(mp.getAttribute('data-titles'));
+        var n = u.filter(function (x) { return d.done[x]; }).length, pct = Math.round(100 * n / u.length), nx = -1;
+        for (var i = 0; i < u.length; i++) if (!d.done[u[i]]) { nx = i; break; }
+        mp.querySelector('[data-k="count"]').textContent = n + ' of ' + u.length + ' chapters completed';
+        mp.querySelector('[data-k="pct"]').textContent = pct + '%';
+        mp.querySelector('.dash-track span').style.width = pct + '%';
+        var a = mp.querySelector('[data-k="resume"]');
+        if (nx < 0) { a.textContent = 'Module complete. Review: ' + t[0]; a.href = u[0]; }
+        else { a.href = u[nx]; a.textContent = (n ? 'Continue: ' : 'Start with: ') + t[nx]; }
+      }
+      Array.prototype.forEach.call(document.querySelectorAll('.cr-map-st[data-solved]'), function (el) {
+        var pre = el.getAttribute('data-solved'), n = Object.keys(d.solved).filter(function (k) { return k.indexOf(pre) === 0; }).length;
+        if (n) { el.textContent = n + ' of ' + el.getAttribute('data-total') + ' solved'; el.hidden = false; }
+      });
+      Array.prototype.forEach.call(document.querySelectorAll('.cr-map-st[data-assess]'), function (el) {
+        var r = d.quiz[el.getAttribute('data-assess')];
+        if (r) { el.textContent = 'best ' + r.best + ' of ' + r.total; el.hidden = false; }
+      });
+      // chapter: remember the section being read, and offer to go back to it next time
+      if (chapter && window.IntersectionObserver) {
+        var secs = document.querySelectorAll('.cr-s[id]'), names = {}, res = document.querySelector('.cr-resume');
+        Array.prototype.forEach.call(secs, function (s) { var h = s.querySelector('h2'); names[s.id] = h ? h.textContent : s.id; });
+        d.pos = d.pos || {};
+        var last = d.pos[chapter];
+        if (res && last && names[last] && last !== 'overview' && !location.hash) {
+          var ra = res.querySelector('a'); ra.href = chapter + '#' + last; ra.textContent = 'Resume where you left off: ' + names[last]; res.hidden = false;
+        }
+        var io = new IntersectionObserver(function (es) {
+          es.forEach(function (e) {
+            if (!e.isIntersecting) return;
+            var dd = load(); dd.pos = dd.pos || {}; dd.pos[chapter] = e.target.id; save(dd);
+          });
+        }, { rootMargin: '-30% 0px -60% 0px' });
+        Array.prototype.forEach.call(secs, function (s) { io.observe(s); });
+      }
+      // practice: pick an option first, then the answer is shown with the solution
+      Array.prototype.forEach.call(document.querySelectorAll('.cr-opts[data-answer]'), function (ol) {
+        var ans = +ol.getAttribute('data-answer'), items = ol.querySelectorAll('li');
+        Array.prototype.forEach.call(items, function (li, i) {
+          li.tabIndex = 0; li.setAttribute('role', 'button');
+          function pick() {
+            Array.prototype.forEach.call(items, function (x, j) { x.classList.toggle('is-right', j === ans); x.classList.toggle('is-wrong', j === i && i !== ans); });
+            var sol = ol.parentNode.querySelector('.cr-sol'); if (sol) sol.open = true;
+          }
+          li.addEventListener('click', pick);
+          li.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
+        });
+      });
+      // long code: start folded, with a button to show all of it
+      Array.prototype.forEach.call(document.querySelectorAll('.cr-codefig .qa-code'), function (box) {
+        var pre = box.querySelector('pre'), lines = pre ? pre.textContent.split('\n').length : 0;
+        if (lines <= 28) return;
+        box.classList.add('cr-fold');
+        var b = document.createElement('button'); b.type = 'button'; b.className = 'cr-b cr-expand';
+        b.textContent = 'Show all ' + lines + ' lines'; b.setAttribute('aria-expanded', 'false');
+        b.addEventListener('click', function () {
+          var shut = box.classList.toggle('cr-fold');
+          b.textContent = shut ? 'Show all ' + lines + ' lines' : 'Show less'; b.setAttribute('aria-expanded', String(!shut));
+        });
+        box.parentNode.insertBefore(b, box.nextSibling);
+      });
+    })();
 
     // cards, chapter lists and the practice hub: what this browser has completed
     (function () {
