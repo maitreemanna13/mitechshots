@@ -1104,7 +1104,9 @@
         var id = li.getAttribute('data-topic'), isDone = !!d.topics[id];
         var keys = (li.getAttribute('data-keys') || '').split(' ').filter(Boolean);
         var st = isDone ? 'done' : started(keys, d) ? 'progress' : 'upcoming';
-        if (isDone) done++; else if (!next) next = li;
+        var lv = li.closest('.rm-level'), kb = lv && lv.querySelector('[data-known]');
+        var skip = kb && d.known && d.known[kb.getAttribute('data-known')];
+        if (isDone) done++; else if (!next && !skip) next = li;
         li.setAttribute('data-state', st);
         var s = li.querySelector('[data-status]');
         s.textContent = st === 'done' ? 'Done' : st === 'progress' ? 'In progress' : 'Upcoming';
@@ -1140,6 +1142,16 @@
         else if (el.hasAttribute('data-stage-done')) el.textContent = k === t.length ? 'complete' : k + ' done';
         else el.querySelector('[data-stage-status]').textContent = k === t.length ? 'Stage complete' : k + ' of ' + t.length + ' topics done';
       });
+      Array.prototype.forEach.call(document.querySelectorAll('.rm-stagecard'), function (c) {
+        var t = c.getAttribute('data-stage-topics').split(' '), all = t.every(function (x) { return d.topics[x]; });
+        var kb = c.querySelector('[data-known]'), known = !all && !!(d.known && d.known[kb.getAttribute('data-known')]);
+        c.querySelector('[data-stage-tick]').checked = all;
+        kb.checked = !!(d.known && d.known[kb.getAttribute('data-known')]);
+        c.classList.toggle('is-done', all);
+        c.classList.toggle('is-known', known);
+        c.querySelector('.ge-state').textContent = all ? 'Completed' : known ? 'Already known' : '';
+        Array.prototype.forEach.call(c.querySelectorAll('.ge-tick, .ge-skip'), function (l) { l.hidden = !P.setKnown; });
+      });
       var ap = document.querySelector('[data-area-pct]');
       if (ap) { ap.textContent = done + ' of ' + ids.length + ' topics done · ' + pct + '%'; ap.previousElementSibling.firstChild.style.width = pct + '%'; }
       if (!next && !box.querySelector('.rm-complete')) {
@@ -1160,6 +1172,23 @@
       var all = ids.every(function (x) { return P.data().topics[x]; });
       if (on && all) P.event('roadmap-complete');
       paint();
+    });
+    // a stage's Completed box ticks or clears every topic in it; "I already know this" only moves the next step on
+    Array.prototype.forEach.call(document.querySelectorAll('.rm-stagecard'), function (c) {
+      var t = c.getAttribute('data-stage-topics').split(' '), tick = c.querySelector('[data-stage-tick]'), kb = c.querySelector('[data-known]');
+      tick.addEventListener('change', function () {
+        var d = P.data(), on = tick.checked;
+        if (!on && !window.confirm('Clear the ticks on all ' + t.length + ' topics in this stage?')) { tick.checked = true; return; }
+        t.forEach(function (x) {
+          if (!!d.topics[x] === on) return;
+          var li = document.getElementById('t-' + x);
+          P.setTopic(x, on, { t: li ? li.querySelector('h3').textContent : x, u: location.pathname.replace(/^\//, '') + '#t-' + x });
+        });
+        if (on && !P.data().rm[slug]) P.follow(slug, true);
+        if (on && ids.every(function (x) { return P.data().topics[x]; })) P.event('roadmap-complete');
+        paint();
+      });
+      kb.addEventListener('change', function () { if (P.setKnown) P.setKnown(kb.getAttribute('data-known'), kb.checked); paint(); });
     });
     // open the topic being linked to, or the next one to study
     function openTarget() {
@@ -1344,6 +1373,7 @@
     Array.prototype.forEach.call(planBox.querySelectorAll('.cx-week'), function (w) {
       var all = w.querySelectorAll('[data-plan]'), done = w.querySelectorAll('[data-plan]:checked').length;
       w.querySelector('[data-weekcount]').textContent = done + ' of ' + all.length + ' done';
+      w.classList.toggle('is-done', all.length > 0 && done === all.length);
     });
     var total = planBox.querySelectorAll('.cx-day').length;
     if (start) {
@@ -2359,6 +2389,8 @@
         el.querySelector('.dash-track span').style.width = Math.round(100 * n / u.length) + '%';
         el.querySelector('em').textContent = n === u.length ? 'All ' + u.length + ' completed' : n + ' of ' + u.length + ' completed';
         el.classList.toggle('is-started', n > 0);
+        var st = el.closest('.ge-stage');    // a module stage on a learning path: complete when every chapter is
+        if (st && n === u.length) { st.classList.add('is-done'); st.classList.remove('is-known'); var lb = st.querySelector('.ge-state'); if (lb) lb.textContent = 'Completed'; }
       });
       var mp = document.querySelector('.cr-mprog[data-chs]');
       if (mp) {
@@ -3625,4 +3657,42 @@
   function reach(n) { $$('pre, .qa-table', n).forEach(function (x) { if ((x.scrollWidth > x.clientWidth + 1 || x.scrollHeight > x.clientHeight + 1) && !x.hasAttribute('tabindex') && !x.closest('[aria-hidden="true"]')) x.tabIndex = 0; }); }
   window.addEventListener('load', function () { var m = $('main'); if (m) reach(m); });
   document.addEventListener('toggle', function (ev) { if (ev.target.open && ev.target.closest('main')) reach(ev.target); }, true);
+
+  /* learning stages (design_system.stages): Completed is a My learning topic, "I already know this" is kept apart and never
+     counts as done. Day ticks inside a stage (saved by the section's own script) complete the stage when all are ticked. */
+  var P = window.MT_P, stageLis = $$('ol.ge-stages > li.ge-stage');
+  if (P && P.isKnown && stageLis.length) {
+    var paintStage = function (li) {
+      var d = P.data(), t = $('.ge-tick input', li), k = $('.ge-skip input', li), inner = $$('.ge-days input[data-topic]', li);
+      var n = inner.filter(function (b) { return d.topics[b.getAttribute('data-topic')]; }).length;
+      // no box and no day ticks: the section's own script decides (course modules are complete when every chapter is)
+      var done = t ? !!d.topics[t.getAttribute('data-topic')] : inner.length ? n === inner.length : li.classList.contains('is-done');
+      var known = !done && !!(k && d.known[k.getAttribute('data-known')]);
+      li.classList.toggle('is-done', done);
+      li.classList.toggle('is-known', known);
+      var st = $('.ge-state', li); if (st) st.textContent = done ? 'Completed' : known ? 'Already known' : '';
+      var c = $('[data-stage-count]', li); if (c && inner.length) c.textContent = ' · ' + n + ' of ' + inner.length + ' done';
+    };
+    stageLis.forEach(function (li) {
+      var d = P.data(), t = $('.ge-tick input', li), k = $('.ge-skip input', li);
+      if (t) {
+        var id = t.getAttribute('data-topic');
+        t.checked = !!d.topics[id];
+        t.closest('label').hidden = false;
+        t.addEventListener('change', function () {
+          P.setTopic(id, t.checked, { t: t.getAttribute('data-title'), u: t.getAttribute('data-url') });
+          paintStage(li);
+        });
+      }
+      if (k) {
+        var kid = k.getAttribute('data-known');
+        k.checked = !!d.known[kid];
+        k.closest('label').hidden = false;
+        k.addEventListener('change', function () { P.setKnown(kid, k.checked); paintStage(li); });
+      }
+      // the section script saves day ticks on the same change event: paint after it
+      $$('.ge-days input[data-topic]', li).forEach(function (b) { b.addEventListener('change', function () { setTimeout(function () { paintStage(li); }, 0); }); });
+      paintStage(li);
+    });
+  }
 })();
