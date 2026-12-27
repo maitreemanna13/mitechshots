@@ -256,6 +256,7 @@ LABS = {
     'agent_cost': [(['cost_lab.py'], 'cost_lab', False), (['-m', 'unittest', 'test_agentcost.py'], None, False)],
     'pipeline_doctor': [(['doctor_lab.py'], 'doctor_lab', False), (['-m', 'unittest', 'test_doctor.py'], None, False)],
     'dataops_case': [(['dataops_lab.py'], 'dataops_lab', False), (['-m', 'unittest', 'test_dataops.py'], None, False)],
+    'tech_lead': [(['lead_lab.py'], 'lead_lab', False), (['-m', 'unittest', 'test_teamhealth.py'], None, False)],
 }
 
 
