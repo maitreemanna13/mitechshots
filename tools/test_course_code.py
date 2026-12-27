@@ -239,6 +239,7 @@ LABS = {
     'rag_eval': [(['rageval_lab.py'], 'rageval_lab', False), (['-m', 'unittest', 'test_rageval.py'], None, False)],
     'bedrock_kb': [(['kb_lab.py'], 'kb_lab', 'moto'), (['-m', 'unittest', 'test_kb.py'], None, 'moto')],
     'llmops_rag': [(['ops_lab.py'], 'ops_lab', False), (['-m', 'unittest', 'test_ops.py'], None, False)],
+    'knowledge_assistant': [(['assistant_lab.py'], 'assistant_lab', False), (['-m', 'unittest', 'test_assistant.py'], None, False)],
 }
 
 
