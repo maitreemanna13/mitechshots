@@ -253,6 +253,7 @@ LABS = {
     'agent_security': [(['agentsec_lab.py'], 'agentsec_lab', False), (['-m', 'unittest', 'test_agentsec.py'], None, False)],
     'hitl': [(['hitl_lab.py'], 'hitl_lab', False), (['-m', 'unittest', 'test_hitl.py'], None, False)],
     'agent_eval': [(['eval_lab.py'], 'eval_lab', False), (['-m', 'unittest', 'test_evalkit.py'], None, False)],
+    'agent_cost': [(['cost_lab.py'], 'cost_lab', False), (['-m', 'unittest', 'test_agentcost.py'], None, False)],
 }
 
 
