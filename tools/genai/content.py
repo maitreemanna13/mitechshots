@@ -8,6 +8,8 @@ PY = 'Python Reference.html'
 MATH = 'Mathematics for AI Reference.html'
 MLE = 'Machine Learning Engineering Reference.html'
 MLB = 'Machine Learning Reference.html'
+DL = 'Deep Learning Reference.html'
+NLP = 'NLP and Transformers Reference.html'
 GAI = 'Generative AI Reference.html'
 GDE = 'GenAI for Data Engineers Reference.html'
 SDAI = 'system-design/ai-genai-design/'
@@ -62,6 +64,54 @@ MODULES = {
    ],
    also=[('Beginner guide: neural networks', (MLB, 'neural')), ('Beginner guide: model deployment', (MLB, 'deployment')),
          ('ML system design chapter', SDAI + '#sd-ai-ml')]),
+ 'dl': dict(slug='deep-learning/', tab='Deep Learning', t1='Deep', t2='Learning',
+   lead='How neural networks learn, from one neuron to CNNs, LSTMs, autoencoders and diffusion: backpropagation by hand and checked against PyTorch, '
+        'optimisers, initialisation, normalisation, full training loops, transfer learning and GPU memory, with every network actually trained.',
+   why='Transformers and LLMs are deep networks. Training failures, fine-tuning choices and GPU sizing all come back to the mechanics in this module.',
+   chapters=[
+    ('Perceptrons, neurons and networks', 'Weights, biases and why XOR needs a hidden layer.', (DL, 'dl-neurons')),
+    ('Activation functions', 'ReLU, sigmoid, tanh, GELU and softmax, and where each saturates.', (DL, 'dl-activations')),
+    ('Forward propagation and backpropagation', 'A 2-2-1 network by hand, checked against PyTorch autograd, and XOR learned.', (DL, 'dl-forward-backward')),
+    ('Loss functions', 'MSE, cross-entropy and why you pass logits, not probabilities.', (DL, 'dl-losses')),
+    ('Optimisers and learning-rate schedules', 'SGD, momentum and Adam on a steep valley; warm-up and cosine decay.', (DL, 'dl-optimisers')),
+    ('Vanishing and exploding gradients', 'Gradient norms through 20 layers, and Xavier and He initialisation.', (DL, 'dl-gradients')),
+    ('Normalisation, dropout and early stopping', 'BatchNorm versus LayerNorm, dropout modes and a full early-stopping loop.', (DL, 'dl-regularisation')),
+    ('PyTorch essentials', 'Tensors, autograd, modules, data loaders and the five-line training step.', (DL, 'dl-pytorch')),
+    ('Convolutional neural networks', 'A convolution by hand and a small CNN on handwritten digits.', (DL, 'dl-cnn')),
+    ('RNN, LSTM and GRU', 'The adding problem: why a plain RNN fails across long gaps and gated cells do not.', (DL, 'dl-rnn')),
+    ('Autoencoders and VAEs', 'Compression against PCA, and the reparameterisation trick.', (DL, 'dl-autoencoders')),
+    ('GANs and diffusion models', 'The adversarial objective and the forward noising process in numbers.', (DL, 'dl-generative')),
+    ('Transfer learning and fine-tuning', 'Frozen features, full fine-tuning and a real case of negative transfer.', (DL, 'dl-transfer')),
+    ('PyTorch and TensorFlow', 'How the two frameworks compare, with the same model in Keras.', (DL, 'dl-tensorflow')),
+    ('GPUs, memory and mixed precision', 'Bytes per parameter, bf16 versus fp16, and autocast.', (DL, 'dl-gpu')),
+    ('Troubleshooting training', 'Overfit one batch first, and a symptom-to-fix table.', (DL, 'dl-troubleshooting')),
+    ('Interview questions', 'Fifteen questions from backpropagation to GPU memory.', (DL, 'dl-interview')),
+   ],
+   also=[('Derivatives and the chain rule (maths)', (MATH, 'calculus')), ('Gradient descent from scratch (maths)', (MATH, 'gradient-descent')),
+         ('Beginner guide: neural networks', (MLB, 'neural'))]),
+ 'nlp': dict(slug='nlp-transformers/', tab='NLP &amp; Transformers', t1='NLP and', t2='Transformers',
+   lead='The foundations of modern LLMs, from bag-of-words to a working transformer: tokenisers, embeddings, attention, multi-head attention checked against '
+        'PyTorch, positional encodings and RoPE, transformer blocks, BERT, GPT and T5, Mixture of Experts, the KV cache and a tiny GPT trained from scratch.',
+   why='Every LLM behaviour that matters in engineering (token costs, context limits, latency, sampling settings) follows from the architecture in this module.',
+   chapters=[
+    ('Text preprocessing', 'Normalisation, stop words and stemming, and when transformers need none of it.', (NLP, 'nlp-preprocess')),
+    ('Bag of words and TF-IDF', 'Keyword similarity and a TF-IDF ticket classifier.', (NLP, 'nlp-tfidf')),
+    ('Word embeddings', 'From co-occurrence counts to Word2Vec to contextual vectors.', (NLP, 'nlp-embeddings')),
+    ('Tokenisation: BPE, WordPiece and SentencePiece', 'Byte-pair encoding from scratch, and why token counts vary.', (NLP, 'nlp-tokenisers')),
+    ('Sequence-to-sequence and the need for attention', 'Encoder-decoder RNNs, the bottleneck and teacher forcing.', (NLP, 'nlp-seq2seq')),
+    ('Self-attention: queries, keys and values', 'Scaled dot-product attention with numbers, causal masks and the √d scale.', (NLP, 'nlp-attention')),
+    ('Multi-head attention in PyTorch', 'A from-scratch layer that matches nn.MultiheadAttention exactly; MQA and GQA.', (NLP, 'nlp-multihead')),
+    ('Positional encoding and RoPE', 'Sinusoidal encodings, and RoPE scores that depend only on relative position.', (NLP, 'nlp-positions')),
+    ('The transformer block', "Residuals, normalisation and the feed-forward network, and GPT-2 small's 124M parameters counted.", (NLP, 'nlp-block')),
+    ('BERT, GPT and T5', 'Encoder-only, decoder-only and encoder-decoder models and their training objectives.', (NLP, 'nlp-architectures')),
+    ('Mixture of Experts', 'A top-2 router with a load-balancing loss; stored versus active parameters.', (NLP, 'nlp-moe')),
+    ('Context windows and the KV cache', 'KV cache memory per token, prefill versus decode, and why output costs more.', (NLP, 'nlp-context')),
+    ('Train a tiny GPT from scratch', 'A character-level GPT trained on CPU, and autoregressive generation.', (NLP, 'nlp-tiny-gpt')),
+    ('Decoding: greedy, temperature, top-k and top-p', 'Each strategy implemented on real logits.', (NLP, 'nlp-decoding')),
+    ('Interview questions', 'Fifteen questions from attention to the KV cache.', (NLP, 'nlp-interview')),
+   ],
+   also=[('Softmax and temperature (maths)', (MATH, 'distributions')), ('Matrix cost of attention (maths)', (MATH, 'linear-algebra')),
+         ('What generative AI and LLMs are', (GAI, 'what')), ('LLM APIs: tokens, context and cost', (GDE, 'ai-llm-basics'))]),
  'llm': dict(slug='llm-engineering/', tab='LLM Engineering', t1='LLM', t2='Engineering',
    lead='How large language models behave and how to build reliable features on them: tokens, context and cost, prompting, calling a model from code, '
         'structured outputs and function calling, failure modes, evaluation and caching.',
@@ -134,7 +184,7 @@ MODULES = {
    also=[('System design hub', 'System Design Reference.html'), ('FAANG system design preparation', FG + 'system-design/'),
          ('Production ML: serving and drift', (MLE, 'ml-production'))]),
 }
-MODULE_ORDER = ['maths', 'ml', 'llm', 'vectors', 'rag', 'agents', 'design']
+MODULE_ORDER = ['maths', 'ml', 'dl', 'nlp', 'llm', 'vectors', 'rag', 'agents', 'design']
 
 # ---------------------------------------------------------------- the learning roadmap (9 stages)
 # key, title, topics line, colour 1-4, module keys it opens, beginner hours, extra resources, in-depth status
@@ -143,13 +193,10 @@ STAGES = [
       res=[('Python guide', (PY, '')), ('Mathematics for AI', (MATH, ''))]),
  dict(key='ml', title='Machine Learning', topics='Algorithms, feature engineering, evaluation', col=2, mods=['ml'], hours=50,
       res=[('Machine Learning Engineering', (MLE, '')), ('Machine &amp; Deep Learning (beginner)', (MLB, ''))]),
- dict(key='dl', title='Deep Learning', topics='Neural networks, PyTorch, backpropagation', col=3, mods=[], hours=45,
-      res=[('Neural networks (beginner guide)', (MLB, 'neural')), ('CNNs and RNNs (beginner guide)', (MLB, 'cnn-rnn')),
-           ('Backpropagation by hand (maths)', (MATH, 'calculus'))],
-      next='An in-depth Deep Learning guide (PyTorch training loops, optimisers, normalisation, CNN, RNN, LSTM, transformers) is the next module to be written.'),
- dict(key='nlp', title='NLP &amp; Transformer Architecture', topics='Tokenisation, attention, embeddings, GPT, BERT', col=4, mods=[], hours=35,
-      res=[('What LLMs are', (GAI, 'what')), ('Tokens and context', (GDE, 'ai-llm-basics')), ('Matrix cost of attention (maths)', (MATH, 'linear-algebra'))],
-      next='An in-depth NLP and Transformers guide (tokenisers, self-attention in NumPy and PyTorch, positional encodings, encoder and decoder models) follows the Deep Learning guide.'),
+ dict(key='dl', title='Deep Learning', topics='Neural networks, PyTorch, backpropagation', col=3, mods=['dl'], hours=45,
+      res=[('Deep Learning guide', (DL, '')), ('Machine &amp; Deep Learning (beginner)', (MLB, 'neural'))]),
+ dict(key='nlp', title='NLP &amp; Transformer Architecture', topics='Tokenisation, attention, embeddings, GPT, BERT', col=4, mods=['nlp'], hours=35,
+      res=[('NLP &amp; Transformers guide', (NLP, '')), ('What LLMs are', (GAI, 'what'))]),
  dict(key='llm', title='Generative AI &amp; LLM Engineering', topics='Prompting, inference, structured outputs', col=1, mods=['llm'], hours=35, res=[]),
  dict(key='rag', title='Advanced RAG &amp; Fine-Tuning', topics='Vector search, reranking, LoRA, QLoRA', col=2, mods=['vectors', 'rag'], hours=45, res=[],
       next='Fine-tuning (LoRA, QLoRA, DPO, quantisation, GPU memory) and advanced retrieval (reranking, query rewriting, GraphRAG, RAG metrics) are planned modules.'),

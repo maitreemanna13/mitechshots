@@ -33,8 +33,8 @@ TRACKS = [
       pal=dict(page='#f3f9ff', card='#e3f1fd', border='#c4e1fa', accent='#0369a1', heading='#0c4a6e', kicker='#075985',
                pillbg='#dbeefc', pilltext='#0a4f76', codebg='#0b2238', desk='#e2f0fc', g1='#0369a1', g2='#4338ca')),
  dict(slug='data-science', key='ds', name='Data Science &amp; ML', short='Data Science',
-      tagline='Python, maths for AI and machine learning',
-      desc='Python for data work, the maths behind AI, and machine learning from first models to production: algorithms, evaluation, explainability, drift and retraining.',
+      tagline='Maths, machine learning, deep learning and NLP',
+      desc='Python for data work, the maths behind AI, machine learning from first models to production, and deep learning through to transformers and a GPT trained from scratch.',
       icon='chart',
       pal=dict(page='#f2fbf7', card='#dff5ea', border='#b9e8d0', accent='#047857', heading='#065f46', kicker='#05744f',
                pillbg='#d6f2e3', pilltext='#064e3b', codebg='#0d2a22', desk='#ddf3e8', g1='#047857', g2='#0e7490')),
@@ -1081,6 +1081,7 @@ TRACK_GROUPS = {
     'data-science': [
         ('Foundations', ['Python Reference.html', 'Mathematics for AI Reference.html', 'Machine Learning Reference.html']),
         ('Machine learning engineering', ['Machine Learning Engineering Reference.html']),
+        ('Deep learning', ['Deep Learning Reference.html', 'NLP and Transformers Reference.html']),
     ],
     'gen-ai': [
         ('Foundations', ['Generative AI Reference.html']),
