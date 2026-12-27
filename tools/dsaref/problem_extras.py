@@ -633,4 +633,12 @@ EXTRAS = {
     'SRT-10': dict(c='Up to 1000 partitions with sizes 0 to 10⁶; 1 ≤ m ≤ min(50, n).',
                    f=[('"Return the split, not just the limit."', 'Run the greedy once more at the found limit and record where each worker starts.'),
                       ('"Partitions may be reordered."', 'Multiprocessor scheduling, NP-hard; the longest-processing-time-first heuristic is within 4/3 of optimal.')]),
+
+    # ---------------- Maths and bits ----------------
+    'MTH-05': dict(c='1 to 20 intervals, each 1 to 10⁴ minutes.'),
+    'MTH-06': dict(c='0 ≤ n ≤ 5·10⁶.'),
+    'MTH-07': dict(c='n up to 10⁶; up to 10⁵ queries; the modulus is the prime 10⁹ + 7.'),
+    'MTH-08': dict(c='Total from 0 to 10¹² cents; 1 to 10⁴ cost centres; weights 1 to 10⁶.'),
+    'MTH-09': dict(c='Up to 2·10⁵ masks, each 0 ≤ mask < 2³¹.'),
+    'MTH-10': dict(c='0 ≤ n ≤ 10¹⁸.'),
 }
