@@ -163,6 +163,19 @@ ICONS = {
  'layers': '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>',
  'book': '<path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/><path d="M9 7h6"/>',
  'badge': '<circle cx="12" cy="9" r="6"/><path d="M8.5 14L7 22l5-3 5 3-1.5-8"/>',
+ # technology icons for guide cards on the track pages
+ 'flame': '<path d="M12 22c4 0 7-2.7 7-6.6 0-3.4-2.4-5.6-4-7.4-.4 2-1.4 3.2-2.6 3.6C13 8 11.6 4.6 9 2c.2 3.6-4 6.4-4 11.2C5 18.6 8 22 12 22z"/>',
+ 'wave': '<path d="M2 8c2.5-2 5-2 7.5 0s5 2 7.5 0 3.5-1.5 5-1"/><path d="M2 13c2.5-2 5-2 7.5 0s5 2 7.5 0 3.5-1.5 5-1"/><path d="M2 18c2.5-2 5-2 7.5 0s5 2 7.5 0 3.5-1.5 5-1"/>',
+ 'flow': '<rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="15" y="15" width="6" height="6" rx="1.5"/><path d="M9 6h4a3 3 0 0 1 3 3v6"/>',
+ 'table': '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M10 4v16"/>',
+ 'box': '<path d="M12 2l9 5v10l-9 5-9-5V7z"/><path d="M3 7l9 5 9-5M12 12v10"/>',
+ 'branch': '<circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="8" r="2.5"/><path d="M6 7.5v9M18 10.5c0 4-6 3.5-11 6.5"/>',
+ 'brain': '<path d="M9 4a3 3 0 0 0-3 3 3 3 0 0 0-2 5 3 3 0 0 0 2 5 3 3 0 0 0 6 1V5a2 2 0 0 0-3-1z"/><path d="M15 4a3 3 0 0 1 3 3 3 3 0 0 1 2 5 3 3 0 0 1-2 5 3 3 0 0 1-6 1"/>',
+ 'sigma': '<path d="M18 5H6l6 7-6 7h12"/>',
+ 'server': '<rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.01M7 17.5h.01"/>',
+ 'bolt': '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
+ 'shuffle': '<path d="M3 7h13l-3-3M21 17H8l3 3"/>',
+ 'compass': '<circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/>',
 }
 def icon(name, size=24, cls='icon'):
     return (f'<svg class="{cls}" width="{size}" height="{size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
@@ -1361,6 +1374,41 @@ def interview_hub_html():
     paths = {'questions/sql/', 'roadmaps/', 'challenges/', 'certifications/', 'quizzes/mixed/', 'faang-interview-preparation/'} |         {f'roadmaps/{r["slug"]}/' for r in _rms} | {f'quizzes/{x["slug"]}/' for x in _qb.TECHS}
     return interview_hub.render({(GUIDES[gi][0], a) for gi, _, a in section_index()}, {g[0] for g in GUIDES}, paths, url)
 
+# icon for a guide card on a track page: the first keyword found in the guide's file name (lower case) wins
+GUIDE_ICONS = [
+    ('spark', 'flame'), ('databricks', 'flame'), ('streaming', 'wave'), ('kafka', 'wave'), ('kinesis', 'wave'), ('flink', 'wave'),
+    ('msk', 'wave'), ('sqs', 'chat'), ('sns', 'chat'), ('airflow', 'flow'), ('step functions', 'flow'), ('incremental', 'flow'),
+    ('glue', 'flow'), ('dms', 'shuffle'), ('file transfer', 'shuffle'), ('migration', 'shuffle'), ('warehous', 'table'),
+    ('redshift', 'table'), ('athena', 'search'), ('modelling', 'table'), ('dbt', 'table'), ('sql', 'table'), ('lake', 'layers'),
+    ('iceberg', 'layers'), ('hudi', 'layers'), ('hadoop', 'server'), ('emr', 'server'), ('database', 'database'),
+    ('mongodb', 'database'), ('rds', 'database'), ('dynamodb', 'database'), ('s3', 'database'), ('lambda', 'bolt'),
+    ('cloudformation', 'code'), ('kubernetes', 'box'), ('jenkins', 'gear'), ('git', 'branch'), ('devops', 'gear'),
+    ('mathematics', 'sigma'), ('deep learning', 'brain'), ('nlp', 'brain'), ('machine learning', 'brain'),
+    ('genai', 'sparkle'), ('generative', 'sparkle'), ('dsa', 'code'), ('python', 'code'), ('system design', 'compass'),
+    ('architect', 'compass'), ('tools', 'gear'), ('cloud', 'cloud'), ('aws', 'cloud'), ('azure', 'cloud'),
+]
+CARD_TONES = ('peach', 'lav', 'rose', 'sand')
+TRACK_CARD_CSS = ('sysdesign/sysdesign.css', 'faang/faang.css')   # the shared card styles (dsa-card, sd-* tones, fg-foot)
+
+def asset_version(rel):
+    """Cache-busting version of a stylesheet under tools/ (the build copies it to assets/)."""
+    return hashlib.md5(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), rel), encoding='utf-8').read().encode('utf-8')).hexdigest()[:10]
+
+def guide_icon(f):
+    n = f.lower()
+    return next((ic for k, ic in GUIDE_ICONS if k in n), 'book')
+
+def track_dcard(n, g):
+    """One guide on a track page in the shared card design: icon, title, summary, topics, then counts read from the guide and level."""
+    f, title, desc, topics = g[:4]
+    st = build_guides.STATS[f]
+    meta = ' · '.join([f'{st["chapters"]} chapters'] + ([f'{st["questions"]} questions'] if st['questions'] > 1 else []) + [f'{st["minutes"]} min', guide_level(f)])
+    more = PRACTICE_LINK.get(f)
+    tone = CARD_TONES[(n - 1) % len(CARD_TONES)]
+    return (f'<li><a class="dsa-card sd-{tone}" href="{url(f)}" data-guide="{html.escape(f)}">{icon(guide_icon(f), 24)}<strong>{title}</strong>'
+            f'<span>{desc}</span><span class="tr-chips">{"".join(f"<i>{c}</i>" for c in topics)}</span><small class="fg-foot">{meta}</small></a>'
+            + (f'<a class="tr-more" href="{more[0]}">{more[1]}</a>' if more else '') + '</li>')
+
 def track_card(n, g):
     """One guide on a track page: number, title, summary, counts from the guide itself, level."""
     f, title, desc, topics = g[:4]
@@ -1376,6 +1424,8 @@ MASTERCLASS_NOTE = ('<p class="tr-mc"><strong>New:</strong> these guides are par
 
 def build_track(t):
     gs, page = guides_for(t['slug']), f'{t["slug"]}.html'
+    new_cards = t['slug'] != 'interview-prep'   # the Interview Prep page keeps its own list layout
+    card_css = ''.join(f'<link rel="stylesheet" href="assets/{os.path.basename(p)}?v={asset_version(p)}">\n' for p in TRACK_CARD_CSS) if new_cards else ''
     groups = []
     for g in gs:
         name = group_of(t['slug'], g)
@@ -1387,14 +1437,15 @@ def build_track(t):
         rows = ''
         for g in items:
             n += 1
-            rows += track_card(n, g)
-        cards += (f'<h3 class="tr-group">{name}</h3>' if len(groups) > 1 else '') + f'<ul class="py-cards tr-cards">{rows}</ul>'
+            rows += track_dcard(n, g) if new_cards else track_card(n, g)
+        cards += (f'<h3 class="tr-group">{name}</h3>' if len(groups) > 1 else '') + (
+            f'<ul class="dsa-cards tr-dcards">{rows}</ul>' if new_cards else f'<ul class="py-cards tr-cards">{rows}</ul>')
     st = [build_guides.STATS[g[0]] for g in gs]
     total = lambda k: sum(x[k] for x in st)
     stats = [f'{len(gs)} guides', f'{total("chapters"):,} chapters', f'{total("code"):,} code examples', f'{total("questions"):,} questions', f'about {round(total("minutes") / 60)} hours of reading']
     second = ('questions/sql/', 'SQL question bank') if t['slug'] == 'interview-prep' else ('roadmaps/', 'Learning roadmaps')
     extra = (interview_hub_html() + QBANK_BANNER).replace('<div class="container">', '<div>') if t['slug'] == 'interview-prep' else ''
-    return head(f'{t["name"]} study guides · {SITE}', html.unescape(t['desc']), page=page,
+    return head(f'{t["name"]} study guides · {SITE}', html.unescape(t['desc']), card_css, page=page,
                 ld_html=ld(breadcrumb_ld([('Home', ''), (t['name'], page)]))) + f"""
 <body class="py-page" data-track="{t["key"]}">
 {header(t["slug"])}

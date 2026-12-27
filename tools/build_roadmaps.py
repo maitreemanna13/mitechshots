@@ -47,6 +47,20 @@ TECH = {'junior-data-engineer': ['SQL', 'Python', 'Spark', 'Airflow'],
         'generative-ai-engineer': ['LLMs', 'RAG', 'Vector search', 'Evaluation']}
 
 
+# role icon on the hub cards (icons from ICONS in build_site.py); tones rotate through the shared pastel card colours
+ROLE_ICON = {'junior-data-engineer': 'book', 'data-engineer': 'database', 'senior-data-engineer': 'flame',
+             'lead-data-engineer': 'layers', 'data-engineering-manager': 'chat', 'data-architect': 'compass',
+             'aws-solutions-architect': 'cloud', 'cloud-architect': 'layers', 'cloud-data-engineer': 'flow',
+             'databricks-data-engineer': 'flame', 'databricks-architect': 'compass', 'generative-ai-engineer': 'sparkle'}
+TONES = ('peach', 'lav', 'rose', 'sand')
+STAGE_ICON = {'Beginner': 'book', 'Intermediate': 'layers', 'Advanced': 'flame'}
+CARD_CSS = ('sysdesign/sysdesign.css', 'faang/faang.css')   # shared card styles: dsa-card and sd-* tones, fg-foot
+
+
+def stage_id(lvl):
+    return 'stage-' + lvl.lower()
+
+
 def rm_url(r):
     return f'{HUB}{r["slug"]}/'
 
@@ -141,6 +155,54 @@ def build(ns, roadmaps, topics, sections, titles, quiz_keys, ex_keys):
             f'<a href="{u or "index.html"}">{n}</a>' for n, u in items) + '</nav>')
 
     by_slug = {r['slug']: r for r in roadmaps}
+    card_css = ''.join(f'<link rel="stylesheet" href="assets/{p.split("/")[-1]}?v={ns["asset_version"](p)}">\n' for p in CARD_CSS)
+    tone_of = {r['slug']: TONES[i % len(TONES)] for i, r in enumerate(roadmaps)}
+
+    def dcard(r):
+        """A roadmap card in the shared card design: role icon, title, summary, facts, saved progress, link.
+        Keeps the hooks ROADMAP_JS reads: rm-hubcard, data-cat, data-roadmap, data-topics, .dash-track, [data-hub-status]."""
+        ids = [x for _, lst in r['levels'] for x in lst]
+        h = hours(ids)
+        chips = ''.join(f'<i>{esc(x)}</i>' for x in TECH[r['slug']])
+        return (f'<li><a class="dsa-card sd-{tone_of[r["slug"]]} rm-hubcard" data-cat="{" ".join(CAT[r["slug"]])}" href="{rm_url(r)}" '
+                f'data-roadmap="{r["slug"]}" data-topics="{" ".join(ids)}">'
+                f'<span class="rm-dc-top">{icon(ROLE_ICON[r["slug"]], 24)}<b>{dict(CATS)[CAT[r["slug"]][0]]}</b></span>'
+                f'<strong>{esc(r["role"])}</strong>'
+                f'<span>{esc(r["intro"].split(". ")[0].rstrip("."))}.</span>'
+                f'<span class="rm-dc-facts">{LEVEL[r["slug"]]} · {len(ids)} topics · {h} h · ~{weeks(h)} weeks</span>'
+                f'<span class="tr-chips">{chips}</span>'
+                f'<span class="rm-cardprog"><span class="dash-track" aria-hidden="true"><span style="width: 0%"></span></span>'
+                f'<em data-hub-status>Not started</em></span>'
+                f'<small class="fg-foot">Explore roadmap {icon("arrow", 16)}</small></a></li>')
+
+    def area_cards(r, ids, c):
+        """Card navigation for one roadmap: its three stages, then practice, interview preparation and progress.
+        Every card links to content already on the page; nothing is repeated."""
+        out = []
+        for i, (lvl, lst) in enumerate(r['levels']):
+            out.append((stage_id(lvl), TONES[i % 4], STAGE_ICON.get(lvl, 'book'), lvl,
+                        f'Stage {i + 1} of {len(r["levels"])}: ' + ', '.join(topics[x]['title'] for x in lst[:3]) + (' and more' if len(lst) > 3 else '') + '.',
+                        f'<span class="rm-cardprog" data-stage-prog data-topics="{" ".join(lst)}"><span class="dash-track" aria-hidden="true"><span style="width: 0%"></span></span>'
+                        f'<em data-stage-status>{len(lst)} topics · about {hours(lst)} h</em></span>'))
+        first = lambda k: next(x for x in ids if topics[x][k])
+        n_with = lambda k: sum(1 for x in ids if topics[x][k])
+        out.append((f't-{first("do")}', 'rose', 'code', 'Hands-on practice',
+                    f'{c["do"]} exercise{"s" if c["do"] != 1 else ""} and tools in {n_with("do")} topic{"s" if n_with("do") != 1 else ""}. '
+                    f'Start with {topics[first("do")]["title"]}.', ''))
+        out.append((f't-{first("ask")}', 'sand', 'chat', 'Interview preparation',
+                    f'{c["ask"]} interview question set{"s" if c["ask"] != 1 else ""} in {n_with("ask")} topics, plus {c["prod"]} production scenarios. '
+                    f'Start with {topics[first("ask")]["title"]}.', ''))
+        out.append(('rm-progress', 'lav', 'check', 'My progress',
+                    'Completion, stage by stage, and where to continue. Saved in this browser.',
+                    f'<span class="rm-cardprog"><span class="dash-track" aria-hidden="true"><span style="width: 0%"></span></span>'
+                    f'<em data-area-pct>0 of {len(ids)} topics done</em></span>'))
+        return ('<nav class="rm-areas" aria-label="Learning areas"><ul class="dsa-cards">' + ''.join(
+            f'<li><a class="dsa-card sd-{tone}" href="{page_of(r)}#{href}">{icon(ic, 24)}<strong>{esc(title)}</strong>'
+            f'<span>{esc(desc)}</span>{extra}<small class="fg-foot">Open {icon("arrow", 16)}</small></a></li>'
+            for href, tone, ic, title, desc, extra in out) + '</ul></nav>')
+
+    def page_of(r):
+        return rm_url(r)
 
     def card(r):
         """A roadmap card built from the homepage guide card: colour strip, label, serif title, chips, progress, action."""
@@ -188,13 +250,14 @@ def build(ns, roadmaps, topics, sections, titles, quiz_keys, ex_keys):
                     f'<button type="button" class="rm-done" data-topic="{tid}" aria-pressed="false" hidden>Mark as done</button>'
                     f'</div></li>')
             stage += 1
-            levels_html += (f'\n<section class="rm-level" data-track="{LEVEL_COLOR[lvl]}"><div class="section-head rm-level-head">'
+            levels_html += (f'\n<section class="rm-level" id="{stage_id(lvl)}" data-track="{LEVEL_COLOR[lvl]}"><div class="section-head rm-level-head">'
                             f'<div><span class="kicker">Stage {stage} of {len(r["levels"])}</span><h2 class="display">{lvl}</h2></div>'
-                            f'<p class="rm-level-meta">{len(lst)} topics · about {hours(lst)} hours</p></div>'
+                            f'<p class="rm-level-meta">{len(lst)} topics · about {hours(lst)} hours'
+                            f' · <span data-stage-done data-topics="{" ".join(lst)}">0 done</span></p></div>'
                             f'<ol class="rm-path">{steps}</ol></section>')
 
         prereq = ''.join(f'<li>{esc(p)}</li>' for p in r['prereqs'])
-        related = ''.join(card(by_slug[s]) for s in r['related'])
+        related = ''.join(dcard(by_slug[s]) for s in r['related'])
         body = f"""
 <main id="main" class="rm">
   <div class="container">
@@ -208,9 +271,12 @@ def build(ns, roadmaps, topics, sections, titles, quiz_keys, ex_keys):
       <li>about <strong>{weeks(total_h)}</strong> weeks at {HOURS_PER_WEEK} hours a week</li>
       <li><strong>Free</strong>, no sign-up</li>
     </ul>
-    <div class="rm-progress" data-roadmap="{r['slug']}" data-topics="{' '.join(ids)}">
+    <h2 class="display rm-areas-h">Learning areas</h2>
+    {area_cards(r, ids, c)}
+    <div class="rm-progress" id="rm-progress" data-roadmap="{r['slug']}" data-topics="{' '.join(ids)}">
       <div class="rm-progress-top"><strong data-count>0 of {len(ids)} topics done</strong><span data-pct>0%</span></div>
       <span class="dash-track" role="progressbar" aria-label="Roadmap progress" aria-valuemin="0" aria-valuemax="{len(ids)}" aria-valuenow="0"><span style="width: 0%"></span></span>
+      <ul class="rm-stagebars">{''.join(f'<li><a href="{page}#{stage_id(lvl)}">{lvl}</a><span class="dash-track" aria-hidden="true"><span style="width: 0%"></span></span><em data-stage-count data-topics="{" ".join(lst)}">0 of {len(lst)}</em></li>' for lvl, lst in r['levels'])}</ul>
       <div class="rm-actions">
         <button type="button" class="btn btn-rust" data-follow hidden>Start this roadmap</button>
         <a class="btn btn-line" data-continue href="{page}#t-{ids[0]}">Start with: {esc(topics[ids[0]]['title'])}</a>
@@ -231,14 +297,14 @@ def build(ns, roadmaps, topics, sections, titles, quiz_keys, ex_keys):
     {levels_html}
     {resume}
     <section class="rm-related"><div class="section-head"><div><span class="kicker">Keep going</span><h2 class="display">Related roadmaps</h2></div></div>
-      <div class="guides rm-hubgrid">{related}</div></section>
+      <ul class="dsa-cards rm-dcards">{related}</ul></section>
   </div>
 </main>"""
         ld_obj = {'@context': 'https://schema.org', '@type': 'ItemList', 'name': r['title'],
                   'description': r['desc'], 'url': BASE_URL + page, 'numberOfItems': len(ids),
                   'itemListElement': [{'@type': 'ListItem', 'position': i + 1, 'name': topics[x]['title'],
                                        'url': f'{BASE_URL}{page}#t-{x}'} for i, x in enumerate(ids)]}
-        doc = head(f'{r["title"]}: free study plan · {SITE}', r['desc'], page=page,
+        doc = head(f'{r["title"]}: free study plan · {SITE}', r['desc'], card_css, page=page,
                    ld_html=ld(ld_obj) + ld(breadcrumb_ld([('Home', ''), ('Roadmaps', HUB), (r['title'], page)]))) + \
             f'\n<body data-track="{COLOR[r["slug"]]}">\n{header("roadmaps")}{body}\n{footer()}'
         write(page + 'index.html', finish(doc, page))
@@ -262,7 +328,7 @@ def build(ns, roadmaps, topics, sections, titles, quiz_keys, ex_keys):
     <section class="rm-hubsec" aria-labelledby="rm-all-h">
       <div class="section-head"><div><span class="kicker">{len(roadmaps)} roadmaps</span><h2 class="display" id="rm-all-h">Choose your path</h2></div>
         <div class="rm-filter" role="group" aria-label="Filter roadmaps"><button type="button" aria-pressed="true" data-filter="">All</button>{filters}</div></div>
-      <div class="guides rm-hubgrid">{''.join(card(by_slug[s]) for s in career + special)}</div>
+      <ul class="dsa-cards rm-dcards">{''.join(dcard(by_slug[s]) for s in career + special)}</ul>
       <p class="rm-empty" hidden>No roadmaps in this category.</p>
     </section>
     <section class="rm-box rm-how"><h2>How the roadmaps work</h2><ul>
@@ -278,7 +344,7 @@ def build(ns, roadmaps, topics, sections, titles, quiz_keys, ex_keys):
               'url': BASE_URL + HUB, 'numberOfItems': len(roadmaps),
               'itemListElement': [{'@type': 'ListItem', 'position': i + 1, 'name': r['title'], 'url': BASE_URL + rm_url(r)}
                                   for i, r in enumerate(roadmaps)]}
-    doc = head(f'Data engineering learning roadmaps, free · {SITE}', desc, page=HUB,
+    doc = head(f'Data engineering learning roadmaps, free · {SITE}', desc, card_css, page=HUB,
                ld_html=ld(ld_obj) + ld(breadcrumb_ld([('Home', ''), ('Roadmaps', HUB)]))) + \
         f'\n<body data-track="de">\n{header("roadmaps")}{body}\n{footer()}'
     write(HUB + 'index.html', finish(doc, HUB))
@@ -341,6 +407,17 @@ ROADMAP_JS = r'''
         cont.hidden = true;
       }
       box.classList.toggle('is-complete', !next);
+      // stage-wise progress: bars in the progress box, stage cards, and the count beside each stage heading
+      Array.prototype.forEach.call(document.querySelectorAll('[data-stage-count], [data-stage-prog], [data-stage-done]'), function (el) {
+        var t = el.getAttribute('data-topics').split(' '), k = t.filter(function (x) { return d.topics[x]; }).length;
+        var bar = el.hasAttribute('data-stage-prog') ? el.querySelector('.dash-track span') : el.previousElementSibling && el.previousElementSibling.querySelector && el.previousElementSibling.querySelector('span');
+        if (bar) bar.style.width = Math.round(100 * k / t.length) + '%';
+        if (el.hasAttribute('data-stage-count')) el.textContent = k + ' of ' + t.length;
+        else if (el.hasAttribute('data-stage-done')) el.textContent = k === t.length ? 'complete' : k + ' done';
+        else el.querySelector('[data-stage-status]').textContent = k === t.length ? 'Stage complete' : k + ' of ' + t.length + ' topics done';
+      });
+      var ap = document.querySelector('[data-area-pct]');
+      if (ap) { ap.textContent = done + ' of ' + ids.length + ' topics done · ' + pct + '%'; ap.previousElementSibling.firstChild.style.width = pct + '%'; }
       if (!next && !box.querySelector('.rm-complete')) {
         var p = document.createElement('p'); p.className = 'rm-complete';
         p.textContent = 'Roadmap complete. Well done!';
@@ -395,7 +472,7 @@ ROADMAP_JS = r'''
     Array.prototype.forEach.call(fl.querySelectorAll('button'), function (x) { x.setAttribute('aria-pressed', String(x === b)); });
     Array.prototype.forEach.call(document.querySelectorAll('.rm-hubsec .rm-hubcard'), function (a) {
       var on = !f || a.getAttribute('data-cat').split(' ').indexOf(f) > -1;
-      a.hidden = !on; if (on) shown++;
+      (a.closest('li') || a).hidden = !on; if (on) shown++;
     });
     document.querySelector('.rm-empty').hidden = shown > 0;
   });
@@ -515,4 +592,26 @@ ROADMAP_CSS = r'''
   .rm-step { gap: 10px; } .rm-node { width: 34px; height: 34px; font-size: 13px; } .rm-path::before { left: 15px; }
   .rm-body { padding: 0 16px 16px; } .rm-body > .strip { margin: 0 -16px 12px; } .rm-progress, .rm-box { padding: 18px; }
   .rm-filter { overflow-x: auto; flex-wrap: nowrap; padding-bottom: 4px; } .rm-filter button { flex-shrink: 0; } }
+
+/* shared card design (dsa-card, sysdesign.css) on the hub, related roadmaps and learning areas */
+.rm-dcards li[hidden] { display: none; }
+.rm .dsa-card .rm-dc-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.rm .dsa-card .rm-dc-top b { font-size: 12.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.rm .dsa-card .rm-dc-facts { font-size: 14px; font-weight: 600; color: var(--ink); }
+.rm .dsa-card .tr-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.rm .dsa-card .tr-chips i { font-style: normal; font-size: 12.5px; font-weight: 700; padding: 2px 10px; border-radius: 999px; background: var(--paper); color: var(--ink); opacity: .85; }
+.rm .dsa-card .rm-cardprog { display: flex; align-items: center; gap: 10px; }
+.rm .dsa-card .dash-track { flex: 1; height: 8px; background: var(--paper); }
+.rm .dsa-card em { font-style: normal; font-size: 13.5px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.rm .dsa-card.is-started em { color: var(--rust); }
+.rm .dsa-card small svg { width: 16px; height: 16px; margin: 0 0 0 4px; vertical-align: -3px; color: currentColor; }
+.rm-areas-h { font-size: clamp(24px, 2.6vw, 30px); margin: 34px 0 0; }
+.rm-areas .dsa-cards { margin-top: 16px; }
+.rm-stagebars { list-style: none; margin: 14px 0 4px; padding: 0; display: grid; gap: 8px; }
+.rm-stagebars li { display: grid; grid-template-columns: 110px 1fr 64px; align-items: center; gap: 12px; margin: 0; font-size: 14.5px; }
+.rm-stagebars a { font-weight: 700; color: var(--ink); }
+.rm-stagebars em { font-style: normal; font-weight: 600; color: var(--muted); text-align: right; }
+.rm-stagebars .dash-track { height: 8px; }
+.rm-stagebars .dash-track span { transition: width .3s; }
+[id^="stage-"] { scroll-margin-top: 120px; }
 '''

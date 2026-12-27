@@ -245,7 +245,7 @@
   }
 
   // ---------------------------------------------------------------- track pages: the guides that were opened in this browser
-  var cards = $$('.py-cards a[data-guide]');
+  var cards = $$('.py-cards a[data-guide], .dsa-cards a[data-guide]');
   if (cards.length) {
     var seen = {}; try { seen = JSON.parse(get('mt_progress_v1')).seen || {}; } catch (e) {}
     cards.forEach(function (a) { if (seen[a.getAttribute('data-guide')]) a.classList.add('is-seen'); });
