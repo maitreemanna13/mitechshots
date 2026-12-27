@@ -136,3 +136,74 @@ def clusters_figure(G):
     fig.tight_layout()
     return figure(fig, 'Two interleaved half-moons coloured by three algorithms: K-Means cuts them straight across, the other two separate the moons.',
                   'K-Means assumes round clusters and cuts the moons in half; single-linkage and DBSCAN follow the shapes (DBSCAN marks any noise points in black).')
+
+
+def activations_figure():
+    import numpy as np
+    from math import erf, sqrt
+    plt = _plt()
+    x = np.linspace(-4, 4, 300)
+    gelu = np.array([v * 0.5 * (1 + erf(v / sqrt(2))) for v in x])
+    fig, ax = plt.subplots(figsize=(6, 3.4))
+    for y, c, n in [(np.maximum(x, 0), C1, 'ReLU'), (1 / (1 + np.exp(-x)), C2, 'Sigmoid'), (np.tanh(x), C3, 'Tanh'), (gelu, C4, 'GELU')]:
+        ax.plot(x, y, color=c, lw=2, label=n)
+    ax.axhline(0, color=GREY, lw=.6); ax.axvline(0, color=GREY, lw=.6)
+    ax.set_ylim(-1.5, 4); ax.legend(frameon=False); ax.set_title('Activation functions')
+    return figure(fig, 'Four curves: ReLU is flat then a straight line; sigmoid and tanh are S-shaped and flatten at both ends; GELU is close to ReLU but smooth near zero.',
+                  'Sigmoid and tanh flatten out at both ends, so their gradients vanish for large inputs; ReLU and GELU keep a slope for positive inputs.')
+
+
+def train_curve_figure(G):
+    """Training and validation loss from the early-stopping example."""
+    import numpy as np
+    plt = _plt()
+    h = np.array(G['history'])
+    best = int(h[:, 1].argmin())
+    fig, ax = plt.subplots(figsize=(6, 3.4))
+    ax.plot(np.arange(1, len(h) + 1), h[:, 0], color=C1, lw=2, label='training loss')
+    ax.plot(np.arange(1, len(h) + 1), h[:, 1], color=C2, lw=2, label='validation loss')
+    ax.axvline(best + 1, color=GREY, ls='--', lw=1); ax.text(best + 3, h[:, 1].max() * 0.9, 'best validation loss', color=GREY)
+    ax.set_xlabel('epoch'); ax.set_ylabel('binary cross-entropy'); ax.legend(frameon=False); ax.set_title('Loss curves with early stopping')
+    return figure(fig, 'Training loss keeps falling while validation loss falls, reaches a minimum and then rises; a dashed line marks the minimum.',
+                  'After the dashed line the network starts memorising the training noise: training loss keeps falling while validation loss rises. Early stopping keeps the weights from the dashed line.')
+
+
+def attention_figure(G):
+    """Heat maps of the full and causal attention weights from the NumPy example."""
+    plt = _plt()
+    toks = G['tokens']
+    fig, axes = plt.subplots(1, 2, figsize=(7, 3))
+    for ax, w, title in zip(axes, (G['weights'], G['causal']), ('Self-attention', 'Causal self-attention')):
+        ax.imshow(w, cmap='Blues', vmin=0, vmax=1)
+        for i in range(len(toks)):
+            for j in range(len(toks)):
+                ax.text(j, i, f'{w[i, j]:.2f}', ha='center', va='center', color='black' if w[i, j] < .6 else 'white', fontsize=9)
+        ax.set_xticks(range(len(toks)), toks); ax.set_yticks(range(len(toks)), toks)
+        ax.set_xlabel('key (attended to)'); ax.set_title(title)
+    axes[0].set_ylabel('query (attending)')
+    fig.tight_layout()
+    return figure(fig, 'Two 3 by 3 grids of attention weights for the tokens the, cat, sat; in the causal grid the upper-right cells are zero.',
+                  'Each row is one token\'s attention distribution and sums to 1. The causal mask zeroes everything above the diagonal, so no token can see the future.')
+
+
+def positional_figure(G):
+    plt = _plt()
+    fig, ax = plt.subplots(figsize=(6.4, 3))
+    im = ax.imshow(G['pe'].T, aspect='auto', cmap='RdBu', vmin=-1, vmax=1)
+    ax.set_xlabel('position'); ax.set_ylabel('dimension'); ax.set_title('Sinusoidal positional encodings (16 dimensions)')
+    fig.colorbar(im, ax=ax, fraction=.03)
+    return figure(fig, 'A heat map with position on the x axis and dimension on the y axis: the top rows oscillate quickly, lower rows slowly.',
+                  'Low dimensions change quickly with position and high ones slowly, like the hands of a clock, so every position gets a distinct pattern.')
+
+
+def gpt_loss_figure(G):
+    import numpy as np
+    plt = _plt()
+    l = np.array(G['losses'])
+    smooth = np.convolve(l, np.ones(20) / 20, mode='valid')
+    fig, ax = plt.subplots(figsize=(6, 3.2))
+    ax.plot(np.arange(1, len(l) + 1), l, color=C1, alpha=.3, lw=1, label='loss per step')
+    ax.plot(np.arange(20, len(l) + 1), smooth, color=C1, lw=2, label='20-step average')
+    ax.set_xlabel('training step'); ax.set_ylabel('cross-entropy'); ax.legend(frameon=False); ax.set_title('Training the tiny GPT')
+    return figure(fig, 'A loss curve that drops steeply in the first hundred steps and then flattens near zero.',
+                  'The loss falls from about ln(vocabulary size) towards zero as the model learns, and largely memorises, its small training text.')

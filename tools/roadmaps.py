@@ -64,6 +64,7 @@ GAIDE = 'GenAI for Data Engineers Reference.html'
 ML = 'Machine Learning Reference.html'
 MLE = 'Machine Learning Engineering Reference.html'
 MATH = 'Mathematics for AI Reference.html'
+NLPG = 'NLP and Transformers Reference.html'
 
 SQLX = 'practice/sql-exercises/'
 PYX = 'practice/python/exercises/'
@@ -373,7 +374,8 @@ TOPICS = {
     'genai-basics': T(
         'How LLMs work, and prompting', 6,
         'Tokens, context and cost, prompting for data work, calling a model from Python and its failure modes.',
-        g(GENAI, 'what', 'prompting', 'api') + g(GAIDE, 'ai-llm-basics', 'ai-prompting', 'ai-failures')),
+        g(GENAI, 'what', 'prompting', 'api') + g(GAIDE, 'ai-llm-basics', 'ai-prompting', 'ai-failures')
+        + g(NLPG, 'nlp-tokenisers', 'nlp-attention', 'nlp-decoding')),
     'genai-structured': T(
         'Structured outputs, tool use and agents', 8,
         'JSON and function calling for pipelines, tools and agents, and designing agent systems that stay dependable.',

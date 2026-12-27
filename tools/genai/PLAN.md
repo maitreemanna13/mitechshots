@@ -29,10 +29,11 @@ transformers only at intro level; nothing on fine-tuning, MCP, LLMOps serving (v
 
 ## Phases
 
-1. **This phase.** Hub frame with a tile tab grid; Learning Roadmap (9-stage path, 7 role paths with 30/60/90/180-day plans,
+1. **Done (PR #24).** Hub frame with a tile tab grid; Learning Roadmap (9-stage path, 7 role paths with 30/60/90/180-day plans,
    hours and skip ticks); module pages for areas with real content; My Progress computed from ticks. New Learn guides:
    **Mathematics for AI** and **Machine Learning Engineering**. FAANG hub link.
-2. Learn guides: **Deep Learning** and **NLP & Transformers** (NumPy and PyTorch self-attention, tested). Hub tabs for both.
+2. **Done (phase 2).** Learn guides: **Deep Learning** (17 sections) and **NLP & Transformers** (15 sections; NumPy and PyTorch self-attention checked
+   against `nn.MultiheadAttention`, RoPE, a tiny GPT trained on CPU). Hub tabs for both.
 3. LLM engineering depth, embeddings and vector databases, RAG (evaluation metrics computed), fine-tuning.
 4. Agentic AI, MCP, MLOps & LLMOps, AI security and governance, cloud AI paths (verified against official docs).
 5. AI system design case studies (15), projects (8), interview bank (300+), quizzes (150+), cheat sheets.
