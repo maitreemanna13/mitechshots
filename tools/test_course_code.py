@@ -234,6 +234,7 @@ LABS = {
     'hybrid_search': [(['hybrid_lab.py'], 'hybrid_lab', False), (['-m', 'unittest', 'test_hybrid.py'], None, False)],
     'graph_rag': [(['graphrag_lab.py'], 'graphrag_lab', False), (['-m', 'unittest', 'test_graphrag.py'], None, False)],
     'multimodal_rag': [(['mmrag_lab.py'], 'mmrag_lab', False), (['-m', 'unittest', 'test_mmrag.py'], None, False)],
+    'acl_retrieval': [(['acl_lab.py'], 'acl_lab', False), (['-m', 'unittest', 'test_acl.py'], None, False)],
 }
 
 

@@ -464,6 +464,7 @@ CONTENT = {
     ('rag-enterprise-ai', 'hybrid-search-reranking'): ('ch_hybrid_search', 'review'),
     ('rag-enterprise-ai', 'knowledge-graphs-graphrag'): ('ch_graphrag', 'review'),
     ('rag-enterprise-ai', 'multimodal-rag'): ('ch_multimodal_rag', 'review'),
+    ('rag-enterprise-ai', 'access-controlled-retrieval'): ('ch_acl_retrieval', 'review'),
     ('platform-system-design', 'sla-slo-sli'): ('ch_dataslo', 'review'),
     ('platform-system-design', 'capacity-planning-method'): ('ch_capacity', 'review'),
     ('platform-system-design', 'requirements-to-design'): ('ch_reqdesign', 'review'),
