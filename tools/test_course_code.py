@@ -259,6 +259,7 @@ LABS = {
     'tech_lead': [(['lead_lab.py'], 'lead_lab', False), (['-m', 'unittest', 'test_teamhealth.py'], None, False)],
     'stakeholders': [(['stake_lab.py'], 'stake_lab', False), (['-m', 'unittest', 'test_stakemap.py'], None, False)],
     'arch_defence': [(['defence_lab.py'], 'defence_lab', False), (['-m', 'unittest', 'test_defence.py'], None, False)],
+    'vendor_select': [(['rfp_lab.py'], 'rfp_lab', False), (['-m', 'unittest', 'test_rfp.py'], None, False)],
 }
 
 

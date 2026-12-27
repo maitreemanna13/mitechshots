@@ -619,6 +619,7 @@ CONTENT = {
     ('architecture-leadership', 'technical-leadership'): ('ch_technical_leadership', 'review'),
     ('architecture-leadership', 'stakeholder-management'): ('ch_stakeholder_management', 'review'),
     ('architecture-leadership', 'presenting-defending-architecture'): ('ch_presenting_defending_architecture', 'review'),
+    ('architecture-leadership', 'technology-vendor-selection'): ('ch_technology_vendor_selection', 'review'),
 }
 
 PATHS = [
