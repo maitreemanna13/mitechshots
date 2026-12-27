@@ -634,6 +634,7 @@ CONTENT = {
     ('capstones-interviews', 'capstone-metadata-framework'): ('ch_capstone_metadata_framework', 'review'),
     ('capstones-interviews', 'capstone-hadoop-migration'): ('ch_capstone_hadoop_migration', 'review'),
     ('capstones-interviews', 'capstone-enterprise-rag'): ('ch_capstone_enterprise_rag', 'review'),
+    ('capstones-interviews', 'capstone-agentic-dataops'): ('ch_capstone_agentic_dataops', 'review'),
 }
 
 PATHS = [

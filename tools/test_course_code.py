@@ -274,6 +274,7 @@ LABS = {
     'metadata_framework': [(['framework_lab.py'], 'framework_lab', False), (['-m', 'unittest', 'test_framework.py'], None, False)],
     'capstone_migration': [(['migrate_lab.py'], 'migrate_lab', False), (['-m', 'unittest', 'test_migrate.py'], None, False)],
     'capstone_rag': [(['rag_lab.py'], 'rag_lab', False), (['-m', 'unittest', 'test_kb.py'], None, False)],
+    'capstone_dataops': [(['dataops_lab.py'], 'dataops_lab', False), (['-m', 'unittest', 'test_investigate.py'], None, False)],
 }
 
 
