@@ -638,6 +638,7 @@ CONTENT = {
     ('capstones-interviews', 'interview-senior-lead-de'): ('ch_interview_senior_lead_de', 'review'),
     ('capstones-interviews', 'interview-data-architect'): ('ch_interview_data_architect', 'review'),
     ('capstones-interviews', 'interview-manager'): ('ch_interview_manager', 'review'),
+    ('capstones-interviews', 'interview-ai-agentic'): ('ch_interview_ai_agentic', 'review'),
 }
 
 PATHS = [

@@ -278,6 +278,7 @@ LABS = {
     'interview_de': [(['interview_lab.py'], 'interview_lab', False), (['-m', 'unittest', 'test_signals.py'], None, False)],
     'interview_architect': [(['estimate_lab.py'], 'estimate_lab', False), (['-m', 'unittest', 'test_estimate.py'], None, False)],
     'interview_manager': [(['stories_lab.py'], 'stories_lab', False), (['-m', 'unittest', 'test_stories.py'], None, False)],
+    'interview_ai': [(['budget_lab.py'], 'budget_lab', False), (['-m', 'unittest', 'test_budget.py'], None, False)],
 }
 
 
