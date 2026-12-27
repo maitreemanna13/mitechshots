@@ -244,6 +244,7 @@ LABS = {
     'agent_planning': [(['planner_lab.py'], 'planner_lab', False), (['-m', 'unittest', 'test_planner.py'], None, False)],
     'agent_memory': [(['memory_lab.py'], 'memory_lab', False), (['-m', 'unittest', 'test_memory.py'], None, False)],
     'agent_graph': [(['graph_lab.py'], 'graph_lab', False), (['-m', 'unittest', 'test_graph.py'], None, False)],
+    'agent_sdks': [(['agents_lab.py'], 'agents_lab', False), (['-m', 'unittest', 'test_agents.py'], None, False)],
 }
 
 
