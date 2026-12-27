@@ -248,6 +248,7 @@ LABS = {
     'multi_agent': [(['multiagent_lab.py'], 'multiagent_lab', False), (['-m', 'unittest', 'test_multiagent.py'], None, False)],
     'mcp_basics': [(['mcp_lab.py'], 'mcp_lab', False), (['-m', 'unittest', 'test_mcpwire.py'], None, False)],
     'mcp_server': [(['server_lab.py'], 'server_lab', False), (['-m', 'unittest', 'test_server.py'], None, False)],
+    'a2a_basics': [(['a2a_lab.py'], 'a2a_lab', False), (['-m', 'unittest', 'test_a2a.py'], None, False)],
 }
 
 

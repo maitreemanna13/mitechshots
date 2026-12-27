@@ -608,6 +608,7 @@ CONTENT = {
     ('agentic-ai-development', 'multi-agent-systems'): ('ch_multi_agent_systems', 'review'),
     ('agentic-ai-development', 'mcp-fundamentals'): ('ch_mcp_fundamentals', 'review'),
     ('agentic-ai-development', 'mcp-server-python'): ('ch_mcp_server_python', 'review'),
+    ('agentic-ai-development', 'a2a-protocol'): ('ch_a2a_protocol', 'review'),
 }
 
 PATHS = [
