@@ -623,6 +623,7 @@ CONTENT = {
     ('architecture-leadership', 'estimation-tco-roi'): ('ch_estimation_tco_roi', 'review'),
     ('architecture-leadership', 'finops-cost-reduction'): ('ch_finops_cost_reduction', 'review'),
     ('architecture-leadership', 'risk-maturity-debt'): ('ch_risk_maturity_debt', 'review'),
+    ('architecture-leadership', 'roadmaps-standards'): ('ch_roadmaps_standards', 'review'),
 }
 
 PATHS = [

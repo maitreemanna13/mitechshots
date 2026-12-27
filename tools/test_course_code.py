@@ -263,6 +263,7 @@ LABS = {
     'tco_roi': [(['tco_lab.py'], 'tco_lab', False), (['-m', 'unittest', 'test_tco.py'], None, False)],
     'finops': [(['finops_lab.py'], 'finops_lab', False), (['-m', 'unittest', 'test_finops.py'], None, False)],
     'risk_debt': [(['riskdebt_lab.py'], 'riskdebt_lab', False), (['-m', 'unittest', 'test_riskdebt.py'], None, False)],
+    'roadmap': [(['roadmap_lab.py'], 'roadmap_lab', False), (['-m', 'unittest', 'test_roadmap.py'], None, False)],
 }
 
 
