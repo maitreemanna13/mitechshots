@@ -270,6 +270,7 @@ LABS = {
     'lead_scenarios': [(['scenarios_lab.py'], 'scenarios_lab', False), (['-m', 'unittest', 'test_scenarios.py'], None, False)],
     'capstone_guide': [(['capstone_lab.py'], 'capstone_lab', False), (['-m', 'unittest', 'test_capstone.py'], None, False)],
     'banking_risk': [(['risk_lab.py'], 'risk_lab', False), (['-m', 'unittest', 'test_riskreport.py'], None, False)],
+    'realtime_tx': [(['stream_lab.py'], 'stream_lab', False), (['-m', 'unittest', 'test_stream.py'], None, False)],
 }
 
 
