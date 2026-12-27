@@ -233,6 +233,7 @@ LABS = {
     'ann_index': [(['ann_lab.py'], 'ann_lab', 'numpy'), (['-m', 'unittest', 'test_ann.py'], None, 'numpy')],
     'hybrid_search': [(['hybrid_lab.py'], 'hybrid_lab', False), (['-m', 'unittest', 'test_hybrid.py'], None, False)],
     'graph_rag': [(['graphrag_lab.py'], 'graphrag_lab', False), (['-m', 'unittest', 'test_graphrag.py'], None, False)],
+    'multimodal_rag': [(['mmrag_lab.py'], 'mmrag_lab', False), (['-m', 'unittest', 'test_mmrag.py'], None, False)],
 }
 
 
