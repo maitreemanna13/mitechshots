@@ -625,6 +625,7 @@ CONTENT = {
     ('architecture-leadership', 'risk-maturity-debt'): ('ch_risk_maturity_debt', 'review'),
     ('architecture-leadership', 'roadmaps-standards'): ('ch_roadmaps_standards', 'review'),
     ('architecture-leadership', 'disagreements-reviews'): ('ch_disagreements_reviews', 'review'),
+    ('architecture-leadership', 'mentoring-coaching'): ('ch_mentoring_coaching', 'review'),
 }
 
 PATHS = [

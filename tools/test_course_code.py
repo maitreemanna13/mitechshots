@@ -265,6 +265,7 @@ LABS = {
     'risk_debt': [(['riskdebt_lab.py'], 'riskdebt_lab', False), (['-m', 'unittest', 'test_riskdebt.py'], None, False)],
     'roadmap': [(['roadmap_lab.py'], 'roadmap_lab', False), (['-m', 'unittest', 'test_roadmap.py'], None, False)],
     'arch_review': [(['review_lab.py'], 'review_lab', False), (['-m', 'unittest', 'test_review.py'], None, False)],
+    'mentoring': [(['mentor_lab.py'], 'mentor_lab', False), (['-m', 'unittest', 'test_mentor.py'], None, False)],
 }
 
 
