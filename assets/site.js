@@ -2340,6 +2340,32 @@
       });
     }
 
+    // cards, chapter lists and the practice hub: what this browser has completed
+    (function () {
+      var d = load(), done = Object.keys(d.done);
+      Array.prototype.forEach.call(document.querySelectorAll('.cr-cprog'), function (el) {
+        var pre = el.getAttribute('data-prefixes').split(' '), total = +el.getAttribute('data-total');
+        var n = done.filter(function (k) { return pre.some(function (p) { return k.indexOf(p) === 0; }); }).length;
+        if (n) { el.textContent = el.classList.contains('cr-cprog-line') ? ' You have completed ' + n + ' of the ' + total + ' available.' : ' · ' + n + ' of ' + total + ' completed'; el.hidden = false; }
+      });
+      Array.prototype.forEach.call(document.querySelectorAll('.cr-ch[data-ch]'), function (li) {
+        var mark = li.querySelector('.cr-done-mark');
+        if (mark && d.done[li.getAttribute('data-ch')]) { mark.hidden = false; li.classList.add('is-done'); }
+      });
+      Array.prototype.forEach.call(document.querySelectorAll('.cr-ascore[data-ch]'), function (el) {
+        var q = d.quiz[el.getAttribute('data-ch')];
+        if (q) { el.textContent = 'Best ' + q.best + ' of ' + q.total; el.hidden = false; }
+      });
+      var sm = document.getElementById('cr-summary');
+      if (sm) {
+        var pre = sm.getAttribute('data-prefix');
+        var put = function (k, v) { var el = sm.querySelector('[data-k="' + k + '"]'); if (el) el.textContent = v; };
+        put('done', done.filter(function (k) { return k.indexOf(pre) === 0; }).length + ' / ' + sm.getAttribute('data-chapters'));
+        put('solved', Object.keys(d.solved).filter(function (k) { return k.indexOf(pre) === 0; }).length + ' / ' + sm.getAttribute('data-questions'));
+        put('assessed', String(Object.keys(d.quiz).filter(function (k) { return k.indexOf(pre) === 0; }).length));
+      }
+    })();
+
     // progress page
     var pg = document.getElementById('cr-progress');
     if (pg) {
