@@ -62,6 +62,8 @@ DSA = 'DSA for Data Engineers Reference.html'
 GENAI = 'Generative AI Reference.html'
 GAIDE = 'GenAI for Data Engineers Reference.html'
 ML = 'Machine Learning Reference.html'
+MLE = 'Machine Learning Engineering Reference.html'
+MATH = 'Mathematics for AI Reference.html'
 
 SQLX = 'practice/sql-exercises/'
 PYX = 'practice/python/exercises/'
@@ -364,7 +366,10 @@ TOPICS = {
     'ml-basics': T(
         'Machine learning essentials', 8,
         'Regression, classification, evaluation, feature engineering and deploying models.',
-        g(ML, 'foundations', 'regression', 'classification', 'evaluation', 'features', 'deployment')),
+        g(ML, 'foundations', 'regression', 'classification', 'evaluation', 'features', 'deployment')
+        + g(MLE, 'ml-splits', 'ml-trees', 'ml-evaluation') + g(MATH, 'similarity', 'gradient-descent'),
+        ask=g(MLE, 'ml-interview'),
+        prod=g(MLE, 'ml-production')),
     'genai-basics': T(
         'How LLMs work, and prompting', 6,
         'Tokens, context and cost, prompting for data work, calling a model from Python and its failure modes.',

@@ -1,0 +1,52 @@
+"""Data Science & ML track: in-depth guides written for the GenAI Engineering masterclass (genai-engineering/), which links to them.
+
+Machine learning and data science material lives here, in the Learn section, so the masterclass never holds a second copy.
+Each guide module runs its examples when the page is generated and embeds the real output. Generate with an interpreter that has
+numpy, pandas, matplotlib, scikit-learn, pydantic, shap and torch (CPU):
+    <python> tools/ml_cards.py [module ...]
+The build (build_site.py) only reads the generated guide sources in tools/guides/; it does not run these modules.
+"""
+import os, sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TRACK = 'data-science'
+G1, G2 = 'Foundations', 'Machine learning engineering'
+
+# module, file, title, card description, topics, group, page subtitle, letter
+CARDS = [
+ ('ml_math', 'Mathematics for AI Reference.html', 'Mathematics for AI',
+  'NumPy and pandas preparation, vectors and matrices, similarity measures, eigenvectors and PCA, probability, Bayes, distributions, gradients and gradient descent, with every example run.',
+  ['Linear algebra', 'Probability', 'Gradients'], G1,
+  'The maths behind machine learning and LLMs, explained by running it: every formula comes with NumPy code and its real output, and no proofs.', 'M'),
+ ('ml_eng', 'Machine Learning Engineering Reference.html', 'Machine Learning Engineering',
+  'Learning types, splits, leakage and cross-validation, bias and variance, every core algorithm with scikit-learn, pipelines, tuning, SHAP, drift, feature stores, serving and retraining.',
+  ['scikit-learn', 'XGBoost', 'Production ML'], G2,
+  'From the bias-variance trade-off to models in production: each algorithm trained on realistic data with scikit-learn, compared, explained and monitored.', 'E'),
+]
+
+ML_GUIDES = [(f, title, desc, topics, [TRACK], group)
+             for mod, f, title, desc, topics, group, sub, letter in CARDS
+             if os.path.exists(os.path.join(ROOT, 'tools', 'guides', f))]
+
+
+def build(only=None):
+    import importlib
+    from docmerge import make_page
+    CODE = '<code style="background: #f7e1e8; padding: 2px 7px; border-radius: 6px;">'
+    for mod, f, title, desc, topics, group, sub, letter in CARDS:
+        if only and mod not in only:
+            continue
+        try:
+            m = importlib.import_module(mod)
+        except ModuleNotFoundError as e:
+            if e.name == mod:
+                continue
+            raise
+        sections = [(i, t, [b.replace('<code>', CODE) for b in blocks]) for i, t, blocks in m.sections()]
+        make_page(ROOT, f, 'Data Science &amp; ML', title, sub, sections, letter)
+        print('built', f, len(sections), 'sections')
+
+
+if __name__ == '__main__':
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    build(sys.argv[1:] or None)

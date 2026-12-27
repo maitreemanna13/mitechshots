@@ -1,0 +1,48 @@
+# GenAI & Applied AI Engineering Masterclass: audit and plan
+
+Hub: `genai-engineering/` (built by `tools/build_genai.py`). Existing URLs are kept; `gen-ai.html`, the Generative AI
+Engineer roadmap and the FAANG hub link to it.
+
+## Rule: ML and data science content lives in the Learn section
+
+Machine learning and data science material is written as Learn guides in the **Data Science & ML** track
+(`tools/ml_cards.py`, generated with tested code and real outputs). The hub links to those guides; it never holds a
+second copy.
+
+## Audit: what exists and is reused
+
+| Area | Existing material | Use |
+|---|---|---|
+| Python | Python Reference, Python for Data Engineers, `python/` reference, Python exercises | link |
+| ML intro | Machine & Deep Learning guide (foundations, regression, classification, clustering, evaluation, ANN, CNN/RNN, features, tuning, imbalance, deployment) | keep as the beginner guide, link |
+| GenAI | Generative AI guide (12 sections), GenAI for Data Engineers (11 sections) | link section by section |
+| AI system design | `system-design/ai-genai-design/` (ML, RAG and agents chapters, plus 3 case studies) | link, extend later |
+| Quizzes | `quizzes/generative-ai/` | link |
+| Progress | `assets/progress.js` (MT_P), My learning | reuse (topics `ge-*`) |
+| FAANG | `faang-interview-preparation/` | add an AI/ML/GenAI path |
+
+## Gaps
+
+No maths-for-AI material; no in-depth ML engineering (SHAP, drift, feature stores, retraining); deep learning, NLP and
+transformers only at intro level; nothing on fine-tuning, MCP, LLMOps serving (vLLM, KV cache, batching), AI security
+(OWASP LLM), cloud AI paths, projects with runnable repos, a GenAI interview bank, or interactive tools.
+
+## Phases
+
+1. **This phase.** Hub frame with a tile tab grid; Learning Roadmap (9-stage path, 7 role paths with 30/60/90/180-day plans,
+   hours and skip ticks); module pages for areas with real content; My Progress computed from ticks. New Learn guides:
+   **Mathematics for AI** and **Machine Learning Engineering**. FAANG hub link.
+2. Learn guides: **Deep Learning** and **NLP & Transformers** (NumPy and PyTorch self-attention, tested). Hub tabs for both.
+3. LLM engineering depth, embeddings and vector databases, RAG (evaluation metrics computed), fine-tuning.
+4. Agentic AI, MCP, MLOps & LLMOps, AI security and governance, cloud AI paths (verified against official docs).
+5. AI system design case studies (15), projects (8), interview bank (300+), quizzes (150+), cheat sheets.
+6. Interactive tools (gradient descent, attention, tokeniser, similarity, chunking, RAG simulator, token cost, GPU memory,
+   prompt playground, model selection).
+
+A tab appears only when its page has real content (no empty tabs).
+
+## Testing
+
+Every Python example runs at generation time (scikit-learn, NumPy, pandas, PyTorch CPU) and its real output is shown;
+examples that need a paid API or cloud are labelled untested. Then: full build, `check_links.py`, `content_checks.py`,
+`smoke.mjs`, responsive check of the new templates, light and dark screenshots.

@@ -33,8 +33,8 @@ TRACKS = [
       pal=dict(page='#f3f9ff', card='#e3f1fd', border='#c4e1fa', accent='#0369a1', heading='#0c4a6e', kicker='#075985',
                pillbg='#dbeefc', pilltext='#0a4f76', codebg='#0b2238', desk='#e2f0fc', g1='#0369a1', g2='#4338ca')),
  dict(slug='data-science', key='ds', name='Data Science &amp; ML', short='Data Science',
-      tagline='Python, machine learning and deep learning',
-      desc='Python for data work and the core of machine learning: regression, classification, clustering, model evaluation and neural networks.',
+      tagline='Python, maths for AI and machine learning',
+      desc='Python for data work, the maths behind AI, and machine learning from first models to production: algorithms, evaluation, explainability, drift and retraining.',
       icon='chart',
       pal=dict(page='#f2fbf7', card='#dff5ea', border='#b9e8d0', accent='#047857', heading='#065f46', kicker='#05744f',
                pillbg='#d6f2e3', pilltext='#064e3b', codebg='#0d2a22', desk='#ddf3e8', g1='#047857', g2='#0e7490')),
@@ -138,6 +138,8 @@ GUIDES = [
 
 from adv_cards import ADV_GUIDES
 GUIDES += ADV_GUIDES
+from ml_cards import ML_GUIDES      # Data Science & ML guides written for the GenAI Engineering masterclass
+GUIDES += ML_GUIDES
 
 def url(f):
     return f.replace(' ', '%20')
@@ -1076,6 +1078,10 @@ TRACK_GROUPS = {
         ('NoSQL Databases', ['MongoDB Reference.html']),
         ('Architecture', ['Data Architecture Patterns Reference.html', 'Data Architect Reference.html']),
     ],
+    'data-science': [
+        ('Foundations', ['Python Reference.html', 'Mathematics for AI Reference.html', 'Machine Learning Reference.html']),
+        ('Machine learning engineering', ['Machine Learning Engineering Reference.html']),
+    ],
     'gen-ai': [
         ('Foundations', ['Generative AI Reference.html']),
         ('Advanced: from the Advanced Data Engineering track', ['GenAI for Data Engineers Reference.html']),
@@ -1364,6 +1370,9 @@ def track_card(n, g):
             f'<span class="tr-chips">{"".join(f"<i>{c}</i>" for c in topics)}</span><small>{meta}</small></a>'
             + (f'<a class="tr-more" href="{more[0]}">{more[1]}</a>' if more else '') + '</li>')
 
+MASTERCLASS_NOTE = ('<p class="tr-mc"><strong>New:</strong> these guides are part of the <a href="genai-engineering/">GenAI &amp; Applied AI '
+                    'Engineering Masterclass</a>, a beginner-to-FAANG path with role-based plans and progress by module.</p>')
+
 def build_track(t):
     gs, page = guides_for(t['slug']), f'{t["slug"]}.html'
     groups = []
@@ -1397,6 +1406,7 @@ def build_track(t):
     <p class="lead">{t["desc"]}</p>
     <div class="py-jump"><a class="btn btn-rust" href="{url(gs[0][0])}">Start learning</a><a class="btn btn-line" href="{second[0]}">{second[1]}</a></div>
     <div class="gd-stats">{"".join(f"<span>{x}</span>" for x in stats)}</div>
+    {MASTERCLASS_NOTE if t['slug'] in ('gen-ai', 'data-science') else ''}
     {extra}
     <section id="guides"><h2 class="display">{len(gs)} guide{"s" if len(gs) != 1 else ""}</h2>
       <p>Each guide is a complete reference with explanations, code and diagrams.</p>
@@ -1598,6 +1608,11 @@ import build_faang
 FGPAGES, _fgsearch = build_faang.build(globals())
 QPAGES = QPAGES + FGPAGES
 QSEARCH += _fgsearch
+# GenAI & Applied AI Engineering masterclass (tools/genai/, tools/build_genai.py): orders the Data Science & ML and GenAI guides into a path
+import build_genai
+GEPAGES, _gesearch = build_genai.build(globals())
+QPAGES = QPAGES + GEPAGES
+QSEARCH += _gesearch
 _seen = set()
 for _r in search_index():                       # guides, questions, practice, courses: one row each, before the sections
     _u = _r['url']
