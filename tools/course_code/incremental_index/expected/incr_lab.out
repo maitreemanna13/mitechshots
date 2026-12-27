@@ -1,0 +1,24 @@
+1. Source: 200 documents, 1100 paragraphs; 10 days of change
+   each day: 5% of documents edited, 2% deleted, 3% added, 1% get a new first paragraph, 1% shrink
+
+2. Embedding calls over 10 daily syncs (paragraph chunks)
+   strategy       initial  10 days  per day   audit after day 10
+   full              1100    11263     1126   rows 1148, stale 0, orphans 0, wrong 0, missing 0
+   doc               1100      915       92   rows 1148, stale 0, orphans 0, wrong 0, missing 0
+   chunk             1100      395       40   rows 1148, stale 0, orphans 0, wrong 0, missing 0
+   naive upsert      1100      915       92   rows 1399, stale 227, orphans 24, wrong 0, missing 0
+   naive upsert never deletes: chunks of deleted documents stay searchable, shrunk documents keep extra chunks
+
+3. Chunk boundaries decide how much can be reused
+   paragraph  chunks: changed documents hold  915 chunks,  395 re-embedded (57% reused)
+   fixed      chunks: changed documents hold  673 chunks,  431 re-embedded (36% reused)
+   one inserted paragraph shifts every fixed 60-word window after it; paragraph chunks keep their hashes
+
+4. Deletion check: is a deleted document really gone?
+   chunk         36 source documents deleted over 10 days, 0 still have chunks in the index
+   naive upsert  36 source documents deleted over 10 days, 36 still have chunks in the index
+
+5. Model change: build a v2 index beside v1 and switch an alias
+   switched at 60% built                v2 covers 61% of chunks, 703 v2 embedding calls
+   switched after backfill + catch-up   v2 covers 100% of chunks, 1148 v2 embedding calls
+   queries embedded with v2 can only search v2 vectors: never mix versions in one index
