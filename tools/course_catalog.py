@@ -605,6 +605,7 @@ CONTENT = {
     ('agentic-ai-development', 'state-memory-context'): ('ch_state_memory_context', 'review'),
     ('agentic-ai-development', 'frameworks-langchain-langgraph'): ('ch_langchain_langgraph', 'review'),
     ('agentic-ai-development', 'frameworks-agents-sdk-crewai'): ('ch_agents_sdk_crewai', 'review'),
+    ('agentic-ai-development', 'multi-agent-systems'): ('ch_multi_agent_systems', 'review'),
 }
 
 PATHS = [
