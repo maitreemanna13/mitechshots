@@ -275,6 +275,7 @@ LABS = {
     'capstone_migration': [(['migrate_lab.py'], 'migrate_lab', False), (['-m', 'unittest', 'test_migrate.py'], None, False)],
     'capstone_rag': [(['rag_lab.py'], 'rag_lab', False), (['-m', 'unittest', 'test_kb.py'], None, False)],
     'capstone_dataops': [(['dataops_lab.py'], 'dataops_lab', False), (['-m', 'unittest', 'test_investigate.py'], None, False)],
+    'interview_de': [(['interview_lab.py'], 'interview_lab', False), (['-m', 'unittest', 'test_signals.py'], None, False)],
 }
 
 
