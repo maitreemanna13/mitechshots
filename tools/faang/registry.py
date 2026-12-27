@@ -152,6 +152,8 @@ GUIDE_SECTIONS = [
     ('genai:agents', 'Tool use and function calling', 'GenAI for Data Engineers Reference.html', 'ai-agents', 'GenAI'),
     ('genai:agent-design', 'Designing simple, dependable agents', 'GenAI for Data Engineers Reference.html', 'ai-agent-design', 'GenAI'),
     ('genai:failures', 'LLM failure modes', 'GenAI for Data Engineers Reference.html', 'ai-failures', 'GenAI'),
+    ('mle:compare', 'ML algorithm comparison and model selection', 'Machine Learning Engineering Reference.html', 'ml-compare', 'ML'),
+    ('mle:production', 'Production ML: serving, drift and retraining', 'Machine Learning Engineering Reference.html', 'ml-production', 'ML'),
 ]
 
 # site pages (title, path, topic)
@@ -213,6 +215,7 @@ SITE_PAGES = [
     ('page:rm-da', 'Roadmap: Data Architect', 'roadmaps/data-architect/', 'Roadmap'),
     ('page:rm-dem', 'Roadmap: Data Engineering Manager', 'roadmaps/data-engineering-manager/', 'Roadmap'),
     ('page:rm-genai', 'Roadmap: Generative AI Engineer', 'roadmaps/generative-ai-engineer/', 'Roadmap'),
+    ('page:genai-mc', 'GenAI & Applied AI Engineering Masterclass', 'genai-engineering/', 'GenAI'),
 ]
 
 

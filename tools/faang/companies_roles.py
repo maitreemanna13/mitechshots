@@ -144,7 +144,7 @@ ROLES = [
     dict(id='ai-ml-engineer', name='AI and ML Engineer', tagline='Python, DSA, ML system design, RAG and agents',
          skills=['Python', 'DSA', 'ML system design', 'Feature stores', 'Model serving', 'Data pipelines', 'RAG architecture', 'Vector databases',
                  'LLM evaluation', 'AI agents', 'AI platform reliability'],
-         order=['pyr:data-structures', 'fg:essentials', 'sd:sd-ai-ml', 'genai:embeddings', 'sd:sd-ai-rag', 'genai:failures', 'sd:sd-ai-agents', 'page:rm-genai'],
+         order=['pyr:data-structures', 'fg:essentials', 'mle:compare', 'sd:sd-ai-ml', 'mle:production', 'genai:embeddings', 'sd:sd-ai-rag', 'genai:failures', 'sd:sd-ai-agents', 'page:genai-mc', 'page:rm-genai'],
          coding='essentials', cases=['sd:sd-case-enterprise-rag', 'sd:sd-case-realtime-recs', 'sd:sd-case-data-agent'],
          mocks=['coding-1', 'python-1', 'hld-2', 'beh-1']),
 ]
