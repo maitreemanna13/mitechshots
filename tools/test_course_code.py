@@ -262,6 +262,7 @@ LABS = {
     'vendor_select': [(['rfp_lab.py'], 'rfp_lab', False), (['-m', 'unittest', 'test_rfp.py'], None, False)],
     'tco_roi': [(['tco_lab.py'], 'tco_lab', False), (['-m', 'unittest', 'test_tco.py'], None, False)],
     'finops': [(['finops_lab.py'], 'finops_lab', False), (['-m', 'unittest', 'test_finops.py'], None, False)],
+    'risk_debt': [(['riskdebt_lab.py'], 'riskdebt_lab', False), (['-m', 'unittest', 'test_riskdebt.py'], None, False)],
 }
 
 
