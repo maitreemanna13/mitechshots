@@ -269,6 +269,7 @@ LABS = {
     'exec_comm': [(['comm_lab.py'], 'comm_lab', False), (['-m', 'unittest', 'test_execcomm.py'], None, False)],
     'lead_scenarios': [(['scenarios_lab.py'], 'scenarios_lab', False), (['-m', 'unittest', 'test_scenarios.py'], None, False)],
     'capstone_guide': [(['capstone_lab.py'], 'capstone_lab', False), (['-m', 'unittest', 'test_capstone.py'], None, False)],
+    'banking_risk': [(['risk_lab.py'], 'risk_lab', False), (['-m', 'unittest', 'test_riskreport.py'], None, False)],
 }
 
 

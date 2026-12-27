@@ -629,6 +629,7 @@ CONTENT = {
     ('architecture-leadership', 'executive-communication'): ('ch_executive_communication', 'review'),
     ('architecture-leadership', 'leadership-scenarios'): ('ch_leadership_scenarios', 'review'),
     ('capstones-interviews', 'capstone-guide'): ('ch_capstone_guide', 'review'),
+    ('capstones-interviews', 'capstone-banking-risk'): ('ch_capstone_banking_risk', 'review'),
 }
 
 PATHS = [
