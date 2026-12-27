@@ -240,6 +240,7 @@ LABS = {
     'bedrock_kb': [(['kb_lab.py'], 'kb_lab', 'moto'), (['-m', 'unittest', 'test_kb.py'], None, 'moto')],
     'llmops_rag': [(['ops_lab.py'], 'ops_lab', False), (['-m', 'unittest', 'test_ops.py'], None, False)],
     'knowledge_assistant': [(['assistant_lab.py'], 'assistant_lab', False), (['-m', 'unittest', 'test_assistant.py'], None, False)],
+    'agent_vs_workflow': [(['triage_lab.py'], 'triage_lab', False), (['-m', 'unittest', 'test_triage.py'], None, False)],
 }
 
 

@@ -600,6 +600,7 @@ CONTENT = {
     ('advanced-spark-pyspark', 'data-skew-production-troubleshooting'): ('ch_spark_data_skew', 'review'),
     ('enterprise-architecture-togaf', 'togaf-adm-enterprise-data-architecture'): ('ch_togaf_adm', 'review'),
     ('agentic-ai-development', 'tool-calling-data-engineering-agent'): ('ch_tool_calling_agent', 'review'),
+    ('agentic-ai-development', 'agents-vs-workflows'): ('ch_agents_vs_workflows', 'review'),
 }
 
 PATHS = [
