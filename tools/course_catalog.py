@@ -468,6 +468,7 @@ CONTENT = {
     ('rag-enterprise-ai', 'incremental-indexing-deletion'): ('ch_incremental_indexing', 'review'),
     ('rag-enterprise-ai', 'rag-evaluation'): ('ch_rag_evaluation', 'review'),
     ('rag-enterprise-ai', 'bedrock-knowledge-bases'): ('ch_bedrock_kb', 'review'),
+    ('rag-enterprise-ai', 'llmops-monitoring-scale'): ('ch_llmops_rag', 'review'),
     ('platform-system-design', 'sla-slo-sli'): ('ch_dataslo', 'review'),
     ('platform-system-design', 'capacity-planning-method'): ('ch_capacity', 'review'),
     ('platform-system-design', 'requirements-to-design'): ('ch_reqdesign', 'review'),

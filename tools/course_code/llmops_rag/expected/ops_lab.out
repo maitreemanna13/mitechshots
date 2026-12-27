@@ -1,0 +1,45 @@
+1. One day: 20,000 questions, peak at 9:00, 25% complex
+   end-to-end latency ms: p50 2,393, p95 7,038, p99 10,545
+   where the slowest 5% spend their time:
+     embed         0.3%
+     retrieve      0.5%
+     rerank        0.8%
+     first token   5.3%
+     generate     93.1%
+   SLO "95% under 6 s": 91.8% met; complex questions are 97% of the slowest 5% (stream tokens, cap output length)
+
+2. Provider rate limit on the large model, busiest hour replayed minute by minute
+   60,000 tokens/min, reject:  556 of 1913 failed,    0 delayed (up to 0 min)
+   60,000 tokens/min, queue :  475 of 1913 failed, 1381 delayed (up to 3 min)
+   60,000 tokens/min, route :    0 of 1913 failed,    0 delayed (up to 0 min)
+   80,000 tokens/min, reject:  177 of 1913 failed,    0 delayed (up to 0 min)
+   80,000 tokens/min, queue :   11 of 1913 failed, 1514 delayed (up to 3 min)
+   80,000 tokens/min, route :    0 of 1913 failed,    0 delayed (up to 0 min)
+   routing simple questions to a small model removes the peak from the large model's quota
+
+3. Answer cache over a sample of 2,000 questions (entries kept all day)
+   exact                    hit rate 39.9%, wrong answers served    0
+   semantic >= 0.9          hit rate 39.9%, wrong answers served    0
+   semantic >= 0.7          hit rate 66.0%, wrong answers served  877
+   semantic >= 0.5          hit rate 99.6%, wrong answers served 1976
+   semantic+entity >= 0.5   hit rate 42.7%, wrong answers served  128
+   'torque for P-101' and 'torque for P-102' are 0.60 similar: a loose threshold serves the wrong pump's value
+
+4. Monitoring a month: a new plant's questions arrive from day 18, its documents not yet indexed
+   day 16: median top score 0.713, no-answer rate 0.3%
+   day 17: median top score 0.709, no-answer rate 0.5%
+   day 18: median top score 0.716, no-answer rate 3.2%
+   day 19: median top score 0.696, no-answer rate 8.3%
+   day 20: median top score 0.697, no-answer rate 10.8%
+   day 21: median top score 0.687, no-answer rate 17.2%
+   day 22: median top score 0.677, no-answer rate 20.0%
+   day 23: median top score 0.667, no-answer rate 23.7%
+   day 24: median top score 0.658, no-answer rate 30.3%
+   alert on median score (3 sd below 0.709): day 21; alert on no-answer rate (4 sd above 0.4%): day 18
+   same month without the new plant: no-answer alert at 3 sd fires on day 26 (a false alarm), at 4 sd never
+   the no-answer rate reacts first: averages hide a new minority of questions; tune thresholds on quiet periods
+
+5. Cost for the day (illustrative prices)
+   all on the large model: $204.25 ($10.21 per 1,000 questions)
+   simple questions on the small model: $76.74 (62% less)
+   plus an exact-match cache (40% hits): about $46.12
