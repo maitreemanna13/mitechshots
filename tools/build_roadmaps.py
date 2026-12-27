@@ -250,10 +250,18 @@ def build(ns, roadmaps, topics, sections, titles, quiz_keys, ex_keys):
                     f'<button type="button" class="rm-done" data-topic="{tid}" aria-pressed="false" hidden>Mark as done</button>'
                     f'</div></li>')
             stage += 1
-            levels_html += (f'\n<section class="rm-level" id="{stage_id(lvl)}" data-track="{LEVEL_COLOR[lvl]}"><div class="section-head rm-level-head">'
-                            f'<div><span class="kicker">Stage {stage} of {len(r["levels"])}</span><h2 class="display">{lvl}</h2></div>'
-                            f'<p class="rm-level-meta">{len(lst)} topics · about {hours(lst)} hours'
-                            f' · <span data-stage-done data-topics="{" ".join(lst)}">0 done</span></p></div>'
+            # the stage card: the shared GenAI stage design (site.css .ge-stage); the timeline of topics follows it
+            learn = [esc(topics[x]['title']) for x in lst]
+            learn = ', '.join(learn[:-1]) + ' and ' + learn[-1] if len(learn) > 1 else learn[0]
+            levels_html += (f'\n<section class="rm-level" id="{stage_id(lvl)}" data-track="{LEVEL_COLOR[lvl]}">'
+                            f'<div class="ge-stage ge-c{(stage - 1) % 4 + 1} rm-stagecard" data-stage-topics="{" ".join(lst)}">'
+                            f'<span class="kicker">Stage {stage} of {len(r["levels"])}</span>'
+                            f'<h2 id="{lvl.lower()}" class="display ge-sh"><span class="ge-sn">{stage}</span><span>{lvl}</span><span class="ge-state" aria-live="polite"></span></h2>'
+                            f'<p class="ge-meta rm-level-meta">{len(lst)} topics · about {hours(lst)} hours · about {weeks(hours(lst))} weeks at {HOURS_PER_WEEK} hours a week'
+                            f' · <span data-stage-done data-topics="{" ".join(lst)}">0 done</span></p>'
+                            f'<p class="rm-learn"><strong>You will learn:</strong> {learn}.</p>'
+                            f'<div class="ge-acts"><label class="ge-tick" hidden><input type="checkbox" data-stage-tick> Completed</label>'
+                            f'<label class="ge-skip" hidden><input type="checkbox" data-known="rm:{r["slug"]}:{stage_id(lvl)[6:]}"> I already know this</label></div></div>'
                             f'<ol class="rm-path">{steps}</ol></section>')
 
         prereq = ''.join(f'<li>{esc(p)}</li>' for p in r['prereqs'])
@@ -380,7 +388,9 @@ ROADMAP_JS = r'''
         var id = li.getAttribute('data-topic'), isDone = !!d.topics[id];
         var keys = (li.getAttribute('data-keys') || '').split(' ').filter(Boolean);
         var st = isDone ? 'done' : started(keys, d) ? 'progress' : 'upcoming';
-        if (isDone) done++; else if (!next) next = li;
+        var lv = li.closest('.rm-level'), kb = lv && lv.querySelector('[data-known]');
+        var skip = kb && d.known && d.known[kb.getAttribute('data-known')];
+        if (isDone) done++; else if (!next && !skip) next = li;
         li.setAttribute('data-state', st);
         var s = li.querySelector('[data-status]');
         s.textContent = st === 'done' ? 'Done' : st === 'progress' ? 'In progress' : 'Upcoming';
@@ -416,6 +426,16 @@ ROADMAP_JS = r'''
         else if (el.hasAttribute('data-stage-done')) el.textContent = k === t.length ? 'complete' : k + ' done';
         else el.querySelector('[data-stage-status]').textContent = k === t.length ? 'Stage complete' : k + ' of ' + t.length + ' topics done';
       });
+      Array.prototype.forEach.call(document.querySelectorAll('.rm-stagecard'), function (c) {
+        var t = c.getAttribute('data-stage-topics').split(' '), all = t.every(function (x) { return d.topics[x]; });
+        var kb = c.querySelector('[data-known]'), known = !all && !!(d.known && d.known[kb.getAttribute('data-known')]);
+        c.querySelector('[data-stage-tick]').checked = all;
+        kb.checked = !!(d.known && d.known[kb.getAttribute('data-known')]);
+        c.classList.toggle('is-done', all);
+        c.classList.toggle('is-known', known);
+        c.querySelector('.ge-state').textContent = all ? 'Completed' : known ? 'Already known' : '';
+        Array.prototype.forEach.call(c.querySelectorAll('.ge-tick, .ge-skip'), function (l) { l.hidden = !P.setKnown; });
+      });
       var ap = document.querySelector('[data-area-pct]');
       if (ap) { ap.textContent = done + ' of ' + ids.length + ' topics done · ' + pct + '%'; ap.previousElementSibling.firstChild.style.width = pct + '%'; }
       if (!next && !box.querySelector('.rm-complete')) {
@@ -436,6 +456,23 @@ ROADMAP_JS = r'''
       var all = ids.every(function (x) { return P.data().topics[x]; });
       if (on && all) P.event('roadmap-complete');
       paint();
+    });
+    // a stage's Completed box ticks or clears every topic in it; "I already know this" only moves the next step on
+    Array.prototype.forEach.call(document.querySelectorAll('.rm-stagecard'), function (c) {
+      var t = c.getAttribute('data-stage-topics').split(' '), tick = c.querySelector('[data-stage-tick]'), kb = c.querySelector('[data-known]');
+      tick.addEventListener('change', function () {
+        var d = P.data(), on = tick.checked;
+        if (!on && !window.confirm('Clear the ticks on all ' + t.length + ' topics in this stage?')) { tick.checked = true; return; }
+        t.forEach(function (x) {
+          if (!!d.topics[x] === on) return;
+          var li = document.getElementById('t-' + x);
+          P.setTopic(x, on, { t: li ? li.querySelector('h3').textContent : x, u: location.pathname.replace(/^\//, '') + '#t-' + x });
+        });
+        if (on && !P.data().rm[slug]) P.follow(slug, true);
+        if (on && ids.every(function (x) { return P.data().topics[x]; })) P.event('roadmap-complete');
+        paint();
+      });
+      kb.addEventListener('change', function () { if (P.setKnown) P.setKnown(kb.getAttribute('data-known'), kb.checked); paint(); });
     });
     // open the topic being linked to, or the next one to study
     function openTarget() {
@@ -509,9 +546,15 @@ ROADMAP_CSS = r'''
 .rm-box li { margin: 4px 0; }
 /* stages: same heading pattern as homepage sections */
 .rm-level { margin-top: 52px; }
-.rm-level-head { margin-bottom: 18px; }
-.rm-level-head .kicker { color: var(--accent); }
-.rm-level-meta { margin: 0; }
+/* the stage card (shared .ge-stage design in site.css) above each stage's timeline */
+.rm-stagecard { padding: 20px 24px; margin: 0 0 22px; }
+.rm-stagecard .kicker { color: var(--ge-ink); opacity: .75; }
+.rm-stagecard h2.ge-sh { margin: 4px 0 6px; font-size: clamp(26px, 3.2vw, 34px); color: var(--ge-ink); }
+.rm-stagecard .ge-sn { width: 34px; height: 34px; font-size: 16px; }
+.rm-stagecard .ge-state { font-family: var(--sans); }
+.rm-level-meta { margin: 0 0 8px; }
+.rm-learn { margin: 0; font-size: 15px; line-height: 1.55; }
+@media (max-width: 560px) { .rm-stagecard { padding: 16px; } }
 /* vertical learning path */
 .rm-path { list-style: none; margin: 0; padding: 0; position: relative; }
 .rm-path::before { content: ""; position: absolute; left: 19px; top: 20px; bottom: 20px; width: 3px; border-radius: 3px; background: var(--tile); opacity: .45; }

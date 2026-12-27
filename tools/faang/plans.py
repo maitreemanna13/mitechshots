@@ -1,5 +1,6 @@
 """Rounds, mock interview plans, roadmaps, quick revision and the readiness self-assessment. All tasks link through registry ids."""
 import html
+import re
 
 DSA_TOPICS = [  # topic, learn, go deeper
     ('Algorithm complexity', ['dsag:complexity'], ['dsa:complexity', 'dsa:cost-model']),
@@ -288,19 +289,39 @@ def mocks_page(x):
             f'{len(MOCKS)} mock interview plans built from existing question banks, with timings, hints, answer references and a self-check.', body, toc)
 
 
+def _first_day(w):
+    return int(re.match(r'\d+', w).group(0))
+
+
 def roadmaps_page(x):
-    body = f'<p>{x["inline"]("Every task links to an existing lesson, problem or case study. Tick tasks as you go; ticks are saved in this browser and counted in My learning.")}</p>'
+    """Each roadmap as learning stages (design_system.stages, the shared GenAI stage design): days grouped by week, weeks by
+    month. The day ticks keep their ids (faang-rm<plan>-<day>), so saved progress carries over."""
+    import design_system
+    body = f'<p>{x["inline"]("Every task links to an existing lesson, problem or case study. Tick tasks as you go; ticks are saved in this browser and counted in My learning. Tick *I already know this* on a stage you can skip.")}</p>'
     toc = []
     for rid, title, desc, unit, rows in ROADMAPS:
-        items = ''.join(
-            f'<tr><td>{unit} {html.escape(w)}</td><td>{x["check"](f"rm{rid}-{w}", t)}</td><td>{x["links"]([i for i in ids if i != "sql-mock"])}'
-            + (f' · <a href="{x["url"]("mock-interviews/")}#sql-1">SQL mock</a>' if 'sql-mock' in ids else '') + '</td></tr>'
-            for w, t, ids in rows)
-        body += (f'<h2 id="days-{rid}">{html.escape(title)}</h2><p>{html.escape(desc)}</p><div class="py-tbl fg-tbl fg-plan" tabindex="0"><table><thead><tr>'
-                 f'<th>{unit}</th><th>Focus (tick when done)</th><th>Study</th></tr></thead><tbody>{items}</tbody></table></div>')
+        groups = {}
+        for w, t, ids in rows:
+            g = (_first_day(w) - 1) // 4 + 1 if unit == 'Week' else (_first_day(w) - 1) // 7 + 1
+            groups.setdefault(g, []).append((w, t, ids))
+        items = []
+        for g, grp in groups.items():
+            first, last = grp[0][0], grp[-1][0]
+            lo, hi = first.split('–')[0], last.split('–')[-1]
+            one = 'Week' if unit == 'Week' else 'Day'
+            span = f'{one}s {lo}–{hi}' if lo != hi else f'{one} {lo}'
+            days = ''.join(
+                f'<li><span class="ge-when">{unit} {html.escape(w)}</span><div class="ge-what">{x["check"](f"rm{rid}-{w}", t)[4:-5]}'
+                f'<small>Study: {x["links"]([i for i in ids if i != "sql-mock"])}'
+                + (f' · <a href="{x["url"]("mock-interviews/")}#sql-1">SQL mock</a>' if 'sql-mock' in ids else '') + '</small></div></li>'
+                for w, t, ids in grp)
+            items.append(dict(title=f'{"Month" if unit == "Week" else "Week"} {g}', meta=f'{span} · {len(grp)} {"step" if len(grp) == 1 else "steps"}',
+                              body=f'<ol class="ge-days">{days}</ol>', known=f'faang-rm{rid}-s{g}'))
+        body += (f'<h2 id="days-{rid}">{html.escape(title)}</h2><p>{html.escape(desc)}</p>'
+                 + design_system.stages(f'faang-rm{rid}', items, title))
         toc.append((title, f'days-{rid}'))
     return ('Preparation Roadmaps · FAANG Preparation', '15, 30, 60 and 90-day FAANG interview preparation roadmaps with every task linked to a lesson, problem or case study.',
-            'Four roadmaps for different timelines. Pick the one that matches the time you have; every row links to the material.', body, toc)
+            'Four roadmaps for different timelines. Pick the one that matches the time you have; every step links to the material.', body, toc)
 
 
 def revision_page(x):

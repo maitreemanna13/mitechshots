@@ -16,14 +16,14 @@ PROGRESS_JS = r'''/* MiTechShots learner progress: saved in this browser only (g
   var KEY = 'mt_progress_v1';
   function pad(n) { return (n < 10 ? '0' : '') + n; }
   function day(d) { d = d || new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
-  function blank() { return { v: 1, visits: [], seen: {}, bm: [], done: {}, days: [], quiz: {}, ex: {}, topics: {}, rm: {}, act: {}, time: {}, goals: {}, notes: [], ch: {}, rev: {}, revn: 0, cert: {}, qc: qcBlank() }; }
+  function blank() { return { v: 1, visits: [], seen: {}, bm: [], done: {}, days: [], quiz: {}, ex: {}, topics: {}, rm: {}, act: {}, time: {}, goals: {}, notes: [], ch: {}, rev: {}, revn: 0, cert: {}, known: {}, qc: qcBlank() }; }
   function qcBlank() { return { h: [], cur: {}, wrong: {}, bm: {}, daily: {}, week: {}, tsd: {} }; }
   function load() {
     try {
       var d = JSON.parse(localStorage.getItem(KEY) || 'null');
       if (!d || d.v !== 1) return blank();
       ['visits', 'bm', 'days', 'notes'].forEach(function (k) { if (!Array.isArray(d[k])) d[k] = []; });
-      ['seen', 'done', 'quiz', 'ex', 'topics', 'rm', 'act', 'time', 'goals', 'ch', 'rev', 'cert'].forEach(function (k) { if (!d[k] || typeof d[k] !== 'object') d[k] = {}; });
+      ['seen', 'done', 'quiz', 'ex', 'topics', 'rm', 'act', 'time', 'goals', 'ch', 'rev', 'cert', 'known'].forEach(function (k) { if (!d[k] || typeof d[k] !== 'object') d[k] = {}; });
       if (!d.qc || typeof d.qc !== 'object') d.qc = qcBlank();
       if (!Array.isArray(d.qc.h)) d.qc.h = [];
       ['cur', 'wrong', 'bm', 'daily', 'week', 'tsd'].forEach(function (k) { if (!d.qc[k] || typeof d.qc[k] !== 'object') d.qc[k] = {}; });
@@ -123,6 +123,13 @@ PROGRESS_JS = r'''/* MiTechShots learner progress: saved in this browser only (g
       if (on) { d.topics[id] = Date.now(); markDay(d); sched(d, 't:' + id, meta); } else { delete d.topics[id]; delete d.rev['t:' + id]; }
       save(d);
       if (on) event('roadmap-topic-done');
+    },
+    // "I already know this" on a learning stage: kept apart from completed topics and never counted as done
+    isKnown: function (id) { return !!load().known[id]; },
+    setKnown: function (id, on) {
+      var d = load();
+      if (on) d.known[id] = Date.now(); else delete d.known[id];
+      save(d);
     },
     follow: function (slug, on) {
       var d = load();

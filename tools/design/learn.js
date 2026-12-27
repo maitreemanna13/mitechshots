@@ -292,4 +292,42 @@
   function reach(n) { $$('pre, .qa-table', n).forEach(function (x) { if ((x.scrollWidth > x.clientWidth + 1 || x.scrollHeight > x.clientHeight + 1) && !x.hasAttribute('tabindex') && !x.closest('[aria-hidden="true"]')) x.tabIndex = 0; }); }
   window.addEventListener('load', function () { var m = $('main'); if (m) reach(m); });
   document.addEventListener('toggle', function (ev) { if (ev.target.open && ev.target.closest('main')) reach(ev.target); }, true);
+
+  /* learning stages (design_system.stages): Completed is a My learning topic, "I already know this" is kept apart and never
+     counts as done. Day ticks inside a stage (saved by the section's own script) complete the stage when all are ticked. */
+  var P = window.MT_P, stageLis = $$('ol.ge-stages > li.ge-stage');
+  if (P && P.isKnown && stageLis.length) {
+    var paintStage = function (li) {
+      var d = P.data(), t = $('.ge-tick input', li), k = $('.ge-skip input', li), inner = $$('.ge-days input[data-topic]', li);
+      var n = inner.filter(function (b) { return d.topics[b.getAttribute('data-topic')]; }).length;
+      // no box and no day ticks: the section's own script decides (course modules are complete when every chapter is)
+      var done = t ? !!d.topics[t.getAttribute('data-topic')] : inner.length ? n === inner.length : li.classList.contains('is-done');
+      var known = !done && !!(k && d.known[k.getAttribute('data-known')]);
+      li.classList.toggle('is-done', done);
+      li.classList.toggle('is-known', known);
+      var st = $('.ge-state', li); if (st) st.textContent = done ? 'Completed' : known ? 'Already known' : '';
+      var c = $('[data-stage-count]', li); if (c && inner.length) c.textContent = ' · ' + n + ' of ' + inner.length + ' done';
+    };
+    stageLis.forEach(function (li) {
+      var d = P.data(), t = $('.ge-tick input', li), k = $('.ge-skip input', li);
+      if (t) {
+        var id = t.getAttribute('data-topic');
+        t.checked = !!d.topics[id];
+        t.closest('label').hidden = false;
+        t.addEventListener('change', function () {
+          P.setTopic(id, t.checked, { t: t.getAttribute('data-title'), u: t.getAttribute('data-url') });
+          paintStage(li);
+        });
+      }
+      if (k) {
+        var kid = k.getAttribute('data-known');
+        k.checked = !!d.known[kid];
+        k.closest('label').hidden = false;
+        k.addEventListener('change', function () { P.setKnown(kid, k.checked); paintStage(li); });
+      }
+      // the section script saves day ticks on the same change event: paint after it
+      $$('.ge-days input[data-topic]', li).forEach(function (b) { b.addEventListener('change', function () { setTimeout(function () { paintStage(li); }, 0); }); });
+      paintStage(li);
+    });
+  }
 })();

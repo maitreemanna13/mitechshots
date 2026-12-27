@@ -208,8 +208,10 @@ def build(ns, exams, sections, quizzes, existing_certs):
                              f'<p class="cx-act">{act}</p></li>')
                 last = gi == len(groups) - 1
                 label = ('Final days: mocks and revision' if L < 28 else 'Final week: mocks and revision') if last else f'Week {gi + 1}'
-                out += (f'<details class="cx-week" data-week="{gi + 1}"{" open" if gi == 0 else ""}><summary><span>{label}</span>'
-                        f'<small data-weekcount>0 of {len(grp)} done</small></summary><ol class="cx-days">{rows}</ol></details>')
+                # a week is a learning stage: the shared GenAI stage card (site.css .ge-stage), still a <details> that opens
+                out += (f'<details class="cx-week ge-stage ge-c{gi % 4 + 1}" data-week="{gi + 1}"{" open" if gi == 0 else ""}><summary>'
+                        f'<span class="cx-wt"><span class="ge-sn">{gi + 1}</span><span>{label}</span></span>'
+                        f'<small><span data-weekcount>0 of {len(grp)} done</span> · {len(grp)} days</small></summary><ol class="cx-days">{rows}</ol></details>')
             return out
 
         opts = [(str(L), f'{L} days', f'{L}-') for L in LENGTHS]
@@ -465,6 +467,7 @@ CERT_JS = r'''
     Array.prototype.forEach.call(planBox.querySelectorAll('.cx-week'), function (w) {
       var all = w.querySelectorAll('[data-plan]'), done = w.querySelectorAll('[data-plan]:checked').length;
       w.querySelector('[data-weekcount]').textContent = done + ' of ' + all.length + ' done';
+      w.classList.toggle('is-done', all.length > 0 && done === all.length);
     });
     var total = planBox.querySelectorAll('.cx-day').length;
     if (start) {
@@ -625,10 +628,12 @@ CERT_CSS = r'''
 .cx-start input[type=date] { font: 600 15px var(--sans); padding: 10px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--cream); color: var(--ink); }
 .cx-start [hidden] { display: none !important; }
 .cx-today { flex-basis: 100%; margin: 4px 0 0; font-weight: 600; }
-.cx-week { background: var(--paper); border-radius: var(--radius); box-shadow: var(--shadow); margin-bottom: 12px; overflow: hidden; }
+.cx-week.ge-stage { padding: 0; margin-bottom: 12px; overflow: hidden; }
 .cx-week > summary { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 16px 22px; cursor: pointer;
-  font-family: var(--serif); font-weight: 800; font-size: 21px; border-top: 6px solid var(--tile); }
-.cx-week > summary small { font: 600 13.5px var(--sans); color: var(--muted); }
+  font-family: var(--serif); font-weight: 800; font-size: 21px; color: var(--ge-ink); }
+.cx-wt { display: inline-flex; align-items: center; gap: 10px; }
+.cx-week > summary small { font: 600 13.5px var(--sans); color: var(--ge-ink); opacity: .8; text-align: right; }
+.cx-week .cx-day { border-top-color: color-mix(in srgb, var(--ge-ink) 14%, transparent); }
 .cx-days { padding: 0 22px 18px; gap: 0; }
 .cx-day { padding: 14px 0; border-top: 1px solid var(--line); scroll-margin-top: 96px; }
 .cx-day.is-today { background: var(--tint); margin: 0 -22px; padding: 14px 22px; border-radius: 12px; border-top-color: transparent; }

@@ -19,6 +19,7 @@ import re
 import sys
 
 import course_catalog as CAT
+import design_system
 import course_schema
 import share
 
@@ -306,13 +307,27 @@ window.addEventListener('hashchange', go); go(); }})();</script>"""
          [('Home', ''), ('Courses', HUB), (course['short'], C)], [course_ld], css=card_css)
 
     # ------------------------------------------------------------------ learning paths and diagnostic
+    def path_stage(p, m):
+        """One core module of a path as a learning stage (the shared GenAI stage design). Completion comes from the
+        chapters ticked in the course; 'I already know this' is kept apart (MT_P known) and never counts as completed."""
+        urls = [ch_url(m['slug'], c['slug']) for c in m['chapters'] if available(m['slug'], c['slug'])]
+        first = re.split(r'(?<=[.!?])\s', m['summary'], 1)[0]
+        bar = (f'<span class="cr-aprog" data-chs="{" ".join(urls)}"><span class="dash-track" aria-hidden="true"><span style="width: 0%"></span></span>'
+               f'<em>0 of {len(urls)} completed</em></span>') if urls else ''
+        body = (f'<p>{esc(first)}</p>{bar}'
+                + (f'<p class="ge-next"><a href="{C}{m["slug"]}/">Open the module</a> · <a href="{urls[0]}">first chapter</a></p>' if urls
+                   else '<p class="ge-next"><strong>Coming later:</strong> this module is planned.</p>'))
+        return dict(title=f'Module {m["n"]}: {esc(m["title"])}', body=body, known=f'course-{p["slug"]}-m{m["n"]}',
+                    meta=f'{len(urls)} of {len(m["chapters"])} chapters available' if urls else f'{len(m["chapters"])} chapters planned')
+
     def path_block(p):
-        core = ''.join(f'<li>{module_link(by_n[n])}</li>' for n in p['modules'])
+        core = design_system.stages(f'course-{p["slug"]}', [path_stage(p, by_n[n]) for n in p['modules']],
+                                    f'{p["title"]}: core modules, in order', 'h4')
         then = ''.join(f'<li>{module_link(by_n[n])}</li>' for n in p['then'])
         return (f'<section class="cr-path" id="{p["slug"]}" data-path="{p["slug"]}"><h2 class="display">{esc(p["title"])}</h2>'
                 f'<p class="cr-path-meta">{esc(p["years"])} of experience</p><p>{esc(p["goal"])}</p>'
                 f'<span class="cr-rec" hidden>Recommended for you</span>'
-                f'<h3>Core modules, in order</h3><ol class="cr-chs">{core}</ol><h3>Then</h3><ul class="cr-chs">{then}</ul></section>')
+                f'<h3>Core modules, in order</h3>{core}<h3>Then</h3><ul class="cr-chs">{then}</ul></section>')
 
     def module_link(m):
         n_av = sum(1 for c in m['chapters'] if available(m['slug'], c['slug']))
@@ -1347,6 +1362,8 @@ COURSE_JS = r'''
         el.querySelector('.dash-track span').style.width = Math.round(100 * n / u.length) + '%';
         el.querySelector('em').textContent = n === u.length ? 'All ' + u.length + ' completed' : n + ' of ' + u.length + ' completed';
         el.classList.toggle('is-started', n > 0);
+        var st = el.closest('.ge-stage');    // a module stage on a learning path: complete when every chapter is
+        if (st && n === u.length) { st.classList.add('is-done'); st.classList.remove('is-known'); var lb = st.querySelector('.ge-state'); if (lb) lb.textContent = 'Completed'; }
       });
       var mp = document.querySelector('.cr-mprog[data-chs]');
       if (mp) {

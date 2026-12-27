@@ -1,5 +1,5 @@
 """Preparation roadmaps shown on the Learning Tracks hub. Links point at chapter and problem anchors that build_dsaref checks."""
-from dsaref.kit import h3, p, table
+from dsaref.kit import h3, p
 
 C, F, D, P = 'dsa/classical/', 'dsa/faang-coding/', 'dsa/distributed/', 'dsa/platform-internals/'
 
@@ -60,9 +60,22 @@ DAY60 = [
 
 
 def html():
+    """The three plans as learning stages (design_system.plan_stages, the shared GenAI stage design). Ticks are My learning topics."""
+    import design_system as ds
+    from dsaref.kit import inline
+
+    def rows(data, more):
+        return [(w, inline(t), f'{more}: {inline(m)}', '') for w, t, m in data]
+    u = 'dsa/#roadmaps'
     return (h3('15-day focused revision') + p('For experienced data engineers with an interview soon. About 2 hours a day.')
-            + table(('Day', 'Topics', 'Problems'), *DAY15)
+            + ds.plan_stages('dsa-rm15', 'DSA 15-day revision', rows(DAY15, 'Problems'), u, group=True)
             + h3('30-day FAANG-level preparation') + p('For candidates comfortable with Python who need stronger problem solving. About 1.5 hours a day; days 7, 14 and 21 are checkpoints.')
-            + table(('Days', 'Topics', 'Problems'), *DAY30)
+            + ds.plan_stages('dsa-rm30', 'DSA 30-day preparation', rows(DAY30, 'Problems'), u, group=True)
             + h3('60-day comprehensive mastery') + p('From fundamentals to distributed algorithms. About 1 hour a day.')
-            + table(('Days', 'Focus', 'Practice'), *DAY60))
+            + ds.plan_stages('dsa-rm60', 'DSA 60-day mastery', [(w, inline(t), f'Practice: {inline(m)}', f'{_days(w)} days · about {_days(w)} hours')
+                                                                 for w, t, m in DAY60], u))
+
+
+def _days(w):
+    a, _, b = w.partition('-')
+    return int(b or a) - int(a) + 1

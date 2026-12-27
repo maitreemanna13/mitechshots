@@ -1,5 +1,5 @@
 """Preparation roadmaps (15, 30, 45 and 90 days). Every step links to an existing chapter; the build fails on an unknown id."""
-from sysdesign.kit import p, h3, table
+from sysdesign.kit import p, h3
 
 ROADMAPS = [
     ('15-day roadmap: interview in two weeks', 'For engineers who know the basics and need a focused refresh.', [
@@ -35,13 +35,17 @@ ROADMAPS = [
 
 
 def html(chapter_url):
-    from build_sysdesign import load_tracks
+    """Each roadmap as learning stages (design_system.plan_stages, the shared GenAI stage design). Ticks are My learning topics."""
+    import design_system as ds
+    from build_sysdesign import load_tracks, HUB_URL
+    from sysdesign.kit import inline
     titles = {c['id']: c['title'] for t in load_tracks() for c in t['chapters']}
     out = [p('Pick the roadmap closest to your time and role. Each step links to the chapters to study; the case studies are best done '
-             'on paper against a timer before reading the model answer.')]
-    for title, lead, rows in ROADMAPS:
+             'on paper against a timer before reading the model answer. Tick a stage when it is done, or mark one you already know.')]
+    for n, (title, lead, rows) in enumerate(ROADMAPS, 1):
         out.append(h3(title))
         out.append(p(lead))
-        out.append(table(('When', 'Study', 'Focus'),
-                         *[(when, ' · '.join(f'[{titles[c]}]({chapter_url(c)})' for c in cids), focus) for when, cids, focus in rows]))
+        out.append(ds.plan_stages(f'sd-rm{n}', title.split(':')[0], [
+            (when, inline(focus), 'Study: ' + inline(' · '.join(f'[{titles[c]}]({chapter_url(c)})' for c in cids)),
+             f'{len(cids)} {"chapter" if len(cids) == 1 else "chapters"}') for when, cids, focus in rows], HUB_URL + '#roadmaps'))
     return ''.join(out)

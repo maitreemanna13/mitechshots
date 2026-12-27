@@ -89,9 +89,7 @@ def build(ns):
     tab_items = [(lbl, url(slug)) for slug, lbl in PAGES]
 
     def tabs_html(n):
-        lis = ''.join(f'<li><a href="{u}"{" aria-current=page" if i == n else ""}>{icon("book", 16)}<span>{lbl}</span></a></li>'
-                      for i, (lbl, u) in enumerate(tab_items))
-        return f'<nav class="ge-tabs" aria-label="{NAME} sections"><ul>{lis}</ul></nav>'
+        return design_system.tabs(tab_items, f'{NAME} sections', n)   # the shared tile tabs (site.css)
 
     # ------------------------------------------------------------ pages
     pages_out, search = [], []

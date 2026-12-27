@@ -49,6 +49,58 @@ def tabs(items, label, current=0):
     return f'<nav class="py-tabs" aria-label="{html.escape(label)}"><ul>' + ''.join(
         f'<li><a href="{u}"{" aria-current=page" if i == current else ""}>{n}</a></li>' for i, (n, u) in enumerate(items)) + '</ul></nav>'
 
+def stages(key, items, label, h='h3'):
+    """Learning stages as pastel cards (CSS: learn.css 'learning stages'; script: learn.js). items: dicts with
+    title (html), meta (html, optional), body (html), tick (id, title, url) for a Completed box, known (id) for an
+    'I already know this' box, anchor (id, optional). Ticks are MT_P topics, so they show in My learning; known stages are
+    stored apart (MT_P.setKnown) and never counted as done. Day checkboxes inside a stage (.ge-days input[data-topic]) make
+    the stage complete when all are ticked."""
+    out = []
+    for i, it in enumerate(items):
+        acts = ''
+        if it.get('tick'):
+            tid, tt, tu = it['tick']
+            acts += (f'<label class="ge-tick" hidden><input type="checkbox" data-topic="{html.escape(tid)}" data-title="{html.escape(tt)}" '
+                     f'data-url="{html.escape(tu)}"> Completed</label>')
+        if it.get('known'):
+            acts += f'<label class="ge-skip" hidden><input type="checkbox" data-known="{html.escape(it["known"])}"> I already know this</label>'
+        anchor = f' id="{it["anchor"]}"' if it.get('anchor') else ''
+        meta = f'<p class="ge-meta">{it["meta"]}<span data-stage-count></span></p>' if it.get('meta') else ''
+        out.append(f'<li class="ge-stage ge-c{i % 4 + 1}"{anchor}><{h}><span class="ge-sn">{i + 1}</span><span>{it["title"]}</span>'
+                   f'<span class="ge-state" aria-live="polite"></span></{h}>{meta}{it.get("body", "")}'
+                   + (f'<div class="ge-acts">{acts}</div>' if acts else '') + '</li>')
+    return f'<ol class="ge-stages" data-stages="{html.escape(key)}" aria-label="{html.escape(label)}">' + ''.join(out) + '</ol>'
+
+
+def plan_stages(key, label, rows, url, unit='Day', group=False, h='h4'):
+    """A preparation plan as learning stages. rows: (when, text html, more html, meta html or ''). group=True puts day rows
+    into weeks (by the first day of each row); otherwise every row is a stage. Each stage gets a Completed box (topic
+    '<key>-s<n>') and an 'I already know this' box."""
+    import re as _re
+
+    def when(w):
+        w = w.replace('-', '–')
+        return w if w[:1].isalpha() else f'{unit}s {w}' if '–' in w else f'{unit} {w}'
+    items = []
+    if group:
+        weeks = {}
+        for r in rows:
+            weeks.setdefault((int(_re.match(r'\d+', r[0]).group(0)) - 1) // 7 + 1, []).append(r)
+        for g, grp in weeks.items():
+            lo, hi = grp[0][0].replace('-', '–').split('–')[0], grp[-1][0].replace('-', '–').split('–')[-1]
+            days = ''.join(f'<li><span class="ge-when">{when(w)}</span><div class="ge-what">{t}' + (f'<small>{m}</small>' if m else '') + '</div></li>'
+                           for w, t, m, _ in grp)
+            items.append(dict(title=f'Week {g}', meta=(f'{unit}s {lo}–{hi}' if lo != hi else f'{unit} {lo}') + f' · {len(grp)} {"step" if len(grp) == 1 else "steps"}',
+                              body=f'<ol class="ge-days">{days}</ol>'))
+    else:
+        for w, t, m, meta in rows:
+            items.append(dict(title=when(w), meta=meta, body=f'<p>{t}</p>' + (f'<p class="ge-next">{m}</p>' if m else '')))
+    for n, it in enumerate(items, 1):
+        it['tick'] = (f'{key}-s{n}', f'{label}: {html.unescape(_re.sub("<[^>]+>", "", it["title"]))}', url)
+        it['known'] = f'{key}-s{n}'
+    return stages(key, items, label, h)
+
+
 def crumbs(items):
     """items: (html name, address); the last one is the current page."""
     return ('<nav class="crumbs" aria-label="Breadcrumb">' + '<span aria-hidden="true">/</span>'.join(
