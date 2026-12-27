@@ -626,6 +626,7 @@ CONTENT = {
     ('architecture-leadership', 'roadmaps-standards'): ('ch_roadmaps_standards', 'review'),
     ('architecture-leadership', 'disagreements-reviews'): ('ch_disagreements_reviews', 'review'),
     ('architecture-leadership', 'mentoring-coaching'): ('ch_mentoring_coaching', 'review'),
+    ('architecture-leadership', 'executive-communication'): ('ch_executive_communication', 'review'),
 }
 
 PATHS = [

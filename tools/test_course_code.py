@@ -266,6 +266,7 @@ LABS = {
     'roadmap': [(['roadmap_lab.py'], 'roadmap_lab', False), (['-m', 'unittest', 'test_roadmap.py'], None, False)],
     'arch_review': [(['review_lab.py'], 'review_lab', False), (['-m', 'unittest', 'test_review.py'], None, False)],
     'mentoring': [(['mentor_lab.py'], 'mentor_lab', False), (['-m', 'unittest', 'test_mentor.py'], None, False)],
+    'exec_comm': [(['comm_lab.py'], 'comm_lab', False), (['-m', 'unittest', 'test_execcomm.py'], None, False)],
 }
 
 
