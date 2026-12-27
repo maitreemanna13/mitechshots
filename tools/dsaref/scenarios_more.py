@@ -26,7 +26,7 @@ def chapters():
                                  continue
                              raw[event_day].append(cents)
                              touched.add(event_day)
-                         for day in touched:
+                         for day in sorted(touched):
                              published[day] = sum(raw[day])           # overwrite the whole partition
                          return sorted(touched)
 

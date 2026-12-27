@@ -60,6 +60,39 @@ def _core():
                   ('Merge sort', 'T(n) = 2T(n/2) + O(n)', 'O(n log n)'),
                   ('Tree traversal', 'T(n) = 2T(n/2) + O(1)', 'O(n)'),
                   ('Naive Fibonacci', 'T(n) = T(n-1) + T(n-2) + O(1)', 'O(φⁿ), about O(1.618ⁿ): not a master theorem case')),
+            p('With f(n) = Θ(n^k) and c = log_b a: **case 1**, k < c, the leaves dominate and T(n) = Θ(n^c); **case 2**, k = c, every level costs the same and T(n) = Θ(n^k log n); **case 3**, k > c, the root dominates and T(n) = Θ(n^k) (the general theorem also needs a regularity condition on f, which polynomials meet). '
+              'The code applies the rule, then checks it by evaluating each recurrence exactly: if the ratio T(n) / bound settles to a constant as n grows, the bound is tight.'),
+            py('''
+                import math
+                from functools import lru_cache
+
+                def master(a, b, k):
+                    """Bound for T(n) = a·T(n/b) + Θ(n^k), basic form of the master theorem."""
+                    c = math.log(a, b)                                  # critical exponent: log_b(a)
+                    def power(e):
+                        return "1" if abs(e) < 1e-9 else "n" if abs(e - 1) < 1e-9 else f"n^{e:.3g}"
+                    if abs(k - c) < 1e-9:
+                        return ("case 2", (power(k) + " log n").replace("1 log n", "log n"), lambda n: n ** k * math.log2(n))
+                    if k < c:
+                        return ("case 1", power(c), lambda n: n ** c)
+                    return ("case 3", power(k), lambda n: n ** k)
+
+                def expand(a, b, k, n):
+                    """Evaluate the recurrence exactly for n a power of b, with T(1) = 1."""
+                    @lru_cache(None)
+                    def T(m):
+                        return 1 if m <= 1 else a * T(m // b) + m ** k
+                    return T(n)
+
+                print(f"{'recurrence':<22} {'case':<7} {'bound':<12} T(n)/bound at n = 2^10, 2^15, 2^20")
+                for name, a, b, k in (("binary search", 1, 2, 0), ("tree traversal", 2, 2, 0), ("merge sort", 2, 2, 1),
+                                      ("Karatsuba", 3, 2, 1), ("Strassen", 7, 2, 2), ("2T(n/2) + n²", 2, 2, 2)):
+                    case, bound, g = master(a, b, k)
+                    ratios = [expand(a, b, k, 2 ** j) / g(2 ** j) for j in (10, 15, 20)]
+                    assert abs(ratios[2] / ratios[1] - 1) < 0.05, (name, ratios)     # settles to a constant: the bound is tight
+                    print(f"{name:<22} {case:<7} {bound:<12} " + ", ".join(f"{r:.3f}" for r in ratios))
+            '''),
+            p('Recurrences that shrink by subtraction, such as T(n) = T(n − 1) + n (selection sort, O(n²)), or that split unevenly, such as quicksort with a bad pivot, are outside the basic theorem: expand them or draw the recursion tree. The Akra-Bazzi method covers uneven splits.'),
             h3('Why the better Big O can lose in production'),
             p('Big O counts operations on one machine with uniform memory. Real cost also comes from **cache locality** (scanning an array is far faster than chasing pointers), **disk I/O** (the external-memory model counts block transfers: sorting N items with memory M in blocks of B costs about (N/B)·log_(M/B)(N/B) transfers), **serialization**, **network transfer** in a shuffle and **memory pressure** that causes spills. A hash join is O(n + m) but spills to disk if the build side does not fit in memory; a sort-merge join is O(n log n) yet streams sorted runs predictably.'),
             table(('Input size', 'Usually fine', 'Think again'),

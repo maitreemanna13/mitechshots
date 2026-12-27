@@ -5,7 +5,7 @@ TRACK = {
     'slug': 'distributed', 'short': 'Distributed Algorithms', 'title': 'Distributed', 'accent': 'Algorithms', 'icon': 'network', 'tone': 'rose',
     'card': 'Partitioning, shuffling, distributed joins, streaming, and production scenarios at scale.',
     'when': 'go here once the classical ideas are solid: it shows what changes when data is split across machines and arrives as a stream.',
-    'desc': 'Distributed algorithms for data engineers: cost models, partitioning, consistent hashing, distributed Top-K, skew and salting, joins, sketches, streaming windows, reconciliation, the same problems in Python, SQL and PySpark, and 30 production scenarios.',
+    'desc': 'Distributed algorithms for data engineers: cost models, partitioning, consistent hashing, distributed Top-K, skew and salting, joins, sketches, streaming windows, backpressure and work stealing, reconciliation, the same problems in Python, SQL and PySpark, and 30 production scenarios.',
     'lead': 'What changes when data no longer fits on one machine: cost is dominated by data movement, keys are not evenly spread, and answers must survive retries. Each idea is simulated in plain Python that runs when the page is built.',
 }
 
@@ -310,6 +310,111 @@ def _core():
                 print(f"Count-Min 2,000 x 5 counters: page-0 exact {exact['page-0']:,}, estimate {cms.estimate('page-0'):,}; "
                       f"worst overestimate {max(over)} (bound about e/width x N = {math.e / 2000 * len(stream):.0f})")
             '''),
+            h3('Cuckoo filter: membership with deletes'),
+            p('A Bloom filter cannot delete: clearing a bit may erase other items. A **Cuckoo filter** stores a short **fingerprint** of each item in one of two buckets. The second bucket is computed from the first and the fingerprint alone (`i XOR hash(fp)`), so an entry can be moved during an insert, or deleted, without the original item. When both buckets are full, an insert evicts a resident to its other bucket, like cuckoo hashing.'),
+            py('''
+                import hashlib, random
+
+                def h64(s):
+                    return int.from_bytes(hashlib.blake2b(s.encode(), digest_size=8).digest(), "big")
+
+                class CuckooFilter:
+                    """Buckets of 4 slots holding 8-bit fingerprints; each item has two candidate buckets."""
+                    def __init__(self, n_buckets, slots=4, max_kicks=500, seed=1):
+                        assert n_buckets & (n_buckets - 1) == 0, "a power of two keeps the XOR trick symmetric"
+                        self.b, self.slots, self.max_kicks = n_buckets, slots, max_kicks
+                        self.t = [[] for _ in range(n_buckets)]
+                        self.rng = random.Random(seed)
+                    def _fp_and_buckets(self, x):
+                        v = h64(x)
+                        fp = (v >> 56) or 1                                     # 8-bit fingerprint, never 0
+                        i1 = v % self.b
+                        return fp, i1, self._alt(i1, fp)
+                    def _alt(self, i, fp):
+                        return (i ^ h64(str(fp))) % self.b                      # partial-key cuckoo: needs only i and fp
+                    def add(self, x):
+                        fp, i1, i2 = self._fp_and_buckets(x)
+                        for i in (i1, i2):
+                            if len(self.t[i]) < self.slots:
+                                self.t[i].append(fp); return True
+                        i = self.rng.choice((i1, i2))
+                        for _ in range(self.max_kicks):                         # evict a resident and move it to its other bucket
+                            j = self.rng.randrange(len(self.t[i]))
+                            fp, self.t[i][j] = self.t[i][j], fp
+                            i = self._alt(i, fp)
+                            if len(self.t[i]) < self.slots:
+                                self.t[i].append(fp); return True
+                        return False                                            # table too full (a real filter would resize)
+                    def __contains__(self, x):
+                        fp, i1, i2 = self._fp_and_buckets(x)
+                        return fp in self.t[i1] or fp in self.t[i2]
+                    def remove(self, x):                                        # only safe for items that were really added
+                        fp, i1, i2 = self._fp_and_buckets(x)
+                        for i in (i1, i2):
+                            if fp in self.t[i]:
+                                self.t[i].remove(fp); return True
+                        return False
+
+                cf = CuckooFilter(1024)                                         # 4,096 slots
+                ids = [f"order-{i}" for i in range(3_500)]
+                assert all(cf.add(x) for x in ids)
+                assert all(x in cf for x in ids)                                # no false negatives
+                for x in ids[:1_000]:
+                    assert cf.remove(x)
+                assert all(x in cf for x in ids[1_000:])                        # deleting never hides the others
+                others = [f"refund-{i}" for i in range(20_000)]
+                fp_rate = sum(x in cf for x in others) / len(others)
+                print(f"after 3,500 adds and 1,000 deletes: load {sum(map(len, cf.t)) / 4096:.0%}, false positives {fp_rate:.2%} "
+                      f"(bound about 2·4/256 = {8 / 256:.1%} when full)")
+                assert fp_rate < 0.04
+
+                full = CuckooFilter(1024)
+                added = 0
+                while full.add(f"x-{added}"):
+                    added += 1
+                print(f"first failed insert at {added / 4096:.1%} load")
+                assert added / 4096 > 0.85
+            '''),
+            p('Deleting an item that was never added can remove another item\N{RIGHT SINGLE QUOTATION MARK}s fingerprint, causing a false negative, so only delete what you know you inserted. The same item can be added at most 2 × slots times. False positives grow with load: about 2 × slots / 2^(fingerprint bits).'),
+            h3('MinHash: how similar are two sets?'),
+            p('For a random hash function, the chance that two sets have the same minimum hash equals their **Jaccard similarity** |A ∩ B| / |A ∪ B|. Keep k minimum hashes per set (the **signature**) and count matching positions. Signatures are small, fixed-size and mergeable, so near-duplicate tables, documents or customer lists can be compared without comparing the full sets. **Locality-sensitive hashing** splits the signature into bands so that only pairs sharing a band are compared.'),
+            py('''
+                import hashlib, random
+
+                P = (1 << 61) - 1                                               # a Mersenne prime for the hash family
+
+                def base_hash(x):
+                    return int.from_bytes(hashlib.blake2b(str(x).encode(), digest_size=8).digest(), "big")
+
+                rng = random.Random(7)
+                K = 256
+                FAMILY = [(rng.randrange(1, P), rng.randrange(P)) for _ in range(K)]   # K independent-ish hash functions
+
+                def signature(items):
+                    hs = [base_hash(x) for x in items]
+                    return [min((a * h + b) % P for h in hs) for a, b in FAMILY]
+
+                def estimate(s1, s2):
+                    return sum(x == y for x, y in zip(s1, s2)) / len(s1)       # P(min-hashes equal) = Jaccard similarity
+
+                # Two customer tables that share 600 of their ids
+                a = set(range(0, 1_000))
+                b = set(range(400, 1_400))
+                true_j = len(a & b) / len(a | b)
+                sa, sb = signature(a), signature(b)
+                est = estimate(sa, sb)
+                print(f"true Jaccard {true_j:.3f}, MinHash estimate with {K} hashes {est:.3f}")
+                assert abs(est - true_j) < 0.12                                 # standard error sqrt(J(1-J)/K) is about 0.03
+
+                # Mergeable: the signature of a union is the element-wise minimum
+                assert signature(a | b) == [min(x, y) for x, y in zip(sa, sb)]
+
+                # LSH banding: 32 bands of 8 rows make pairs above about 0.65 similarity likely candidates
+                bands, rows = 32, 8
+                for j in (0.3, 0.5, 0.65, 0.8, 0.9):
+                    print(f"similarity {j:.2f}: chance to share at least one band = {1 - (1 - j ** rows) ** bands:.3f}")
+            '''),
+            tip('Use MinHash plus LSH to find near-duplicate records or overlapping datasets across thousands of tables; confirm the candidate pairs with an exact comparison.'),
             table(('Structure', 'Answers', 'Error', 'Memory', 'Mergeable'),
                   ('Bloom filter', 'Have I seen x?', 'False positives only; rate set by bits per item and k', '~10 bits per item for 1%', 'Yes (bitwise OR, same size and hashes)'),
                   ('Counting Bloom filter', 'Membership with deletes', 'As Bloom; counters can overflow', '~4x a Bloom filter', 'Yes (add counters)'),
@@ -358,6 +463,72 @@ def _core():
                 assert sessions([1, 3, 20, 22, 60], gap=10) == [(1, 3), (20, 22), (60, 60)] and sessions([], 5) == []
                 print("sessions with a 10 s gap:", sessions([1, 3, 20, 22, 60], gap=10))
             '''),
+            h3('Session windows with out-of-order and late events'),
+            p('In a stream, a session cannot be cut by sorting: events arrive out of order and a late event can **bridge** two sessions into one. Engines give each event its own window [t, t + gap), merge overlapping windows per key, and emit a session once the watermark passes its end. An event whose window would end before the watermark is dropped, even if it overlaps a session already emitted: emitted results are not reopened.'),
+            py('''
+                import random
+
+                def sessionize(arrivals, gap, lateness):
+                    """Event-time session windows per user with a watermark. Each event opens [t, t + gap);
+                    overlapping windows merge; a session is final once its end is at or below the watermark."""
+                    open_, closed, dropped, wm = {}, [], [], float("-inf")
+                    for user, t in arrivals:
+                        wm = max(wm, t - lateness)
+                        start, end, n = t, t + gap, 1
+                        keep = []
+                        for s, e, c in open_.get(user, []):
+                            if s < end and start < e:                           # overlaps: merge (one event can bridge two sessions)
+                                start, end, n = min(start, s), max(end, e), n + c
+                            else:
+                                keep.append((s, e, c))
+                        if end <= wm:                                           # merged with nothing open and already final
+                            dropped.append((user, t))
+                        else:
+                            keep.append((start, end, n))
+                        open_[user] = keep
+                        for u in open_:                                         # emit sessions the watermark has passed
+                            done = [w for w in open_[u] if w[1] <= wm]
+                            closed += [(u, *w) for w in done]
+                            open_[u] = [w for w in open_[u] if w[1] > wm]
+                    closed += [(u, *w) for u in open_ for w in open_[u]]       # end of input: flush everything
+                    return sorted(closed), dropped
+
+                def batch_sessions(events, gap):
+                    """Reference answer for complete data: sort per user and split where the gap is at least `gap`."""
+                    out = []
+                    for u in sorted({u for u, _ in events}):
+                        ts = sorted(t for v, t in events if v == u)
+                        start = prev = ts[0]; n = 1
+                        for t in ts[1:]:
+                            if t - prev >= gap:
+                                out.append((u, start, prev + gap, n)); start, n = t, 0
+                            prev = t; n += 1
+                        out.append((u, start, prev + gap, n))
+                    return sorted(out)
+
+                GAP = 30
+                arrivals = [("ann", 0), ("bob", 5), ("ann", 20), ("ann", 70), ("ann", 45), ("bob", 120), ("ann", 10), ("bob", 30), ("ann", 200)]
+                sessions, dropped = sessionize(arrivals, GAP, lateness=40)
+                print("sessions (user, start, end, events):", sessions)
+                print("dropped as too late:", dropped)
+                assert dropped == [("bob", 30)]
+                assert ("ann", 0, 100, 5) in sessions                           # 45 arrived late and bridged [0, 50) and [70, 100)
+
+                rng = random.Random(3)                                           # with unlimited lateness, streaming equals batch
+                for _ in range(200):
+                    evs = [(rng.choice("ab"), rng.randrange(300)) for _ in range(rng.randrange(1, 25))]
+                    got, lost = sessionize(evs, GAP, lateness=float("inf"))
+                    assert not lost and got == batch_sessions(evs, GAP), evs
+                print("200 random shuffled streams match the batch answer when nothing is late")
+            '''),
+            untested('''
+                from pyspark.sql import functions as F
+
+                per_session = (events
+                               .withWatermark("event_time", "40 seconds")
+                               .groupBy("user", F.session_window("event_time", "30 seconds"))   # Spark 3.2+
+                               .agg(F.count("*").alias("events")))
+            ''', 'PySpark', SPARK_NOTE),
             h3('Deduplication with bounded state'),
             py('''
                 class Deduper:
@@ -391,6 +562,121 @@ def _core():
             p('**Exactly-once** in streaming engines means each input affects the state and output once, provided the source can replay and the sink is idempotent or transactional. It does not stop an external side effect, such as an email sent from inside a task, from happening twice on a retry.'),
             refs(('Spark Structured Streaming programming guide', 'https://spark.apache.org/docs/latest/structured-streaming-programming-guide.html'),
                  ('Apache Flink: timely stream processing', 'https://nightlies.apache.org/flink/flink-docs-stable/docs/concepts/time/'))),
+
+        chapter('flow-control', 'Backpressure and Work Stealing', 'Advanced',
+            p('Two scheduling problems decide whether a pipeline stays healthy under load. **Backpressure** handles a producer that is faster than its consumer. **Work stealing** handles work that is unevenly split across workers. Both are simulated below in plain Python; the numbers come from the simulation, not from measuring a real system.'),
+            h3('Backpressure: what happens when the consumer is slower'),
+            p('If events arrive faster than they are processed, they must go somewhere. There are three choices: **buffer** them (memory grows until the process fails), **drop** them (fresh results, lost data), or **slow the producer down** (backpressure: the backlog moves upstream to something that can hold it, such as Kafka). By Little\N{RIGHT SINGLE QUOTATION MARK}s law, waiting time = items waiting / throughput, so any backlog shows up as lag.'),
+            py('''
+                from collections import deque
+
+                def simulate(produce, consume, capacity, policy, seconds):
+                    """One-second ticks. produce(t) = events the source emits at second t; the consumer handles `consume` per second.
+                    policy: 'unbounded' (buffer everything in memory), 'drop' (discard what does not fit),
+                            'block' (the source keeps what does not fit, as unread Kafka offsets do)."""
+                    source, buf = deque(), deque()                              # each entry is the second the event was produced
+                    dropped = max_buf = max_lag = done = 0
+                    for t in range(seconds):
+                        source.extend([t] * produce(t))
+                        room = len(source) if policy == "unbounded" else capacity - len(buf)
+                        for _ in range(min(room, len(source))):
+                            buf.append(source.popleft())
+                        if policy == "drop":
+                            dropped += len(source); source.clear()
+                        for _ in range(min(consume, len(buf))):
+                            max_lag = max(max_lag, t - buf.popleft()); done += 1
+                        max_buf = max(max_buf, len(buf))
+                    return dict(done=done, dropped=dropped, max_in_memory=max_buf, max_lag_s=max_lag, left_at_source=len(source))
+
+                steady = lambda t: 120                                          # the source is 20% faster than the consumer
+                results = {pol: simulate(steady, consume=100, capacity=500, policy=pol, seconds=600) for pol in ("unbounded", "drop", "block")}
+                for pol, r in results.items():
+                    print(f"overload, {pol:>9}: {r}")
+                assert results["unbounded"]["max_in_memory"] == 20 * 600                    # memory grows until the process dies
+                assert results["drop"]["dropped"] > 0 and results["drop"]["max_lag_s"] <= 5  # fresh but lossy
+                assert results["block"]["dropped"] == 0 and results["block"]["max_in_memory"] <= 500
+                assert results["block"]["max_lag_s"] == results["unbounded"]["max_lag_s"]   # same lag, but held by the source
+
+                bursty = lambda t: 300 if t % 60 < 10 else 50                   # bursts, but about 92 per second on average
+                for cap in (300, 3_000):
+                    r = simulate(bursty, consume=100, capacity=cap, policy="block", seconds=600)
+                    print(f"bursty, block, buffer {cap:>5}: {r}")
+                small, big = (simulate(bursty, 100, c, "block", 600) for c in (300, 3_000))
+                assert small["max_lag_s"] == big["max_lag_s"] and small["left_at_source"] == big["left_at_source"] == 0
+            '''),
+            p('Under sustained overload no buffer size helps: blocking keeps memory flat and moves the lag to the source, where it is visible (consumer lag) and durable, and the fix is more consumers or cheaper processing. For bursts that average below capacity, a small buffer is enough when the source can hold data; a bigger buffer only uses more memory.'),
+            table(('System', 'How backpressure works'),
+                  ('Kafka consumers', 'Pull-based: a slow consumer simply reads less, and lag accumulates in the retained log'),
+                  ('Spark Structured Streaming', 'Each micro-batch reads a bounded range; `maxOffsetsPerTrigger` caps it for Kafka'),
+                  ('Flink', 'Credit-based flow control between tasks: a sender transmits only when the receiver has granted buffer credits'),
+                  ('Reactive Streams, gRPC streams', 'The subscriber requests n items at a time (demand signalling)')),
+            untested('''
+                stream = (spark.readStream.format("kafka")
+                          .option("kafka.bootstrap.servers", "broker:9092")
+                          .option("subscribe", "orders")
+                          .option("maxOffsetsPerTrigger", 100000)        # bound each micro-batch
+                          .load())
+            ''', 'PySpark', SPARK_NOTE),
+            h3('Work stealing: balancing uneven tasks'),
+            p('Splitting work into equal-sized chunks up front fails when task costs are skewed: one worker gets the heavy chunk and the rest sit idle. A **shared queue** lets every free worker take the next task, but every worker contends for one queue. **Work stealing** gives each worker its own deque: it takes from its own back end (recently added, cache-warm work), and an idle worker steals from the front end of another worker\N{RIGHT SINGLE QUOTATION MARK}s deque, usually the oldest and largest pieces.'),
+            py('''
+                import heapq, random
+                from collections import deque
+
+                def static_split(tasks, workers):
+                    """Each worker gets one contiguous chunk up front, as a fixed partitioning does."""
+                    size = -(-len(tasks) // workers)
+                    return max(sum(tasks[i:i + size]) for i in range(0, len(tasks), size))
+
+                def shared_queue(tasks, workers):
+                    """Free workers take the next task from one central queue (how a Spark driver hands out tasks)."""
+                    free = [0.0] * workers
+                    for d in tasks:
+                        heapq.heappush(free, heapq.heappop(free) + d)
+                    return max(free)
+
+                def work_stealing(tasks, workers, steal_cost=0.05):
+                    """Each worker owns a deque of its chunk and pops from the back; an idle worker steals
+                    from the front of the fullest deque, paying a small cost per steal."""
+                    size = -(-len(tasks) // workers)
+                    deques = [deque(tasks[i * size:(i + 1) * size]) for i in range(workers)]
+                    clock, steals = [(0.0, w) for w in range(workers)], 0
+                    finish = 0.0
+                    while clock:
+                        now, w = heapq.heappop(clock)
+                        if deques[w]:
+                            d = deques[w].pop()
+                        else:
+                            victim = max(range(workers), key=lambda v: len(deques[v]))
+                            if not deques[victim]:
+                                finish = max(finish, now); continue          # nothing left anywhere: this worker retires
+                            d = deques[victim].popleft() + steal_cost; steals += 1
+                        heapq.heappush(clock, (now + d, w))
+                    return finish, steals
+
+                rng = random.Random(11)
+                # 400 tasks; the first 50 are 20x heavier (one skewed date range, say), so they land on the first chunks
+                tasks = [rng.uniform(15, 25) for _ in range(50)] + [rng.uniform(0.5, 1.5) for _ in range(350)]
+                W = 8
+                total, biggest = sum(tasks), max(tasks)
+                lower = max(total / W, biggest)
+                static = static_split(tasks, W)
+                shared = shared_queue(tasks, W)
+                stolen, steals = work_stealing(tasks, W)
+                print(f"lower bound {lower:.0f} | static chunks {static:.0f} | shared queue {shared:.0f} | work stealing {stolen:.0f} ({steals} steals)")
+                assert stolen < static and shared < static
+                assert shared <= total / W + biggest                            # list scheduling bound (Graham)
+                assert stolen <= total / W + biggest + 0.05 * steals
+            '''),
+            p('Any scheme in which a free worker always takes available work finishes within total / workers + the largest task (Graham\N{RIGHT SINGLE QUOTATION MARK}s list-scheduling bound). Static chunks have no such guarantee. Work stealing is used by Java\N{RIGHT SINGLE QUOTATION MARK}s ForkJoinPool, the Go runtime scheduler, Rust\N{RIGHT SINGLE QUOTATION MARK}s Rayon and Tokio, and Intel TBB. Spark does not steal: its driver hands tasks to free executor slots from a shared queue, so the defences against skew are many small tasks, adaptive skew-join splitting and speculative execution of stragglers.'),
+            mistakes('Adding an unbounded in-memory queue between stages: it hides overload until the process runs out of memory.',
+                     'Dropping events under load without counting them: lost data must be measured and alerted on.',
+                     'Using a few large tasks: one heavy task then sets the stage time, and no scheduler can split it.'),
+            followups(('Your consumer lag keeps growing. What do you check?', 'Whether input rate exceeds processing rate steadily (scale out, or make processing cheaper) or only in bursts (lag drains on its own); then skew across partitions, since one hot partition caps one consumer.'),
+                      ('Why steal from the front of the victim\N{RIGHT SINGLE QUOTATION MARK}s deque?', 'The owner works at the back, so the two rarely contend for the same end, and in divide-and-conquer work the oldest entries are the largest pieces, so one steal moves a lot of work.')),
+            refs(('Apache Flink: network stack and credit-based flow control', 'https://flink.apache.org/2019/06/05/a-deep-dive-into-flinks-network-stack/'),
+                 ('Spark: Structured Streaming with Kafka', 'https://spark.apache.org/docs/latest/structured-streaming-kafka-integration.html'),
+                 ('Blumofe and Leiserson: Scheduling multithreaded computations by work stealing', 'https://dl.acm.org/doi/10.1145/324133.324234'))),
 
         chapter('reconciliation', 'Reconciliation, Sequence Gaps and Idempotent Processing', 'Advanced',
             p('To compare two copies of a huge table without moving all rows: partition both by a hash of the key into buckets, compute a **checksum per bucket** (count plus an order-independent sum of row hashes), compare the small bucket summaries, and only fetch the rows of buckets that differ. This is the idea behind Merkle trees.'),
